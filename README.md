@@ -54,8 +54,9 @@ separate work and is outside this repository.
   control, and `iscan` offers no 48-bit option. Use 8-bit TIFFs for real work.
 - BLK-003 resolved: Boss Pickle approved **Pickle Negatives** in ADR-0004.
   An authenticated GitHub check is deferred until publishing (NAME-02).
-- BLK-004: no Negative Vibes/minilab/NegPy installation available for a real
-  scan trial; 8-bit TIFFs are now available for that trial.
+- BLK-004 resolved: Negative Vibes, minilab, NegPy and darktable `negadoctor`
+  were all trialled successfully against the verified 8-bit TIFF. Details in
+  [`research/converter_trials.md`](research/converter_trials.md).
 
 See [TASK_BOARD.md](TASK_BOARD.md).
 

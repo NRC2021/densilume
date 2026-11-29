@@ -16,12 +16,9 @@ The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-p
 
 ## Blocked
 
-| ID | Item | Owner | Blocker | Escalation |
-|----|------|-------|---------|------------|
-| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle / subagents | Initial shallow search found only Oversteer, no AppImage, no pip; `sudo` needs a password | Trials now in progress in parallel (TRL-01–04) against the verified 8-bit TIFF. 8-bit acquisition is available, so this no longer depends on high-bit-depth capture |
-
-BLK-001 and BLK-002 are resolved (see Completed). BLK-002 is closed as a
-**verified limitation**, not as a successful 16-bit scan.
+_None currently open._ BLK-001, BLK-002 and BLK-004 are resolved (see
+Completed). BLK-002 is closed as a **verified limitation**, not as a successful
+16-bit scan. NAME-02 is deferred rather than blocked.
 
 ## Assigned
 
@@ -32,7 +29,6 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
 | ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; 8-bit acquisition verified; 16-bit path verified as unavailable; details in `research/epson_v550_sane.md` |
-| TRL-01 | Trial Negative Vibes on the 8-bit TIFF | General subagent | In progress; user-local install attempted from official sources only; no VueScan, no reverse engineering |
 | NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
 
 ENV-03 and ENV-04 are complete (see Completed).
@@ -60,6 +56,8 @@ no implementation is authorized.
 | BLK-002 | 16-bit acquisition from the Epson V550 | Big Pickle | Closed 2026-11-29 as a verified limitation: `epkowa` 16-bit transfer fails repeatably, `epsonscan2` has no depth control, `iscan` offers no 48-bit option. Use 8-bit TIFFs |
 | ENV-03 | Ready-light / device state check | Big Pickle | Direct motherboard USB confirmed; blinking light = not ready; solid green = ready; no scan attempted while unresponsive |
 | ENV-04 | Epson `iscan` GUI 16-bit test | User / Big Pickle | Completed 2026-11-29. Saved `~/Downloads/Test.tiff` is 368x584, 400 dpi, `BitsPerSample (8,8,8)`; user confirms no 48-bit option shown. No reverse engineering involved |
+| BLK-004 | Real-strip converter trial | Big Pickle / subagents | Closed 2026-11-29: all requested tools trialled against the verified 8-bit TIFF (TRL-01–04). No scanner, sudo, pip, VueScan or reverse engineering needed |
+| TRL-01 | Trial Negative Vibes on the 8-bit TIFF | General subagent | Completed 2026-11-29: official Flatpak installed at user scope; source-built `nv-cli` converted the TIFF headlessly; GUI headless import/export hook also produced a TIFF. No IR plane; 8-bit samples treated as linear. Details in `research/converter_trials.md` |
 | TRL-02 | Trial minilab on the 8-bit TIFF | General subagent | Completed 2026-11-29: official v0.10.2 Linux prebuilt downloaded and ran without sudo/pip; `develop` produced `/tmp/opencode/tools/minilab/output.tif` with warnings about 8-bit/nonlinear input and no frame detection. Details in `research/converter_trials.md` |
 | TRL-03 | Trial NegPy on the 8-bit TIFF | General subagent | Completed 2026-11-29: official 0.71.1 AppImage downloaded, SHA256-verified and run headlessly; produced full-size 16-bit TIFF plus JPEG preview. Local `FilmScanKit` alternative also ran successfully. No sudo/pip, no scanner. Details in `research/converter_trials.md` |
 | TRL-04 | Trial darktable `negadoctor` on the 8-bit TIFF | General subagent | Completed 2026-11-29: darktable 5.4 snap CLI wrapper is broken for exports; in-snap `darktable-cli` with explicit core paths worked. Built-in preset and measured-Dmin XMPs produced full-resolution positives; measured-Dmin version is the better starting point. Details in `research/converter_trials.md` |

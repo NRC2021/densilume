@@ -221,6 +221,100 @@ but only with the in-snap CLI workaround. For production, prefer a darktable
 build whose CLI wrapper does not inject GUI-only options. No visual or
 colorimetric reference evaluation was performed; these are capability trials.
 
-## Pending trials
+## TRL-01 — Negative Vibes
 
-- TRL-01 Negative Vibes — in progress.
+**Official distribution (Reported):** `cschalle/negative-vibes`,
+https://github.com/cschalle/negative-vibes . Latest release observed: tag
+`latest`, built from commit `9f89f41` on 2026-11-17. The only asset is a rolling
+`negative-vibes.flatpak` bundle (7,987,032 bytes, SHA-256
+`09594b65b4035b9b6e61d40887041fbc022c53b832b5358577d832f0efcc1a17`). The app
+is **not** on Flathub (`flatpak search` found no match; `remote-info` returned
+"Can't find ref"), and no AppImage asset exists.
+
+**Verified — install.** The official Flatpak bundle was downloaded, SHA-256
+verified, and installed at user scope:
+
+```
+flatpak install --user --assumeyes --noninteractive \
+  /tmp/opencode/tools/negative-vibes/negative-vibes.flatpak
+```
+
+Installed app: `io.github.cschalle.NegativeVibes`, version
+`0.1.0+42.9f89f41`, runtime `org.gnome.Platform/x86_64/49`. No sudo or pip.
+
+**Verified — CLI build.** The Flatpak contains only the GUI; `nv-cli` is not
+bundled. The official source was shallow-cloned at commit `9f89f41` and built
+with host cargo 1.100.1. The upstream `build.rs` could not find `libsane.so`
+because it only searches unversioned paths, so a user-local symlink
+`/tmp/opencode/tools/negative-vibes/lib/libsane.so` →
+`/usr/lib/x86_64-linux-gnu/libsane.so.1` and a matching pkg-config file were
+used as build shims:
+
+```
+PKG_CONFIG_PATH=/tmp/opencode/tools/negative-vibes/pkgconfig \
+RUSTFLAGS="-L native=/tmp/opencode/tools/negative-vibes/lib" \
+CARGO_TARGET_DIR=/tmp/opencode/tools/negative-vibes/target \
+cargo build --locked --release -p nv-cli
+```
+
+Exit 0. Binary: `/tmp/opencode/tools/negative-vibes/target/release/nv-cli`
+(3,444,608 bytes). No system packages were installed.
+
+**Verified — conversion.** Despite the help text saying "Raw PNM input",
+`nv-cli render` accepted the TIFF directly:
+
+```
+nv-cli render /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+  -o /tmp/opencode/tools/negative-vibes/render-default.ppm \
+  --dpi 400 --diagnose
+```
+
+Exit 0. Diagnostics: auto-cropped to `2762×4679` (picture at x=630..3391),
+8-bit 3-channel, estimated film base `R=0.5438 G=0.5678 B=0.6017`, colour
+negative profile with auto-levels, output means `R=148.7 G=148.5 B=148.5`.
+`--dust off` produced a byte-identical result, confirming no IR plane was
+available; `--dust-method software` produced a slightly different render.
+
+Outputs: `render-default.ppm` (38,770,211 bytes, 2762×4679, RGB, mean
+148.75/148.48/148.53), `render-dustoff.ppm`, `render-software-dust.ppm`,
+companion raw previews, and PIL-generated `preview-negative-vibes.jpg` /
+`.png` (826×1400).
+
+**Verified — official GUI headless hook.** The Flatpak was run with
+`NV_IMPORT_FILES` and `NV_EXPORT_DIR` under a 120 s timeout. Exit 124 was
+expected (the GUI stays open after export); no process remained. It exported
+`flatpak-export/Imported Scans 2026-11-29 14-34-05-01.tif` (50,507,854 bytes,
+TIFF Deflate, 2727×4677, RGB, embedded sRGB ICC and XMP identifying Negative
+Vibes `0.1.0+42.9f89f41`; mean RGB 176.49/177.71/178.11). The GUI crop and tone
+differ from the CLI because GUI defaults were used.
+
+Full command transcript: `/tmp/opencode/tools/negative-vibes/commands.log`
+(75,604 bytes), plus reproducible step scripts `01_probe_and_install.sh` …
+`11_gui_export_check.sh` and `image-metadata.json`, all in the same directory.
+
+**Interpretation.** Negative Vibes is runnable here via the official Flatpak
+and its own source-built CLI. As with minilab, the CLI treats the 8-bit scan
+samples as linear, so tone/film-base settings may need manual tuning; an actual
+16-bit linear raw scan would suit it better. Infrared dust correction needs an
+IR plane or the software method.
+
+## Summary and recommendation
+
+All four trials are complete. Every tool ran without sudo, pip, VueScan,
+reverse engineering, or scanner access.
+
+| Tool | Distribution used | Headless conversion | Notable caveat |
+|---|---|---|---|
+| TRL-01 Negative Vibes | Official Flatpak + source-built `nv-cli` | Yes | No IR plane; 8-bit samples treated as linear; GUI crop differs from CLI |
+| TRL-02 minilab | Official Linux prebuilt v0.10.2 | Yes (`develop`) | Warns 8-bit/nonlinear; no frame detection on this scan |
+| TRL-03 NegPy | Official 0.71.1 AppImage | Yes (`--render`) | Best preserved full frame and 16-bit output; no quality reference check |
+| TRL-04 darktable `negadoctor` | Installed 5.4 snap | Yes, with in-snap CLI workaround | Snap CLI wrapper broken; measured-Dmin XMP much better than built-in preset |
+| — FilmScanKit (local alternative) | Pre-existing venv | Yes | Simplified NegPy/negadoctor reimplementation; trims 4 px per edge |
+
+**Best black-box starting points:** upstream **NegPy** for a full-frame 16-bit
+positive, and darktable `negadoctor` with the measured-Dmin XMP for a more
+neutral tone. **Negative Vibes** and **minilab** both work but need better
+linear input for trustworthy colour. None of these results has been compared
+against a known physical reference negative, so colour accuracy remains
+unverified. All outputs are under `/tmp/opencode/tools/` and should be copied
+to permanent storage if needed.
