@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **User manual** (GitHub #9): `docs/USER_MANUAL.md` — zero to a first
+  archived positive in ten explicit steps, plus honest coverage of
+  installation (`./install.sh` and repo-checkout paths), the scanning
+  workflow, a five-adapter comparison table, reading the Compare pane
+  stats (neutrality via Mean RGB), export/archival best practices with
+  the manifest contents, Dmin calibration, and eight troubleshooting
+  entries (including the real quirk that picking an input via the
+  Convert pane's own chooser leaves Export without a paired original).
+  Every quoted label and path was verified against the source; the
+  known limitations (8-bit only, no ICE, calibration preset records
+  Dmin without splicing negadoctor params) are stated plainly. Linked
+  from README.md; screenshots are marked TODO placeholders.
 - **Installation scripts** (GitHub #6): `install.sh` and `uninstall.sh`
   at the repo root — fully user-local (no sudo), idempotent clean-copy
   install to `~/.local/share/pickle-negatives/` with a launcher at
