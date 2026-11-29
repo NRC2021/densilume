@@ -330,5 +330,22 @@ state where the plugin cannot interrogate the device. No scan was attempted in
 this state. A blinking light while idle is treated as "not ready"; the next
 test requires a power cycle and a solid green light.
 
+**8-bit vs 16-bit isolation (2026-11-29):** after a fresh power cycle with a
+solid green light, device `epkowa:interpreter:001:040` completed an 8-bit Color
+scan at 400 dpi: `scanimage: scanning image of size 392x472 pixels at 24
+bits/pixel`, `read 555072 bytes in total`, exit 0, producing a valid 543 KiB
+TIFF. Immediately afterwards, a 16-bit scan over the same area again reported
+`48 bits/pixel`, began RGB acquisition, exited 1, and left only a 240-byte TIFF
+header; the device reverted to `Epson (unknown model)`.
+
+**Conclusion:** the scanner, USB path, SANE transport and 8-bit acquisition are
+working. The failure is isolated to the `epkowa` 16-bit/high-bit-depth path.
+This is consistent with the earlier sibling-model community report that 16-bit
+TPU capture was broken and required an unofficial patch. `epsonscan2` exposes no
+depth option, so it cannot provide an alternate 16-bit route. Next diagnostic:
+test 16-bit in Epson's `iscan` GUI; if that also fails, record high-bit-depth as
+a verified device/backend limitation for this setup and use 8-bit for the first
+real scan.
+
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.

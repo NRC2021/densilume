@@ -18,7 +18,7 @@ The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-p
 
 | ID | Item | Owner | Blocker | Escalation |
 |----|------|-------|---------|------------|
-| BLK-002 | Acquire a real scan from the Epson V550 | Big Pickle / hardware owner | Repeatable failure after two clean power cycles: device is detected, 16-bit scan starts at 48 bits/pixel, then exits 1 with a 240-byte TIFF header; device reverts to `Epson (unknown model)` with `1B 03` bulk-write timeouts. User confirmed direct motherboard USB port, so hub is ruled out | After a fresh power cycle, test 8-bit first (to isolate 16-bit path). If 8-bit also fails, test Epson `iscan` GUI or `xsane`. No repeated scan attempts while unresponsive |
+| BLK-002 | Acquire a 16-bit scan from the Epson V550 | Big Pickle / hardware owner | 8-bit acquisition verified (exit 0, 543 KiB TIFF). 16-bit consistently starts at 48 bits/pixel, then exits 1 with a 240-byte TIFF header and reverts the device to `Epson (unknown model)` | Test 16-bit in Epson `iscan` GUI; if that also fails, record as a verified device/backend limitation and use 8-bit for the first real scan. Power-cycle before each 16-bit attempt; no repeated attempts while unresponsive |
 | BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle | Flatpak has only Oversteer; no Negative Vibes/minilab/NegPy AppImage found; no pip; `sudo` needs a password | Needs a user-supplied AppImage/Flatpak or approval to install; also depends on BLK-002 |
 
 BLK-001 is resolved (see Completed).
@@ -55,6 +55,7 @@ no implementation is authorized.
 | ADR-0003 | Project direction decision | Boss Pickle | Approved option A on 2026-11-29: reuse existing software, park greenfield build |
 | ADR-0004 | Canonical project name | Boss Pickle | Approved **Pickle Negatives** on 2026-11-29; local directory renamed; public repo still deferred |
 | BLK-003 | Name collision with `picklescan` | Big Pickle | Resolved by ADR-0004; authenticated GitHub check remains as NAME-02 |
+| ACQ-01 | 8-bit flatbed acquisition via `epkowa` | Big Pickle | Verified 2026-11-29: 392x472 at 400 dpi, 24 bits/pixel, 555072 bytes, valid TIFF |
 | DEC-01 | Approve or reject ADR-0003 | Boss Pickle | Approved |
 | BLK-001 | Git availability / repository scaffold | Big Pickle | Resolved: `git 2.53.0` at `~/.local/bin/git`; local repo initialized on `main` |
 | ENV-01 | Verify ADR-0003 environment claims | Big Pickle | Done 2026-11-29; recorded in `research/feature_parity_matrix.md` |
