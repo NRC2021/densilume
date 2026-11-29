@@ -1,0 +1,9 @@
+/target/
+**/*.rs.bk
+*.log
+*.tif
+*.tiff
+*.dng
+*.raw
+research/fixtures/**/private/
+.DS_Store
