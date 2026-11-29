@@ -65,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Non-TIFF "Open With" silence** (GitHub #14): files the workflow
+  cannot use are no longer silently ignored — the window raises an
+  `Adw.Toast` ("Not a TIFF scan — only .tif/.tiff files can be opened",
+  with a skipped count when several files arrive) over a new
+  `ToastOverlay`. TIFF routing is unchanged. Covered by
+  `tests/test_open_with.py`.
+
 - **Right-click "Open With" launch crash** (GitHub #11): the app exited
   before any window appeared when a TIFF was opened from the file
   manager. The application now declares `HANDLES_OPEN`, presents the

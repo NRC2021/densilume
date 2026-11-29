@@ -128,6 +128,13 @@ until the timeout kills it — exit 124 — with no GLib-GIO-CRITICAL):
 timeout 8 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff
 ```
 
+Test the non-TIFF "Open With" path (issue #14 — window must stay up,
+exit 124; the live app shows a skip toast):
+```bash
+echo note > /tmp/opencode/not-a-scan.txt
+timeout 8 python3 -m studio /tmp/opencode/not-a-scan.txt
+```
+
 Test adapter error recovery (issue #2 regression — no scanner
 needed; uses the shared `~/Downloads/Test.tiff`):
 ```bash
