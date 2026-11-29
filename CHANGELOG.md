@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **CI pipeline** (GitHub #10): `.github/workflows/ci.yml` runs on every
+  push and pull request — ruff lint (syntax errors, unused imports,
+  undefined names), an import smoke check for GTK4/libadwaita and all
+  `studio` modules, and the full unit test suite on Ubuntu (Python
+  3.12+). No scanner or converter tool is needed: GUI tests skip
+  without a display, adapter tests run on stubs, and the FilmScanKit
+  license regression now skips on machines without the local project.
+  Unused imports found by a pre-merge audit were removed across
+  `studio/` and `tests/`.
 - **ICC profile management on the Export pane** (GitHub #4): new
   `studio/icc.py` resolves the profile choice (sRGB, Adobe RGB, ProPhoto,
   custom `.icc`/`.icm` file) to validated bytes — reusing the profiles
