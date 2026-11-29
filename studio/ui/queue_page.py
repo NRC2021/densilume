@@ -20,6 +20,18 @@ from ..adapters.recovery import run_with_recovery
 from .recovery_options import make_recovery_group
 
 
+def _set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8).
+
+    update_property is the GTK4 way to announce a control, but
+    PyGObject builds vary, so a failure is ignored rather than fatal.
+    """
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
 class QueuePage(Gtk.Box):
     """Queue pane for batch processing multiple scans."""
 
@@ -34,6 +46,7 @@ class QueuePage(Gtk.Box):
         self._loading = False  # suppress save-on-restore
         self._queue = []  # list of {"path": str, "status": str, "result": dict}
         self._running = False
+        self._stop_requested = False  # Escape sets this (issue #8)
         self._adapters = {}
 
         self._build_ui()
@@ -58,10 +71,12 @@ class QueuePage(Gtk.Box):
         add_box.set_margin_bottom(4)
 
         add_button = Gtk.Button(label="Add Files…")
+        add_button.set_tooltip_text("Add scan files to the queue")
         add_button.connect("clicked", self._on_add_files)
         add_box.append(add_button)
 
         clear_button = Gtk.Button(label="Clear Queue")
+        clear_button.set_tooltip_text("Remove all files from the queue")
         clear_button.connect("clicked", self._on_clear)
         add_box.append(clear_button)
 
@@ -102,6 +117,8 @@ class QueuePage(Gtk.Box):
         self._run_button.add_css_class("suggested-action")
         self._run_button.add_css_class("pill")
         self._run_button.set_size_request(200, 48)
+        self._run_button.set_tooltip_text("Run the queue through the selected adapters")
+        _set_accessible_label(self._run_button, "Run queue")
         self._run_button.connect("clicked", self._on_run)
         self._run_button.set_sensitive(False)
         controls_box.append(self._run_button)
@@ -125,6 +142,7 @@ class QueuePage(Gtk.Box):
             check = Gtk.CheckButton()
             check.set_active(available and name in ("negpy", "darktable"))
             check.set_sensitive(available)
+            check.set_tooltip_text(adapter.description or name)
 
             row = Adw.ActionRow(
                 title=adapter.description or name,
@@ -236,6 +254,16 @@ class QueuePage(Gtk.Box):
         has_adapters = any(c.get_active() for c in self._adapter_checks.values())
         self._run_button.set_sensitive(has_files and has_adapters and not self._running)
 
+    def request_stop(self):
+        """Ask a running queue to stop (Escape, issue #8).
+
+        Sets the flag checked between conversions and hides the
+        progress bar. A conversion already in flight is not killed —
+        it finishes; the stop takes effect before the next one.
+        """
+        self._stop_requested = True
+        self._progress_bar.set_visible(False)
+
     def _on_run(self, button):
         """Run all queued files through the selected adapters."""
         if self._running:
@@ -247,6 +275,7 @@ class QueuePage(Gtk.Box):
 
         self._running = True
         self._run_button.set_sensitive(False)
+        self._stop_requested = False
         self._progress_bar.set_visible(True)
 
         total_files = len(self._queue)
@@ -261,12 +290,19 @@ class QueuePage(Gtk.Box):
 
         def process_queue():
             nonlocal completed
+            stopped = False
             for entry in self._queue:
+                if self._stop_requested:
+                    stopped = True
+                    break
                 input_path = entry["path"]
                 input_dir = str(Path(input_path).parent)
                 base_name = Path(input_path).stem
 
                 for adapter_name in selected:
+                    if self._stop_requested:
+                        stopped = True
+                        break
                     adapter = self._adapters[adapter_name]
                     out_dir = os.path.join(
                         input_dir, f"{base_name}_converted", adapter_name
@@ -299,10 +335,21 @@ class QueuePage(Gtk.Box):
 
                     completed += 1
 
+                if stopped:
+                    break
                 entry["status"] = "done"
                 GLib.idle_add(self._update_entry_icon, entry, "done")
 
-            GLib.idle_add(self._queue_complete, total_files, selected)
+            if stopped:
+                # Escape stopped the queue: conversions already in
+                # flight finished; the rest goes back to pending.
+                for entry in self._queue:
+                    if entry["status"] != "done":
+                        entry["status"] = "pending"
+                        GLib.idle_add(self._update_entry_icon, entry, "pending")
+                GLib.idle_add(self._queue_stopped, completed, total_jobs)
+            else:
+                GLib.idle_add(self._queue_complete, total_files, selected)
 
         thread = threading.Thread(target=process_queue, daemon=True)
         thread.start()
@@ -343,5 +390,19 @@ class QueuePage(Gtk.Box):
 
         self._progress_label.set_text(
             f"Queue complete: {successes}/{total_jobs} conversions succeeded"
+        )
+        return GLib.SOURCE_REMOVE
+
+    def _queue_stopped(self, completed_jobs, total_jobs):
+        """Handle a queue stopped via Escape (issue #8).
+
+        The conversion already in flight finished; everything after
+        it stayed pending. The queue can be edited and run again.
+        """
+        self._running = False
+        self._progress_bar.set_visible(False)
+        self._update_run_state()
+        self._progress_label.set_text(
+            f"Queue stopped — {completed_jobs}/{total_jobs} conversions ran"
         )
         return GLib.SOURCE_REMOVE

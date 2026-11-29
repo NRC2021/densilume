@@ -21,6 +21,18 @@ from ..adapters.recovery import run_with_recovery
 from .recovery_options import make_recovery_group
 
 
+def _set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8).
+
+    update_property is the GTK4 way to announce a control, but
+    PyGObject builds vary, so a failure is ignored rather than fatal.
+    """
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
 class ConvertPage(Gtk.Box):
     """Convert pane with adapter selection and batch execution."""
 
@@ -38,6 +50,7 @@ class ConvertPage(Gtk.Box):
         self._results = {}
         self._input_path = None
         self._converting = False
+        self._stop_requested = False  # Escape sets this (issue #8)
 
         self._build_ui()
         self._populate_adapters()
@@ -60,11 +73,13 @@ class ConvertPage(Gtk.Box):
             subtitle="Click to choose a TIFF scan, or scan from the Scan pane first",
         )
         self._input_row.set_activatable(True)
+        self._input_row.set_tooltip_text("Choose the input TIFF scan (Ctrl+O)")
         self._input_row.connect("activated", self._on_choose_input)
         input_frame.add(self._input_row)
 
         self._input_clear = Gtk.Button(label="Clear")
         self._input_clear.set_valign(Gtk.Align.CENTER)
+        self._input_clear.set_tooltip_text("Clear the selected input file")
         self._input_clear.connect("clicked", self._on_clear_input)
         self._input_row.add_suffix(self._input_clear)
 
@@ -87,6 +102,8 @@ class ConvertPage(Gtk.Box):
         self._convert_button.add_css_class("suggested-action")
         self._convert_button.add_css_class("pill")
         self._convert_button.set_size_request(200, 48)
+        self._convert_button.set_tooltip_text("Run the selected converter adapters")
+        _set_accessible_label(self._convert_button, "Convert")
         self._convert_button.connect("clicked", self._on_convert)
         self._convert_button.set_sensitive(False)
         button_box.append(self._convert_button)
@@ -115,6 +132,7 @@ class ConvertPage(Gtk.Box):
             check = Gtk.CheckButton()
             check.set_active(available)
             check.set_sensitive(available)
+            check.set_tooltip_text(adapter.description or name)
             check.connect("toggled", self._on_adapter_toggled)
 
             row = Adw.ActionRow(
@@ -151,6 +169,16 @@ class ConvertPage(Gtk.Box):
             self._update_convert_state()
         else:
             self._on_clear_input(None)
+
+    def request_stop(self):
+        """Ask a running batch to stop (Escape, issue #8).
+
+        Sets the flag checked between adapter launches and hides the
+        progress bar. An adapter already in flight is not killed — it
+        finishes; the stop takes effect before the next one.
+        """
+        self._stop_requested = True
+        self._progress_bar.set_visible(False)
 
     def _on_choose_input(self, row):
         """Open a file chooser for the input scan."""
@@ -236,6 +264,7 @@ class ConvertPage(Gtk.Box):
         self._converting = True
         self._convert_button.set_sensitive(False)
         self._results = {}
+        self._stop_requested = False
         self._progress_bar.set_visible(True)
         self._progress_bar.set_fraction(0.0)
 
@@ -245,8 +274,11 @@ class ConvertPage(Gtk.Box):
         output_base = os.path.join(input_dir, f"{base_name}_converted")
 
         total = len(selected)
+        ran = 0
         recovery_options = self._get_recovery_options()
         for i, name in enumerate(selected):
+            if self._stop_requested:
+                break
             self._progress_label.set_text(
                 f"Converting with {name} ({i + 1}/{total})…"
             )
@@ -267,6 +299,16 @@ class ConvertPage(Gtk.Box):
 
             thread = threading.Thread(target=run_one, daemon=True)
             thread.start()
+            ran += 1
+
+        if self._stop_requested:
+            # Escape stopped the batch: finish with the adapters
+            # launched so far (threads already in flight still run to
+            # completion) and restore the pane to a usable state.
+            self._converting = False
+            self._progress_label.set_text(f"Stopped — {ran}/{total} adapters ran")
+            self._progress_bar.set_visible(False)
+            self._update_convert_state()
 
     def _adapter_done(self, name, result, index, total):
         """Handle completion of one adapter conversion."""
