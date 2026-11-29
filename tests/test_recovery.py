@@ -7,6 +7,7 @@ real adapter class pointed at nonexistent paths.
 Run from the repo root:  python3 -m unittest tests.test_recovery -v
 """
 
+import os
 import sys
 import tempfile
 import unittest
@@ -117,7 +118,10 @@ class SuggestTests(unittest.TestCase):
 
 class RetryTests(unittest.TestCase):
     def setUp(self):
-        self.out = tempfile.mkdtemp(prefix="issue2-test-", dir="/tmp/opencode")
+        # /tmp/opencode is the development workspace's preferred scratch
+        # location; fall back to the platform default elsewhere (CI).
+        scratch = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+        self.out = tempfile.mkdtemp(prefix="issue2-test-", dir=scratch)
 
     def test_transient_failure_retries_to_success(self):
         adapter = _ScriptedAdapter([
