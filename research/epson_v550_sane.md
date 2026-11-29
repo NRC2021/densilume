@@ -303,5 +303,21 @@ The intermittent nature is consistent with the earlier bulk-write timeouts and
 the device reverting to `Epson (unknown model)`; physical cable/power or the
 scanner's own state needs checking before more software tests.
 
+**Second clean power cycle (2026-11-29):** with the scanner back at USB device
+`030` and a solid green power light, `scanimage -L` again identified *Epson
+Perfection V550 Photo* through `epkowa`. A 16-bit Color scan at 400 dpi again
+reached `scanning image of size 392x472 pixels at 48 bits/pixel` and
+`acquiring RGB frame`, then exited 1 with only a 240-byte TIFF header. The
+device immediately reverted to `Epson (unknown model)`; USB debug again showed
+`1B 03` bulk-write timeouts. This is now a repeatable failure pattern, not a
+one-off.
+
+**Interpretation:** acquisition start and the 48-bit/pixel path are real, but
+data transfer never completes. The device is attached through USB hubs
+(`05e3:0610` Genesys Logic), so hub/cable power or signal integrity should be
+tested before concluding the backend is at fault. Next diagnostic options are
+Epson's own `iscan` GUI or a direct USB port/cable; no proprietary binary
+analysis is involved in either.
+
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.
