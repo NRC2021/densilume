@@ -185,7 +185,10 @@ class FallbackTests(unittest.TestCase):
     """Issue #2 acceptance: one adapter failing must not stop others."""
 
     def setUp(self):
-        self.out = tempfile.mkdtemp(prefix="issue2-fallback-", dir="/tmp/opencode")
+        # Same portability rule as RetryTests: /tmp/opencode is a
+        # development-workspace convention; CI runners lack it.
+        scratch = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+        self.out = tempfile.mkdtemp(prefix="issue2-fallback-", dir=scratch)
 
     @unittest.skipUnless(INPUT_TIFF.exists(), "shared test scan not present")
     def test_missing_tool_fails_fast_with_suggestion(self):

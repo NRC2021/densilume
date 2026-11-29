@@ -16,7 +16,7 @@ jobs:
 
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install GTK4/libadwaita GObject introspection and Pillow
         run: |
@@ -38,3 +38,7 @@ jobs:
 
       - name: Unit tests (GUI tests under a virtual display)
         run: xvfb-run -a python3 -m unittest discover -s tests -v
+        env:
+          # No accessibility bus exists on the runner; GTK only warns,
+          # but a clean log is a happy log.
+          GTK_A11Y: none
