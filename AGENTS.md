@@ -47,7 +47,8 @@ pickle-negatives/
 │   │   ├── darktable.py  # darktable snap adapter
 │   │   ├── negative_vibes.py
 │   │   ├── minilab.py
-│   │   └── filmscankit.py
+│   │   ├── filmscankit.py
+│   │   └── recovery.py   # Retry/backoff + failure suggestions (issue #2)
 │   └── ui/              # GTK4 widgets
 │       ├── window.py     # Main window with 7-page navigation
 │       ├── scan_page.py
@@ -56,7 +57,8 @@ pickle-negatives/
 │       ├── compare_page.py
 │       ├── export_page.py
 │       ├── queue_page.py
-│       └── calibration_page.py
+│       ├── calibration_page.py
+│       └── recovery_options.py  # Shared "Recovery" settings group (issue #2)
 ├── docs/
 │   ├── decisions/       # ADRs (numbered, approved)
 │   ├── plans/           # Implementation plans
@@ -64,6 +66,7 @@ pickle-negatives/
 │   └── icon.png
 ├── research/            # Phase 1 research deliverables (read-only)
 ├── backlog/             # Parked implementation backlog
+├── tests/               # unittest + integration checks (issue #2 onward)
 ├── GOVERNANCE.md
 ├── CHANGELOG.md
 ├── TASK_BOARD.md
@@ -122,6 +125,13 @@ Test file-manager "Open With" (right-click regression, must stay up
 until the timeout kills it — exit 124 — with no GLib-GIO-CRITICAL):
 ```bash
 timeout 8 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff
+```
+
+Test adapter error recovery (issue #2 regression — no scanner
+needed; uses the shared `~/Downloads/Test.tiff`):
+```bash
+python3 -m unittest tests.test_recovery -v
+python3 tests/integration_recovery.py
 ```
 
 Test scanner detection:

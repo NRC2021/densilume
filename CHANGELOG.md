@@ -18,6 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   license. `docs/LEGAL_COMPLIANCE.md` updated — no dependency remains
   unlicensed. Verified by `tests/test_filmscankit_license.py`.
 
+### Added
+
+- **Adapter error recovery and retry logic** (GitHub #2): failed
+  adapter runs are retried with configurable exponential backoff;
+  missing tools and missing inputs fail fast with actionable
+  suggestions; each adapter honours a configurable timeout. A
+  shared "Recovery" group on the Convert and Queue pages exposes
+  max retries, retry backoff and per-adapter timeout; one
+  adapter's failure never blocks the remaining ones. Verified by
+  `tests/test_recovery.py` and `tests/integration_recovery.py`.
+
 ### Fixed
 
 - **Right-click "Open With" launch crash** (GitHub #11): the app exited

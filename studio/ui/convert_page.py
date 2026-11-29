@@ -17,6 +17,8 @@ import threading
 from pathlib import Path
 
 from ..adapters import get_all_adapters
+from ..adapters.recovery import run_with_recovery
+from .recovery_options import make_recovery_group
 
 
 class ConvertPage(Gtk.Box):
@@ -68,6 +70,10 @@ class ConvertPage(Gtk.Box):
         adapter_frame = Adw.PreferencesGroup(title="Converter Adapters")
         self.append(adapter_frame)
         self._adapter_frame = adapter_frame
+
+        # --- Recovery options (issue #2) ---
+        self._recovery_group, self._get_recovery_options = make_recovery_group()
+        self.append(self._recovery_group)
 
         # --- Convert button ---
         button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
@@ -208,6 +214,7 @@ class ConvertPage(Gtk.Box):
         output_base = os.path.join(input_dir, f"{base_name}_converted")
 
         total = len(selected)
+        recovery_options = self._get_recovery_options()
         for i, name in enumerate(selected):
             self._progress_label.set_text(
                 f"Converting with {name} ({i + 1}/{total})…"
@@ -217,9 +224,12 @@ class ConvertPage(Gtk.Box):
             os.makedirs(out_dir, exist_ok=True)
 
             # Run in a thread to keep the GUI responsive
-            def run_one(adapter=adapter, name=name, out_dir=out_dir, index=i):
+            def run_one(adapter=adapter, name=name, out_dir=out_dir, index=i,
+                        options=recovery_options):
                 try:
-                    result = adapter.convert(self._input_path, out_dir)
+                    result = run_with_recovery(
+                        adapter, self._input_path, out_dir, options
+                    )
                     GLib.idle_add(self._adapter_done, name, result, index, total)
                 except Exception as e:
                     GLib.idle_add(self._adapter_done, name, e, index, total)
@@ -278,9 +288,11 @@ class ConvertPage(Gtk.Box):
             if info.get("warnings"):
                 subtitle += f" | {len(info['warnings'])} warning(s)"
         elif status == "error":
-            subtitle = info.get("message", "unknown error")[:100]
+            subtitle = info.get("message", "unknown error")[:160]
         else:
-            subtitle = "; ".join(info.get("warnings", []))[:100]
+            # Fail rows end with the actionable suggestion appended by
+            # run_with_recovery(); 160 chars keeps it readable.
+            subtitle = "; ".join(info.get("warnings", []))[:160]
 
         row = Adw.ActionRow(title=name, subtitle=subtitle)
         row.set_activatable(False)
