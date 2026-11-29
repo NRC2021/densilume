@@ -313,11 +313,13 @@ device immediately reverted to `Epson (unknown model)`; USB debug again showed
 one-off.
 
 **Interpretation:** acquisition start and the 48-bit/pixel path are real, but
-data transfer never completes. The device is attached through USB hubs
-(`05e3:0610` Genesys Logic), so hub/cable power or signal integrity should be
-tested before concluding the backend is at fault. Next diagnostic options are
-Epson's own `iscan` GUI or a direct USB port/cable; no proprietary binary
-analysis is involved in either.
+data transfer never completes. The user confirmed this attempt used a **direct
+motherboard USB port**, so an external hub is not the cause. That leaves the
+cable, the scanner's own state/firmware, or the `epkowa`/plugin path. A fresh
+power cycle followed by an **8-bit** scan is the next discriminator: if 8-bit
+completes, the fault is specific to the 16-bit path rather than the transport.
+If 8-bit also fails, test Epson's own `iscan` GUI to separate SANE from the
+hardware. No proprietary binary analysis is involved in either.
 
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.
