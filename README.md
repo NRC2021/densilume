@@ -46,15 +46,16 @@ separate work and is outside this repository.
 ## Current blockers
 
 - BLK-001 resolved: `git 2.53.0` is available at `~/.local/bin/git`; a local
-  repository exists on `main` with one documentation-only commit. No remote or
+  repository exists on `main` with documentation-only commits. No remote or
   public repository exists.
-- BLK-002: the V550 is connected and detected by SANE (`04b8:013b`), but both
-  `epkowa` and `epsonscan2` fail with `Error during device I/O` (USB bulk-write
-  timeout). Power-cycle/retry required.
+- BLK-002 resolved as a limitation: the V550 works reliably at 8-bit/24-bit
+  through `epkowa` (full-platen TIFF verified), but 16-bit/48-bit capture is
+  unavailable here — `epkowa` 16-bit transfer fails, `epsonscan2` has no depth
+  control, and `iscan` offers no 48-bit option. Use 8-bit TIFFs for real work.
 - BLK-003 resolved: Boss Pickle approved **Pickle Negatives** in ADR-0004.
   An authenticated GitHub check is deferred until publishing (NAME-02).
 - BLK-004: no Negative Vibes/minilab/NegPy installation available for a real
-  scan trial.
+  scan trial; 8-bit TIFFs are now available for that trial.
 
 See [TASK_BOARD.md](TASK_BOARD.md).
 

@@ -362,10 +362,16 @@ over 215.9 × 297.18 mm. Result: `3392x4679 pixels at 24 bits/pixel`, `read
 PhotometricInterpretation RGB. TIFF `BitsPerSample` is `(8, 8, 8)` — i.e.
 **24-bit RGB, not 48-bit**. Luma mean 46.03, stddev 67.53, range 0–255 confirms
 real content. So `iscan` can acquire successfully in 8-bit mode, but this file
-does not test the 16-bit path. The user needs to confirm which colour-depth
-setting was selected and rescan with an explicit 48-bit / 16-bit-per-channel
-mode if `iscan` offers it; otherwise the high-bit-depth limitation remains
-unresolved.
+does not test the 16-bit path. The user confirmed that `iscan` showed **no
+48-bit / 16-bit-per-channel option** in this setup.
+
+**High-bit-depth limitation — verified.** Taken together: `epkowa` accepts
+`--depth 16` and begins a 48-bits/pixel acquisition but fails transfer
+repeatably; `epsonscan2` exposes no depth control; and `iscan` offers no 48-bit
+setting in this installation. Therefore only 8-bit/24-bit colour capture is
+available on this host, and real work must use 8-bit TIFFs. This does not
+contradict Epson's 48-bit hardware specification; it records what the installed
+software stack can actually deliver here.
 
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.

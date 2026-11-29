@@ -134,17 +134,19 @@ Recorded per ADR-0003 immediate next step 3.
 | Git toolchain | `~/.local/bin/git --version` | `git version 2.53.0` | BLK-001 was stale; local repo initialized on `main` |
 | Operating system | `lsb_release -a` | Ubuntu 26.04.1 LTS (`resolute`) | Matches ADR-0003 |
 | SANE tool | `command -v scanimage` | `/usr/bin/scanimage` | SANE installed |
-| Scanner discovery | `scanimage -L` | "No scanners were identified" | V550 not available; hardware validation blocked (BLK-002) |
-| USB enumeration | `lsusb` | Hub, HID, audio and storage devices only; no Epson scanner | Confirms V550 is not connected |
+| Scanner discovery | `scanimage -L` | `epkowa:interpreter:001:041` = Epson Perfection V550 Photo; `epsonscan2` also listed | Hardware validation possible; 8-bit acquisition verified |
+| USB enumeration | `lsusb` | Bus 001 device `04b8:013b Seiko Epson Corp. EPSON Scanner` | V550 connected directly to a motherboard USB port (hub ruled out) |
 | Flatpak apps | `flatpak list --app` | Only `io.github.berarma.Oversteer` | Negative Vibes not installed |
 | AppImages | `find /home/river -maxdepth 3 -iname '*.appimage' …` | No Negative Vibes, minilab or NegPy AppImage found | Trial blocked pending user-supplied artifact (BLK-004) |
 | Python packaging | `python3 -m pip --version` | `No module named pip` | No pip-based install path without further changes |
 
-**Verified** — no successful real scan has yet been performed and no scanning
-application has been trialled. The V550 is now connected: `lsusb` shows
-`04b8:013b` and `scanimage -L` lists it through `epkowa` and `epsonscan2`, but
-both backends fail with `Error during device I/O` (USB bulk-write timeout).
-Full details are in `research/epson_v550_sane.md`.
+**Verified** — the V550 is connected (`04b8:013b`) and 8-bit acquisition is
+working: a full-platen 400 dpi scan produced a valid 3392x4679, 24-bit TIFF.
+High-bit-depth is a verified limitation: `epkowa` 16-bit transfer fails
+repeatably, `epsonscan2` has no depth control, and `iscan` offers no 48-bit
+option in this installation. Epson's `iscan` GUI was trialled and saved a valid
+8-bit TIFF; no Negative Vibes/minilab/NegPy trial has been performed. Full
+details are in `research/epson_v550_sane.md`.
 
 **Verified** — name checks in this session: no GitHub user `PickleNegatives` and
 no GitHub user `brine-and-silver` (GitHub API 404); no PyPI project

@@ -18,10 +18,10 @@ The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-p
 
 | ID | Item | Owner | Blocker | Escalation |
 |----|------|-------|---------|------------|
-| BLK-002 | Acquire a 16-bit scan from the Epson V550 | Big Pickle / hardware owner | 8-bit acquisition verified (exit 0, 543 KiB TIFF). 16-bit consistently starts at 48 bits/pixel, then exits 1 with a 240-byte TIFF header and reverts the device to `Epson (unknown model)` | Test 16-bit in Epson `iscan` GUI; if that also fails, record as a verified device/backend limitation and use 8-bit for the first real scan. Power-cycle before each 16-bit attempt; no repeated attempts while unresponsive |
-| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle | Flatpak has only Oversteer; no Negative Vibes/minilab/NegPy AppImage found; no pip; `sudo` needs a password | Needs a user-supplied AppImage/Flatpak or approval to install; also depends on BLK-002 |
+| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle | Flatpak has only Oversteer; no Negative Vibes/minilab/NegPy AppImage found; no pip; `sudo` needs a password | Needs a user-supplied AppImage/Flatpak or approval to install. 8-bit TIFFs are now available, so this no longer depends on high-bit-depth acquisition |
 
-BLK-001 is resolved (see Completed).
+BLK-001 and BLK-002 are resolved (see Completed). BLK-002 is closed as a
+**verified limitation**, not as a successful 16-bit scan.
 
 ## Assigned
 
@@ -31,10 +31,10 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
-| ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; acquisition blocked by USB I/O timeout (BLK-002); details in `research/epson_v550_sane.md` |
-| ENV-03 | Current ready-light / device state check | Big Pickle | Direct motherboard USB confirmed; ready light blinking; `epkowa` reports `Epson (unknown model)`; no scan attempted in this state |
-| ENV-04 | Epson `iscan` GUI 16-bit test | User / Big Pickle | GUI launched 2026-11-29 (`iscan` PID 8843). First saved file `~/Downloads/Test.tiff` is 368x584, 400 dpi, `BitsPerSample (8,8,8)` — 24-bit, not 48-bit. Test inconclusive; user to confirm colour-depth setting and rescan explicitly as 48-bit if available |
+| ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; 8-bit acquisition verified; 16-bit path verified as unavailable; details in `research/epson_v550_sane.md` |
 | NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
+
+ENV-03 and ENV-04 are complete (see Completed).
 
 ## Awaiting review
 
@@ -56,6 +56,9 @@ no implementation is authorized.
 | ADR-0003 | Project direction decision | Boss Pickle | Approved option A on 2026-11-29: reuse existing software, park greenfield build |
 | ADR-0004 | Canonical project name | Boss Pickle | Approved **Pickle Negatives** on 2026-11-29; local directory renamed; public repo still deferred |
 | BLK-003 | Name collision with `picklescan` | Big Pickle | Resolved by ADR-0004; authenticated GitHub check remains as NAME-02 |
+| BLK-002 | 16-bit acquisition from the Epson V550 | Big Pickle | Closed 2026-11-29 as a verified limitation: `epkowa` 16-bit transfer fails repeatably, `epsonscan2` has no depth control, `iscan` offers no 48-bit option. Use 8-bit TIFFs |
+| ENV-03 | Ready-light / device state check | Big Pickle | Direct motherboard USB confirmed; blinking light = not ready; solid green = ready; no scan attempted while unresponsive |
+| ENV-04 | Epson `iscan` GUI 16-bit test | User / Big Pickle | Completed 2026-11-29. Saved `~/Downloads/Test.tiff` is 368x584, 400 dpi, `BitsPerSample (8,8,8)`; user confirms no 48-bit option shown. No reverse engineering involved |
 | ACQ-01 | 8-bit flatbed acquisition via `epkowa` | Big Pickle | Verified 2026-11-29: 392x472 at 400 dpi, 24 bits/pixel, 555072 bytes, valid TIFF |
 | ACQ-02 | First full-platen real scan | Big Pickle | 2026-11-29: 3392x4679 at 400 dpi, 24 bits/pixel, 47,613,504 bytes, valid 46 MiB TIFF; device still healthy afterwards |
 | DEC-01 | Approve or reject ADR-0003 | Boss Pickle | Approved |
