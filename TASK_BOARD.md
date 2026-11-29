@@ -33,9 +33,8 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; 8-bit acquisition verified; 16-bit path verified as unavailable; details in `research/epson_v550_sane.md` |
 | TRL-01 | Trial Negative Vibes on the 8-bit TIFF | General subagent | In progress; user-local install attempted from official sources only; no VueScan, no reverse engineering |
-| TRL-02 | Trial minilab on the 8-bit TIFF | General subagent | In progress; user-local install attempted from official sources only; no VueScan, no reverse engineering |
-| TRL-03 | Trial NegPy on the 8-bit TIFF | General subagent | In progress; redirected to the locally installed `FilmScanKit` venv, which implements the NegPy/negadoctor log-density inversion approach; no sudo/pip |
 | TRL-04 | Trial darktable `negadoctor` on the 8-bit TIFF | General subagent | In progress; darktable 5.4 snap already installed; non-interactive/XMP route under investigation |
+| TRL-03 | Trial NegPy on the 8-bit TIFF | General subagent | In progress; redirected to the locally installed `FilmScanKit` venv, which implements the NegPy/negadoctor log-density inversion approach; no sudo/pip |
 | NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
 
 ENV-03 and ENV-04 are complete (see Completed).
@@ -63,6 +62,7 @@ no implementation is authorized.
 | BLK-002 | 16-bit acquisition from the Epson V550 | Big Pickle | Closed 2026-11-29 as a verified limitation: `epkowa` 16-bit transfer fails repeatably, `epsonscan2` has no depth control, `iscan` offers no 48-bit option. Use 8-bit TIFFs |
 | ENV-03 | Ready-light / device state check | Big Pickle | Direct motherboard USB confirmed; blinking light = not ready; solid green = ready; no scan attempted while unresponsive |
 | ENV-04 | Epson `iscan` GUI 16-bit test | User / Big Pickle | Completed 2026-11-29. Saved `~/Downloads/Test.tiff` is 368x584, 400 dpi, `BitsPerSample (8,8,8)`; user confirms no 48-bit option shown. No reverse engineering involved |
+| TRL-02 | Trial minilab on the 8-bit TIFF | General subagent | Completed 2026-11-29: official v0.10.2 Linux prebuilt downloaded and ran without sudo/pip; `develop` produced `/tmp/opencode/tools/minilab/output.tif` with warnings about 8-bit/nonlinear input and no frame detection. Details in `research/converter_trials.md` |
 | ACQ-01 | 8-bit flatbed acquisition via `epkowa` | Big Pickle | Verified 2026-11-29: 392x472 at 400 dpi, 24 bits/pixel, 555072 bytes, valid TIFF |
 | ACQ-02 | First full-platen real scan | Big Pickle | 2026-11-29: 3392x4679 at 400 dpi, 24 bits/pixel, 47,613,504 bytes, valid 46 MiB TIFF; device still healthy afterwards |
 | DEC-01 | Approve or reject ADR-0003 | Boss Pickle | Approved |

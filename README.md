@@ -64,6 +64,7 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 - [Governance and authority](GOVERNANCE.md)
 - [ADR-0003 — project direction decision](docs/decisions/ADR-0003-project-direction.md)
 - [ADR-0004 — canonical project name](docs/decisions/ADR-0004-project-name.md)
+- [Existing converter trials](research/converter_trials.md)
 - [Proposed architecture](ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
 - [Task board](TASK_BOARD.md)
