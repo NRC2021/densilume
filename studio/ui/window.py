@@ -21,6 +21,7 @@ from .calibration_page import CalibrationPage
 from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
+from ..settings import Settings
 
 
 # Page definitions: (id, title, icon_name)
@@ -38,10 +39,13 @@ PAGES = [
 class StudioWindow(Adw.ApplicationWindow):
     """Main application window with sidebar navigation and content stack."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings=None, **kwargs):
         super().__init__(**kwargs)
         self.set_title("Pickle Negatives Studio")
         self.set_default_size(1200, 800)
+
+        # User settings (issue #3): load once, share with every page.
+        self.settings = settings if settings is not None else Settings()
 
         self._pages = {}
         self._last_scan_path = None
@@ -133,18 +137,19 @@ class StudioWindow(Adw.ApplicationWindow):
 
     def _build_page(self, page_id: str, title: str) -> Gtk.Widget:
         """Build a content page — real pages for functional panes, placeholders for the rest."""
+        settings = self.settings
         if page_id == "scan":
-            page = ScanPage()
+            page = ScanPage(settings=settings)
         elif page_id == "convert":
-            page = ConvertPage()
+            page = ConvertPage(settings=settings)
         elif page_id == "export":
-            page = ExportPage()
+            page = ExportPage(settings=settings)
         elif page_id == "calibration":
             page = CalibrationPage()
         elif page_id == "library":
-            page = LibraryPage()
+            page = LibraryPage(settings=settings)
         elif page_id == "queue":
-            page = QueuePage()
+            page = QueuePage(settings=settings)
         elif page_id == "compare":
             page = ComparePage()
         else:

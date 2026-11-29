@@ -1,0 +1,99 @@
+"""User settings persistence for Pickle Negatives Studio.
+
+A tiny stdlib-only key/value store (issue #3): settings load at startup
+and every change is written back immediately. The file lives at
+``~/.config/pickle-negatives/settings.json`` and is written atomically
+(dump to a sibling temp file, then rename over the target) so a crash
+can never leave a half-written file behind.
+
+This module deliberately imports no GTK so it stays unit-testable
+headlessly; the UI pages own all widget wiring.
+"""
+
+import json
+import os
+from pathlib import Path
+
+#: Where the settings file lives.
+SETTINGS_PATH = Path.home() / ".config" / "pickle-negatives" / "settings.json"
+
+#: Every persisted setting and its default. UI pages read and write only
+#: keys listed here; unknown keys found in an existing file are preserved.
+DEFAULTS = {
+    # Directories, so file/dir choosers reopen where the user last was.
+    "last_input_dir": None,   # parent of the last picked scan file
+    "last_output_dir": None,  # last scan "Save to…" / export destination
+    "library_dir": None,      # Library page browse directory
+    # Adapter checkbox states per page (name -> bool).
+    "adapters": {},           # Convert page
+    "queue_adapters": {},     # Queue page
+    # Scan page preferences.
+    "resolution_index": 0,    # 0..3 -> 400/800/1600/3200 dpi
+    "source_index": 0,       # 0 = Flatbed, 1 = Transparency Unit
+    # Export page preferences.
+    "jpeg_quality": 95,       # contact sheet JPEG quality (1..100)
+    "contact_sheet": True,    # generate a contact sheet on export
+}
+
+
+class Settings:
+    """Persistent settings backed by a JSON file.
+
+    Loads in the constructor; ``set``/``update`` write through to disk
+    immediately (save-on-change). A missing or corrupt file falls back
+    to ``DEFAULTS`` without raising — settings must never keep the app
+    from starting.
+    """
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else SETTINGS_PATH
+        self._data = {}
+        self.load()
+
+    # -- persistence ---------------------------------------------------------
+
+    def load(self):
+        """(Re)load from disk. Missing/corrupt files yield the defaults."""
+        data = {
+            key: (dict(value) if isinstance(value, dict) else value)
+            for key, value in DEFAULTS.items()
+        }
+        try:
+            parsed = json.loads(self.path.read_text())
+            if isinstance(parsed, dict):
+                data.update(parsed)
+        except (OSError, ValueError):
+            pass
+        self._data = data
+        return self
+
+    def save(self):
+        """Write the settings file atomically (temp file + rename)."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(self._data, indent=2) + "\n")
+        os.replace(tmp, self.path)
+        return str(self.path)
+
+    # -- access --------------------------------------------------------------
+
+    def get(self, key, default=None):
+        """Fetch a setting; falls back to the default, then ``default``."""
+        value = self._data.get(key, DEFAULTS.get(key))
+        return default if value is None else value
+
+    def set(self, key, value, save=True):
+        """Store a setting and (by default) write it to disk immediately."""
+        self._data[key] = value
+        if save:
+            self.save()
+        return value
+
+    def update(self, mapping):
+        """Store several settings at once with a single disk write."""
+        self._data.update(mapping)
+        self.save()
+
+    def as_dict(self):
+        """A plain copy of everything currently stored."""
+        return dict(self._data)
