@@ -31,7 +31,7 @@ jobs:
           python3 -c "import gi; gi.require_version('Adw', '1'); from gi.repository import Adw; print('libadwaita OK')"
           python3 -c "import studio.adapters, studio.settings, studio.icc, studio.export, studio.acquire; print('studio imports OK')"
 
-      - name: Lint (ruff: syntax errors, unused imports, undefined names)
+      - name: "Lint (ruff: syntax errors, unused imports, undefined names)"
         run: |
           python3 -m pip install --quiet --disable-pip-version-check ruff
           ruff check --select E9,F401,F821,F823 studio/ tests/
