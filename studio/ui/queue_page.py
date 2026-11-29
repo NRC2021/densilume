@@ -16,6 +16,8 @@ import threading
 from pathlib import Path
 
 from ..adapters import get_all_adapters
+from ..adapters.recovery import run_with_recovery
+from .recovery_options import make_recovery_group
 
 
 class QueuePage(Gtk.Box):
@@ -83,6 +85,10 @@ class QueuePage(Gtk.Box):
         self.append(adapter_frame)
         self._adapter_frame = adapter_frame
         self._adapter_checks = {}
+
+        # --- Recovery options (issue #2) ---
+        self._recovery_group, self._get_recovery_options = make_recovery_group()
+        self.append(self._recovery_group)
 
         # --- Controls ---
         controls_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -217,6 +223,8 @@ class QueuePage(Gtk.Box):
             entry["status"] = "running"
             GLib.idle_add(self._update_entry_icon, entry, "running")
 
+        recovery_options = self._get_recovery_options()
+
         def process_queue():
             nonlocal completed
             for entry in self._queue:
@@ -238,7 +246,9 @@ class QueuePage(Gtk.Box):
                     )
 
                     try:
-                        result = adapter.convert(input_path, out_dir)
+                        result = run_with_recovery(
+                            adapter, input_path, out_dir, recovery_options
+                        )
                         entry["result"] = entry.get("result") or {}
                         entry["result"][adapter_name] = {
                             "status": "pass" if result.exit_code == 0 else "fail",
