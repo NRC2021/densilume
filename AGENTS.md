@@ -177,6 +177,13 @@ the GUI to defaults.
 - Commit as: `Boss Pickle <boss-pickle@localhost>`
 - Message format: `type: description` (feat, docs, fix, refactor, test)
 - Always commit with `PATH="$HOME/.local/bin:$PATH" git ...`
+- GitHub auth (since #13): the default `gh` token — the fine-grained PAT
+  in the keyring — covers all issue/PR operations (Issues, Pull
+  requests, Contents: read & write). The `origin` remote contains no
+  embedded PAT; git authentication goes through the `gh` credential
+  helper (`gh auth setup-git`). If an operation 403s, do not work around
+  it with another token — report it; the token's repository permissions
+  need adjusting (see `docs/plans/issue-13-pat-scope-widening.md`).
 
 ## Release policy
 
