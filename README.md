@@ -4,11 +4,12 @@
 **Former project codename:** PickleScan  
 **Chief project authority / Chief Engineering Officer:** Boss Pickle  
 **Project coordinator:** Big Pickle  
-**Current phase:** Research and learning record; Phase 1 research complete  
-**Direction:** [ADR-0003](docs/decisions/ADR-0003-project-direction.md) is
-**approved**: reuse existing scanning software and park the greenfield build.  
-**Status:** No application code has been written or merged. ADR-0002 and Phases
-2–7 are parked. The local repository is private; publishing is deferred.
+**Current phase:** **Implementation** — Pickle Negatives Studio (GTK4/libadwaita)  
+**Direction:** [ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md)
+authorizes implementation; the "reuse existing software" principle from
+[ADR-0003](docs/decisions/ADR-0003-project-direction.md) remains in force.  
+**Status:** Application code is being written and merged. The local repository
+is private; publishing is deferred.
 
 > Preserve the original image. Respect the film. Respect the photographer.
 > Built by Pickles. For photographers.
@@ -65,6 +66,9 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 - [Governance and authority](GOVERNANCE.md)
 - [ADR-0003 — project direction decision](docs/decisions/ADR-0003-project-direction.md)
 - [ADR-0004 — canonical project name](docs/decisions/ADR-0004-project-name.md)
+- [ADR-0005 — implementation authorization](docs/decisions/ADR-0005-implementation-authorization.md)
+- [ADR-0006 — scope and SilverFast parity limits](docs/decisions/ADR-0006-scope-and-parity.md)
+- [Implementation plan](docs/plans/pickle-negatives-studio.md)
 - [Existing converter trials](research/converter_trials.md)
 - [Proposed architecture](ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
@@ -72,3 +76,44 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 - [Implementation backlog](backlog/implementation_backlog.md)
 - [Research source policy](research/SOURCES.md)
 - [Agent directory](AGENTS/README.md)
+
+## Running Pickle Negatives Studio
+
+```bash
+# From the repo root:
+python3 -m studio
+
+# Or via the user-local launcher:
+~/.local/bin/pickle-negatives-studio
+```
+
+### The 7 panes
+
+| Pane | Function |
+|---|---|
+| **Scan** | Detect and scan from the Epson V550 (8-bit via SANE `epkowa`) |
+| **Library** | Browse scan files with thumbnails; click to send to Convert |
+| **Convert** | Run selectable adapter(s) on a scan |
+| **Compare** | Side-by-side output previews with stats; click to select for export |
+| **Export** | Archive the original + selected positive with a JSON manifest |
+| **Queue** | Batch-process multiple scan files |
+| **Calibration** | Measure film base (Dmin) from unexposed film; generate a darktable preset |
+
+### Converter adapters
+
+All five are selectable and swap freely:
+
+| Adapter | Speed | Output |
+|---|---|---|
+| NegPy (0.71.1) | ~3s | Full-frame 16-bit TIFF |
+| darktable `negadoctor` (5.4) | ~2s | Full-frame JPEG (measured-Dmin preset) |
+| Negative Vibes (`nv-cli`) | ~4s | Scan-aware cropped PPM |
+| minilab (0.10.2) | ~3s | Full-frame TIFF with film looks |
+| FilmScanKit (local) | ~8min | TIFF + defect mask |
+
+### Hardware limitations (ADR-0006)
+
+- 16-bit acquisition is a **verified limitation**: `epkowa` 16-bit transfer
+  fails repeatably; `iscan` offers no 48-bit option. Use 8-bit scans.
+- No ICE/infrared channel is exposed by SANE on this V550 path.
+  Software dust handling is available via Negative Vibes / FilmScanKit.
