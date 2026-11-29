@@ -55,7 +55,13 @@ class StudioWindow(Adw.ApplicationWindow):
     def _build_ui(self):
         """Construct the window layout."""
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.set_content(root)
+
+        # A ToastOverlay hosts the layout so the window can raise
+        # non-intrusive notifications, e.g. when "Open With" delivers
+        # files the workflow cannot use (issue #14).
+        self._toast_overlay = Adw.ToastOverlay()
+        self._toast_overlay.set_child(root)
+        self.set_content(self._toast_overlay)
 
         header = self._build_header()
         root.append(header)
@@ -221,9 +227,22 @@ class StudioWindow(Adw.ApplicationWindow):
 
         TIFF files only. A single TIFF feeds the Convert page (same path
         as a completed scan, so Export has the original); several TIFFs
-        feed the Queue page. Returns the number of files routed.
+        feed the Queue page. Files that are not TIFFs are skipped with
+        a toast explaining why (issue #14). Returns the number of files
+        routed.
         """
         tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
+        skipped = len(paths) - len(tiffs)
+        if skipped:
+            if skipped > 1:
+                title = (
+                    f"{skipped} files skipped — "
+                    "only .tif/.tiff scans can be opened"
+                )
+            else:
+                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
+            self._show_toast(title)
+
         if not tiffs:
             return 0
 
@@ -237,3 +256,9 @@ class StudioWindow(Adw.ApplicationWindow):
                 self._pages["queue"]._add_to_queue(path)
             self._list_box.select_row(self._nav_rows["queue"])
         return len(tiffs)
+
+    def _show_toast(self, title):
+        """Raise a brief, non-intrusive notification over the content."""
+        toast = Adw.Toast(title=title)
+        toast.set_timeout(5)
+        self._toast_overlay.add_toast(toast)
