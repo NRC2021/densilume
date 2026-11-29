@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, Gdk, GdkPixbuf, GLib
+from gi.repository import Adw, Gtk, Gdk, GdkPixbuf, GLib, Gio
 
 import os
 import threading
@@ -26,14 +26,20 @@ THUMB_HEIGHT = 150
 class LibraryPage(Gtk.Box):
     """Library pane for browsing and selecting scan files."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
         self.set_margin_top(24)
         self.set_margin_bottom(24)
         self.set_margin_start(24)
         self.set_margin_end(24)
 
+        self._settings = settings
         self._current_dir = os.path.expanduser("~/Pictures")
+        # Restore the last browsed directory (issue #3).
+        if self._settings is not None:
+            saved = self._settings.get("library_dir")
+            if saved and os.path.isdir(str(saved)):
+                self._current_dir = str(saved)
         self._build_ui()
         self._refresh_listing()
 
@@ -96,6 +102,10 @@ class LibraryPage(Gtk.Box):
             title="Choose scan directory",
             action=Gtk.FileChooserAction.SELECT_FOLDER,
         )
+        if self._settings is not None:
+            saved = self._settings.get("library_dir")
+            if saved and os.path.isdir(str(saved)):
+                dialog.set_current_folder(Gio.File.new_for_path(str(saved)))
         dialog.connect("response", self._on_dir_chosen)
         dialog.show()
 
@@ -106,6 +116,8 @@ class LibraryPage(Gtk.Box):
             if file:
                 self._current_dir = file.get_path()
                 self._dir_row.set_title(self._current_dir)
+                if self._settings is not None:
+                    self._settings.set("library_dir", str(self._current_dir))
                 self._refresh_listing()
         dialog.destroy()
 

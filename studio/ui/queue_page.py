@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GLib
+from gi.repository import Adw, Gtk, GLib, Gio
 
 import os
 import threading
@@ -23,13 +23,15 @@ from .recovery_options import make_recovery_group
 class QueuePage(Gtk.Box):
     """Queue pane for batch processing multiple scans."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
         self.set_margin_top(24)
         self.set_margin_bottom(24)
         self.set_margin_start(24)
         self.set_margin_end(24)
 
+        self._settings = settings
+        self._loading = False  # suppress save-on-restore
         self._queue = []  # list of {"path": str, "status": str, "result": dict}
         self._running = False
         self._adapters = {}
@@ -133,6 +135,30 @@ class QueuePage(Gtk.Box):
             row.add_prefix(check)
             self._adapter_frame.add(row)
             self._adapter_checks[name] = check
+            check.connect("toggled", self._on_adapter_toggled)
+
+        # Restore checkbox states (issue #3), guarded against re-saving.
+        saved = self._settings.get("queue_adapters") if self._settings else None
+        if saved:
+            self._loading = True
+            try:
+                for name, check in self._adapter_checks.items():
+                    if name in saved:
+                        check.set_active(bool(saved[name]))
+            finally:
+                self._loading = False
+
+    def _on_adapter_toggled(self, check):
+        """Persist the queue adapter selection and refresh the run state."""
+        if not self._loading and self._settings is not None:
+            self._settings.set(
+                "queue_adapters",
+                {
+                    name: check.get_active()
+                    for name, check in self._adapter_checks.items()
+                },
+            )
+        self._update_run_state()
 
     def _on_add_files(self, button):
         """Open a file chooser to add multiple files to the queue."""
@@ -141,6 +167,10 @@ class QueuePage(Gtk.Box):
             action=Gtk.FileChooserAction.OPEN,
             select_multiple=True,
         )
+        if self._settings is not None:
+            folder = self._settings.get("last_input_dir")
+            if folder and os.path.isdir(str(folder)):
+                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
         filter_img = Gtk.FileFilter()
         filter_img.set_name("Image files")
         for ext in ["*.tiff", "*.tif", "*.ppm", "*.jpg", "*.jpeg", "*.png"]:
@@ -157,6 +187,10 @@ class QueuePage(Gtk.Box):
                 path = file.get_path()
                 if path and Path(path).exists():
                     self._add_to_queue(path)
+                    if self._settings is not None:
+                        self._settings.set(
+                            "last_input_dir", str(Path(path).parent)
+                        )
         dialog.destroy()
         self._update_run_state()
 

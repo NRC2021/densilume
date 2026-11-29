@@ -10,7 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GLib
+from gi.repository import Adw, Gtk, GLib, Gio
 
 import os
 import json
@@ -22,19 +22,21 @@ from datetime import datetime
 class ExportPage(Gtk.Box):
     """Export pane for archiving conversion results."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
         self.set_margin_top(24)
         self.set_margin_bottom(24)
         self.set_margin_start(24)
         self.set_margin_end(24)
 
+        self._settings = settings
         self._original_path = None
         self._selected_output = None
         self._adapter_results = None
         self._exporting = False
 
         self._build_ui()
+        self._apply_settings()
 
     def _build_ui(self):
         # --- Header ---
@@ -75,12 +77,34 @@ class ExportPage(Gtk.Box):
         options_frame = Adw.PreferencesGroup(title="Options")
         self.append(options_frame)
 
+        # Restored state first, then signal connections, so programmatic
+        # set_active/set_value calls don't count as user changes.
         self._contact_sheet_check = Gtk.CheckButton(label="Generate contact sheet")
-        self._contact_sheet_check.set_active(True)
+        self._contact_sheet_check.set_active(
+            bool(self._settings.get("contact_sheet", True))
+            if self._settings
+            else True
+        )
         contact_row = Adw.ActionRow(title="Contact Sheet")
         contact_row.set_activatable(False)
         contact_row.add_prefix(self._contact_sheet_check)
         options_frame.add(contact_row)
+        self._contact_sheet_check.connect("toggled", self._on_contact_sheet_toggled)
+
+        # JPEG quality for the contact sheet (issue #3).
+        self._quality_spin = Gtk.SpinButton.new_with_range(1, 100, 1)
+        self._quality_spin.set_value(
+            int(self._settings.get("jpeg_quality", 95)) if self._settings else 95
+        )
+        self._quality_spin.set_valign(Gtk.Align.CENTER)
+        quality_row = Adw.ActionRow(
+            title="JPEG Quality",
+            subtitle="Compression quality for the contact sheet (1–100)",
+        )
+        quality_row.set_activatable(False)
+        quality_row.add_suffix(self._quality_spin)
+        options_frame.add(quality_row)
+        self._quality_spin.connect("value-changed", self._on_quality_changed)
 
         # --- Export button ---
         button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
@@ -132,12 +156,35 @@ class ExportPage(Gtk.Box):
             )
         self._update_export_state()
 
+    def _apply_settings(self):
+        """Restore the remembered output directory (issue #3)."""
+        if self._settings is None:
+            return
+        folder = self._settings.get("last_output_dir")
+        if folder and os.path.isdir(str(folder)):
+            self._output_dir = str(folder)
+            self._output_label.set_text(str(folder))
+
+    def _on_contact_sheet_toggled(self, check):
+        """Persist the contact-sheet preference."""
+        if self._settings is not None:
+            self._settings.set("contact_sheet", check.get_active())
+
+    def _on_quality_changed(self, spin):
+        """Persist the JPEG quality preference."""
+        if self._settings is not None:
+            self._settings.set("jpeg_quality", int(spin.get_value_as_int()))
+
     def _on_choose_dir(self, row):
         """Open a directory chooser for the export destination."""
         dialog = Gtk.FileChooserNative(
             title="Choose export destination",
             action=Gtk.FileChooserAction.SELECT_FOLDER,
         )
+        if self._settings is not None:
+            folder = self._settings.get("last_output_dir")
+            if folder and os.path.isdir(str(folder)):
+                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
         dialog.connect("response", self._on_dir_chosen)
         dialog.show()
 
@@ -149,6 +196,8 @@ class ExportPage(Gtk.Box):
                 path = file.get_path()
                 self._output_dir = path
                 self._output_label.set_text(path)
+                if self._settings is not None:
+                    self._settings.set("last_output_dir", str(path))
                 self._update_export_state()
         dialog.destroy()
 
@@ -177,6 +226,7 @@ class ExportPage(Gtk.Box):
         archive_dir = os.path.join(output_dir, f"pickle_negatives_{timestamp}")
 
         want_contact_sheet = self._contact_sheet_check.get_active()
+        jpeg_quality = int(self._quality_spin.get_value_as_int())
 
         def do_export():
             try:
@@ -187,6 +237,7 @@ class ExportPage(Gtk.Box):
                     selected_output_path=self._selected_output,
                     output_dir=archive_dir,
                     adapter_results=self._adapter_results or {},
+                    options={"jpeg_quality": jpeg_quality},
                 )
 
                 if want_contact_sheet and result.get("success"):
@@ -200,7 +251,9 @@ class ExportPage(Gtk.Box):
                     ))
                     if len(all_outputs) > 1:
                         cs_path = os.path.join(archive_dir, "contact_sheet.jpg")
-                        generate_contact_sheet(all_outputs, cs_path)
+                        generate_contact_sheet(
+                            all_outputs, cs_path, jpeg_quality=jpeg_quality
+                        )
 
                 GLib.idle_add(self._export_done, result)
             except ImportError:

@@ -10,11 +10,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GLib
-
 import os
 import threading
 from pathlib import Path
+
+from gi.repository import Adw, Gtk, GLib, Gio
 
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
@@ -24,13 +24,15 @@ from .recovery_options import make_recovery_group
 class ConvertPage(Gtk.Box):
     """Convert pane with adapter selection and batch execution."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
         self.set_margin_top(24)
         self.set_margin_bottom(24)
         self.set_margin_start(24)
         self.set_margin_end(24)
 
+        self._settings = settings
+        self._loading = False  # suppress save-on-restore
         self._adapters = {}
         self._adapter_rows = {}
         self._results = {}
@@ -128,6 +130,18 @@ class ConvertPage(Gtk.Box):
                 "available": available,
             }
 
+        # Restore checkbox states (issue #3). The _loading guard keeps the
+        # programmatic set_active() calls from counting as user changes.
+        saved = self._settings.get("adapters") if self._settings else None
+        if saved:
+            self._loading = True
+            try:
+                for name, info in self._adapter_rows.items():
+                    if name in saved and info["available"]:
+                        info["check"].set_active(bool(saved[name]))
+            finally:
+                self._loading = False
+
     def set_input_path(self, path):
         """Set the input file path (called from the Scan pane)."""
         if path and Path(path).exists():
@@ -144,6 +158,10 @@ class ConvertPage(Gtk.Box):
             title="Choose a scan TIFF",
             action=Gtk.FileChooserAction.OPEN,
         )
+        if self._settings is not None:
+            folder = self._settings.get("last_input_dir")
+            if folder and os.path.isdir(str(folder)):
+                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
         filter_img = Gtk.FileFilter()
         filter_img.set_name("Image files")
         filter_img.add_pattern("*.tiff")
@@ -158,7 +176,12 @@ class ConvertPage(Gtk.Box):
         if response == Gtk.ResponseType.ACCEPT:
             file = dialog.get_file()
             if file:
-                self.set_input_path(file.get_path())
+                path = file.get_path()
+                # get_path() is None for non-local files (remote URIs);
+                # remember the folder only when there is one.
+                if path and self._settings is not None:
+                    self._settings.set("last_input_dir", str(Path(path).parent))
+                self.set_input_path(path)
         dialog.destroy()
 
     def _on_clear_input(self, button):
@@ -172,6 +195,14 @@ class ConvertPage(Gtk.Box):
 
     def _on_adapter_toggled(self, check):
         """Update the convert button state when adapters are toggled."""
+        if not self._loading and self._settings is not None:
+            self._settings.set(
+                "adapters",
+                {
+                    name: info["check"].get_active()
+                    for name, info in self._adapter_rows.items()
+                },
+            )
         self._update_convert_state()
 
     def _update_convert_state(self):

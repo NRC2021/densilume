@@ -1,0 +1,324 @@
+"""Issue #3 — user settings persistence.
+
+Two layers:
+
+1. ``SettingsStoreTests`` — headless unit tests for ``studio/settings.py``:
+   defaults, roundtrips, atomic saves, corrupt-file fallback. These run
+   everywhere and never import GTK.
+
+2. ``SettingsGuiWiringTests`` — automates the issue's acceptance
+   criterion ("change a setting, restart the app, verify the setting
+   persists") without a human: mutate a widget in one StudioWindow,
+   then build a second window from the same settings file and assert
+   the value survived. These need a display (GTK has no usable
+   headless backend here) and skip politely without one. Adapter
+   discovery is stubbed with fakes, so no real converter tool and no
+   scanner is ever touched; the ScanPage scanner probe is queued via
+   GLib.idle_add and never fires because no main loop runs.
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/3
+
+Run from the repo root:
+
+    python3 -m unittest discover -s tests -v
+
+or with the pre-existing venv's pytest:
+
+    /home/river/.venvs/filmscan/bin/python -m pytest tests/ -q
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from studio.settings import DEFAULTS, SETTINGS_PATH, Settings  # noqa: E402
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+
+def make_scratch_dir() -> Path:
+    """A private throwaway directory for one test."""
+    return Path(tempfile.mkdtemp(prefix="pn-settings-tests-", dir=_SCRATCH_BASE)).resolve()
+
+
+class SettingsStoreTests(unittest.TestCase):
+    """The settings store: no GTK, no display, plain JSON on disk."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.path = self.tmp / "settings.json"
+
+    def tearDown(self):
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_missing_file_yields_defaults(self):
+        """A fresh store with no file on disk serves every default."""
+        settings = Settings(path=self.path)
+        for key, value in DEFAULTS.items():
+            expected = {} if isinstance(value, dict) else value
+            self.assertEqual(settings.get(key), expected, f"wrong default for {key}")
+
+    def test_set_writes_valid_json_immediately(self):
+        """Acceptance: every change is saved at once, as valid JSON."""
+        settings = Settings(path=self.path)
+        settings.set("resolution_index", 2)
+        self.assertTrue(self.path.is_file())
+        parsed = json.loads(self.path.read_text())
+        self.assertEqual(parsed["resolution_index"], 2)
+
+    def test_roundtrip_through_a_new_instance(self):
+        """What one instance writes, the next instance reads."""
+        Settings(path=self.path).set("jpeg_quality", 80)
+        reloaded = Settings(path=self.path)
+        self.assertEqual(reloaded.get("jpeg_quality"), 80)
+
+    def test_save_is_atomic_no_temp_leftover(self):
+        """The tmp file is renamed away — no debris after a save."""
+        settings = Settings(path=self.path)
+        settings.set("contact_sheet", False)
+        leftovers = [p.name for p in self.tmp.iterdir() if p.name.endswith(".tmp")]
+        self.assertEqual(leftovers, [])
+        self.assertEqual(json.loads(self.path.read_text())["contact_sheet"], False)
+
+    def test_save_creates_missing_parent_dirs(self):
+        """The store creates ~/.config-style parents as needed."""
+        deep = self.tmp / "config" / "pickle-negatives" / "settings.json"
+        Settings(path=deep).set("last_input_dir", str(self.tmp))
+        self.assertTrue(deep.is_file())
+
+    def test_corrupt_file_falls_back_to_defaults(self):
+        """A garbage file must never keep the app from starting."""
+        self.path.write_text("{ this is not json")
+        settings = Settings(path=self.path)
+        self.assertEqual(settings.get("resolution_index"), 0)
+        self.assertEqual(settings.get("contact_sheet"), True)
+        # And the store stays usable afterwards.
+        settings.set("resolution_index", 3)
+        self.assertEqual(json.loads(self.path.read_text())["resolution_index"], 3)
+
+    def test_update_writes_all_keys_at_once(self):
+        """update() persists several settings with a single disk write."""
+        settings = Settings(path=self.path)
+        settings.update({"resolution_index": 1, "source_index": 1})
+        parsed = json.loads(self.path.read_text())
+        self.assertEqual(parsed["resolution_index"], 1)
+        self.assertEqual(parsed["source_index"], 1)
+
+    def test_unknown_keys_are_preserved(self):
+        """Keys from other/newer versions survive a load/save cycle."""
+        self.path.write_text(json.dumps({"future_knob": "keep me"}))
+        settings = Settings(path=self.path)
+        settings.set("resolution_index", 2)
+        parsed = json.loads(self.path.read_text())
+        self.assertEqual(parsed["future_knob"], "keep me")
+
+    def test_mutable_defaults_are_not_shared_between_instances(self):
+        """Two stores never share the adapters dict."""
+        first = Settings(path=self.path)
+        second = Settings(path=self.tmp / "other.json")
+        first.set("adapters", {"negpy": True})
+        self.assertEqual(second.get("adapters"), {})
+        self.assertEqual(Settings(path=self.path).get("adapters"), {"negpy": True})
+
+    def test_get_fallback_chain(self):
+        """get() prefers the stored value, then the default, then arg."""
+        settings = Settings(path=self.path)
+        self.assertEqual(settings.get("jpeg_quality"), 95)
+        self.assertEqual(settings.get("jpeg_quality", 50), 95)
+        self.assertEqual(settings.get("no_such_key", "fallback"), "fallback")
+        settings.set("last_input_dir", None)
+        self.assertEqual(settings.get("last_input_dir", "x"), "x")
+
+    def test_default_path_is_the_documented_location(self):
+        """The issue's required location: ~/.config/pickle-negatives/."""
+        self.assertEqual(
+            SETTINGS_PATH, Path.home() / ".config" / "pickle-negatives" / "settings.json"
+        )
+
+
+class SettingsGuiWiringTests(unittest.TestCase):
+    """Restart persistence, automated end to end (skips without a display).
+
+    Adapter lists are stubbed so window construction never touches a
+    real converter tool; the scan probe is idle-queued and never runs.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Adw, Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        cls.Adw = Adw
+        cls.Gtk = Gtk
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.path = self.tmp / "settings.json"
+        # Stub adapter discovery on both pages: five fakes, all "available".
+        fake_adapters = lambda: [
+            SimpleNamespace(
+                name=name,
+                description=f"stub {name}",
+                is_available=lambda: True,
+            )
+            for name in ("negpy", "darktable", "negative_vibes", "minilab", "filmscankit")
+        ]
+        import studio.ui.convert_page as convert_module
+        import studio.ui.queue_page as queue_module
+
+        for module in (convert_module, queue_module):
+            patcher = mock.patch.object(module, "get_all_adapters", fake_adapters)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        from studio.ui.window import StudioWindow
+
+        self.StudioWindow = StudioWindow
+        self._windows = []
+
+    def tearDown(self):
+        for window in self._windows:
+            window.destroy()
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self, settings=None):
+        """Build the full 7-page window against a settings instance.
+
+        No application is attached: an unrun GApplication would make
+        window construction emit a Gtk-CRITICAL, and these tests never
+        need actions or uniqueness.
+        """
+        settings = settings if settings is not None else Settings(path=self.path)
+        window = self.StudioWindow(settings=settings)
+        self._windows.append(window)
+        return window
+
+    def on_disk(self):
+        return json.loads(self.path.read_text())
+
+    def test_scan_preferences_survive_a_restart(self):
+        """Change resolution + source, 'restart', values are restored."""
+        first = self.make_window()
+        scan = first._pages["scan"]
+        scan._res_row.set_selected(2)      # 1600 dpi
+        scan._source_row.set_selected(1)   # Transparency Unit
+        self.assertEqual(self.on_disk()["resolution_index"], 2)
+        self.assertEqual(self.on_disk()["source_index"], 1)
+
+        second = self.make_window()  # fresh window, same settings file
+        scan2 = second._pages["scan"]
+        self.assertEqual(scan2._res_row.get_selected(), 2)
+        self.assertEqual(scan2._source_row.get_selected(), 1)
+        self.assertTrue(scan2._film_row.get_visible(), "film type must reappear for TPU")
+
+    def test_adapter_checkboxes_survive_a_restart(self):
+        """Convert and Queue checkbox states persist independently."""
+        first = self.make_window()
+        convert = first._pages["convert"]
+        queue = first._pages["queue"]
+        convert._adapter_rows["negpy"]["check"].set_active(False)
+        queue._adapter_checks["negpy"].set_active(False)
+        queue._adapter_checks["minilab"].set_active(True)
+
+        disk = self.on_disk()
+        self.assertEqual(disk["adapters"]["negpy"], False)
+        self.assertEqual(disk["queue_adapters"]["negpy"], False)
+        self.assertEqual(disk["queue_adapters"]["minilab"], True)
+
+        second = self.make_window()
+        convert2 = second._pages["convert"]
+        queue2 = second._pages["queue"]
+        self.assertFalse(convert2._adapter_rows["negpy"]["check"].get_active())
+        self.assertTrue(convert2._adapter_rows["darktable"]["check"].get_active())
+        self.assertFalse(queue2._adapter_checks["negpy"].get_active())
+        self.assertTrue(queue2._adapter_checks["minilab"].get_active())
+
+    def test_export_options_survive_a_restart(self):
+        """Contact-sheet toggle and JPEG quality persist."""
+        first = self.make_window()
+        export = first._pages["export"]
+        self.assertTrue(export._contact_sheet_check.get_active())
+        export._contact_sheet_check.set_active(False)
+        export._quality_spin.set_value(80)
+
+        disk = self.on_disk()
+        self.assertEqual(disk["contact_sheet"], False)
+        self.assertEqual(disk["jpeg_quality"], 80)
+
+        second = self.make_window()
+        export2 = second._pages["export"]
+        self.assertFalse(export2._contact_sheet_check.get_active())
+        self.assertEqual(int(export2._quality_spin.get_value()), 80)
+
+    def test_input_chooser_survives_non_local_files(self):
+        """A chooser result without a local path must not crash.
+
+        get_path() returns None for non-local GIO files; the settings
+        write must be skipped and the input cleared gracefully (found
+        during the PR #19 self-review).
+        """
+        window = self.make_window()
+        convert = window._pages["convert"]
+        fake_file = SimpleNamespace(get_path=lambda: None)
+        fake_dialog = SimpleNamespace(get_file=lambda: fake_file, destroy=lambda: None)
+
+        convert._on_input_chosen(fake_dialog, self.Gtk.ResponseType.ACCEPT)
+
+        self.assertIsNone(convert._input_path)
+        self.assertFalse(self.path.exists(), "no settings write may happen")
+
+    def test_export_directory_is_remembered(self):
+        """A previously chosen export destination is pre-applied."""
+        destination = self.tmp / "archives"
+        destination.mkdir()
+        Settings(path=self.path).set("last_output_dir", str(destination))
+
+        window = self.make_window()
+        export = window._pages["export"]
+        self.assertEqual(getattr(export, "_output_dir", None), str(destination))
+        self.assertEqual(export._output_label.get_text(), str(destination))
+
+    def test_library_directory_is_remembered(self):
+        """The Library page reopens at the last browsed directory."""
+        browsed = self.tmp / "scans"
+        browsed.mkdir()
+        Settings(path=self.path).set("library_dir", str(browsed))
+
+        window = self.make_window()
+        library = window._pages["library"]
+        self.assertEqual(library._current_dir, str(browsed))
+
+    def test_stale_directories_are_not_restored(self):
+        """A deleted directory must not be pre-applied anywhere."""
+        Settings(path=self.path).update(
+            {"last_output_dir": str(self.tmp / "gone"), "library_dir": str(self.tmp / "gone")}
+        )
+        window = self.make_window()
+        export = window._pages["export"]
+        library = window._pages["library"]
+        self.assertIsNone(getattr(export, "_output_dir", None))
+        self.assertNotEqual(library._current_dir, str(self.tmp / "gone"))
+
+
+if __name__ == "__main__":
+    unittest.main()

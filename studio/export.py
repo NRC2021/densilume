@@ -349,6 +349,7 @@ def generate_contact_sheet(
     output_path: str,
     columns: int = 3,
     thumb_size=(400, 500),
+    jpeg_quality: int = 90,
 ):
     """Create a JPEG contact sheet (grid of labeled thumbnails).
 
@@ -441,7 +442,7 @@ def generate_contact_sheet(
     out = Path(output_path)
     if out.parent:
         out.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(str(out), "JPEG", quality=90)
+    sheet.save(str(out), "JPEG", quality=int(jpeg_quality))
     return str(out)
 
 

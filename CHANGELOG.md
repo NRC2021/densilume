@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **User settings persistence** (GitHub #3): new stdlib-only
+  `studio/settings.py` stores GUI state at
+  `~/.config/pickle-negatives/settings.json` — loaded at startup, saved
+  atomically on every change, immune to corrupt files. The Scan
+  (resolution, source), Convert/Queue (adapter checkboxes), Export
+  (contact-sheet toggle, JPEG quality — new SpinRow, previously
+  hardcoded 90) and Library (browse directory) pages all restore their
+  state across restarts, and file/dir choosers reopen at the last used
+  directories. `generate_contact_sheet` gained a `jpeg_quality` param
+  and the chosen quality is recorded in export manifests.
 - **Unit test suite for the five converter adapters** (GitHub #1):
   `tests/test_adapters.py` — 59 stub-based tests covering availability
   checks, input validation, conversion packaging, manifest JSON, output

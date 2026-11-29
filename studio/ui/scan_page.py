@@ -6,12 +6,15 @@ and a scan button that writes a TIFF to a user-chosen location.
 and warns if the user asks for more.
 """
 
+import os
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GLib
+from gi.repository import Adw, Gtk, GLib, Gio
 
 from ..acquire import (
     list_scanners,
@@ -26,15 +29,18 @@ from ..acquire import (
 class ScanPage(Gtk.Box):
     """Scan pane with device detection and 8-bit scan controls."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
         self.set_margin_top(24)
         self.set_margin_bottom(24)
         self.set_margin_start(24)
         self.set_margin_end(24)
 
+        self._settings = settings
+        self._loading = False  # suppress save-on-restore
         self._scan_result = None
         self._build_ui()
+        self._apply_settings()
 
     def _build_ui(self):
         # --- Header ---
@@ -63,6 +69,7 @@ class ScanPage(Gtk.Box):
             res_model.append(r)
         self._res_row.set_model(res_model)
         self._res_row.set_selected(0)
+        self._res_row.connect("notify::selected", self._on_res_changed)
         settings_frame.add(self._res_row)
 
         # Source
@@ -172,6 +179,34 @@ class ScanPage(Gtk.Box):
         selected = row.get_selected()
         is_tpu = selected == 1
         self._film_row.set_visible(is_tpu)
+        if not self._loading and self._settings is not None:
+            self._settings.set("source_index", int(selected))
+
+    def _on_res_changed(self, row, param):
+        """Persist the resolution preference when the user changes it."""
+        if not self._loading and self._settings is not None:
+            self._settings.set("resolution_index", int(row.get_selected()))
+
+    def _apply_settings(self):
+        """Restore resolution/source from the settings store (issue #3)."""
+        if self._settings is None:
+            return
+        self._loading = True
+        try:
+            res = self._settings.get("resolution_index", 0)
+            self._res_row.set_selected(min(max(int(res or 0), 0), 3))
+            self._source_row.set_selected(
+                1 if self._settings.get("source_index", 0) == 1 else 0
+            )
+        finally:
+            self._loading = False
+
+    def _remembered_folder(self, key):
+        """A folder to open choosers at, if the setting points at a real dir."""
+        if self._settings is None:
+            return None
+        folder = self._settings.get(key)
+        return folder if folder and os.path.isdir(str(folder)) else None
 
     def _on_choose_output(self, row):
         """Open a file chooser for the output path."""
@@ -180,6 +215,9 @@ class ScanPage(Gtk.Box):
             action=Gtk.FileChooserAction.SAVE,
         )
         dialog.set_current_name("pickle_negatives_scan.tiff")
+        folder = self._remembered_folder("last_output_dir")
+        if folder:
+            dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
 
         filter_tiff = Gtk.FileFilter()
         filter_tiff.set_name("TIFF files")
@@ -198,6 +236,8 @@ class ScanPage(Gtk.Box):
                 path = file.get_path()
                 self._output_path_label.set_text(path)
                 self._output_path = path
+                if self._settings is not None:
+                    self._settings.set("last_output_dir", str(Path(path).parent))
         dialog.destroy()
 
     def _on_scan(self, button):
