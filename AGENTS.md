@@ -40,6 +40,7 @@ pickle-negatives/
 │   ├── main.py           # GTK app entry point
 │   ├── acquire.py        # Scanner acquisition (SANE epkowa)
 │   ├── export.py         # Export/archive module
+│   ├── settings.py       # User settings (~/.config/pickle-negatives/settings.json)
 │   ├── adapters/         # Converter adapter wrappers
 │   │   ├── base.py       # Abstract contract (do not modify without review)
 │   │   ├── _common.py    # Shared helpers
@@ -152,6 +153,12 @@ python3 -m unittest discover -s tests -v
 # or, with the pre-existing venv's pytest:
 /home/river/.venvs/filmscan/bin/python -m pytest tests/ -q
 ```
+
+Note: the venv lacks PyGObject, so GUI-wiring tests (GitHub #3,
+`tests/test_settings.py`) skip under venv pytest and run under system
+`python3`. User settings persist at
+`~/.config/pickle-negatives/settings.json` — delete that file to reset
+the GUI to defaults.
 
 ## Git conventions
 
