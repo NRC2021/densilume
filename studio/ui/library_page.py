@@ -1,0 +1,232 @@
+"""Library pane — browse scan files and select them for conversion.
+
+Shows a directory listing of image files with thumbnails in a grid.
+Clicking a file sends it to the Convert pane.
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gtk, Gdk, GdkPixbuf, GLib
+
+import os
+import threading
+from pathlib import Path
+
+# File extensions to show in the library
+SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
+
+# Thumbnail size
+THUMB_WIDTH = 200
+THUMB_HEIGHT = 150
+
+
+class LibraryPage(Gtk.Box):
+    """Library pane for browsing and selecting scan files."""
+
+    def __init__(self, **kwargs):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
+        self.set_margin_top(24)
+        self.set_margin_bottom(24)
+        self.set_margin_start(24)
+        self.set_margin_end(24)
+
+        self._current_dir = os.path.expanduser("~/Pictures")
+        self._build_ui()
+        self._refresh_listing()
+
+    def _build_ui(self):
+        # --- Header ---
+        header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.append(header_box)
+
+        title = Gtk.Label()
+        title.set_markup("<span size='x-large' weight='bold'>Library</span>")
+        title.set_halign(Gtk.Align.START)
+        header_box.append(title)
+
+        refresh_button = Gtk.Button(label="Refresh")
+        refresh_button.connect("clicked", lambda *_: self._refresh_listing())
+        header_box.append(refresh_button)
+
+        # --- Directory bar ---
+        dir_frame = Adw.PreferencesGroup(title="Scan Directory")
+        self.append(dir_frame)
+
+        self._dir_row = Adw.ActionRow(
+            title=self._current_dir,
+            subtitle="Click to choose a different directory",
+        )
+        self._dir_row.set_activatable(True)
+        self._dir_row.connect("activated", self._on_choose_dir)
+        dir_frame.add(self._dir_row)
+
+        # --- File count ---
+        self._count_label = Gtk.Label(label="")
+        self._count_label.add_css_class("dim-label")
+        self._count_label.set_halign(Gtk.Align.START)
+        self.append(self._count_label)
+
+        # --- Scrollable file grid ---
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_vexpand(True)
+        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        self.append(scrolled)
+
+        self._flow_box = Gtk.FlowBox()
+        self._flow_box.set_valign(Gtk.Align.START)
+        self._flow_box.set_homogeneous(True)
+        self._flow_box.set_min_children_per_line(3)
+        self._flow_box.set_max_children_per_line(6)
+        self._flow_box.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._flow_box.connect("child-activated", self._on_file_activated)
+        scrolled.set_child(self._flow_box)
+
+        # --- Status ---
+        self._status_label = Gtk.Label(label="")
+        self._status_label.add_css_class("dim-label")
+        self._status_label.set_wrap(True)
+        self.append(self._status_label)
+
+    def _on_choose_dir(self, row):
+        """Open a directory chooser."""
+        dialog = Gtk.FileChooserNative(
+            title="Choose scan directory",
+            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        )
+        dialog.connect("response", self._on_dir_chosen)
+        dialog.show()
+
+    def _on_dir_chosen(self, dialog, response):
+        """Handle directory chooser response."""
+        if response == Gtk.ResponseType.ACCEPT:
+            file = dialog.get_file()
+            if file:
+                self._current_dir = file.get_path()
+                self._dir_row.set_title(self._current_dir)
+                self._refresh_listing()
+        dialog.destroy()
+
+    def _refresh_listing(self):
+        """Scan the current directory for image files and populate the grid."""
+        # Clear existing entries
+        child = self._flow_box.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self._flow_box.remove(child)
+            child = next_child
+
+        if not os.path.isdir(self._current_dir):
+            self._count_label.set_text("Directory does not exist")
+            return
+
+        files = []
+        try:
+            for entry in sorted(os.listdir(self._current_dir)):
+                path = os.path.join(self._current_dir, entry)
+                if not os.path.isfile(path):
+                    continue
+                ext = Path(entry).suffix.lower()
+                if ext in SCAN_EXTENSIONS:
+                    files.append(path)
+        except OSError as e:
+            self._count_label.set_text(f"Cannot list directory: {e}")
+            return
+
+        if not files:
+            self._count_label.set_text(f"No scan files found in {self._current_dir}")
+            return
+
+        self._count_label.set_text(f"{len(files)} file(s) in {self._current_dir}")
+        self._visible_files = files
+
+        for path in files:
+            child = self._create_file_item(path)
+            self._flow_box.append(child)
+
+    def _create_file_item(self, path: str) -> Gtk.FlowBoxChild:
+        """Create a FlowBoxChild with a thumbnail and filename for a scan file."""
+        child = Gtk.FlowBoxChild()
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        box.set_margin_start(8)
+        box.set_margin_end(8)
+        box.add_css_class("card")
+
+        # Thumbnail (loaded asynchronously)
+        thumb = Gtk.Image()
+        thumb.set_size_request(THUMB_WIDTH, THUMB_HEIGHT)
+        thumb.set_icon_name("image-missing-symbolic")
+        box.append(thumb)
+
+        # Filename label
+        name_label = Gtk.Label(label=Path(path).name)
+        name_label.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        name_label.set_max_width_chars(25)
+        box.append(name_label)
+
+        # File size label
+        try:
+            size = os.path.getsize(path)
+            if size > 1024 * 1024:
+                size_label = Gtk.Label(label=f"{size // (1024 * 1024)} MiB")
+            else:
+                size_label = Gtk.Label(label=f"{size // 1024} KiB")
+        except OSError:
+            size_label = Gtk.Label(label="?")
+        size_label.add_css_class("dim-label")
+        size_label.add_css_class("caption")
+        box.append(size_label)
+
+        child.set_child(box)
+
+        # Load thumbnail in background
+        def load_thumb():
+            pixbuf = self._generate_thumbnail(path)
+            if pixbuf:
+                GLib.idle_add(lambda: thumb.set_from_pixbuf(pixbuf))
+            else:
+                GLib.idle_add(
+                    lambda: thumb.set_from_icon_name("image-x-generic-symbolic")
+                )
+
+        thread = threading.Thread(target=load_thumb, daemon=True)
+        thread.start()
+
+        return child
+
+    def _generate_thumbnail(self, path: str):
+        """Generate a thumbnail GdkPixbuf for a scan file."""
+        try:
+            from PIL import Image
+
+            im = Image.open(path)
+            im.thumbnail((THUMB_WIDTH, THUMB_HEIGHT))
+            temp_path = f"/tmp/pn_thumb_{os.getpid()}_{Path(path).stem[:30]}.png"
+            im.save(temp_path, "PNG")
+            im.close()
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(
+                temp_path, THUMB_WIDTH, THUMB_HEIGHT
+            )
+            os.unlink(temp_path)
+            return pixbuf
+        except Exception:
+            return None
+
+    def _on_file_activated(self, flow_box, child):
+        """Handle double-click on a file — send it to Convert."""
+        # Find the path from the child's stored data
+        index = child.get_index()
+        files = getattr(self, "_visible_files", [])
+        if 0 <= index < len(files):
+            path = files[index]
+            self._status_label.set_text(f"Selected: {path}")
+
+            # Notify the window
+            root = self.get_ancestor(Gtk.Window)
+            if root and hasattr(root, "on_scan_complete"):
+                root.on_scan_complete(path)

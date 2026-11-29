@@ -16,6 +16,7 @@ from .scan_page import ScanPage
 from .convert_page import ConvertPage
 from .export_page import ExportPage
 from .calibration_page import CalibrationPage
+from .library_page import LibraryPage
 
 
 # Page definitions: (id, title, icon_name)
@@ -136,6 +137,8 @@ class StudioWindow(Adw.ApplicationWindow):
             page = ExportPage()
         elif page_id == "calibration":
             page = CalibrationPage()
+        elif page_id == "library":
+            page = LibraryPage()
         else:
             page = self._build_placeholder_page(title, page_id)
 

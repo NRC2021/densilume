@@ -1,0 +1,475 @@
+"""Export/archive module for Pickle Negatives Studio.
+
+Packages a chosen converted positive together with the original scan
+into an archive directory: both files are copied (the original scan is
+never modified — copy only), a human-readable JSON manifest records
+checksums, image statistics, and the adapter provenance, and a contact
+sheet can be generated for quick visual reference.
+
+Everything here is stdlib + PIL. Failures are reported in the result
+dict rather than raised.
+"""
+
+import json
+import os
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import List, Optional
+
+from .adapters.base import image_stats, sha256_file
+
+
+MANIFEST_NAME = "export_manifest.json"
+
+SCANNER_MODEL = "Epson Perfection V550 Photo"
+
+_BIT_DEPTH_NOTE_FALLBACK = (
+    "8-bit acquisition only: 16-bit transfer is a verified limitation "
+    "on this scanner path (see ADR-0006)."
+)
+
+
+# ---------------------------------------------------------------------------
+# Adapter result normalization
+# ---------------------------------------------------------------------------
+
+def _normalize_result(result, fallback_name: Optional[str] = None) -> dict:
+    """Normalize a ConversionResult or plain result dict into one record.
+
+    Accepts either a ConversionResult from the adapters (or anything
+    exposing ``to_dict()``) or the plain dicts the convert pane builds
+    (status / outputs / stats / warnings / duration), with the adapter
+    name supplied via ``fallback_name``.
+    """
+    if hasattr(result, "to_dict"):
+        d = result.to_dict()
+    elif isinstance(result, dict):
+        d = dict(result)
+    else:
+        d = {}
+
+    name = (
+        getattr(result, "adapter_name", None)
+        or d.get("adapter")
+        or d.get("adapter_name")
+        or d.get("name")
+        or fallback_name
+        or "unknown"
+    )
+    exit_code = d.get("exit_code", getattr(result, "exit_code", None))
+    status = d.get("status")
+    if status is None:
+        status = "pass" if exit_code == 0 else "fail"
+    outputs = d.get("outputs", getattr(result, "outputs", None)) or []
+    warnings = d.get("warnings", getattr(result, "warnings", None)) or []
+    duration = d.get(
+        "duration_seconds",
+        d.get("duration", getattr(result, "duration_seconds", None)),
+    )
+    return {
+        "name": name,
+        "tool_version": d.get("tool_version", getattr(result, "tool_version", None)),
+        "command": d.get("command", getattr(result, "command", None)),
+        "exit_code": exit_code,
+        "status": status,
+        "duration_seconds": duration,
+        "outputs": list(outputs),
+        "warnings": list(warnings),
+    }
+
+
+def _iter_adapter_results(adapter_results) -> List[dict]:
+    """Normalize whatever shape adapter_results comes in as."""
+    if not adapter_results:
+        return []
+    if isinstance(adapter_results, dict):
+        return [
+            _normalize_result(result, fallback_name=name)
+            for name, result in adapter_results.items()
+        ]
+    return [_normalize_result(result) for result in adapter_results]
+
+
+def _find_producing_adapter(results: List[dict], selected_output_path: str):
+    """Return the record whose outputs include the selected positive."""
+    selected_real = os.path.realpath(selected_output_path)
+    for record in results:
+        for output in record["outputs"]:
+            if os.path.realpath(output) == selected_real:
+                return record
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+def _image_info_lazy(path: Path) -> tuple:
+    """Return (dimensions, format, error) without decoding pixel data."""
+    try:
+        from PIL import Image
+
+        with Image.open(str(path)) as im:
+            return list(im.size), im.format, None
+    except Exception as e:
+        return None, None, f"cannot open image: {e}"
+
+
+def _positive_stats(path: Path) -> tuple:
+    """Return (info dict, error string) for the selected positive."""
+    stats = image_stats(str(path))
+    if "error" in stats:
+        return None, stats["error"]
+    mean_rgb = stats.get("mean_rgb")
+    if mean_rgb is None and "mean" in stats:
+        # Grayscale image — report the single mean across RGB channels.
+        mean_rgb = [round(stats["mean"], 2)] * 3
+    info = {
+        "dimensions": stats.get("size"),
+        "format": stats.get("format"),
+        "mode": stats.get("mode"),
+        "mean_rgb": mean_rgb,
+    }
+    return info, None
+
+
+def _archive_copy(src: Path, dest: Path, errors: List[str]) -> Optional[str]:
+    """Copy src to dest (src is only ever read) and verify the copy.
+
+    Returns the SHA-256 of the archived file, or None on failure (the
+    reason is appended to ``errors``).
+    """
+    try:
+        shutil.copy2(str(src), str(dest))
+        src_hash = sha256_file(str(src))
+        dest_hash = sha256_file(str(dest))
+    except OSError as e:
+        errors.append(f"Failed to archive {src} -> {dest}: {e}")
+        return None
+    if src_hash != dest_hash:
+        errors.append(f"Archived copy of {src} failed verification (sha256 mismatch)")
+        return None
+    return src_hash
+
+
+def _environment_info() -> dict:
+    """Scanner model and the 8-bit limitation note."""
+    bit_depth_note = _BIT_DEPTH_NOTE_FALLBACK
+    try:
+        from .acquire import scan_16bit_unsupported
+
+        bit_depth_note = scan_16bit_unsupported()
+    except Exception:
+        pass
+    return {
+        "scanner_model": SCANNER_MODEL,
+        "bit_depth_limitation": bit_depth_note,
+    }
+
+
+# ---------------------------------------------------------------------------
+# export_scan
+# ---------------------------------------------------------------------------
+
+def export_scan(
+    original_path: str,
+    selected_output_path: str,
+    output_dir: str,
+    adapter_results,
+    options: Optional[dict] = None,
+) -> dict:
+    """Archive a scan and its chosen converted positive.
+
+    Copies the original scan TIFF and the selected positive into
+    ``output_dir`` (the original is never modified), then writes a
+    human-readable JSON manifest describing both files, the adapter
+    that produced the selected positive, all other adapter results,
+    and the scanner environment.
+
+    Args:
+        original_path: Path to the original scan TIFF (read-only).
+        selected_output_path: Path to the converted positive to archive.
+        output_dir: Destination directory for the archive.
+        adapter_results: ConversionResult objects or result dicts,
+            as a list or a {adapter_name: result} mapping.
+        options: Optional export options dict, recorded in the manifest.
+
+    Returns:
+        dict with keys: success, manifest_path, original_path,
+        positive_path, errors. Never raises on missing files —
+        problems are reported in ``errors``.
+    """
+    errors: List[str] = []
+    result = {
+        "success": False,
+        "manifest_path": None,
+        "original_path": None,
+        "positive_path": None,
+        "errors": errors,
+    }
+
+    original = Path(original_path) if original_path else None
+    positive = Path(selected_output_path) if selected_output_path else None
+
+    if original is None or not original.is_file():
+        errors.append(f"Original scan not found: {original_path}")
+    if positive is None or not positive.is_file():
+        errors.append(f"Selected positive not found: {selected_output_path}")
+    if errors:
+        return result
+
+    out_dir = Path(output_dir)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        errors.append(f"Cannot create output directory {output_dir}: {e}")
+        return result
+
+    # Destination names — disambiguate if both share a basename
+    # (e.g. negpy's TIFF output has the same name as the scan).
+    original_dest = out_dir / original.name
+    positive_dest = out_dir / positive.name
+    if positive_dest == original_dest:
+        positive_dest = out_dir / f"{positive.stem}_positive{positive.suffix}"
+
+    # Copy both files and record verified checksums.
+    original_hash = _archive_copy(original, original_dest, errors)
+    positive_hash = _archive_copy(positive, positive_dest, errors)
+    if original_hash is None or positive_hash is None:
+        return result
+
+    result["original_path"] = str(original_dest)
+    result["positive_path"] = str(positive_dest)
+
+    # Identify the adapter that produced the selected positive.
+    records = _iter_adapter_results(adapter_results)
+    producing = _find_producing_adapter(records, str(positive))
+    if producing is None:
+        producing_adapter = {
+            "name": None,
+            "version": None,
+            "command": None,
+            "exit_code": None,
+        }
+    else:
+        producing_adapter = {
+            "name": producing["name"],
+            "version": producing["tool_version"],
+            "command": producing["command"],
+            "exit_code": producing["exit_code"],
+        }
+    others = [
+        {
+            "name": record["name"],
+            "status": record["status"],
+            "duration_seconds": record["duration_seconds"],
+            "warnings": record["warnings"],
+        }
+        for record in records
+        if record is not producing
+    ]
+
+    # Image statistics.
+    original_dims, original_format, original_error = _image_info_lazy(original)
+    if original_error:
+        errors.append(f"Original scan unreadable: {original_error}")
+    positive_info, positive_error = _positive_stats(positive)
+    if positive_error:
+        errors.append(f"Selected positive unreadable: {positive_error}")
+    if original_error or positive_error:
+        return result
+
+    manifest = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "original_scan": {
+            "path": str(original),
+            "sha256": original_hash,
+            "dimensions": original_dims,
+            "format": original_format,
+            "archived_as": original_dest.name,
+        },
+        "selected_positive": {
+            "path": str(positive),
+            "sha256": positive_hash,
+            "dimensions": positive_info["dimensions"],
+            "format": positive_info["format"],
+            "mode": positive_info["mode"],
+            "mean_rgb": positive_info["mean_rgb"],
+            "archived_as": positive_dest.name,
+            "adapter": producing_adapter,
+        },
+        "other_adapters": others,
+        "environment": _environment_info(),
+    }
+    if producing is None:
+        manifest["manifest_note"] = (
+            "No adapter in adapter_results listed the selected output "
+            "in its outputs; adapter provenance is unknown."
+        )
+    if options:
+        manifest["options"] = options
+
+    manifest_path = out_dir / MANIFEST_NAME
+    try:
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    except OSError as e:
+        errors.append(f"Failed to write manifest {manifest_path}: {e}")
+        return result
+
+    result["manifest_path"] = str(manifest_path)
+    result["success"] = True
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Contact sheet
+# ---------------------------------------------------------------------------
+
+def _load_font():
+    """Try DejaVu Sans, fall back to PIL's default bitmap font."""
+    from PIL import ImageFont
+
+    for name in ("DejaVuSans", "DejaVuSans.ttf"):
+        try:
+            return ImageFont.truetype(name, 14)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _fit_thumb(im, thumb_size):
+    """Scale an image to fit inside thumb_size, preserving aspect."""
+    im.thumbnail(thumb_size)
+    return im
+
+
+def generate_contact_sheet(
+    image_paths,
+    output_path: str,
+    columns: int = 3,
+    thumb_size=(400, 500),
+):
+    """Create a JPEG contact sheet (grid of labeled thumbnails).
+
+    Each image is scaled to fit inside ``thumb_size`` preserving its
+    aspect ratio, with the filename centered below it in black on a
+    white background. Unreadable or missing images get a light-gray
+    placeholder cell so their label still shows.
+
+    Args:
+        image_paths: Iterable of image file paths.
+        output_path: Where to write the JPEG.
+        columns: Thumbnails per row.
+        thumb_size: (width, height) bounding box per thumbnail.
+
+    Returns:
+        The output path. Raises only for empty input or an unwritable
+        destination.
+    """
+    from PIL import Image, ImageDraw
+
+    paths = [Path(p) for p in image_paths]
+    if not paths:
+        raise ValueError("generate_contact_sheet requires at least one image path")
+
+    columns = max(1, int(columns))
+    thumb_w, thumb_h = thumb_size
+    font = _load_font()
+    label_h = 22
+    pad = 12
+    gap = 12
+    cell_w = thumb_w
+    cell_h = thumb_h + label_h
+
+    rows = -(-len(paths) // columns)  # ceil
+    sheet_w = pad * 2 + columns * cell_w + (columns - 1) * gap
+    sheet_h = pad * 2 + rows * cell_h + (rows - 1) * gap
+
+    sheet = Image.new("RGB", (sheet_w, sheet_h), "white")
+    draw = ImageDraw.Draw(sheet)
+
+    for index, path in enumerate(paths):
+        col = index % columns
+        row = index // columns
+        x = pad + col * (cell_w + gap)
+        y = pad + row * (cell_h + gap)
+
+        thumb = None
+        if path.is_file():
+            try:
+                with Image.open(str(path)) as im:
+                    thumb = _fit_thumb(im, (thumb_w, thumb_h)).convert("RGB")
+            except Exception:
+                thumb = None
+
+        if thumb is None:
+            # Placeholder cell for unreadable/missing images.
+            draw.rectangle(
+                [x, y, x + cell_w - 1, y + thumb_h - 1],
+                fill=(224, 224, 224),
+                outline=(160, 160, 160),
+            )
+            draw.text(
+                (x + 8, y + 8),
+                "unreadable",
+                fill=(128, 128, 128),
+                font=font,
+            )
+        else:
+            # Center the thumbnail in its cell.
+            tx = x + (cell_w - thumb.width) // 2
+            ty = y + (thumb_h - thumb.height) // 2
+            sheet.paste(thumb, (tx, ty))
+
+        # Filename label, centered below the cell, truncated to fit.
+        label = path.name
+        bbox = draw.textbbox((0, 0), label, font=font)
+        text_w = bbox[2] - bbox[0]
+        if text_w > cell_w - 4:
+            while label and text_w > cell_w - 4:
+                label = label[:-1]
+                bbox = draw.textbbox((0, 0), label + "…", font=font)
+                text_w = bbox[2] - bbox[0]
+            label += "…"
+            bbox = draw.textbbox((0, 0), label, font=font)
+            text_w = bbox[2] - bbox[0]
+        lx = x + (cell_w - text_w) // 2 - bbox[0]
+        ly = y + thumb_h + ((label_h - (bbox[3] - bbox[1])) // 2) - bbox[1]
+        draw.text((lx, ly), label, fill="black", font=font)
+
+    out = Path(output_path)
+    if out.parent:
+        out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(str(out), "JPEG", quality=90)
+    return str(out)
+
+
+# ---------------------------------------------------------------------------
+# Checksums
+# ---------------------------------------------------------------------------
+
+def compute_checksums(directory: str) -> dict:
+    """Compute SHA-256 for every file under a directory.
+
+    Walks the tree deterministically (sorted) and returns a dict of
+    relative POSIX path -> sha256 hex digest. Unreadable files are
+    skipped; a missing directory yields an empty dict.
+    """
+    root = Path(directory)
+    checksums = {}
+    if not root.is_dir():
+        return checksums
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for filename in sorted(filenames):
+            file_path = Path(dirpath) / filename
+            if not file_path.is_file():
+                continue
+            rel = file_path.relative_to(root).as_posix()
+            try:
+                checksums[rel] = sha256_file(str(file_path))
+            except OSError:
+                continue
+    return checksums
