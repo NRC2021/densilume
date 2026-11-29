@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to Pickle Negatives Studio will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [0.0.1] — 2026-11-29
+
+### Added — First functional release
+
+**Pickle Negatives Studio** — a GTK4/libadwaita desktop application for
+scanning, converting, comparing, and archiving photographic film negatives
+on Linux.
+
+#### Scanner acquisition
+- Epson Perfection V550 detection via SANE `epkowa` backend
+- 8-bit Color scanning at 400/800/1600/3200 dpi
+- Flatbed and Transparency Unit sources
+- Negative Film / Positive Film type selection (TPU)
+- Ready-light status detection and guidance
+- 16-bit is a verified limitation (ADR-0006); the app enforces 8-bit
+
+#### Converter adapters (all five tested end-to-end)
+- **NegPy** (0.71.1) — full-frame 16-bit TIFF via headless AppImage `--render`
+- **darktable negadoctor** (5.4.0) — neutral-tone JPEG via in-snap CLI with
+  measured-Dmin XMP preset
+- **Negative Vibes** (`nv-cli`) — scan-aware cropped PPM with software dust
+- **minilab** (0.10.2) — full-frame TIFF with film stock looks
+- **FilmScanKit** (local) — TIFF with defect mask and inpainting
+
+#### GUI panes (7, all functional)
+- **Scan** — device detection, resolution/source/film-type, scan with progress
+- **Library** — browse scan files with thumbnail grid; click to send to Convert
+- **Convert** — pick adapters via checkboxes, run conversions, see results with stats
+- **Compare** — side-by-side thumbnails with dimensions and colour stats; click to select
+- **Export** — archive original + chosen positive with JSON manifest and optional contact sheet
+- **Queue** — batch-process multiple scan files sequentially
+- **Calibration** — measure film base density (Dmin) from unexposed film; generate darktable XMP preset
+
+#### Infrastructure
+- Tools persisted to `~/.local/opt/pickle-negatives/` with SHA-256 manifest
+- Desktop launcher at `~/.local/bin/pickle-negatives-studio`
+- `.desktop` file registered in GNOME (pin-able to dock)
+- Legal compliance analysis for all dependency licenses (GPL-3.0, MPL-2.0)
+- Five converter trials documented in `research/converter_trials.md`
+- V550 SANE capability research in `research/epson_v550_sane.md`
+
+### Known limitations
+- 16-bit / 48-bit acquisition fails on this V550 path (`epkowa` transfer error)
+- No ICE / infrared channel exposed by SANE on this device
+- FilmScanKit has no license file (see `docs/LEGAL_COMPLIANCE.md`)
+- darktable snap CLI wrapper is broken for direct exports; adapter uses a
+  documented in-snap workaround
+
+### Governance
+- ADR-0005: implementation authorized (supersedes no-code restriction)
+- ADR-0006: scope defined with SilverFast parity limits documented
+
+---
+
+## Planned for [1.0.1]
+
+See GitHub Issues for the full task list. The next release will not be cut
+until all open issues are resolved. Key targets:
+- Unit test suite for all adapters
+- Error recovery and retry logic
+- User preferences / settings persistence
+- ICC profile management
+- Multi-frame strip auto-detection
+- Proper installation script
+- FilmScanKit license resolution

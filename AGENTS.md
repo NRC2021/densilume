@@ -1,0 +1,158 @@
+# AGENTS.md — Pickle Negatives
+
+**For all AI agents working on this project.** Read this file first.
+
+## Project identity
+
+- **Canonical name:** Pickle Negatives
+- **Product:** Pickle Negatives Studio (GTK4/libadwaita film scanning application)
+- **License:** GPL-3.0 (conservative; see `docs/LEGAL_COMPLIANCE.md`)
+- **Repository:** `/home/river/Workspace/OrganizationStation/pickle-negatives/`
+- **Current release:** 0.0.1 (2026-11-29)
+- **Next release:** 1.0.1 — must not be cut until all open GitHub Issues are resolved
+
+## Roles
+
+| Role | Who | Authority |
+|---|---|---|
+| **Boss Pickle** | River / Luz (account owner) | Final approval on all decisions |
+| **Big Pickle** | Project coordinator agent | Day-to-day implementation, task board, commits |
+| **Specialist agents** | Subagents | Research, testing, specific deliverables |
+
+## Hard constraints (violating these voids your work)
+
+1. **No VueScan.** Never install, use, download, or analyse it.
+2. **No reverse engineering** of any proprietary binary.
+3. **No sudo.** All code runs user-local. No system package installs.
+4. **No pip.** Use system Python + PIL, or the pre-existing venv at
+   `/home/river/.venvs/filmscan/`.
+5. **Original scans are never modified.** Copy, never overwrite.
+6. **Scanner must be power-cycled and show solid green** before any scan
+   attempt after a failure. Do not hammer an unresponsive device.
+7. **Only one app uses the scanner at a time.** Close `iscan` before
+   running `scanimage`.
+
+## Codebase structure
+
+```
+pickle-negatives/
+├── studio/               # The application (Python + GTK4)
+│   ├── main.py           # GTK app entry point
+│   ├── acquire.py        # Scanner acquisition (SANE epkowa)
+│   ├── export.py         # Export/archive module
+│   ├── adapters/         # Converter adapter wrappers
+│   │   ├── base.py       # Abstract contract (do not modify without review)
+│   │   ├── _common.py    # Shared helpers
+│   │   ├── negpy.py      # NegPy AppImage adapter
+│   │   ├── darktable.py  # darktable snap adapter
+│   │   ├── negative_vibes.py
+│   │   ├── minilab.py
+│   │   └── filmscankit.py
+│   └── ui/              # GTK4 widgets
+│       ├── window.py     # Main window with 7-page navigation
+│       ├── scan_page.py
+│       ├── library_page.py
+│       ├── convert_page.py
+│       ├── compare_page.py
+│       ├── export_page.py
+│       ├── queue_page.py
+│       └── calibration_page.py
+├── docs/
+│   ├── decisions/       # ADRs (numbered, approved)
+│   ├── plans/           # Implementation plans
+│   ├── LEGAL_COMPLIANCE.md
+│   └── icon.png
+├── research/            # Phase 1 research deliverables (read-only)
+├── backlog/             # Parked implementation backlog
+├── GOVERNANCE.md
+├── CHANGELOG.md
+├── TASK_BOARD.md
+└── ROADMAP.md
+```
+
+## Tool locations (persisted)
+
+All converter tools live at `~/.local/opt/pickle-negatives/`:
+
+```
+bin/NegPy-0.71.1-x86_64.AppImage
+bin/nv-cli                  # Negative Vibes CLI (built from source)
+bin/minilab                 # minilab 0.10.2
+share/xmp/negadoctor_color.xmp
+share/xmp/negadoctor_color_base.xmp   # measured-Dmin preset
+share/xmp/negadoctor_bw.xmp
+lib/libsane.so              # symlink shim for nv-cli rebuilds
+pkgconfig/sane-backends.pc  # pkg-config shim
+tools_manifest.json          # versions + SHA-256
+```
+
+FilmScanKit is at `/home/river/Applications/FilmScanKit/` with venv at
+`/home/river/.venvs/filmscan/bin/python`.
+
+darktable is installed as a snap (`snap:darktable 5.4.0`).
+
+## Verified hardware limitations
+
+These are **not bugs** — they are documented in ADR-0006:
+
+- **16-bit acquisition fails** on the V550 via `epkowa` (bulk-write timeout,
+  `Epson (unknown model)`). Use 8-bit only.
+- **No ICE/IR channel** is exposed by SANE. Software dust only.
+- **Multi-exposure/HDR** is not available.
+
+## Testing
+
+Run the adapter test:
+```bash
+cd /home/river/Workspace/OrganizationStation/pickle-negatives
+python3 -c "
+import sys; sys.path.insert(0, '.')
+from studio.adapters import get_all_adapters
+for a in get_all_adapters():
+    print(f'{a.name}: available={a.is_available()}')
+"
+```
+
+Test the GUI:
+```bash
+timeout 5 python3 -m studio
+```
+
+Test scanner detection:
+```bash
+python3 -c "
+import sys; sys.path.insert(0, '.')
+from studio.acquire import is_scanner_healthy
+print(is_scanner_healthy())
+"
+```
+
+## Git conventions
+
+- Git is at `~/.local/bin/git`
+- Commit as: `Big Pickle <big-pickle@localhost>`
+- Message format: `type: description` (feat, docs, fix, refactor, test)
+- Always commit with `PATH="$HOME/.local/bin:$PATH" git ...`
+
+## Release policy
+
+- **0.0.1** is the current release (2026-11-29)
+- **1.0.1** is the next release — it must not be cut until ALL open GitHub
+  Issues are resolved
+- Every release gets a CHANGELOG.md entry and a git tag
+
+## GitHub Issues (for future agents)
+
+Issues are created on GitHub and should be turned into PRs by future
+agents. Each Issue is a self-contained task with clear acceptance
+criteria. Do not close an Issue without a passing test.
+
+## What to do first as a new agent
+
+1. Read this file completely.
+2. Read `TASK_BOARD.md` for current state.
+3. Read `docs/decisions/ADR-0005-implementation-authorization.md` and
+   `docs/decisions/ADR-0006-scope-and-parity.md`.
+4. Check GitHub Issues for your assigned task.
+5. Run the adapter availability test (above) to confirm the environment.
+6. Never break the hard constraints.
