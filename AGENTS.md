@@ -133,6 +133,11 @@ print(is_scanner_healthy())
 "
 ```
 
+Test the FilmScanKit license resolution (GitHub #7 regression):
+```bash
+python3 -m unittest discover -s tests -v
+```
+
 ## Git conventions
 
 - Git is at `~/.local/bin/git`

@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **FilmScanKit licensing resolved** (GitHub #7): the account owner's
+  clean-room FilmScanKit project now carries a canonical GPL-3.0
+  `LICENSE` (copyright Luz and River) plus a `THIRD_PARTY.md` notice
+  keeping its bundled LaMa ONNX model under the upstream Apache-2.0
+  license. `docs/LEGAL_COMPLIANCE.md` updated — no dependency remains
+  unlicensed. Verified by `tests/test_filmscankit_license.py`.
+
 ### Fixed
 
 - **Right-click "Open With" launch crash** (GitHub #11): the app exited
@@ -84,4 +93,3 @@ until all open issues are resolved. Key targets:
 - ICC profile management
 - Multi-frame strip auto-detection
 - Proper installation script
-- FilmScanKit license resolution
