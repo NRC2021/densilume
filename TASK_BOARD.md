@@ -85,6 +85,7 @@ no implementation is authorized.
 | REP-01 | Initial documentation commit | Big Pickle | `9a1562c` — documentation only; no application code |
 | BUG-11 | Right-click "Open With" launch crash ([GitHub #11](https://github.com/NRC2021/pickle-negatives/issues/11)) | Big Pickle | Fixed via `fix/issue-11-open-with` — HANDLES_OPEN + do_open routing; verified V1–V5 (2026-11-29) |
 | LIC-07 | Resolve FilmScanKit license ([GitHub #7](https://github.com/NRC2021/pickle-negatives/issues/7)) | Big Pickle | Fixed via `fix/issue-7-filmscankit-license` — GPL-3.0 LICENSE + Apache-2.0 THIRD_PARTY.md added to FilmScanKit; compliance doc updated; `tests/test_filmscankit_license.py` passes (2026-11-29) |
+| TEST-01 | Adapter unit test suite ([GitHub #1](https://github.com/NRC2021/pickle-negatives/issues/1)) | Big Pickle | Done 2026-11-29 via `fix/issue-1-adapter-tests`: 59 stub-based tests in `tests/test_adapters.py` covering availability, validation, conversion packaging, manifests, hashes, stats and missing-tool handling; `python3 -m unittest discover -s tests` and venv pytest both pass (64 total); no scanner or real converter tool invoked |
 
 ## Update rules
 
