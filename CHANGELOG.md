@@ -11,6 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **ICC profile management on the Export pane** (GitHub #4): new
+  `studio/icc.py` resolves the profile choice (sRGB, Adobe RGB, ProPhoto,
+  custom `.icc`/`.icm` file) to validated bytes — reusing the profiles
+  already on this system (`/usr/share/color/icc`), with a user-local
+  override dir (`~/.local/opt/pickle-negatives/share/icc/`) searched
+  first and a built-in LittleCMS sRGB fallback so the default is always
+  available. The selected profile is embedded into the archived positive
+  via PIL's `icc_profile` (TIFF and JPEG; the archived original scan
+  stays byte-identical), and the assignment — choice, description,
+  source, embedded status — is recorded in the export manifest with the
+  hash of the final embedded file. Profile choice and custom file
+  persist across restarts (issue #3 settings). Unavailable named
+  profiles drop out of the list honestly, like unavailable adapters.
 - **User settings persistence** (GitHub #3): new stdlib-only
   `studio/settings.py` stores GUI state at
   `~/.config/pickle-negatives/settings.json` — loaded at startup, saved

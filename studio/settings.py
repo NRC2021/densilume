@@ -33,6 +33,8 @@ DEFAULTS = {
     # Export page preferences.
     "jpeg_quality": 95,       # contact sheet JPEG quality (1..100)
     "contact_sheet": True,    # generate a contact sheet on export
+    "export_profile": "srgb",  # ICC profile choice (issue #4)
+    "custom_profile_path": None,  # ICC file for the "custom" choice
 }
 
 

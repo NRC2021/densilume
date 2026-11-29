@@ -18,6 +18,14 @@ import threading
 from pathlib import Path
 from datetime import datetime
 
+from ..icc import (
+    CUSTOM_LABEL,
+    CUSTOM_CHOICE,
+    NAMED_PROFILES,
+    available_choices,
+    get_profile,
+)
+
 
 class ExportPage(Gtk.Box):
     """Export pane for archiving conversion results."""
@@ -34,6 +42,8 @@ class ExportPage(Gtk.Box):
         self._selected_output = None
         self._adapter_results = None
         self._exporting = False
+        self._custom_path = None
+        self._profile_note = None
 
         self._build_ui()
         self._apply_settings()
@@ -72,6 +82,52 @@ class ExportPage(Gtk.Box):
         self._output_label = Gtk.Label(label="Not selected")
         self._output_label.add_css_class("dim-label")
         self._output_row.add_suffix(self._output_label)
+
+        # --- Color profile (issue #4) ---
+        profile_frame = Adw.PreferencesGroup(title="Color Profile")
+        self.append(profile_frame)
+
+        # Restored state first, then signal connections (same pattern
+        # as the Options group) so programmatic selection is not a
+        # user change.
+        self._profile_ids = available_choices()
+        self._profile_row = Adw.ComboRow(
+            title="Embedded profile",
+            subtitle="Assigned to the archived positive on export",
+        )
+        labels = Gtk.StringList()
+        for profile_id in self._profile_ids:
+            labels.append(
+                NAMED_PROFILES[profile_id]["label"]
+                if profile_id in NAMED_PROFILES
+                else CUSTOM_LABEL
+            )
+        self._profile_row.set_model(labels)
+        saved_profile = (
+            self._settings.get("export_profile", "srgb") if self._settings else "srgb"
+        )
+        initial = (
+            self._profile_ids.index(saved_profile)
+            if saved_profile in self._profile_ids
+            else 0
+        )
+        self._profile_row.set_selected(initial)
+        profile_frame.add(self._profile_row)
+        self._profile_row.connect("notify::selected", self._on_profile_changed)
+
+        self._custom_row = Adw.ActionRow(
+            title="Custom profile file",
+            subtitle="Click to choose an .icc/.icm file",
+        )
+        self._custom_row.set_activatable(True)
+        self._custom_row.connect("activated", self._on_choose_custom_profile)
+        profile_frame.add(self._custom_row)
+        saved_custom = (
+            self._settings.get("custom_profile_path") if self._settings else None
+        )
+        if saved_custom and os.path.isfile(str(saved_custom)):
+            self._custom_path = str(saved_custom)
+            self._custom_row.set_subtitle(os.path.basename(self._custom_path))
 
         # --- Options ---
         options_frame = Adw.PreferencesGroup(title="Options")
@@ -175,6 +231,49 @@ class ExportPage(Gtk.Box):
         if self._settings is not None:
             self._settings.set("jpeg_quality", int(spin.get_value_as_int()))
 
+    def _selected_profile_id(self):
+        """The profile choice id currently selected in the combo."""
+        index = self._profile_row.get_selected()
+        if 0 <= index < len(self._profile_ids):
+            return self._profile_ids[index]
+        return "srgb"
+
+    def _on_profile_changed(self, row, param):
+        """Persist the ICC profile choice when the user changes it."""
+        if self._settings is not None:
+            self._settings.set("export_profile", self._selected_profile_id())
+
+    def _on_choose_custom_profile(self, row):
+        """Open a file chooser for a custom ICC profile."""
+        dialog = Gtk.FileChooserNative(
+            title="Choose an ICC profile",
+            action=Gtk.FileChooserAction.OPEN,
+        )
+        filter_icc = Gtk.FileFilter()
+        filter_icc.set_name("ICC profiles")
+        filter_icc.add_pattern("*.icc")
+        filter_icc.add_pattern("*.icm")
+        dialog.add_filter(filter_icc)
+        if getattr(self, "_custom_path", None):
+            start = str(Path(self._custom_path).parent)
+            if os.path.isdir(start):
+                dialog.set_current_folder(Gio.File.new_for_path(start))
+        dialog.connect("response", self._on_custom_profile_chosen)
+        dialog.show()
+
+    def _on_custom_profile_chosen(self, dialog, response):
+        """Handle a chosen custom ICC profile file."""
+        if response == Gtk.ResponseType.ACCEPT:
+            file = dialog.get_file()
+            if file:
+                path = file.get_path()
+                if path:
+                    self._custom_path = path
+                    self._custom_row.set_subtitle(os.path.basename(path))
+                    if self._settings is not None:
+                        self._settings.set("custom_profile_path", str(path))
+        dialog.destroy()
+
     def _on_choose_dir(self, row):
         """Open a directory chooser for the export destination."""
         dialog = Gtk.FileChooserNative(
@@ -228,6 +327,27 @@ class ExportPage(Gtk.Box):
         want_contact_sheet = self._contact_sheet_check.get_active()
         jpeg_quality = int(self._quality_spin.get_value_as_int())
 
+        # Resolve the ICC profile choice (issue #4). Unavailable choices
+        # are recorded honestly and surfaced after the export.
+        profile = get_profile(
+            self._selected_profile_id(),
+            custom_path=getattr(self, "_custom_path", None),
+        )
+        icc_entry = {
+            "choice": profile["choice"],
+            "label": profile["label"],
+            "description": profile["description"],
+            "source": profile["source"],
+            "available": profile["available"],
+        }
+        if profile["error"]:
+            icc_entry["error"] = profile["error"]
+        self._profile_note = (
+            None if profile["available"] and profile["bytes"]
+            else f"ICC profile not assigned: {profile['error']}"
+        )
+        options = {"jpeg_quality": jpeg_quality, "icc_profile": icc_entry}
+
         def do_export():
             try:
                 from ..export import export_scan, generate_contact_sheet
@@ -237,7 +357,8 @@ class ExportPage(Gtk.Box):
                     selected_output_path=self._selected_output,
                     output_dir=archive_dir,
                     adapter_results=self._adapter_results or {},
-                    options={"jpeg_quality": jpeg_quality},
+                    options=options,
+                    icc_profile_bytes=profile["bytes"],
                 )
 
                 if want_contact_sheet and result.get("success"):
@@ -275,10 +396,15 @@ class ExportPage(Gtk.Box):
 
         if result.get("success"):
             manifest = result.get("manifest_path", "")
-            self._status_label.set_text(
+            status = (
                 f"Export complete: {result.get('positive_path', '')}\n"
                 f"Manifest: {manifest}"
             )
+            if self._profile_note:
+                status += f"\n{self._profile_note}"
+            elif result.get("errors"):
+                status += f"\n{'; '.join(result['errors'])}"
+            self._status_label.set_text(status)
         else:
             errors = result.get("errors", ["unknown error"])
             self._status_label.set_text(

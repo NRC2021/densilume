@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from .adapters.base import image_stats, sha256_file
+from .icc import embed_icc_profile
 
 
 MANIFEST_NAME = "export_manifest.json"
@@ -178,6 +179,7 @@ def export_scan(
     output_dir: str,
     adapter_results,
     options: Optional[dict] = None,
+    icc_profile_bytes: Optional[bytes] = None,
 ) -> dict:
     """Archive a scan and its chosen converted positive.
 
@@ -194,6 +196,11 @@ def export_scan(
         adapter_results: ConversionResult objects or result dicts,
             as a list or a {adapter_name: result} mapping.
         options: Optional export options dict, recorded in the manifest.
+        icc_profile_bytes: Optional validated ICC profile bytes to
+            embed into the archived positive copy (issue #4). The
+            original scan copy is never touched. Requires a matching
+            ``options["icc_profile"]`` entry so the assignment is
+            recorded in the manifest.
 
     Returns:
         dict with keys: success, manifest_path, original_path,
@@ -241,6 +248,26 @@ def export_scan(
 
     result["original_path"] = str(original_dest)
     result["positive_path"] = str(positive_dest)
+
+    # Embed the assigned ICC profile into the archived positive (issue #4).
+    # The archived original scan copy stays byte-identical; only the
+    # converted positive — a file this archive owns — is rewritten.
+    icc_entry = None
+    if isinstance(options, dict) and options.get("icc_profile") is not None:
+        icc_entry = dict(options["icc_profile"])
+    if icc_entry is not None:
+        if icc_profile_bytes:
+            embed = embed_icc_profile(str(positive_dest), icc_profile_bytes)
+            if embed["success"]:
+                icc_entry["embedded"] = True
+                # The archived file changed — re-hash the final bytes.
+                positive_hash = sha256_file(str(positive_dest))
+            else:
+                icc_entry["embedded"] = False
+                icc_entry["embed_error"] = embed["error"]
+                errors.append(f"ICC profile embedding failed: {embed['error']}")
+        else:
+            icc_entry["embedded"] = False
 
     # Identify the adapter that produced the selected positive.
     records = _iter_adapter_results(adapter_results)
@@ -298,6 +325,7 @@ def export_scan(
             "mean_rgb": positive_info["mean_rgb"],
             "archived_as": positive_dest.name,
             "adapter": producing_adapter,
+            "icc_profile": icc_entry,
         },
         "other_adapters": others,
         "environment": _environment_info(),
