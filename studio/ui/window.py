@@ -36,6 +36,52 @@ PAGES = [
 ]
 
 
+# Keyboard shortcuts (issue #8). SHORTCUT_ACCELS maps each window
+# action to its key binding and is consumed by
+# StudioWindow._install_accels; SHORTCUT_HELP_TEXT is shown verbatim
+# by the F1 dialog. Every key appears at most once, so the shortcuts
+# cannot conflict.
+SHORTCUT_ACCELS = {
+    "win.open-file": ["<primary>o"],
+    "win.scan": ["<primary>s"],
+    "win.export": ["<primary>e"],
+    **{
+        f"win.page-{position}": [f"<primary>{position}"]
+        for position in range(1, len(PAGES) + 1)
+    },
+    "win.cancel": ["Escape"],
+    "win.help": ["F1"],
+}
+
+SHORTCUT_HELP_TEXT = (
+    "Ctrl+O — Open a scan file in the Convert pane\n"
+    "Ctrl+S — Start a scan\n"
+    "Ctrl+E — Export the archive\n"
+    "Ctrl+1 — Switch to the Scan pane\n"
+    "Ctrl+2 — Switch to the Library pane\n"
+    "Ctrl+3 — Switch to the Convert pane\n"
+    "Ctrl+4 — Switch to the Compare pane\n"
+    "Ctrl+5 — Switch to the Export pane\n"
+    "Ctrl+6 — Switch to the Queue pane\n"
+    "Ctrl+7 — Switch to the Calibration pane\n"
+    "Escape — Cancel the running conversion or queue (stops before the "
+    "next conversion; the one already running finishes)\n"
+    "F1 — Show this shortcut list"
+)
+
+
+def _set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8).
+
+    update_property is the GTK4 way to announce a control, but
+    PyGObject builds vary, so a failure is ignored rather than fatal.
+    """
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
 class StudioWindow(Adw.ApplicationWindow):
     """Main application window with sidebar navigation and content stack."""
 
@@ -84,6 +130,13 @@ class StudioWindow(Adw.ApplicationWindow):
 
         self._list_box.connect("row-selected", self._on_nav_selected)
 
+        # Keyboard shortcuts (issue #8). Actions are window-scoped and
+        # work with or without an attached application; the key
+        # accelerators are attached separately, guarded on application
+        # presence (tests build the window without one).
+        self._install_shortcut_actions()
+        self._install_accels()
+
     def _build_header(self) -> Adw.HeaderBar:
         """Build the header bar with menu."""
         header = Adw.HeaderBar()
@@ -113,8 +166,8 @@ class StudioWindow(Adw.ApplicationWindow):
         self._list_box.set_vexpand(True)
 
         self._nav_rows = {}
-        for page_id, title, icon in PAGES:
-            row = self._build_nav_row(title, icon)
+        for position, (page_id, title, icon) in enumerate(PAGES, start=1):
+            row = self._build_nav_row(title, icon, position)
             self._list_box.append(row)
             self._nav_rows[page_id] = row
 
@@ -122,7 +175,7 @@ class StudioWindow(Adw.ApplicationWindow):
 
         return self._list_box
 
-    def _build_nav_row(self, title: str, icon_name: str) -> Gtk.ListBoxRow:
+    def _build_nav_row(self, title: str, icon_name: str, position: int) -> Gtk.ListBoxRow:
         """Build a single navigation row for the sidebar."""
         row = Gtk.ListBoxRow()
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -139,6 +192,9 @@ class StudioWindow(Adw.ApplicationWindow):
         box.append(label)
 
         row.set_child(box)
+
+        row.set_tooltip_text(f"Switch to {title} (Ctrl+{position})")
+        _set_accessible_label(row, f"Switch to {title}")
         return row
 
     def _build_page(self, page_id: str, title: str) -> Gtk.Widget:
@@ -193,6 +249,93 @@ class StudioWindow(Adw.ApplicationWindow):
             if nav_row is row:
                 self._stack.set_visible_child_name(page_id)
                 break
+
+    # --- Keyboard shortcuts (issue #8) ---
+
+    def _install_shortcut_actions(self):
+        """Register the window-scoped actions behind the shortcuts.
+
+        Actions are activatable directly (window.activate_action) even
+        when no Gtk.Application is attached; only the key bindings
+        need one (see _install_accels).
+        """
+        handlers = [
+            ("open-file", self._on_action_open_file),
+            ("scan", self._on_action_scan),
+            ("export", self._on_action_export),
+            ("cancel", self._on_action_cancel),
+            ("help", self._on_action_help),
+        ]
+        handlers.extend(
+            (f"page-{position}", self._on_action_page)
+            for position in range(1, len(PAGES) + 1)
+        )
+        for name, handler in handlers:
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", handler)
+            self.add_action(action)
+
+    def _install_accels(self):
+        """Attach the key accelerators for the shortcut actions.
+
+        Accelerators need the attached Gtk.Application (tests build
+        the window without one and activate actions directly). The
+        binding table is SHORTCUT_ACCELS.
+        """
+        app = self.get_application()
+        if app is None:
+            return
+        for action_name, accels in SHORTCUT_ACCELS.items():
+            app.set_accels_for_action(action_name, accels)
+
+    def _on_action_open_file(self, action, param):
+        """Ctrl+O — open a file into the Convert pane."""
+        self._list_box.select_row(self._nav_rows["convert"])
+        self._pages["convert"]._on_choose_input(None)
+
+    def _on_action_scan(self, action, param):
+        """Ctrl+S — start a scan, only when the scanner is ready.
+
+        The scan button's sensitivity is the existing readiness gate;
+        it is never bypassed.
+        """
+        self._list_box.select_row(self._nav_rows["scan"])
+        scan_page = self._pages["scan"]
+        if scan_page._scan_button.get_sensitive():
+            scan_page._on_scan(None)
+
+    def _on_action_export(self, action, param):
+        """Ctrl+E — export, only when the export button is ready."""
+        self._list_box.select_row(self._nav_rows["export"])
+        export_page = self._pages["export"]
+        if export_page._export_button.get_sensitive():
+            export_page._on_export(None)
+
+    def _on_action_page(self, action, param):
+        """Ctrl+1..Ctrl+7 — select the numbered sidebar pane."""
+        position = int(action.get_name().rsplit("-", 1)[1])
+        if 1 <= position <= len(PAGES):
+            page_id = PAGES[position - 1][0]
+            self._list_box.select_row(self._nav_rows[page_id])
+
+    def _on_action_cancel(self, action, param):
+        """Escape — ask the running conversion/queue to stop.
+
+        A harmless no-op when nothing is running: the flags are
+        cleared again at the next batch start.
+        """
+        self._pages["convert"].request_stop()
+        self._pages["queue"].request_stop()
+
+    def _on_action_help(self, action, param):
+        """F1 — show the keyboard shortcut list."""
+        dialog = Adw.MessageDialog(
+            heading="Keyboard Shortcuts",
+            body=SHORTCUT_HELP_TEXT,
+        )
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.present()
 
     # --- Cross-page communication ---
 

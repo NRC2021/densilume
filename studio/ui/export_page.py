@@ -25,6 +25,18 @@ from ..icc import (
 )
 
 
+def _set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8).
+
+    update_property is the GTK4 way to announce a control, but
+    PyGObject builds vary, so a failure is ignored rather than fatal.
+    """
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
 class ExportPage(Gtk.Box):
     """Export pane for archiving conversion results."""
 
@@ -74,6 +86,7 @@ class ExportPage(Gtk.Box):
             subtitle="Click to select where the archive will be written",
         )
         self._output_row.set_activatable(True)
+        self._output_row.set_tooltip_text("Choose the directory for the export archive")
         self._output_row.connect("activated", self._on_choose_dir)
         output_frame.add(self._output_row)
 
@@ -101,6 +114,7 @@ class ExportPage(Gtk.Box):
                 else CUSTOM_LABEL
             )
         self._profile_row.set_model(labels)
+        self._profile_row.set_tooltip_text("ICC profile embedded into the exported positive")
         saved_profile = (
             self._settings.get("export_profile", "srgb") if self._settings else "srgb"
         )
@@ -110,6 +124,7 @@ class ExportPage(Gtk.Box):
             else 0
         )
         self._profile_row.set_selected(initial)
+        _set_accessible_label(self._profile_row, "Embedded ICC profile")
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
@@ -118,6 +133,7 @@ class ExportPage(Gtk.Box):
             subtitle="Click to choose an .icc/.icm file",
         )
         self._custom_row.set_activatable(True)
+        self._custom_row.set_tooltip_text("Choose a custom .icc/.icm profile file")
         self._custom_row.connect("activated", self._on_choose_custom_profile)
         profile_frame.add(self._custom_row)
         saved_custom = (
@@ -139,6 +155,9 @@ class ExportPage(Gtk.Box):
             if self._settings
             else True
         )
+        self._contact_sheet_check.set_tooltip_text(
+            "Also write a JPEG contact sheet of all outputs"
+        )
         contact_row = Adw.ActionRow(title="Contact Sheet")
         contact_row.set_activatable(False)
         contact_row.add_prefix(self._contact_sheet_check)
@@ -151,6 +170,8 @@ class ExportPage(Gtk.Box):
             int(self._settings.get("jpeg_quality", 95)) if self._settings else 95
         )
         self._quality_spin.set_valign(Gtk.Align.CENTER)
+        self._quality_spin.set_tooltip_text("JPEG quality for the contact sheet (1–100)")
+        _set_accessible_label(self._quality_spin, "JPEG quality for the contact sheet")
         quality_row = Adw.ActionRow(
             title="JPEG Quality",
             subtitle="Compression quality for the contact sheet (1–100)",
@@ -170,6 +191,8 @@ class ExportPage(Gtk.Box):
         self._export_button.add_css_class("suggested-action")
         self._export_button.add_css_class("pill")
         self._export_button.set_size_request(200, 48)
+        self._export_button.set_tooltip_text("Export the archive (Ctrl+E)")
+        _set_accessible_label(self._export_button, "Export archive")
         self._export_button.connect("clicked", self._on_export)
         self._export_button.set_sensitive(False)
         button_box.append(self._export_button)

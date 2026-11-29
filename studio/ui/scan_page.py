@@ -25,6 +25,18 @@ from ..acquire import (
 )
 
 
+def _set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8).
+
+    update_property is the GTK4 way to announce a control, but
+    PyGObject builds vary, so a failure is ignored rather than fatal.
+    """
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
 class ScanPage(Gtk.Box):
     """Scan pane with device detection and 8-bit scan controls."""
 
@@ -54,6 +66,7 @@ class ScanPage(Gtk.Box):
         status_frame.add(self._status_row)
         self._refresh_button = Gtk.Button(label="Refresh")
         self._refresh_button.connect("clicked", self._on_refresh)
+        self._refresh_button.set_tooltip_text("Check again for a connected scanner")
         self._status_row.add_suffix(self._refresh_button)
         self.append(status_frame)
 
@@ -68,6 +81,7 @@ class ScanPage(Gtk.Box):
             res_model.append(r)
         self._res_row.set_model(res_model)
         self._res_row.set_selected(0)
+        self._res_row.set_tooltip_text("Scan resolution in dpi")
         self._res_row.connect("notify::selected", self._on_res_changed)
         settings_frame.add(self._res_row)
 
@@ -78,6 +92,7 @@ class ScanPage(Gtk.Box):
         source_model.append("Transparency Unit")
         self._source_row.set_model(source_model)
         self._source_row.set_selected(0)
+        self._source_row.set_tooltip_text("Scan source: flatbed glass or transparency unit")
         self._source_row.connect("notify::selected", self._on_source_changed)
         settings_frame.add(self._source_row)
 
@@ -88,6 +103,7 @@ class ScanPage(Gtk.Box):
         film_model.append("Positive Film")
         self._film_row.set_model(film_model)
         self._film_row.set_selected(0)
+        self._film_row.set_tooltip_text("Film type for the transparency unit")
         self._film_row.set_visible(False)  # hidden until TPU selected
         settings_frame.add(self._film_row)
 
@@ -109,6 +125,7 @@ class ScanPage(Gtk.Box):
             subtitle="Click to choose output location",
         )
         self._output_row.set_activatable(True)
+        self._output_row.set_tooltip_text("Choose where the scan file is saved")
         self._output_row.connect("activated", self._on_choose_output)
         output_frame.add(self._output_row)
 
@@ -126,6 +143,8 @@ class ScanPage(Gtk.Box):
         self._scan_button.add_css_class("suggested-action")
         self._scan_button.add_css_class("pill")
         self._scan_button.set_size_request(200, 48)
+        self._scan_button.set_tooltip_text("Start an 8-bit scan (Ctrl+S)")
+        _set_accessible_label(self._scan_button, "Start scan")
         self._scan_button.connect("clicked", self._on_scan)
         button_box.append(self._scan_button)
 
