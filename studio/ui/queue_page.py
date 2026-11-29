@@ -1,0 +1,303 @@
+"""Queue pane — batch conversion of multiple scan files.
+
+Lets the user add multiple scan files, select adapters, and run
+all conversions sequentially with progress feedback.
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gtk, GLib
+
+import os
+import threading
+from pathlib import Path
+
+from ..adapters import get_all_adapters
+
+
+class QueuePage(Gtk.Box):
+    """Queue pane for batch processing multiple scans."""
+
+    def __init__(self, **kwargs):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
+        self.set_margin_top(24)
+        self.set_margin_bottom(24)
+        self.set_margin_start(24)
+        self.set_margin_end(24)
+
+        self._queue = []  # list of {"path": str, "status": str, "result": dict}
+        self._running = False
+        self._adapters = {}
+
+        self._build_ui()
+        self._populate_adapters()
+
+    def _build_ui(self):
+        # --- Header ---
+        header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.append(header_box)
+
+        title = Gtk.Label()
+        title.set_markup("<span size='x-large' weight='bold'>Queue</span>")
+        title.set_halign(Gtk.Align.START)
+        header_box.append(title)
+
+        # --- File management ---
+        file_frame = Adw.PreferencesGroup(title="Scan Files")
+        self.append(file_frame)
+
+        add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        add_box.set_margin_top(4)
+        add_box.set_margin_bottom(4)
+
+        add_button = Gtk.Button(label="Add Files…")
+        add_button.connect("clicked", self._on_add_files)
+        add_box.append(add_button)
+
+        clear_button = Gtk.Button(label="Clear Queue")
+        clear_button.connect("clicked", self._on_clear)
+        add_box.append(clear_button)
+
+        add_row = Adw.ActionRow(title="Batch files")
+        add_row.set_activatable(False)
+        add_box.set_valign(Gtk.Align.CENTER)
+        add_row.add_suffix(add_box)
+        file_frame.add(add_row)
+
+        # --- File list ---
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_vexpand(True)
+        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_min_content_height(200)
+        self.append(scrolled)
+
+        self._file_list = Gtk.ListBox()
+        self._file_list.add_css_class("boxed-list")
+        scrolled.set_child(self._file_list)
+
+        # --- Adapter selection ---
+        adapter_frame = Adw.PreferencesGroup(title="Adapters")
+        self.append(adapter_frame)
+        self._adapter_frame = adapter_frame
+        self._adapter_checks = {}
+
+        # --- Controls ---
+        controls_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        controls_box.set_halign(Gtk.Align.CENTER)
+        controls_box.set_margin_top(8)
+        self.append(controls_box)
+
+        self._run_button = Gtk.Button(label="Run Queue")
+        self._run_button.add_css_class("suggested-action")
+        self._run_button.add_css_class("pill")
+        self._run_button.set_size_request(200, 48)
+        self._run_button.connect("clicked", self._on_run)
+        self._run_button.set_sensitive(False)
+        controls_box.append(self._run_button)
+
+        # --- Progress ---
+        self._progress_label = Gtk.Label(label="")
+        self._progress_label.set_halign(Gtk.Align.START)
+        self.append(self._progress_label)
+
+        self._progress_bar = Gtk.ProgressBar()
+        self._progress_bar.set_visible(False)
+        self.append(self._progress_bar)
+
+    def _populate_adapters(self):
+        """Create checkboxes for each available adapter."""
+        for adapter in get_all_adapters():
+            name = adapter.name
+            available = adapter.is_available()
+            self._adapters[name] = adapter
+
+            check = Gtk.CheckButton()
+            check.set_active(available and name in ("negpy", "darktable"))
+            check.set_sensitive(available)
+
+            row = Adw.ActionRow(
+                title=adapter.description or name,
+                subtitle=name + ("" if available else " (unavailable)"),
+            )
+            row.set_activatable(False)
+            check.set_valign(Gtk.Align.CENTER)
+            row.add_prefix(check)
+            self._adapter_frame.add(row)
+            self._adapter_checks[name] = check
+
+    def _on_add_files(self, button):
+        """Open a file chooser to add multiple files to the queue."""
+        dialog = Gtk.FileChooserNative(
+            title="Choose scan files",
+            action=Gtk.FileChooserAction.OPEN,
+            select_multiple=True,
+        )
+        filter_img = Gtk.FileFilter()
+        filter_img.set_name("Image files")
+        for ext in ["*.tiff", "*.tif", "*.ppm", "*.jpg", "*.jpeg", "*.png"]:
+            filter_img.add_pattern(ext)
+        dialog.add_filter(filter_img)
+        dialog.connect("response", self._on_files_chosen)
+        dialog.show()
+
+    def _on_files_chosen(self, dialog, response):
+        """Handle file selection."""
+        if response == Gtk.ResponseType.ACCEPT:
+            files = dialog.get_files()
+            for file in files:
+                path = file.get_path()
+                if path and Path(path).exists():
+                    self._add_to_queue(path)
+        dialog.destroy()
+        self._update_run_state()
+
+    def _add_to_queue(self, path):
+        """Add a file to the queue and create a list row."""
+        entry = {"path": path, "status": "pending", "result": None}
+        self._queue.append(entry)
+
+        row = Adw.ActionRow(
+            title=Path(path).name,
+            subtitle=path,
+        )
+        row.set_activatable(False)
+
+        status_icon = Gtk.Image.new_from_icon_name("content-loading-symbolic")
+        row.add_prefix(status_icon)
+        entry["row"] = row
+        entry["icon"] = status_icon
+
+        self._file_list.append(row)
+
+    def _on_clear(self, button):
+        """Clear all files from the queue."""
+        self._queue.clear()
+        child = self._file_list.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self._file_list.remove(child)
+            child = next_child
+        self._update_run_state()
+
+    def _get_selected_adapters(self):
+        """Return names of selected adapters."""
+        return [
+            name
+            for name, check in self._adapter_checks.items()
+            if check.get_active()
+        ]
+
+    def _update_run_state(self):
+        """Enable the run button if we have files and adapters."""
+        has_files = len(self._queue) > 0
+        has_adapters = any(c.get_active() for c in self._adapter_checks.values())
+        self._run_button.set_sensitive(has_files and has_adapters and not self._running)
+
+    def _on_run(self, button):
+        """Run all queued files through the selected adapters."""
+        if self._running:
+            return
+
+        selected = self._get_selected_adapters()
+        if not selected or not self._queue:
+            return
+
+        self._running = True
+        self._run_button.set_sensitive(False)
+        self._progress_bar.set_visible(True)
+
+        total_files = len(self._queue)
+        total_jobs = total_files * len(selected)
+        completed = 0
+
+        for entry in self._queue:
+            entry["status"] = "running"
+            GLib.idle_add(self._update_entry_icon, entry, "running")
+
+        def process_queue():
+            nonlocal completed
+            for entry in self._queue:
+                input_path = entry["path"]
+                input_dir = str(Path(input_path).parent)
+                base_name = Path(input_path).stem
+
+                for adapter_name in selected:
+                    adapter = self._adapters[adapter_name]
+                    out_dir = os.path.join(
+                        input_dir, f"{base_name}_converted", adapter_name
+                    )
+                    os.makedirs(out_dir, exist_ok=True)
+
+                    GLib.idle_add(
+                        self._set_progress_label,
+                        f"Processing {Path(input_path).name} with {adapter_name}…",
+                        completed / total_jobs,
+                    )
+
+                    try:
+                        result = adapter.convert(input_path, out_dir)
+                        entry["result"] = entry.get("result") or {}
+                        entry["result"][adapter_name] = {
+                            "status": "pass" if result.exit_code == 0 else "fail",
+                            "outputs": result.outputs,
+                            "warnings": result.warnings,
+                        }
+                    except Exception as e:
+                        entry["result"] = entry.get("result") or {}
+                        entry["result"][adapter_name] = {
+                            "status": "error",
+                            "outputs": [],
+                            "warnings": [str(e)],
+                        }
+
+                    completed += 1
+
+                entry["status"] = "done"
+                GLib.idle_add(self._update_entry_icon, entry, "done")
+
+            GLib.idle_add(self._queue_complete, total_files, selected)
+
+        thread = threading.Thread(target=process_queue, daemon=True)
+        thread.start()
+
+    def _set_progress_label(self, text, fraction):
+        """Update the progress label and bar (called from main thread)."""
+        self._progress_label.set_text(text)
+        self._progress_bar.set_fraction(fraction)
+        return GLib.SOURCE_REMOVE
+
+    def _update_entry_icon(self, entry, status):
+        """Update the status icon for a queue entry."""
+        icon_name = {
+            "pending": "content-loading-symbolic",
+            "running": "content-loading-symbolic",
+            "done": "emblem-ok-symbolic",
+            "error": "dialog-error-symbolic",
+        }.get(status, "dialog-question-symbolic")
+
+        if "icon" in entry and entry["icon"] is not None:
+            entry["icon"].set_from_icon_name(icon_name)
+        return GLib.SOURCE_REMOVE
+
+    def _queue_complete(self, total_files, adapters_used):
+        """Handle queue completion."""
+        self._running = False
+        self._progress_bar.set_visible(False)
+        self._run_button.set_sensitive(True)
+
+        # Count successes
+        total_jobs = total_files * len(adapters_used)
+        successes = sum(
+            1
+            for entry in self._queue
+            for info in (entry.get("result") or {}).values()
+            if info.get("status") == "pass"
+        )
+
+        self._progress_label.set_text(
+            f"Queue complete: {successes}/{total_jobs} conversions succeeded"
+        )
+        return GLib.SOURCE_REMOVE

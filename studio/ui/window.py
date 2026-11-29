@@ -17,6 +17,8 @@ from .convert_page import ConvertPage
 from .export_page import ExportPage
 from .calibration_page import CalibrationPage
 from .library_page import LibraryPage
+from .queue_page import QueuePage
+from .compare_page import ComparePage
 
 
 # Page definitions: (id, title, icon_name)
@@ -139,6 +141,10 @@ class StudioWindow(Adw.ApplicationWindow):
             page = CalibrationPage()
         elif page_id == "library":
             page = LibraryPage()
+        elif page_id == "queue":
+            page = QueuePage()
+        elif page_id == "compare":
+            page = ComparePage()
         else:
             page = self._build_placeholder_page(title, page_id)
 
@@ -190,9 +196,8 @@ class StudioWindow(Adw.ApplicationWindow):
         compare_page = self._pages.get("compare")
         if compare_page and hasattr(compare_page, "set_results"):
             compare_page.set_results(results)
-            # If the compare page exposes a selection callback, connect it
-            if hasattr(compare_page, "on_selection_changed"):
-                compare_page.on_selection_changed = self.on_compare_selection_changed
+            # Register the selection callback so Export gets updated
+            compare_page.selection_callback = self.on_compare_selection_changed
 
     def on_compare_selection_changed(self, selected_path):
         """Called by ComparePage when the user picks an output — feeds Export."""

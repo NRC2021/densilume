@@ -199,7 +199,7 @@ class ComparePage(Gtk.Box):
 
         # --- Header: adapter name + selection indicator ---
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        name_label = Gtk.Label(label=adapter_name)
+        name_label = Gtk.Label()
         name_label.set_markup(
             f"<b>{GLib.markup_escape_text(adapter_name)}</b>"
         )
@@ -273,6 +273,9 @@ class ComparePage(Gtk.Box):
         """Store the selection and refresh the visual state of all cards."""
         self._selected_output = output_path
         self._update_selection_ui()
+        # Notify the window if a callback is registered
+        if hasattr(self, "selection_callback") and self.selection_callback:
+            self.selection_callback(output_path)
 
     def _update_selection_ui(self):
         """Apply the selected style and update the selection label."""
