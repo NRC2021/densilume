@@ -92,6 +92,7 @@ no implementation is authorized.
 | CI-01 | CI pipeline ([GitHub #10](https://github.com/NRC2021/pickle-negatives/issues/10)) | Boss Pickle | Done 2026-11-29 via `feat/issue-10-ci-pipeline`: lint + import check + full suite on every push/PR; license regression now env-guarded; unused imports cleaned |
 | INS-06 | Install/uninstall scripts ([GitHub #6](https://github.com/NRC2021/pickle-negatives/issues/6)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-6-install-script`: user-local clean-copy install + launcher + .desktop + icon; required vs warn-only dependency checks; verified in an isolated fake $HOME incl. launcher smoke and idempotency |
 | DOC-09 | User manual ([GitHub #9](https://github.com/NRC2021/pickle-negatives/issues/9)) | Boss Pickle (worker agent) | Done 2026-11-29 via `docs/issue-9-user-manual`: `docs/USER_MANUAL.md` (461 lines, ten-step walkthrough, 28 UI strings verified against source), linked from README; limitations documented plainly |
+| KBD-08 | Keyboard shortcuts and accessibility ([GitHub #8](https://github.com/NRC2021/pickle-negatives/issues/8)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-8-shortcuts-a11y`: Ctrl+O/S/E, Ctrl+1..7, Escape (stop-between-items), F1 help; sensitivity gates preserved; tooltips + screen-reader labels; 11 tests incl. machine-checked accel uniqueness |
 
 ## Update rules
 

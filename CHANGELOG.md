@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Keyboard shortcuts and accessibility** (GitHub #8): window actions
+  with accelerators — `Ctrl+O` open file, `Ctrl+S` start scan (gated on
+  the existing scanner-readiness sensitivity, never bypassed), `Ctrl+E`
+  export (same gate), `Ctrl+1..7` switch panes, `Escape` requests a
+  stop of the running conversion/queue (effective before the next
+  adapter; the one in flight finishes — stated honestly in the F1
+  help), `F1` shows the shortcut list. Tooltips on every interactive
+  element across the five main panes; screen-reader labels via
+  `update_property`; focus traversal untouched. Escape also resets
+  remaining queue entries to pending. 11 new tests in
+  `tests/test_shortcuts.py`, including a machine-checked
+  no-conflicting-accels assertion.
 - **User manual** (GitHub #9): `docs/USER_MANUAL.md` — zero to a first
   archived positive in ten explicit steps, plus honest coverage of
   installation (`./install.sh` and repo-checkout paths), the scanning
