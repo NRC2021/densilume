@@ -31,6 +31,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
+| ISS-02 | Error recovery and retry logic for adapters ([GitHub #2](https://github.com/NRC2021/pickle-negatives/issues/2)) | Big Pickle | Plan written ([docs/plans/issue-2-adapter-recovery-fix.md](docs/plans/issue-2-adapter-recovery-fix.md)); awaiting orchestrator execution |
 
 ## Awaiting review
 
