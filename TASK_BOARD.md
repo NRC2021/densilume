@@ -32,6 +32,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
 | ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; acquisition blocked by USB I/O timeout (BLK-002); details in `research/epson_v550_sane.md` |
+| ENV-03 | Current ready-light / device state check | Big Pickle | Direct motherboard USB confirmed; ready light blinking; `epkowa` reports `Epson (unknown model)`; no scan attempted in this state |
 | NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
 
 ## Awaiting review

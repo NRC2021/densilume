@@ -321,5 +321,14 @@ completes, the fault is specific to the 16-bit path rather than the transport.
 If 8-bit also fails, test Epson's own `iscan` GUI to separate SANE from the
 hardware. No proprietary binary analysis is involved in either.
 
+**USB topology correction (2026-11-29):** the user confirmed the V550 is
+connected **directly to a motherboard USB port**, not through a hub. The hub
+hypothesis is therefore rejected. With the scanner's ready light blinking
+rather than solid, `lsusb` still shows `04b8:013b` but `scanimage -L` reports
+`epkowa:interpreter:001:030` as `Epson (unknown model)` — the post-failure
+state where the plugin cannot interrogate the device. No scan was attempted in
+this state. A blinking light while idle is treated as "not ready"; the next
+test requires a power cycle and a solid green light.
+
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.
