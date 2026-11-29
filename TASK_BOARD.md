@@ -29,8 +29,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
-| IMPL-P5 | Compare / QC pane | Big Pickle | Next up — needs the adapter outputs integrated into the GUI |
-| IMPL-P6 | Export / archive pane | Big Pickle | Pending |
+| IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
 
 ## Awaiting review
@@ -72,6 +71,11 @@ no implementation is authorized.
 | IMPL-P2 | GTK4/libadwaita GUI shell | Big Pickle | Done 2026-11-29. Window launches with 7 navigation pages (Scan, Library, Convert, Compare, Export, Queue, Calibration). Placeholder content |
 | IMPL-P3 | Scanner acquisition module | Big Pickle | Done 2026-11-29. `studio/acquire.py` detects V550, runs 8-bit scanimage, enforces 8-bit only, warns on 16-bit requests |
 | IMPL-P4 | Five converter adapters | General subagent + Big Pickle | Done 2026-11-29. All five tested end-to-end against the real TIFF: NegPy (2.6s), darktable (2.1s), Negative Vibes (4.3s), minilab (2.9s), FilmScanKit (510s). Stats match earlier trials |
+| IMPL-P5 | Compare / QC pane | General subagent | Done 2026-11-29. `studio/ui/compare_page.py` with thumbnails, stats, click-to-select, empty state |
+| IMPL-P6 | Export / archive | General subagent + Big Pickle | Done 2026-11-29. `studio/export.py` (export_scan, generate_contact_sheet, compute_checksums) + `studio/ui/export_page.py` GUI |
+| IMPL-P7 | Queue / batch mode | Big Pickle | Done 2026-11-29. `studio/ui/queue_page.py` with multi-file batch processing |
+| IMPL-P8 | Calibration | Big Pickle | Done 2026-11-29. `studio/ui/calibration_page.py` with Dmin measurement and XMP preset generation |
+| IMPL-LIB | Library page | Big Pickle | Done 2026-11-29. `studio/ui/library_page.py` with thumbnail grid and file selection |
 | GOV-01 | Governance and agent charters established | Big Pickle | `GOVERNANCE.md`, `AGENTS/` |
 | PLAN-01 | Roadmap and task board established | Big Pickle | `ROADMAP.md`, this board |
 | STD-01 | Development standards and source policy drafted | Big Pickle | `docs/standards.md`, `research/SOURCES.md` |
