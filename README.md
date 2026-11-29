@@ -63,6 +63,7 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 
 ## Quick links
 
+- **User manual:** [docs/USER_MANUAL.md](docs/USER_MANUAL.md) — zero to your first archived positive
 - [Governance and authority](GOVERNANCE.md)
 - [ADR-0003 — project direction decision](docs/decisions/ADR-0003-project-direction.md)
 - [ADR-0004 — canonical project name](docs/decisions/ADR-0004-project-name.md)
