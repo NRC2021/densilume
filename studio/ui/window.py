@@ -15,6 +15,7 @@ from gi.repository import Adw, Gtk, Gio, GLib
 from .scan_page import ScanPage
 from .convert_page import ConvertPage
 from .export_page import ExportPage
+from .calibration_page import CalibrationPage
 
 
 # Page definitions: (id, title, icon_name)
@@ -133,6 +134,8 @@ class StudioWindow(Adw.ApplicationWindow):
             page = ConvertPage()
         elif page_id == "export":
             page = ExportPage()
+        elif page_id == "calibration":
+            page = CalibrationPage()
         else:
             page = self._build_placeholder_page(title, page_id)
 
