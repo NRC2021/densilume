@@ -2,8 +2,8 @@
 
 **Canonical project name:** Pickle Negatives (chosen by Boss Pickle, 2026-11-29)  
 **Former project codename:** PickleScan  
-**Chief project authority / Chief Engineering Officer:** Boss Pickle  
-**Project coordinator:** Big Pickle  
+**Project owner:** River / Luz (human)  
+**Chief Engineering Officer & coordinator (agent):** Boss Pickle  
 **Current phase:** **Implementation** — Pickle Negatives Studio (GTK4/libadwaita)  
 **Direction:** [ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md)
 authorizes implementation; the "reuse existing software" principle from

@@ -1,6 +1,6 @@
 # PickleScan Development Standards
 
-**Status:** Draft, maintained by Big Pickle; approved by Boss Pickle at architecture gate.
+**Status:** Draft, maintained by Boss Pickle (agent); owner: River / Luz.
 
 ## Language and tooling
 
@@ -24,7 +24,7 @@
 - Branch naming: `agent/<agent-id>/<short-name>`.
 - Integration branches: `integration/<milestone>`.
 - Protected `main`; changes enter via reviewed integration.
-- One agent per shared file at a time; coordination through Big Pickle.
+- One agent per shared file at a time; coordination through Boss Pickle.
 - Commit messages: `<scope>: <imperative summary>` with issue/task ID where applicable.
 
 ## Research standards

@@ -1,7 +1,7 @@
 # Pickle Negatives Task Board
 
-**Maintainer:** Big Pickle  
-**Review authority:** Boss Pickle  
+**Maintainer / reviewer:** Boss Pickle (agent)  
+**Owner:** River / Luz  
 **Columns:** Backlog · Assigned · In progress · Awaiting review · Blocked · Completed
 
 ## Status note (2026-11-29)

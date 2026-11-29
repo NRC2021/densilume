@@ -1,7 +1,7 @@
 # PickleScan Master Roadmap
 
-**Owner:** Boss Pickle  
-**Maintained by:** Big Pickle  
+**Owner:** River / Luz  
+**Maintained by:** Boss Pickle (agent)  
 **Current state:** Phase 1 research complete. ADR-0003 is approved: existing
 software is to be reused and the greenfield build is parked. Phases 2–7 and
 ADR-0002 are parked indefinitely; no implementation is authorized.

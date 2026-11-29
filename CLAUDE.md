@@ -58,7 +58,7 @@ print(is_scanner_healthy())
 - GPL-3.0 license
 - No sudo, no pip, no VueScan, no reverse engineering
 - Original scans are never modified
-- Git at `~/.local/bin/git`; commit as `Big Pickle <big-pickle@localhost>`
+- Git at `~/.local/bin/git`; commit as `Boss Pickle <boss-pickle@localhost>`
 - 16-bit acquisition is a verified hardware limitation — don't try to "fix" it
 - Current release: 0.0.1; next release 1.0.1 requires all GitHub Issues closed
 
