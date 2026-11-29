@@ -1,4 +1,4 @@
-# PickleScan Task Board
+# Pickle Negatives Task Board
 
 **Maintainer:** Big Pickle  
 **Review authority:** Boss Pickle  
@@ -6,13 +6,14 @@
 
 ## Status note (2026-11-29)
 
-[ADR-0003](docs/decisions/ADR-0003-project-direction.md) is **approved**: option
-A adopted, existing scanning software to be used for real work, greenfield build
-parked. ADR-0002 and Phases 2–7 are parked indefinitely. No implementation work
-is assigned and no application code is authorized.
+[ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md) is
+**approved**: implementation of Pickle Negatives Studio is authorized.
+This supersedes the "no application code" restriction in ADR-0003; the
+"reuse existing software" principle remains in force. The canonical name is
+**Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-project-name.md)).
 
-The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-project-name.md));
-`PickleScan` is the historical codename. The local repository is private.
+Current implementation plan:
+[`docs/plans/pickle-negatives-studio.md`](docs/plans/pickle-negatives-studio.md).
 
 ## Blocked
 
@@ -28,10 +29,10 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
-| ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; 8-bit acquisition verified; 16-bit path verified as unavailable; details in `research/epson_v550_sane.md` |
-| NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
-
-ENV-03 and ENV-04 are complete (see Completed).
+| IMPL-P4 | Build five converter adapters | General subagent | In progress — implementing NegPy, darktable, Negative Vibes, minilab, FilmScanKit wrappers in `studio/adapters/` |
+| IMPL-P5 | Compare / QC pane | Big Pickle | Pending P4 completion |
+| IMPL-P6 | Export / archive pane | Big Pickle | Pending P4 completion |
+| NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
 
 ## Awaiting review
 
@@ -67,6 +68,10 @@ no implementation is authorized.
 | BLK-001 | Git availability / repository scaffold | Big Pickle | Resolved: `git 2.53.0` at `~/.local/bin/git`; local repo initialized on `main` |
 | ENV-01 | Verify ADR-0003 environment claims | Big Pickle | Done 2026-11-29; recorded in `research/feature_parity_matrix.md` |
 | ENV-05 | Local tooling / install-capability audit | Explore subagent | Done 2026-11-29. Found local `FilmScanKit` venv with numpy/scipy/cv2/rawpy/tifffile/onnxruntime, darktable 5.4 snap, flathub remote, cargo, curl/wget, and network access; no sudo, pip, uv, pipx, ImageMagick CLI or VIPS CLI. No installs performed |
+| IMPL-P0 | Governance gate: ADR-0005/0006 | Boss Pickle | Approved 2026-11-29. Implementation authorized, SilverFast gaps documented |
+| IMPL-P1 | Persist tools to `~/.local/opt/pickle-negatives/` | Big Pickle | Done 2026-11-29. NegPy AppImage, nv-cli, minilab, XMPs, build shims all persisted with SHA-256 manifest |
+| IMPL-P2 | GTK4/libadwaita GUI shell | Big Pickle | Done 2026-11-29. Window launches with 7 navigation pages (Scan, Library, Convert, Compare, Export, Queue, Calibration). Placeholder content |
+| IMPL-P3 | Scanner acquisition module | Big Pickle | Done 2026-11-29. `studio/acquire.py` detects V550, runs 8-bit scanimage, enforces 8-bit only, warns on 16-bit requests |
 | GOV-01 | Governance and agent charters established | Big Pickle | `GOVERNANCE.md`, `AGENTS/` |
 | PLAN-01 | Roadmap and task board established | Big Pickle | `ROADMAP.md`, this board |
 | STD-01 | Development standards and source policy drafted | Big Pickle | `docs/standards.md`, `research/SOURCES.md` |
