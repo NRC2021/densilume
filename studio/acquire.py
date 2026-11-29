@@ -8,7 +8,6 @@ attempts higher bit depths.
 No scanner access occurs on import. All operations are explicit.
 """
 
-import os
 import re
 import subprocess
 import time

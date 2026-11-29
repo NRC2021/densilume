@@ -13,14 +13,12 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib, Gio
 
 import os
-import json
 import threading
 from pathlib import Path
 from datetime import datetime
 
 from ..icc import (
     CUSTOM_LABEL,
-    CUSTOM_CHOICE,
     NAMED_PROFILES,
     available_choices,
     get_profile,

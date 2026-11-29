@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint, imports and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install GTK4/libadwaita GObject introspection and Pillow
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            python3-pil python3-gi gir1.2-gtk-4.0 gir1.2-adwaita-1
+
+      - name: Verify imports
+        run: |
+          python3 -c "import PIL; print('Pillow', PIL.__version__)"
+          python3 -c "import gi; gi.require_version('Gtk', '4.0'); from gi.repository import Gtk; print('GTK', Gtk.get_major_version())"
+          python3 -c "import gi; gi.require_version('Adw', '1'); from gi.repository import Adw; print('libadwaita OK')"
+          python3 -c "import studio.adapters, studio.settings, studio.icc, studio.export, studio.acquire; print('studio imports OK')"
+
+      - name: Lint (ruff: syntax errors, unused imports, undefined names)
+        run: |
+          python3 -m pip install --quiet --disable-pip-version-check ruff
+          ruff check --select E9,F401,F821,F823 studio/ tests/
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v

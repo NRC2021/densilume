@@ -11,15 +11,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, Gdk, GdkPixbuf, GLib
+from gi.repository import Adw, Gtk, GdkPixbuf
 
-import os
-import math
 import re
 from pathlib import Path
 from datetime import datetime
-
-from ..adapters.base import image_stats
 
 
 def srgb_to_linear(value: float) -> float:

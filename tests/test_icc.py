@@ -38,7 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from PIL import Image, ImageCms  # noqa: E402
+from PIL import Image  # noqa: E402
 
 from studio import icc  # noqa: E402
 from studio.adapters.base import sha256_file  # noqa: E402
@@ -326,7 +326,7 @@ class ExportProfileGuiTests(unittest.TestCase):
 
             gi.require_version("Gtk", "4.0")
             gi.require_version("Adw", "1")
-            from gi.repository import Adw, Gtk
+            from gi.repository import Gtk
         except Exception as exc:  # pragma: no cover - env dependent
             raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
         if not Gtk.init_check():

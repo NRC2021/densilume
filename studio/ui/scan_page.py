@@ -20,7 +20,6 @@ from ..acquire import (
     list_scanners,
     is_scanner_healthy,
     scan_8bit,
-    scan_16bit_unsupported,
     ScannerNotReady,
     AcquisitionError,
 )
