@@ -31,7 +31,6 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
-| ISS-02 | Error recovery and retry logic for adapters ([GitHub #2](https://github.com/NRC2021/pickle-negatives/issues/2)) | Big Pickle | Plan written ([docs/plans/issue-2-adapter-recovery-fix.md](docs/plans/issue-2-adapter-recovery-fix.md)); awaiting orchestrator execution |
 
 ## Awaiting review
 
@@ -83,6 +82,7 @@ no implementation is authorized.
 | BLG-01 | Detailed implementation backlog drafted | Big Pickle | `backlog/implementation_backlog.md` |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Six files in `research/`; retained as learning record |
 | REP-01 | Initial documentation commit | Big Pickle | `9a1562c` — documentation only; no application code |
+| ISS-02 | Error recovery and retry logic for adapters ([GitHub #2](https://github.com/NRC2021/pickle-negatives/issues/2)) | Big Pickle | Fixed via `feat/issue-2-adapter-recovery` — run_with_recovery (fatal/retryable classification, exponential backoff) + shared Recovery group; verified V1–V6 (2026-11-29) |
 | BUG-11 | Right-click "Open With" launch crash ([GitHub #11](https://github.com/NRC2021/pickle-negatives/issues/11)) | Big Pickle | Fixed via `fix/issue-11-open-with` — HANDLES_OPEN + do_open routing; verified V1–V5 (2026-11-29) |
 | LIC-07 | Resolve FilmScanKit license ([GitHub #7](https://github.com/NRC2021/pickle-negatives/issues/7)) | Big Pickle | Fixed via `fix/issue-7-filmscankit-license` — GPL-3.0 LICENSE + Apache-2.0 THIRD_PARTY.md added to FilmScanKit; compliance doc updated; `tests/test_filmscankit_license.py` passes (2026-11-29) |
 
