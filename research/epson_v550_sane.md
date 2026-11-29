@@ -357,5 +357,15 @@ over 215.9 × 297.18 mm. Result: `3392x4679 pixels at 24 bits/pixel`, `read
 16-bit attempt. This confirms reliable 8-bit acquisition and isolates the
 16-bit path as the sole observed failure.
 
+**Epson `iscan` GUI test (2026-11-29):** the user saved
+`/home/river/Downloads/Test.tiff`, 648,432 bytes, 368 × 584 px, 400 dpi,
+PhotometricInterpretation RGB. TIFF `BitsPerSample` is `(8, 8, 8)` — i.e.
+**24-bit RGB, not 48-bit**. Luma mean 46.03, stddev 67.53, range 0–255 confirms
+real content. So `iscan` can acquire successfully in 8-bit mode, but this file
+does not test the 16-bit path. The user needs to confirm which colour-depth
+setting was selected and rescan with an explicit 48-bit / 16-bit-per-channel
+mode if `iscan` offers it; otherwise the high-bit-depth limitation remains
+unresolved.
+
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.
