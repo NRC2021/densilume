@@ -18,7 +18,7 @@ The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-p
 
 | ID | Item | Owner | Blocker | Escalation |
 |----|------|-------|---------|------------|
-| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle / subagents | Flatpak had only Oversteer; no AppImage found in the initial shallow search; no pip; `sudo` needs a password | Trials now in progress in parallel (TRL-01–03) against the verified 8-bit TIFF. 8-bit acquisition is available, so this no longer depends on high-bit-depth capture |
+| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle / subagents | Initial shallow search found only Oversteer, no AppImage, no pip; `sudo` needs a password | Trials now in progress in parallel (TRL-01–04) against the verified 8-bit TIFF. 8-bit acquisition is available, so this no longer depends on high-bit-depth capture |
 
 BLK-001 and BLK-002 are resolved (see Completed). BLK-002 is closed as a
 **verified limitation**, not as a successful 16-bit scan.
@@ -32,10 +32,10 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
 | ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; 8-bit acquisition verified; 16-bit path verified as unavailable; details in `research/epson_v550_sane.md` |
-| ENV-05 | Local tooling / install-capability audit | Explore subagent | In progress; no installs, no sudo, no scanner access; results to be recorded when returned |
 | TRL-01 | Trial Negative Vibes on the 8-bit TIFF | General subagent | In progress; user-local install attempted from official sources only; no VueScan, no reverse engineering |
 | TRL-02 | Trial minilab on the 8-bit TIFF | General subagent | In progress; user-local install attempted from official sources only; no VueScan, no reverse engineering |
-| TRL-03 | Trial NegPy on the 8-bit TIFF | General subagent | In progress; user-local install attempted without sudo/pip; no VueScan, no reverse engineering |
+| TRL-03 | Trial NegPy on the 8-bit TIFF | General subagent | In progress; redirected to the locally installed `FilmScanKit` venv, which implements the NegPy/negadoctor log-density inversion approach; no sudo/pip |
+| TRL-04 | Trial darktable `negadoctor` on the 8-bit TIFF | General subagent | In progress; darktable 5.4 snap already installed; non-interactive/XMP route under investigation |
 | NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
 
 ENV-03 and ENV-04 are complete (see Completed).
@@ -68,6 +68,7 @@ no implementation is authorized.
 | DEC-01 | Approve or reject ADR-0003 | Boss Pickle | Approved |
 | BLK-001 | Git availability / repository scaffold | Big Pickle | Resolved: `git 2.53.0` at `~/.local/bin/git`; local repo initialized on `main` |
 | ENV-01 | Verify ADR-0003 environment claims | Big Pickle | Done 2026-11-29; recorded in `research/feature_parity_matrix.md` |
+| ENV-05 | Local tooling / install-capability audit | Explore subagent | Done 2026-11-29. Found local `FilmScanKit` venv with numpy/scipy/cv2/rawpy/tifffile/onnxruntime, darktable 5.4 snap, flathub remote, cargo, curl/wget, and network access; no sudo, pip, uv, pipx, ImageMagick CLI or VIPS CLI. No installs performed |
 | GOV-01 | Governance and agent charters established | Big Pickle | `GOVERNANCE.md`, `AGENTS/` |
 | PLAN-01 | Roadmap and task board established | Big Pickle | `ROADMAP.md`, this board |
 | STD-01 | Development standards and source policy drafted | Big Pickle | `docs/standards.md`, `research/SOURCES.md` |
