@@ -1,8 +1,8 @@
 """Main window for Pickle Negatives Studio.
 
 GTK4/libadwaita shell with sidebar navigation and a Gtk.Stack for
-content pages. Scan and Convert pages are fully functional; other
-pages are placeholders being filled in by subsequent phases.
+content pages. Scan, Convert, and Export pages are functional;
+Compare is wired to accept results; other pages are placeholders.
 """
 
 import gi
@@ -14,6 +14,7 @@ from gi.repository import Adw, Gtk, Gio, GLib
 
 from .scan_page import ScanPage
 from .convert_page import ConvertPage
+from .export_page import ExportPage
 
 
 # Page definitions: (id, title, icon_name)
@@ -37,6 +38,8 @@ class StudioWindow(Adw.ApplicationWindow):
         self.set_default_size(1200, 800)
 
         self._pages = {}
+        self._last_scan_path = None
+        self._last_convert_results = None
         self._build_ui()
 
     def _build_ui(self):
@@ -123,11 +126,13 @@ class StudioWindow(Adw.ApplicationWindow):
         return row
 
     def _build_page(self, page_id: str, title: str) -> Gtk.Widget:
-        """Build a content page — real pages for scan/convert, placeholders for the rest."""
+        """Build a content page — real pages for functional panes, placeholders for the rest."""
         if page_id == "scan":
             page = ScanPage()
         elif page_id == "convert":
             page = ConvertPage()
+        elif page_id == "export":
+            page = ExportPage()
         else:
             page = self._build_placeholder_page(title, page_id)
 
@@ -167,13 +172,28 @@ class StudioWindow(Adw.ApplicationWindow):
     # --- Cross-page communication ---
 
     def on_scan_complete(self, scan_path):
-        """Called by ScanPage when a scan finishes — feeds the Convert page."""
+        """Called by ScanPage — feeds the Convert page and remembers the path."""
+        self._last_scan_path = scan_path
         convert_page = self._pages.get("convert")
         if convert_page and isinstance(convert_page, ConvertPage):
             convert_page.set_input_path(scan_path)
 
     def on_convert_complete(self, results):
-        """Called by ConvertPage when conversions finish — feeds the Compare page."""
+        """Called by ConvertPage — feeds the Compare and Export pages."""
+        self._last_convert_results = results
         compare_page = self._pages.get("compare")
         if compare_page and hasattr(compare_page, "set_results"):
             compare_page.set_results(results)
+            # If the compare page exposes a selection callback, connect it
+            if hasattr(compare_page, "on_selection_changed"):
+                compare_page.on_selection_changed = self.on_compare_selection_changed
+
+    def on_compare_selection_changed(self, selected_path):
+        """Called by ComparePage when the user picks an output — feeds Export."""
+        export_page = self._pages.get("export")
+        if export_page and isinstance(export_page, ExportPage):
+            export_page.set_export_data(
+                original_path=self._last_scan_path,
+                selected_output=selected_path,
+                adapter_results=self._last_convert_results,
+            )
