@@ -17,12 +17,10 @@ Current implementation plan:
 
 ## Blocked
 
-| ID | Item | Owner | Notes |
-|----|------|-------|-------|
-| BLK-005 | Default fine-grained PAT cannot assign, label, comment or open PRs ([GitHub #13](https://github.com/NRC2021/pickle-negatives/issues/13)) | River / Luz (account owner) | Re-verified 2026-11-29: `gh issue comment` still fails with `Resource not accessible by personal access token (addComment)` on the default token. Widening PAT scopes is a web-UI-only owner action — exact click path, keyring-update note and post-fix verification matrix in [`docs/plans/issue-13-pat-scope-widening.md`](docs/plans/issue-13-pat-scope-widening.md). The classic-PAT fallback in the `origin` remote keeps agent operations working meanwhile |
-
-BLK-001, BLK-002 and BLK-004 are resolved (see Completed). BLK-002 is
-closed as a **verified limitation**, not as a successful 16-bit scan.
+_None currently open._ BLK-001, BLK-002, BLK-004 and BLK-005 are
+resolved (see Completed). BLK-002 is closed as a **verified limitation**,
+not as a successful 16-bit scan. BLK-005 closed after the owner issued a
+new fine-grained PAT and the V1–V6 matrix passed with the default token.
 NAME-02 is deferred rather than blocked.
 
 ## Assigned
@@ -35,7 +33,6 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
-| ISS-13 | PAT scope widening ([GitHub #13](https://github.com/NRC2021/pickle-negatives/issues/13)) | Boss Pickle | Owner-action plan + verification matrix prepared (`docs/plans/issue-13-pat-scope-widening.md`); **blocked on BLK-005** |
 
 ## Awaiting review
 
@@ -99,6 +96,7 @@ no implementation is authorized.
 | DOC-09 | User manual ([GitHub #9](https://github.com/NRC2021/pickle-negatives/issues/9)) | Boss Pickle (worker agent) | Done 2026-11-29 via `docs/issue-9-user-manual`: `docs/USER_MANUAL.md` (461 lines, ten-step walkthrough, 28 UI strings verified against source), linked from README; limitations documented plainly |
 | KBD-08 | Keyboard shortcuts and accessibility ([GitHub #8](https://github.com/NRC2021/pickle-negatives/issues/8)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-8-shortcuts-a11y`: Ctrl+O/S/E, Ctrl+1..7, Escape (stop-between-items), F1 help; sensitivity gates preserved; tooltips + screen-reader labels; 11 tests incl. machine-checked accel uniqueness |
 | FRM-05 | Multi-frame strip auto-detection ([GitHub #5](https://github.com/NRC2021/pickle-negatives/issues/5)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-5-frame-detection`: pure-Pillow two-axis row projection in `studio/framedetect.py` + Frames group on Convert; acceptance automated on synthetic 6-frame strips (±0.5 px); 10 tests; scanner stubbed in all GUI tests |
+| ISS-13 | PAT scope widening ([GitHub #13](https://github.com/NRC2021/pickle-negatives/issues/13)) | River / Luz (owner) + Boss Pickle | Done 2026-11-29. BLK-005 held: the default token was a read-only-mode PAT that no permission edit could fix; the owner issued a **new** fine-grained PAT (Issues/Pull requests/Contents = read & write) which was imported into the `gh` keyring. V1–V6 verified live with the default token alone: comment, label create/delete, assignee retention, fresh-issue assignee+label retention (probe #30, closed), PR create+merge, and de-tokenized push via the gh credential helper. `origin` no longer embeds a classic PAT; fallback pattern retired in AGENTS.md and the issue-11 plan |
 
 ## Update rules
 

@@ -136,6 +136,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Default `gh` token now covers issue/PR management** (GitHub #13): a
+  new fine-grained PAT (Issues, Pull requests, Contents: read & write)
+  replaced the read-only one, so `gh issue comment`, `gh label create`,
+  `gh issue edit --add-assignee`, `gh pr create` and `gh pr merge` all
+  work with the default token — verified live (V1–V6 in
+  `docs/plans/issue-13-pat-scope-widening.md`), including a fresh issue
+  that retains its assignee and label with no silent drops. The
+  `origin` remote URL no longer embeds a classic PAT: git
+  authentication goes through the `gh` credential helper
+  (`gh auth setup-git`), and the classic-PAT fallback pattern from the
+  #11 orchestration is retired.
+
 - **Non-TIFF "Open With" silence** (GitHub #14): files the workflow
   cannot use are no longer silently ignored — the window raises an
   `Adw.Toast` ("Not a TIFF scan — only .tif/.tiff files can be opened",

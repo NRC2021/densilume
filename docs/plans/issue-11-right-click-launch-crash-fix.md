@@ -16,6 +16,12 @@ existing Convert/Queue workflow. Also fix the swallowed exit code in the
 
 ## Constraints + conventions
 
+> **Retired (2026-11-29, issue #13):** the GitHub auth fallback below
+> (classic PAT from the remote URL) is no longer needed — and no longer
+> possible, since the `origin` remote is de-tokenized. The default
+> fine-grained PAT now covers all issue/PR operations. The note is kept
+> as a historical record of the #11 orchestration.
+
 - **Hard constraints (project AGENTS.md):** no sudo, no pip, no VueScan, no
   reverse engineering, originals never modified. Nothing in this plan needs
   any of them.
