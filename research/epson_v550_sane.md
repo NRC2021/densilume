@@ -347,5 +347,15 @@ test 16-bit in Epson's `iscan` GUI; if that also fails, record high-bit-depth as
 a verified device/backend limitation for this setup and use 8-bit for the first
 real scan.
 
+**First successful real scan (2026-11-29):** after another power cycle, device
+`epkowa:interpreter:001:041` completed a full-platen 8-bit Color scan at 400 dpi
+over 215.9 × 297.18 mm. Result: `3392x4679 pixels at 24 bits/pixel`, `read
+47613504 bytes in total`, exit 0, valid 46 MiB TIFF at
+`/tmp/opencode/pickle_negatives_first_real_scan.tiff`. Luma statistics
+(mean 74.29, stddev 50.08, range 5–255) confirm non-blank content. `scanimage
+-L` still identified the V550 correctly after the scan, unlike after every
+16-bit attempt. This confirms reliable 8-bit acquisition and isolates the
+16-bit path as the sole observed failure.
+
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.
