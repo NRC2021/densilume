@@ -19,15 +19,31 @@ class StudioApp(Adw.Application):
     def __init__(self):
         super().__init__(
             application_id=APP_ID,
-            flags=Gio.ApplicationFlags.FLAGS_NONE,
+            flags=Gio.ApplicationFlags.HANDLES_OPEN,
         )
         self._window = None
 
-    def do_activate(self):
-        """Called when the application is activated."""
+    def _ensure_window(self):
+        """Create the window on first use. Shared by activate and open."""
         if self._window is None:
             self._window = StudioWindow(application=self)
-        self._window.present()
+        return self._window
+
+    def do_activate(self):
+        """Called when the application is activated (no files)."""
+        self._ensure_window().present()
+
+    def do_open(self, files, n_files, hint):
+        """Called when files are opened via the file manager (`%F`).
+
+        With files present GApplication emits ``open`` instead of
+        ``activate``, so this method must create and present the window.
+        This PyGObject build passes the file count as a separate argument.
+        """
+        window = self._ensure_window()
+        window.present()
+        paths = [f.get_path() for f in files if f.get_path() is not None]
+        window.handle_opened_files(paths)
 
     def do_startup(self):
         """Set up actions and accelerators on startup."""

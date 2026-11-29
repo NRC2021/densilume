@@ -5,6 +5,8 @@ content pages. Scan, Convert, and Export pages are functional;
 Compare is wired to accept results; other pages are placeholders.
 """
 
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -208,3 +210,25 @@ class StudioWindow(Adw.ApplicationWindow):
                 selected_output=selected_path,
                 adapter_results=self._last_convert_results,
             )
+
+    def handle_opened_files(self, paths):
+        """Route files opened via the file manager ("Open With").
+
+        TIFF files only. A single TIFF feeds the Convert page (same path
+        as a completed scan, so Export has the original); several TIFFs
+        feed the Queue page. Returns the number of files routed.
+        """
+        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
+        if not tiffs:
+            return 0
+
+        if len(tiffs) == 1:
+            path = tiffs[0]
+            self._last_scan_path = path
+            self._pages["convert"].set_input_path(path)
+            self._list_box.select_row(self._nav_rows["convert"])
+        else:
+            for path in tiffs:
+                self._pages["queue"]._add_to_queue(path)
+            self._list_box.select_row(self._nav_rows["queue"])
+        return len(tiffs)
