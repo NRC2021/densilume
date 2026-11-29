@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Installation scripts** (GitHub #6): `install.sh` and `uninstall.sh`
+  at the repo root — fully user-local (no sudo), idempotent clean-copy
+  install to `~/.local/share/pickle-negatives/` with a launcher at
+  `~/.local/bin/pickle-negatives-studio`, a `.desktop` entry, and the
+  hicolor icon. Required dependencies (python3, Pillow, GTK4 +
+  libadwaita) abort the install when missing; scanimage and the
+  converter adapters are honest warnings only. `uninstall.sh` removes
+  exactly the four artifacts and deliberately preserves user settings.
+  Verified end to end in an isolated fake `$HOME`: install → launcher
+  smoke (app stays up) → uninstall (zero leftovers) → idempotent
+  re-install.
 - **CI pipeline** (GitHub #10): `.github/workflows/ci.yml` runs on every
   push and pull request — ruff lint (syntax errors, unused imports,
   undefined names), an import smoke check for GTK4/libadwaita and all

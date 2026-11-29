@@ -90,6 +90,7 @@ no implementation is authorized.
 | UX-14 | Non-TIFF Open With toast ([GitHub #14](https://github.com/NRC2021/pickle-negatives/issues/14)) | Boss Pickle | Done 2026-11-29 via `fix/issue-14-open-with-toast`: `Adw.ToastOverlay` + skip notification; TIFF routing unchanged; `tests/test_open_with.py` covers all acceptance criteria |
 | ICC-01 | ICC profile management on Export ([GitHub #4](https://github.com/NRC2021/pickle-negatives/issues/4)) | Boss Pickle | Done 2026-11-29 via `feat/issue-4-icc-profiles`: `studio/icc.py` (sRGB/Adobe RGB/ProPhoto/custom, system files + builtin fallback), embedding into archived positives, manifest records the assignment; `tests/test_icc.py` (18 tests incl. hash-consistency and original-untouched checks) |
 | CI-01 | CI pipeline ([GitHub #10](https://github.com/NRC2021/pickle-negatives/issues/10)) | Boss Pickle | Done 2026-11-29 via `feat/issue-10-ci-pipeline`: lint + import check + full suite on every push/PR; license regression now env-guarded; unused imports cleaned |
+| INS-06 | Install/uninstall scripts ([GitHub #6](https://github.com/NRC2021/pickle-negatives/issues/6)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-6-install-script`: user-local clean-copy install + launcher + .desktop + icon; required vs warn-only dependency checks; verified in an isolated fake $HOME incl. launcher smoke and idempotency |
 
 ## Update rules
 
