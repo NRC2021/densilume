@@ -18,7 +18,7 @@ The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-p
 
 | ID | Item | Owner | Blocker | Escalation |
 |----|------|-------|---------|------------|
-| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle | Flatpak has only Oversteer; no Negative Vibes/minilab/NegPy AppImage found; no pip; `sudo` needs a password | Needs a user-supplied AppImage/Flatpak or approval to install. 8-bit TIFFs are now available, so this no longer depends on high-bit-depth acquisition |
+| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle / subagents | Flatpak had only Oversteer; no AppImage found in the initial shallow search; no pip; `sudo` needs a password | Trials now in progress in parallel (TRL-01–03) against the verified 8-bit TIFF. 8-bit acquisition is available, so this no longer depends on high-bit-depth capture |
 
 BLK-001 and BLK-002 are resolved (see Completed). BLK-002 is closed as a
 **verified limitation**, not as a successful 16-bit scan.
@@ -32,6 +32,10 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
 | ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; 8-bit acquisition verified; 16-bit path verified as unavailable; details in `research/epson_v550_sane.md` |
+| ENV-05 | Local tooling / install-capability audit | Explore subagent | In progress; no installs, no sudo, no scanner access; results to be recorded when returned |
+| TRL-01 | Trial Negative Vibes on the 8-bit TIFF | General subagent | In progress; user-local install attempted from official sources only; no VueScan, no reverse engineering |
+| TRL-02 | Trial minilab on the 8-bit TIFF | General subagent | In progress; user-local install attempted from official sources only; no VueScan, no reverse engineering |
+| TRL-03 | Trial NegPy on the 8-bit TIFF | General subagent | In progress; user-local install attempted without sudo/pip; no VueScan, no reverse engineering |
 | NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
 
 ENV-03 and ENV-04 are complete (see Completed).
