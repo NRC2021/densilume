@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import Optional
 
 from ._common import (
+    command_to_str,
     manifest_tool_version,
     package_result,
     snapshot_files,
 )
-from ._common import command_to_str as join_command
 from .base import BaseAdapter, ConversionResult, run_tool
 
 FILMSCANKIT_DIR = Path.home() / "Applications" / "FilmScanKit"
@@ -66,7 +66,7 @@ class FilmScanKitAdapter(BaseAdapter):
 
         if not Path(input_path).exists():
             return package_result(
-                self.name, version, "(not run)", -1, 0.0, out_dir, warnings
+                self.name, version, command_to_str([]), -1, 0.0, out_dir, warnings
             )
         if not self.is_available():
             warnings.append(
@@ -74,7 +74,7 @@ class FilmScanKitAdapter(BaseAdapter):
                 f"{self.project_dir}"
             )
             return package_result(
-                self.name, version, "(not run)", -1, 0.0, out_dir, warnings
+                self.name, version, command_to_str([]), -1, 0.0, out_dir, warnings
             )
 
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -106,7 +106,7 @@ class FilmScanKitAdapter(BaseAdapter):
         return package_result(
             self.name,
             version,
-            f"(cwd: {self.project_dir}) " + join_command(command),
+            f"(cwd: {self.project_dir}) " + command_to_str(command),
             exit_code,
             duration,
             out_dir,

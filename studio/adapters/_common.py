@@ -49,11 +49,17 @@ def package_result(
     """Hash and profile every new output file and persist the manifest.
 
     Always returns a ConversionResult, even when the tool failed: partial
-    outputs produced before a failure are still recorded.
+    outputs produced before a failure are still recorded. The adapter's
+    own manifest file is never listed as an output — this also keeps the
+    result self-consistent if another process concurrently writes a file
+    of the same name into a shared output directory.
     """
+    manifest_name = f"{adapter_name}_manifest.json"
     hashes = {}
     stats = {}
-    outputs = new_files(output_dir, before)
+    outputs = [
+        path for path in new_files(output_dir, before) if path.name != manifest_name
+    ]
     for path in outputs:
         relative = str(path.relative_to(output_dir))
         try:

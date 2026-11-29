@@ -1,8 +1,8 @@
 """Main window for Pickle Negatives Studio.
 
 GTK4/libadwaita shell with sidebar navigation and a Gtk.Stack for
-content pages. Each page is a placeholder in the P2 phase; content
-will be filled in subsequent phases.
+content pages. Scan and Convert pages are fully functional; other
+pages are placeholders being filled in by subsequent phases.
 """
 
 import gi
@@ -12,18 +12,19 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk, Gio, GLib
 
-from pathlib import Path
+from .scan_page import ScanPage
+from .convert_page import ConvertPage
 
 
-# Page definitions: (id, title, icon_name, subtitle)
+# Page definitions: (id, title, icon_name)
 PAGES = [
-    ("scan", "Scan", "scanner", "Acquire from the Epson V550 (8-bit)"),
-    ("library", "Library", "folder-pictures", "Browse and organize scans"),
-    ("convert", "Convert", "preferences-color-symbolic", "Run converter adapters"),
-    ("compare", "Compare", "zoom-fit-best", "Side-by-side output comparison"),
-    ("export", "Export", "document-save", "Archive with manifests"),
-    ("queue", "Queue", "content-view-list", "Batch processing"),
-    ("calibration", "Calibration", "colorimeter", "Film base / Dmin / presets"),
+    ("scan", "Scan", "scanner"),
+    ("library", "Library", "folder-pictures"),
+    ("convert", "Convert", "preferences-color-symbolic"),
+    ("compare", "Compare", "zoom-fit-best"),
+    ("export", "Export", "document-save"),
+    ("queue", "Queue", "content-view-list"),
+    ("calibration", "Calibration", "colorimeter"),
 ]
 
 
@@ -35,6 +36,7 @@ class StudioWindow(Adw.ApplicationWindow):
         self.set_title("Pickle Negatives Studio")
         self.set_default_size(1200, 800)
 
+        self._pages = {}
         self._build_ui()
 
     def _build_ui(self):
@@ -57,8 +59,8 @@ class StudioWindow(Adw.ApplicationWindow):
         self._stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
         body.append(self._stack)
 
-        for page_id, title, icon, subtitle in PAGES:
-            page = self._build_placeholder_page(page_id, title, subtitle)
+        for page_id, title, icon in PAGES:
+            page = self._build_page(page_id, title)
             self._stack.add_named(page, page_id)
 
         self._list_box.connect("row-selected", self._on_nav_selected)
@@ -87,17 +89,16 @@ class StudioWindow(Adw.ApplicationWindow):
     def _build_sidebar(self) -> Gtk.ListBox:
         """Build the navigation sidebar."""
         self._list_box = Gtk.ListBox()
-        self._list_box.set_size_request(220, -1)
+        self._list_box.set_size_request(200, -1)
         self._list_box.add_css_class("navigation-sidebar")
         self._list_box.set_vexpand(True)
 
         self._nav_rows = {}
-        for page_id, title, icon, subtitle in PAGES:
+        for page_id, title, icon in PAGES:
             row = self._build_nav_row(title, icon)
             self._list_box.append(row)
             self._nav_rows[page_id] = row
 
-        # Select the first page by default
         self._list_box.select_row(self._nav_rows["scan"])
 
         return self._list_box
@@ -121,12 +122,20 @@ class StudioWindow(Adw.ApplicationWindow):
         row.set_child(box)
         return row
 
-    def _build_placeholder_page(self, page_id: str, title: str, subtitle: str) -> Gtk.Box:
-        """Build a placeholder page for the initial shell.
+    def _build_page(self, page_id: str, title: str) -> Gtk.Widget:
+        """Build a content page — real pages for scan/convert, placeholders for the rest."""
+        if page_id == "scan":
+            page = ScanPage()
+        elif page_id == "convert":
+            page = ConvertPage()
+        else:
+            page = self._build_placeholder_page(title, page_id)
 
-        Each page shows the section title and a note about what will
-        be implemented in future phases. Filled in during P3+.
-        """
+        self._pages[page_id] = page
+        return page
+
+    def _build_placeholder_page(self, title: str, page_id: str) -> Gtk.Box:
+        """Build a placeholder for pages not yet implemented."""
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         page.set_margin_top(24)
         page.set_margin_bottom(24)
@@ -139,15 +148,8 @@ class StudioWindow(Adw.ApplicationWindow):
         title_label.set_markup(f"<span size='xx-large' weight='bold'>{title}</span>")
         page.append(title_label)
 
-        subtitle_label = Gtk.Label()
-        subtitle_label.set_text(subtitle)
-        subtitle_label.set_wrap(True)
-        subtitle_label.add_css_class("dim-label")
-        page.append(subtitle_label)
-
         note = Gtk.Label()
-        note.set_text("Placeholder — this section will be implemented in a subsequent phase.")
-        note.set_wrap(True)
+        note.set_text("This section will be implemented in a subsequent phase.")
         note.add_css_class("dim-label")
         page.append(note)
 
@@ -157,8 +159,21 @@ class StudioWindow(Adw.ApplicationWindow):
         """Handle sidebar navigation selection."""
         if row is None:
             return
-        # Find the page ID for this row
         for page_id, nav_row in self._nav_rows.items():
             if nav_row is row:
                 self._stack.set_visible_child_name(page_id)
                 break
+
+    # --- Cross-page communication ---
+
+    def on_scan_complete(self, scan_path):
+        """Called by ScanPage when a scan finishes — feeds the Convert page."""
+        convert_page = self._pages.get("convert")
+        if convert_page and isinstance(convert_page, ConvertPage):
+            convert_page.set_input_path(scan_path)
+
+    def on_convert_complete(self, results):
+        """Called by ConvertPage when conversions finish — feeds the Compare page."""
+        compare_page = self._pages.get("compare")
+        if compare_page and hasattr(compare_page, "set_results"):
+            compare_page.set_results(results)
