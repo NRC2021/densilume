@@ -143,9 +143,14 @@ print(is_scanner_healthy())
 "
 ```
 
-Test the FilmScanKit license resolution (GitHub #7 regression):
+Run the unit test suite — adapter contract tests (GitHub #1) plus the
+FilmScanKit license regression (GitHub #7). No scanner and no real
+converter tool is needed: the adapter tests run against small stub
+executables, never the installed tools:
 ```bash
 python3 -m unittest discover -s tests -v
+# or, with the pre-existing venv's pytest:
+/home/river/.venvs/filmscan/bin/python -m pytest tests/ -q
 ```
 
 ## Git conventions

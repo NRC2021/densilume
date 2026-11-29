@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Unit test suite for the five converter adapters** (GitHub #1):
+  `tests/test_adapters.py` — 59 stub-based tests covering availability
+  checks, input validation, conversion packaging, manifest JSON, output
+  hashes, image stats and graceful missing-tool handling for NegPy,
+  darktable, Negative Vibes, minilab and FilmScanKit. No scanner and no
+  real converter tool is ever invoked: each adapter runs against small
+  stub executables and an 8×6 TIFF fixture (the darktable adapter's snap
+  plumbing runs through a fake `snap` on PATH). Runs with stdlib
+  `python3 -m unittest discover -s tests` or the filmscan venv's pytest.
+
 ### Changed
 
 - **FilmScanKit licensing resolved** (GitHub #7): the account owner's
