@@ -118,6 +118,12 @@ Test the GUI:
 timeout 5 python3 -m studio
 ```
 
+Test file-manager "Open With" (right-click regression, must stay up
+until the timeout kills it — exit 124 — with no GLib-GIO-CRITICAL):
+```bash
+timeout 8 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff
+```
+
 Test scanner detection:
 ```bash
 python3 -c "

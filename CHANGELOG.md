@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **Right-click "Open With" launch crash** (GitHub #11): the app exited
+  before any window appeared when a TIFF was opened from the file
+  manager. The application now declares `HANDLES_OPEN`, presents the
+  window, and routes opened TIFFs into the workflow — a single TIFF
+  becomes the Convert page input, several TIFFs populate the Queue
+  page.
+- `python3 -m studio` now propagates the application exit code
+  instead of always exiting 0.
+
 ## [0.0.1] — 2026-11-29
 
 ### Added — First functional release

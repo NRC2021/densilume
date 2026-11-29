@@ -31,7 +31,6 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
-| BUG-11 | Right-click "Open With" launch crash ([GitHub #11](https://github.com/NRC2021/pickle-negatives/issues/11)) | Big Pickle | In progress — root cause found (`GApplication` cannot open files); investigation: `docs/plans/issue-11-right-click-launch-crash-investigation.md`; fix plan: `docs/plans/issue-11-right-click-launch-crash-fix.md` |
 
 ## Awaiting review
 
@@ -83,6 +82,7 @@ no implementation is authorized.
 | BLG-01 | Detailed implementation backlog drafted | Big Pickle | `backlog/implementation_backlog.md` |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Six files in `research/`; retained as learning record |
 | REP-01 | Initial documentation commit | Big Pickle | `9a1562c` — documentation only; no application code |
+| BUG-11 | Right-click "Open With" launch crash ([GitHub #11](https://github.com/NRC2021/pickle-negatives/issues/11)) | Big Pickle | Fixed via `fix/issue-11-open-with` — HANDLES_OPEN + do_open routing; verified V1–V5 (2026-11-29) |
 
 ## Update rules
 
