@@ -83,6 +83,7 @@ no implementation is authorized.
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Six files in `research/`; retained as learning record |
 | REP-01 | Initial documentation commit | Big Pickle | `9a1562c` — documentation only; no application code |
 | BUG-11 | Right-click "Open With" launch crash ([GitHub #11](https://github.com/NRC2021/pickle-negatives/issues/11)) | Big Pickle | Fixed via `fix/issue-11-open-with` — HANDLES_OPEN + do_open routing; verified V1–V5 (2026-11-29) |
+| LIC-07 | Resolve FilmScanKit license ([GitHub #7](https://github.com/NRC2021/pickle-negatives/issues/7)) | Big Pickle | Fixed via `fix/issue-7-filmscankit-license` — GPL-3.0 LICENSE + Apache-2.0 THIRD_PARTY.md added to FilmScanKit; compliance doc updated; `tests/test_filmscankit_license.py` passes (2026-11-29) |
 
 ## Update rules
 

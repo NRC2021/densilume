@@ -28,7 +28,7 @@ under GPL-3.0 to eliminate any ambiguity.
 | **darktable** (5.4.0) | GPL-3.0-or-later | Invoke snap binary via `snap run --shell` | ✅ Same as above |
 | **Negative Vibes** (`nv-cli`) | GPL-3.0 | Invoke locally built binary via CLI (`render`) | ✅ We build from official source for personal use; we do not redistribute the binary |
 | **minilab** (0.10.2) | MPL-2.0 | Invoke binary via CLI (`develop`) | ✅ MPL is file-level copyleft; we include no MPL code |
-| **FilmScanKit** (local) | **No license file** | Invoke via venv Python | ⚠️ See note below |
+| **FilmScanKit** (local) | GPL-3.0 (own code); bundled LaMa ONNX model: Apache-2.0 | Invoke via venv Python | ✅ Own clean-room code, licensed by its copyright holders (Luz and River); the model keeps its upstream Apache-2.0 — see FilmScanKit `THIRD_PARTY.md` |
 | GTK4 / libadwaita | LGPL-2.1+ | Via PyGObject (system-installed) | ✅ Dynamic linking; LGPL permits this |
 | Python / PIL | PSF / MIT-CMU | System-installed interpreter and library | ✅ Permissive |
 
@@ -79,13 +79,22 @@ orchestration does not make us a derivative work), but it:
 ## FilmScanKit note
 
 FilmScanKit is a pre-existing local project at
-`/home/river/Applications/FilmScanKit/` with no LICENSE file. It is
-used as a local dependency only (not redistributed). The account
-owner (Luz, with River) has implicit authority over this code.
+`/home/river/Applications/FilmScanKit/`, written clean-room for the
+account owner — no third-party source is embedded. It is used as a
+local dependency only (not redistributed); the account owner (Luz,
+with River) holds its copyright.
 
-**Action required before public release 1.0.1:** add a LICENSE file
-to FilmScanKit or remove the adapter if the author prefers not to
-license it.
+**Resolved 2026-11-29 (GitHub issue #7).** The copyright holders
+licensed FilmScanKit's code under **GPL-3.0** (matching this
+project) — a canonical `LICENSE` file now sits in the project root
+(md5 `1ebbd3e34237af26da5dc08a4e440464`, byte-identical to this
+repo's LICENSE). The one bundled third-party asset, the LaMa ONNX
+model (`models/inpainting_lama.onnx`, from OpenCV Zoo's
+`opencv/inpainting_lama`), stays under its upstream **Apache-2.0**
+license, recorded in FilmScanKit's `THIRD_PARTY.md`. Apache-2.0 is
+one-way compatible with GPL-3.0; attribution and license text are
+preserved. No dependency of Pickle Negatives Studio remains
+unlicensed.
 
 ---
 
