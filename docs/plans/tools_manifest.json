@@ -1,0 +1,60 @@
+{
+  "manifest_version": 1,
+  "created": "2026-11-29T14:53:37-05:00",
+  "description": "Pickle Negatives Studio — persisted converter tools",
+  "tools": {
+    "negpy": {
+      "path": "bin/NegPy-0.71.1-x86_64.AppImage",
+      "version": "0.71.1",
+      "sha256": "4854c3b13aa9539ba2522aea63f04ef83619ed5f36f35d63d70256d997d83969",
+      "source": "https://github.com/marcinz606/NegPy/releases/download/0.71.1/NegPy-0.71.1-x86_64.AppImage",
+      "entry": "AppImage --render"
+    },
+    "nv-cli": {
+      "path": "bin/nv-cli",
+      "version": "commit 9f89f41 (negative-vibes source)",
+      "sha256": "97a4ea64a5263cd39b66667b9067d8bcca2bd2709d6ece4a586a5984637d1ba9",
+      "source": "https://github.com/cschalle/negative-vibes (built locally with cargo)",
+      "entry": "nv-cli render"
+    },
+    "minilab": {
+      "path": "bin/minilab",
+      "version": "0.10.2",
+      "sha256": "f3ceb99b1e5664f4995be013bd10828854df08c4b82e9668ecb0e699e6e5de00",
+      "source": "https://github.com/vdmkenny/minilab/releases/download/v0.10.2/minilab-v0.10.2-linux-x86_64.tar.gz",
+      "entry": "minilab develop"
+    },
+    "darktable": {
+      "path": "snap:darktable",
+      "version": "5.4.0 rev 394",
+      "sha256": "n/a (snap package)",
+      "source": "snap install darktable",
+      "entry": "snap run --shell darktable.cli + in-snap darktable-cli",
+      "xmp_presets": {
+        "color": "share/xmp/negadoctor_color.xmp",
+        "color_base": "share/xmp/negadoctor_color_base.xmp",
+        "bw": "share/xmp/negadoctor_bw.xmp",
+        "color_base_sha256": "41fc77bad3a544f6a18189a1f57019e5f29b34b059ba48edee29f16d0a75e6ed"
+      }
+    },
+    "filmscankit": {
+      "path": "/home/river/Applications/FilmScanKit",
+      "version": "local project (NegPy/negadoctor approach)",
+      "sha256": "n/a (local project)",
+      "source": "pre-existing local installation",
+      "entry": "/home/river/.venvs/filmscan/bin/python -m filmscan.cli process",
+      "requires_cwd": "/home/river/Applications/FilmScanKit"
+    },
+    "negative-vibes-flatpak": {
+      "path": "flatpak:io.github.cschalle.NegativeVibes",
+      "version": "0.1.0+42.9f89f41",
+      "sha256": "n/a (flatpak user install)",
+      "source": "https://github.com/cschalle/negative-vibes/releases/latest/download/negative-vibes.flatpak",
+      "entry": "flatpak run io.github.cschalle.NegativeVibes"
+    }
+  },
+  "build_shims": {
+    "libsane_symlink": "lib/libsane.so -> /usr/lib/x86_64-linux-gnu/libsane.so.1",
+    "pkgconfig": "pkgconfig/sane-backends.pc"
+  }
+}
