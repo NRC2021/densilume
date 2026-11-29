@@ -17,9 +17,13 @@ Current implementation plan:
 
 ## Blocked
 
-_None currently open._ BLK-001, BLK-002 and BLK-004 are resolved (see
-Completed). BLK-002 is closed as a **verified limitation**, not as a successful
-16-bit scan. NAME-02 is deferred rather than blocked.
+| ID | Item | Owner | Notes |
+|----|------|-------|-------|
+| BLK-005 | Default fine-grained PAT cannot assign, label, comment or open PRs ([GitHub #13](https://github.com/NRC2021/pickle-negatives/issues/13)) | River / Luz (account owner) | Re-verified 2026-11-29: `gh issue comment` still fails with `Resource not accessible by personal access token (addComment)` on the default token. Widening PAT scopes is a web-UI-only owner action — exact click path, keyring-update note and post-fix verification matrix in [`docs/plans/issue-13-pat-scope-widening.md`](docs/plans/issue-13-pat-scope-widening.md). The classic-PAT fallback in the `origin` remote keeps agent operations working meanwhile |
+
+BLK-001, BLK-002 and BLK-004 are resolved (see Completed). BLK-002 is
+closed as a **verified limitation**, not as a successful 16-bit scan.
+NAME-02 is deferred rather than blocked.
 
 ## Assigned
 
@@ -31,6 +35,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
+| ISS-13 | PAT scope widening ([GitHub #13](https://github.com/NRC2021/pickle-negatives/issues/13)) | Boss Pickle | Owner-action plan + verification matrix prepared (`docs/plans/issue-13-pat-scope-widening.md`); **blocked on BLK-005** |
 
 ## Awaiting review
 
