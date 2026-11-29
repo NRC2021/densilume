@@ -166,6 +166,12 @@ class SettingsGuiWiringTests(unittest.TestCase):
             raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
         if not Gtk.init_check():
             raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            # init_check() can succeed lazily (broadway) while real
+            # windows cannot be created — trust a canary instead.
+            raise unittest.SkipTest(f"no usable display for GUI wiring tests: {exc}")
         cls.Adw = Adw
         cls.Gtk = Gtk
 

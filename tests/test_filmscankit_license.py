@@ -32,6 +32,11 @@ COMPLIANCE_DOC = REPO_ROOT / "docs" / "LEGAL_COMPLIANCE.md"
 CANONICAL_GPL3_MD5 = "1ebbd3e34237af26da5dc08a4e440464"
 
 
+@unittest.skipUnless(
+    FILMSCANKIT_DIR.is_dir(),
+    "FilmScanKit project is not present on this machine; "
+    "issue #7 verified the license on the development host",
+)
 class FilmScanKitLicenseTests(unittest.TestCase):
     """GitHub issue #7: resolve the FilmScanKit license."""
 

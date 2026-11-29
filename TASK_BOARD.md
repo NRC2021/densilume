@@ -89,6 +89,7 @@ no implementation is authorized.
 | SET-01 | User settings persistence ([GitHub #3](https://github.com/NRC2021/pickle-negatives/issues/3)) | Boss Pickle | Done 2026-11-29 via `feat/issue-3-settings-persistence` (PR #19): `studio/settings.py` + wiring in Scan/Convert/Queue/Export/Library; restart persistence covered by `tests/test_settings.py`; self-review found and fixed a non-local-URI crash in the input chooser |
 | UX-14 | Non-TIFF Open With toast ([GitHub #14](https://github.com/NRC2021/pickle-negatives/issues/14)) | Boss Pickle | Done 2026-11-29 via `fix/issue-14-open-with-toast`: `Adw.ToastOverlay` + skip notification; TIFF routing unchanged; `tests/test_open_with.py` covers all acceptance criteria |
 | ICC-01 | ICC profile management on Export ([GitHub #4](https://github.com/NRC2021/pickle-negatives/issues/4)) | Boss Pickle | Done 2026-11-29 via `feat/issue-4-icc-profiles`: `studio/icc.py` (sRGB/Adobe RGB/ProPhoto/custom, system files + builtin fallback), embedding into archived positives, manifest records the assignment; `tests/test_icc.py` (18 tests incl. hash-consistency and original-untouched checks) |
+| CI-01 | CI pipeline ([GitHub #10](https://github.com/NRC2021/pickle-negatives/issues/10)) | Boss Pickle | Done 2026-11-29 via `feat/issue-10-ci-pipeline`: lint + import check + full suite on every push/PR; license regression now env-guarded; unused imports cleaned |
 
 ## Update rules
 
