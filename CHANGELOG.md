@@ -33,6 +33,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Project roles renamed** (2026-11-29, directed by River): **Boss
+  Pickle** is now the project agent (AI coordinator, reviewer, and
+  committer — this repo's agent works under that name), and **River /
+  Luz** is the human account owner with ultimate authority. The Big
+  Pickle coordinator persona is retired and merged into Boss Pickle
+  (`AGENTS/big-pickle.md` retained as history). Living documents
+  (AGENTS.md, README.md, ROADMAP.md, TASK_BOARD.md, CLAUDE.md,
+  docs/standards.md, agent charters) now reflect this; historical
+  records (ADRs, completed task rows, prepared-by lines) keep the names
+  that were accurate at the time. Commits are now signed
+  `Boss Pickle <boss-pickle@localhost>`.
+
 - **FilmScanKit licensing resolved** (GitHub #7): the account owner's
   clean-room FilmScanKit project now carries a canonical GPL-3.0
   `LICENSE` (copyright Luz and River) plus a `THIRD_PARTY.md` notice

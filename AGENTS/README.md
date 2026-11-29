@@ -2,8 +2,8 @@
 
 | File | Agent | Role |
 |------|-------|------|
-| [boss-pickle.md](boss-pickle.md) | Boss Pickle | Chief Engineering Officer — authority, architecture, integration |
-| [big-pickle.md](big-pickle.md) | Big Pickle | Project Coordinator — task board, dependencies, reporting |
+| [boss-pickle.md](boss-pickle.md) | Boss Pickle | Chief Engineering Officer & coordinator (agent) — authority, architecture, integration, task board |
+| [big-pickle.md](big-pickle.md) | Big Pickle | Retired 2026-11-29 — coordinator duties merged into Boss Pickle |
 | [01-picklecore.md](01-picklecore.md) | PickleCore | Scanner hardware engineering |
 | [02-picklefilm.md](02-picklefilm.md) | PickleFilm | Film processing and negative inversion |
 | [03-picklecolor.md](03-picklecolor.md) | PickleColor | Professional color science |

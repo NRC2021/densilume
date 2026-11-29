@@ -1,5 +1,8 @@
 # Big Pickle — Project Coordinator
 
+> **Retired 2026-11-29** — the coordinator role is now held by Boss Pickle
+> (the project agent). This charter is retained as a historical reference.
+
 ## Authority
 
 Reports to Boss Pickle. Coordinates the development operation; no architectural

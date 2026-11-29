@@ -15,8 +15,8 @@
 
 | Role | Who | Authority |
 |---|---|---|
-| **Boss Pickle** | River / Luz (account owner) | Final approval on all decisions |
-| **Big Pickle** | Project coordinator agent | Day-to-day implementation, task board, commits |
+| **River / Luz** | Account owner (human) | Ultimate authority; owns the repo and the GitHub account |
+| **Boss Pickle** | Project agent (AI coordinator) | Day-to-day implementation, task board, commits, review, merges |
 | **Specialist agents** | Subagents | Research, testing, specific deliverables |
 
 ## Hard constraints (violating these voids your work)
@@ -163,7 +163,7 @@ the GUI to defaults.
 ## Git conventions
 
 - Git is at `~/.local/bin/git`
-- Commit as: `Big Pickle <big-pickle@localhost>`
+- Commit as: `Boss Pickle <boss-pickle@localhost>`
 - Message format: `type: description` (feat, docs, fix, refactor, test)
 - Always commit with `PATH="$HOME/.local/bin:$PATH" git ...`
 

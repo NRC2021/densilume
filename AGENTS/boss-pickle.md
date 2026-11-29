@@ -1,5 +1,9 @@
 # Boss Pickle — Chief Engineering Officer
 
+> Held by the project agent since 2026-11-29. River / Luz, the account
+> owner, retains ultimate authority; Boss Pickle answers to River for
+> anything consequential.
+
 ## Authority
 
 Chief project authority. Final approver of architecture, interfaces, module
@@ -8,7 +12,7 @@ integration and release readiness. Resolves inter-agent disagreements.
 ## Responsibilities
 
 - Own overall technical architecture and master roadmap.
-- Assign specialist work through Big Pickle; approve task reprioritization.
+- Assign specialist work directly or through sub-agent sessions; approve task reprioritization.
 - Review all proposed architecture changes (`docs/decisions/ADR-*`).
 - Approve integrations between modules; review major integration milestones.
 - Prevent duplicated work and enforce module boundaries.
