@@ -18,7 +18,7 @@ The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-p
 
 | ID | Item | Owner | Blocker | Escalation |
 |----|------|-------|---------|------------|
-| BLK-002 | Acquire a real scan from the Epson V550 | Big Pickle / hardware owner | Scanner is connected and detected but unstable. USB debug shows bulk-write timeouts (`1B 03`). After re-enumeration (`029` → `030`), one 16-bit attempt began a 48-bits/pixel RGB acquisition but exited 1 and produced only a 240-byte TIFF header; subsequent attempts fail at open and the device reports as `Epson (unknown model)` | Needs another clean power cycle with lid closed; then retry using the current `scanimage -L` device name. Do not hammer the device between attempts |
+| BLK-002 | Acquire a real scan from the Epson V550 | Big Pickle / hardware owner | Intermittent hardware/transport. Earlier: bulk-write timeouts (`1B 03`), a 48-bits/pixel acquisition start that exited 1, then `Epson (unknown model)`. After user power cycle: scanner absent from `lsusb`, `sane-find-scanner` and `scanimage -L` entirely | User to check power/USB cable and port, wait for ready state; Big Pickle retries once per reappearance. No repeated attempts while the device is unresponsive |
 | BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle | Flatpak has only Oversteer; no Negative Vibes/minilab/NegPy AppImage found; no pip; `sudo` needs a password | Needs a user-supplied AppImage/Flatpak or approval to install; also depends on BLK-002 |
 
 BLK-001 is resolved (see Completed).

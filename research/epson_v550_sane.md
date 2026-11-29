@@ -295,5 +295,13 @@ begin a 48-bits/pixel RGB acquisition, so high-bit-depth is *Detected* but not
 another clean power cycle before further tests. This is a hardware/transport
 stability issue, not permission-related.
 
+**After user power cycle (2026-11-29):** the scanner disappeared from USB
+entirely. `lsusb` shows no Seiko Epson device, `sane-find-scanner` finds no
+scanner, and `scanimage -L` reports "No scanners were identified" even after a
+short wait. No acquisition was attempted because there was no device to open.
+The intermittent nature is consistent with the earlier bulk-write timeouts and
+the device reverting to `Epson (unknown model)`; physical cable/power or the
+scanner's own state needs checking before more software tests.
+
 **Not performed:** VueScan was not installed or used. No proprietary binary was
 analysed. No application code was written.
