@@ -7,3 +7,4 @@
 *.raw
 research/fixtures/**/private/
 .DS_Store
+__pycache__/
