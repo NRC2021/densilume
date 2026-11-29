@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Multi-frame strip auto-detection** (GitHub #5): new pure-Pillow
+  `studio/framedetect.py` (no GTK, no numpy) finds frame boundaries in
+  a full-platen strip scan via two-axis row projection — flat
+  inter-frame gaps separate busy frame regions; the axis with more
+  frames wins, boxes are returned in original pixels with a small
+  margin, capped at 36. A "Frames" group on the Convert pane lists
+  detected frames with checkboxes, and "Convert Selected Frames" runs
+  every checked frame through every selected adapter, one item at a
+  time so Escape stops it honestly between conversions. Frames are
+  extracted to `<scan>_frames/frame_NN.tif`; the original scan is only
+  ever read. The acceptance criterion is automated against synthetic
+  six-frame strips (horizontal and vertical) with ±0.5 px boundary
+  accuracy; corrupt inputs and single-frame scans degrade honestly.
+  Detection is ~0.23 s on a 3392×4679 scan.
 - **Keyboard shortcuts and accessibility** (GitHub #8): window actions
   with accelerators — `Ctrl+O` open file, `Ctrl+S` start scan (gated on
   the existing scanner-readiness sensitivity, never bypassed), `Ctrl+E`
@@ -195,10 +209,18 @@ on Linux.
 ## Planned for [1.0.1]
 
 See GitHub Issues for the full task list. The next release will not be cut
-until all open issues are resolved. Key targets:
-- Unit test suite for all adapters
-- Error recovery and retry logic
-- User preferences / settings persistence
-- ICC profile management
-- Multi-frame strip auto-detection
-- Proper installation script
+until all open issues are resolved. Key targets — status after the
+2026-11-29 issue sweep:
+- Unit test suite for all adapters — **done** (#1, PR #19)
+- Error recovery and retry logic — **done** (#2, PR #17)
+- User preferences / settings persistence — **done** (#3, PR #19)
+- ICC profile management — **done** (#4, PR #23)
+- Multi-frame strip auto-detection — **done** (#5)
+- Proper installation script — **done** (#6, PR #25)
+- Keyboard shortcuts and accessibility — **done** (#8, PR #27)
+- User documentation / manual — **done** (#9, PR #26)
+- CI pipeline — **done** (#10, PR #24)
+- Bytecode untracking — **done** (#15, PR #20)
+- Non-TIFF Open With toast — **done** (#14, PR #22)
+- Remaining: #13 (fine-grained PAT scopes — account owner action on
+  GitHub)

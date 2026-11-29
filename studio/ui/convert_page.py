@@ -3,6 +3,12 @@
 Shows available adapters with checkboxes, an input file selector,
 and a convert button that runs each selected adapter in a background
 thread, collecting results and stats.
+
+A "Frames" group (issue #5) splits a multi-frame strip scan into
+individual frames: detection lists one row per frame, checkboxes
+pick the frames to convert, and the frames button runs a nested
+batch — every checked frame × every selected adapter, one item at
+a time so Escape stops it honestly between conversions.
 """
 
 import gi
@@ -18,6 +24,7 @@ from gi.repository import Adw, Gtk, GLib, Gio
 
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
+from ..framedetect import detect_frames, extract_frame
 from .recovery_options import make_recovery_group
 
 
@@ -36,6 +43,11 @@ def _set_accessible_label(widget, label):
 class ConvertPage(Gtk.Box):
     """Convert pane with adapter selection and batch execution."""
 
+    #: Resting subtitle of the "Detect frames" row (issue #5).
+    _DETECT_SUBTITLE = (
+        "Split a multi-frame strip scan into individual frames (issue #5)"
+    )
+
     def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
         self.set_margin_top(24)
@@ -52,7 +64,18 @@ class ConvertPage(Gtk.Box):
         self._converting = False
         self._stop_requested = False  # Escape sets this (issue #8)
 
+        # Frames state (issue #5)
+        self._frames_rows = []  # [{"row", "check", "box"}] per detected frame
+        self._frame_batch = None  # state dict while a frames batch runs
+        self._frames_group = None
+        self._detect_row = None
+        self._frames_header_row = None
+        self._frames_counter = None
+        self._frames_convert_button = None
+        self._result_rows = []  # rows added to the Results group
+
         self._build_ui()
+        self._build_detect_row()  # initial Frames group content (issue #5)
         self._populate_adapters()
 
     def _build_ui(self):
@@ -87,6 +110,10 @@ class ConvertPage(Gtk.Box):
         adapter_frame = Adw.PreferencesGroup(title="Converter Adapters")
         self.append(adapter_frame)
         self._adapter_frame = adapter_frame
+
+        # --- Frames (issue #5): multi-frame strip auto-detection ---
+        self._frames_group = Adw.PreferencesGroup(title="Frames")
+        self.append(self._frames_group)
 
         # --- Recovery options (issue #2) ---
         self._recovery_group, self._get_recovery_options = make_recovery_group()
@@ -163,9 +190,15 @@ class ConvertPage(Gtk.Box):
     def set_input_path(self, path):
         """Set the input file path (called from the Scan pane)."""
         if path and Path(path).exists():
+            changed = path != self._input_path
             self._input_path = path
             self._input_row.set_title(Path(path).name)
             self._input_row.set_subtitle(path)
+            if changed:
+                # Frame boxes belong to the scan they were detected
+                # on; never let stale boxes convert against a new
+                # input (issue #5).
+                self._build_detect_row()
             self._update_convert_state()
         else:
             self._on_clear_input(None)
@@ -219,6 +252,7 @@ class ConvertPage(Gtk.Box):
         self._input_row.set_subtitle(
             "Click to choose a TIFF scan, or scan from the Scan pane first"
         )
+        self._build_detect_row()  # frame boxes are meaningless now (issue #5)
         self._update_convert_state()
 
     def _on_adapter_toggled(self, check):
@@ -234,7 +268,7 @@ class ConvertPage(Gtk.Box):
         self._update_convert_state()
 
     def _update_convert_state(self):
-        """Enable the convert button if we have input and adapters."""
+        """Enable the convert buttons if we have input and adapters."""
         has_input = self._input_path is not None
         has_adapters = any(
             info["check"].get_active()
@@ -243,6 +277,15 @@ class ConvertPage(Gtk.Box):
         self._convert_button.set_sensitive(
             has_input and has_adapters and not self._converting
         )
+        if self._frames_convert_button is not None:
+            # The frames button additionally needs a checked frame;
+            # it can never enable without one (issue #5).
+            has_frames = any(
+                entry["check"].get_active() for entry in self._frames_rows
+            )
+            self._frames_convert_button.set_sensitive(
+                has_input and has_adapters and has_frames and not self._converting
+            )
 
     def _get_selected_adapters(self):
         """Return names of adapters whose checkboxes are active."""
@@ -251,6 +294,311 @@ class ConvertPage(Gtk.Box):
             for name, info in self._adapter_rows.items()
             if info["check"].get_active() and info["available"]
         ]
+
+    # --- Frames (issue #5): multi-frame strip auto-detection ---
+
+    def _build_detect_row(self):
+        """Reset the Frames group to its single 'Detect frames' row."""
+        self._clear_frames_group()
+        self._detect_row = Adw.ActionRow(
+            title="Detect frames",
+            subtitle=self._DETECT_SUBTITLE,
+        )
+        self._detect_row.set_activatable(True)
+        self._detect_row.set_tooltip_text(
+            "Find frame boundaries in a multi-frame strip scan"
+        )
+        _set_accessible_label(self._detect_row, "Detect frames")
+        self._detect_row.connect("activated", self._on_detect_frames)
+        self._frames_group.add(self._detect_row)
+
+    def _clear_frames_group(self):
+        """Remove every row from the Frames group."""
+        for entry in self._frames_rows:
+            self._frames_group.remove(entry["row"])
+        self._frames_rows = []
+        for row in (self._frames_header_row, self._detect_row):
+            if row is not None:
+                self._frames_group.remove(row)
+        self._frames_header_row = None
+        self._detect_row = None
+        self._frames_counter = None
+        self._frames_convert_button = None
+        self._update_convert_state()
+
+    def _on_detect_frames(self, row):
+        """Detect frames in the current input scan (issue #5)."""
+        if not self._input_path:
+            row.set_subtitle("Select an input scan first")
+            GLib.timeout_add_seconds(5, self._restore_detect_subtitle, row)
+            return
+
+        row.set_subtitle("Detecting…")
+        try:
+            # Detection analyses a small thumbnail, so it is fast
+            # enough to run directly on the GTK thread.
+            result = detect_frames(self._input_path)
+        except Exception as e:
+            # detect_frames never raises by contract; this is belt
+            # and braces so the pane always shows something honest.
+            result = {"frames": [], "error": f"detection failed: {e}"}
+        self._show_frames_result(result)
+
+    def _restore_detect_subtitle(self, row):
+        """One-shot timeout: put the detect row's subtitle back."""
+        row.set_subtitle(self._DETECT_SUBTITLE)
+        return GLib.SOURCE_REMOVE
+
+    def _show_frames_result(self, result):
+        """Replace the Frames group content with the outcome."""
+        frames = result.get("frames") or []
+        error = result.get("error")
+
+        self._clear_frames_group()
+
+        if error:
+            header_title = str(error)
+        elif not frames:
+            header_title = "No frames detected — this scan has no inter-frame gaps"
+        else:
+            header_title = f"{len(frames)} frames detected ({result.get('axis')} strip)"
+
+        header = Adw.ActionRow(title=header_title)
+        header.set_activatable(False)
+        _set_accessible_label(header, header_title)
+        self._frames_header_row = header
+        self._frames_group.add(header)
+
+        if not frames:
+            # Nothing to select; the honest header says it all.
+            self._update_convert_state()
+            return
+
+        counter = Gtk.Label()
+        counter.set_tooltip_text("Frames selected for conversion")
+        _set_accessible_label(counter, "Selected frames counter")
+        header.add_suffix(counter)
+        self._frames_counter = counter
+
+        button = Gtk.Button(label="Convert Selected Frames")
+        button.add_css_class("suggested-action")
+        button.add_css_class("pill")
+        button.set_tooltip_text(
+            "Convert every checked frame with the selected adapters"
+        )
+        _set_accessible_label(button, "Convert selected frames")
+        button.connect("clicked", self._on_convert_frames)
+        header.add_suffix(button)
+        self._frames_convert_button = button
+
+        for number, box in enumerate(frames, start=1):
+            check = Gtk.CheckButton()
+            check.set_active(True)
+            check.set_tooltip_text("Convert this frame")
+            check.connect("toggled", self._on_frame_toggled)
+
+            frame_row = Adw.ActionRow(
+                title=f"Frame {number}",
+                subtitle=(
+                    f"{box['x1'] - box['x0']} × {box['y1'] - box['y0']}"
+                    f" px at ({box['x0']}, {box['y0']})"
+                ),
+            )
+            frame_row.set_activatable(False)
+            frame_row.add_prefix(check)
+            self._frames_group.add(frame_row)
+            self._frames_rows.append(
+                {"row": frame_row, "check": check, "box": box}
+            )
+
+        self._update_frame_counter()
+        self._update_convert_state()
+
+    def _update_frame_counter(self):
+        """Refresh the 'selected/total' counter label."""
+        if self._frames_counter is None:
+            return
+        total = len(self._frames_rows)
+        selected = sum(
+            1 for entry in self._frames_rows if entry["check"].get_active()
+        )
+        self._frames_counter.set_text(f"{selected}/{total} selected")
+
+    def _on_frame_toggled(self, check):
+        """Frame checkbox changed: counter and button state only.
+
+        The selection is deliberately transient — it is not persisted
+        to settings (out of scope for issue #5).
+        """
+        self._update_frame_counter()
+        self._update_convert_state()
+
+    def _on_convert_frames(self, button):
+        """Convert every checked frame with the selected adapters."""
+        if self._converting or not self._input_path:
+            return
+
+        checked = [e for e in self._frames_rows if e["check"].get_active()]
+        selected = self._get_selected_adapters()
+        if not checked or not selected:
+            return
+
+        self._converting = True
+        self._stop_requested = False
+        self._convert_button.set_sensitive(False)
+        if self._frames_convert_button is not None:
+            self._frames_convert_button.set_sensitive(False)
+        self._progress_bar.set_visible(True)
+        self._progress_bar.set_fraction(0.0)
+
+        input_dir = str(Path(self._input_path).parent)
+        base_name = Path(self._input_path).stem
+        frames_dir = os.path.join(input_dir, f"{base_name}_frames")
+        os.makedirs(frames_dir, exist_ok=True)
+
+        # Extract phase: crop every checked frame out of the ORIGINAL
+        # scan (read-only) into <stem>_frames/frame_NN.tif.
+        total_frames = len(checked)
+        extracted = []
+        for position, entry in enumerate(checked, start=1):
+            frame_path = os.path.join(frames_dir, f"frame_{position:02d}.tif")
+            self._progress_label.set_text(
+                f"Extracting frame {position}/{total_frames}…"
+            )
+            outcome = extract_frame(self._input_path, entry["box"], frame_path)
+            if outcome.get("success") and outcome.get("path"):
+                extracted.append((position, outcome["path"]))
+            else:
+                # Skip honestly: the failure becomes a result row.
+                self._add_result_row(
+                    f"frame_{position:02d} · extract",
+                    {
+                        "status": "error",
+                        "message": outcome.get("error")
+                        or "frame extraction failed",
+                    },
+                )
+
+        # Nested batch: every extracted frame × every selected adapter.
+        items = []
+        for position, frame_path in extracted:
+            frame_stem = Path(frame_path).stem
+            for name in selected:
+                out_dir = os.path.join(frames_dir, f"{frame_stem}_converted", name)
+                items.append((position, frame_path, name, out_dir))
+
+        if not items:
+            # Every extraction failed; restore the pane honestly.
+            self._converting = False
+            self._progress_label.set_text(
+                "Frames done — 0/0 conversions succeeded"
+            )
+            self._progress_bar.set_visible(False)
+            self._update_convert_state()
+            return
+
+        self._frame_batch = {
+            "items": items,
+            "total": len(items),
+            "next_index": 0,
+            "launched": 0,
+            "reported": 0,
+            "succeeded": 0,
+            "frame_count": total_frames,
+            "options": self._get_recovery_options(),
+        }
+        self._frame_launch_next()
+
+    def _frame_launch_next(self):
+        """Launch the next frames-batch item, honouring the stop flag."""
+        batch = self._frame_batch
+        if batch is None:
+            return
+        if self._stop_requested:
+            self._frame_batch_finalize(stopped=True)
+            return
+        if batch["next_index"] >= batch["total"]:
+            self._frame_batch_finalize(stopped=False)
+            return
+
+        index = batch["next_index"]
+        position, frame_path, name, out_dir = batch["items"][index]
+        self._progress_label.set_text(
+            f"Frame {position}/{batch['frame_count']} — {name} "
+            f"({index + 1}/{batch['total']})…"
+        )
+        os.makedirs(out_dir, exist_ok=True)
+        adapter = self._adapters[name]
+        options = batch["options"]
+
+        def run_one(adapter=adapter, frame_path=frame_path, out_dir=out_dir,
+                    index=index, options=options):
+            try:
+                result = run_with_recovery(adapter, frame_path, out_dir, options)
+            except Exception as e:
+                result = e
+            GLib.idle_add(self._frame_item_done, index, result)
+
+        # One item at a time: the next launches from the completion
+        # callback, so Escape between items stops the batch honestly
+        # (same contract as issue #8: in-flight work finishes).
+        threading.Thread(target=run_one, daemon=True).start()
+        batch["next_index"] = index + 1
+        batch["launched"] += 1
+
+    def _frame_item_done(self, index, result):
+        """Idle callback: one frames-batch conversion finished."""
+        batch = self._frame_batch
+        if batch is None:
+            return  # stale callback after the batch was finalized
+
+        _position, frame_path, name, _out_dir = batch["items"][index]
+        if isinstance(result, Exception):
+            info = {"status": "error", "message": str(result)}
+        else:
+            info = {
+                "status": "pass" if result.exit_code == 0 else "fail",
+                "outputs": result.outputs,
+                "stats": result.image_stats,
+                "warnings": result.warnings,
+                "duration": result.duration_seconds,
+            }
+
+        if info["status"] == "pass":
+            batch["succeeded"] += 1
+        batch["reported"] += 1
+        self._progress_bar.set_fraction(batch["reported"] / batch["total"])
+
+        self._add_result_row(f"{Path(frame_path).stem} · {name}", info)
+
+        if self._stop_requested:
+            # Stop before launching the next item. With the
+            # sequential chain nothing else is in flight.
+            if batch["reported"] >= batch["launched"]:
+                self._frame_batch_finalize(stopped=True)
+            return
+
+        if batch["next_index"] >= batch["total"]:
+            self._frame_batch_finalize(stopped=False)
+        else:
+            self._frame_launch_next()
+
+    def _frame_batch_finalize(self, stopped):
+        """Finish the frames batch and restore the pane (issue #5)."""
+        batch = self._frame_batch
+        self._frame_batch = None
+        self._converting = False
+        if stopped:
+            self._progress_label.set_text(
+                f"Stopped — {batch['launched']}/{batch['total']} conversions ran"
+            )
+        else:
+            self._progress_label.set_text(
+                f"Frames done — {batch['succeeded']}/{batch['total']}"
+                " conversions succeeded"
+            )
+        self._progress_bar.set_visible(False)
+        self._update_convert_state()
 
     def _on_convert(self, button):
         """Run all selected adapters on the input file."""
@@ -372,3 +720,4 @@ class ConvertPage(Gtk.Box):
         status_icon = Gtk.Image.new_from_icon_name(icon)
         row.add_prefix(status_icon)
         self._results_frame.add(row)
+        self._result_rows.append(row)
