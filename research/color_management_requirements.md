@@ -36,7 +36,7 @@ Critical constraints:
 
 ## 2. Claim labels used
 
-Labels follow `picklescan/research/SOURCES.md`:
+Labels follow `pickle-negatives/research/SOURCES.md`:
 
 | Label | Meaning |
 |---|---|
@@ -533,9 +533,9 @@ Basis: C17, C18, C19, C22.
 
 ## Sources
 
-- PickleScan, *Research Source Policy*, `picklescan/research/SOURCES.md` (claim-label format used throughout).
-- PickleScan, *Proposed Technical Architecture*, `picklescan/ARCHITECTURE.md`.
-- PickleScan, *Agent 03 — PickleColor*, `picklescan/AGENTS/03-picklecolor.md`.
+- PickleScan, *Research Source Policy*, `pickle-negatives/research/SOURCES.md` (claim-label format used throughout).
+- PickleScan, *Proposed Technical Architecture*, `pickle-negatives/ARCHITECTURE.md`.
+- PickleScan, *Agent 03 — PickleColor*, `pickle-negatives/AGENTS/03-picklecolor.md`.
 - ICC, *ICC.1:2022 — Image technology colour management: Architecture, profile format, and data structure*, https://archive.color.org/specification/ICC.1-2022-05.pdf (accessed 2026-11-29).
 - ICC, *Embedding ICC profiles*, https://www.color.org/technotes/ICC-Technote-ProfileEmbedding.pdf (accessed 2026-11-29).
 - W3C, *Portable Network Graphics (PNG) Specification, Version 3*, https://www.w3.org/TR/png-3/ (accessed 2026-11-29).

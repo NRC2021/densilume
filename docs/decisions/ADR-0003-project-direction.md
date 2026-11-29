@@ -114,8 +114,9 @@ _No code is to be written under the PickleScan greenfield plan._
   Oversteer; no Negative Vibes/minilab/NegPy AppImage found; `python3 -m pip`
   unavailable.
 - BLK-001 resolved: local git repository initialized on `main` in
-  `picklescan/`. No remote, no public repository and no commits created;
-  initial commit deferred pending the decision and naming choice.
+  `picklescan/`, later renamed locally to `pickle-negatives/` after Boss Pickle
+  chose the canonical name. No remote and no public repository; one
+  documentation-only commit was made (`9a1562c`).
 - BLK-002, BLK-003 and BLK-004 added to `TASK_BOARD.md`.
 - `README.md`, `ROADMAP.md`, `AGENTS/README.md` and the implementation backlog
   annotated as parked/pending. No agent implementation assignments issued.

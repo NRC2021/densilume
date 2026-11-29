@@ -1,22 +1,19 @@
-# PickleScan
+# Pickle Negatives
 
-Professional film and photographic scanning ecosystem for Linux, with a portable
-core designed for future Windows and macOS ports.
-
-**Project codename:** PickleScan  
+**Canonical project name:** Pickle Negatives (chosen by Boss Pickle, 2026-11-29)  
+**Former project codename:** PickleScan  
 **Chief project authority / Chief Engineering Officer:** Boss Pickle  
 **Project coordinator:** Big Pickle  
-**Current phase:** Phase 1 — Research and Architecture  
+**Current phase:** Research and learning record; Phase 1 research complete  
 **Direction:** [ADR-0003](docs/decisions/ADR-0003-project-direction.md) is
 **approved**: reuse existing scanning software and park the greenfield build.  
-**Status:** Research and learning record only. No application code has been
-written or merged. ADR-0002 and Phases 2–7 are parked. New name required before
-any public repository.
+**Status:** No application code has been written or merged. ADR-0002 and Phases
+2–7 are parked. The local repository is private; publishing is deferred.
 
 > Preserve the original image. Respect the film. Respect the photographer.
 > Built by Pickles. For photographers.
 
-## Principles
+## Original project principles (retained as research context)
 
 - All core professional capabilities remain freely available.
 - Original acquired data is preserved; processing is non-destructive.
@@ -30,7 +27,7 @@ any public repository.
 ## Repository layout
 
 ```
-picklescan/
+pickle-negatives/
 ├── AGENTS/            Specialist agent charters (who owns what)
 ├── docs/              Standards, decisions, developer documentation
 │   └── decisions/     Architecture decision records (ADRs)
@@ -49,12 +46,13 @@ separate work and is outside this repository.
 ## Current blockers
 
 - BLK-001 resolved: `git 2.53.0` is available at `~/.local/bin/git`; a local
-  repository was initialized on `main`. No remote/public repository and no
-  commit exist yet — a new project name is required before publishing.
-- BLK-002: no Epson V550 connected (`scanimage -L` finds no scanner; `lsusb`
-  shows no Epson scanner).
-- BLK-003: GitHub `picklescan` is an unrelated Python malware scanner; Boss
-  Pickle must choose a new name before any public repository is created.
+  repository exists on `main` with one documentation-only commit. No remote or
+  public repository exists.
+- BLK-002: the V550 is connected and detected by SANE (`04b8:013b`), but both
+  `epkowa` and `epsonscan2` fail with `Error during device I/O` (USB bulk-write
+  timeout). Power-cycle/retry required.
+- BLK-003 resolved: Boss Pickle approved **Pickle Negatives** in ADR-0004.
+  An authenticated GitHub check is deferred until publishing (NAME-02).
 - BLK-004: no Negative Vibes/minilab/NegPy installation available for a real
   scan trial.
 
@@ -64,6 +62,7 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 
 - [Governance and authority](GOVERNANCE.md)
 - [ADR-0003 — project direction decision](docs/decisions/ADR-0003-project-direction.md)
+- [ADR-0004 — canonical project name](docs/decisions/ADR-0004-project-name.md)
 - [Proposed architecture](ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
 - [Task board](TASK_BOARD.md)

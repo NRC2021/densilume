@@ -253,3 +253,47 @@ All accessed 2026-11-29.
 12. Arch Linux forum, *[solved] Scanner V600 doesn't scan in 16bpc mode* (sibling evidence, community) — https://bbs.archlinux.org/viewtopic.php?id=244017
 13. Linux Mint forum, *[Solved] Epson V550 Photo on Linux Mint 22.1 Cinnamon* (community report) — https://forums.linuxmint.com/viewtopic.php?t=456289
 14. Epson, Linux support portal — https://epson.com/support/linux-support-for-epson-products
+
+## Hardware verification (2026-11-29, live session)
+
+**Verified — local observations.** The V550 is now physically connected and
+detected, but a real acquisition has not yet succeeded.
+
+| Check | Command / source | Result |
+|---|---|---|
+| USB presence | `lsusb` | `Bus 001 Device 029: ID 04b8:013b Seiko Epson Corp. EPSON Scanner` |
+| SANE discovery | `scanimage -L` | `epkowa:interpreter:001:029` reported as *Epson Perfection V550 Photo*; `epsonscan2:EPSON Scanner::esci2:usb:ES00EB:315` reported as flatbed |
+| Low-level probe | `sane-find-scanner` | `found possible USB scanner (vendor=0x04b8, product=0x013b)` |
+| Versions | `scanimage --version`, `dpkg -l` | sane-backends 1.2.1-debian; libsane 1.4.0-1ubuntu1; iscan 2.30.4-2; `iscan-plugin-perfection-v550` 1.0.1-1 |
+| `epkowa` options | `scanimage -d … -A` | `--mode Binary|Gray|Color`; `--depth 8|16`; `--resolution 400|800|1600|3200dpi`; advanced x/y up to 6400dpi; `--source Flatbed|Transparency Unit`; `--film-type Positive Film|Negative Film`; area `-l/-t/-x/-y`; gamma/CCT/brightness/contrast controls. **No IR/ICE/infrared option exposed.** |
+| `epsonscan2` options | `scanimage -d … -A` | `--mode Color|Grayscale|Monochrome`; `--source Flatbed` only; `--resolution 50..12800dpi`; area controls; **no depth or IR option**. |
+| TPU option test | `scanimage -d epkowa… --source 'Transparency Unit' --film-type 'Negative Film' -n` | Accepted without error; `film-type` becomes usable once TPU source is selected. |
+| Acquisition attempt | `scanimage … --mode Color --depth 16 --resolution 400 … --format=tiff -o …` | Failed: `scanimage: open of device epkowa:interpreter:001:029 failed: Error during device I/O` (exit 1). 8-bit and `epsonscan2` attempts failed the same way. |
+| USB debug | `SANE_DEBUG_SANEI_USB=255 …` | Bulk write of two bytes `1B 03` repeatedly fails with `Operation timed out`; device then re-enumerates as `Epson (unknown model)` in `scanimage -L`. |
+
+**Interpretation:** capability detection is verified, and the *option* for
+16-bit acquisition exists through the non-free `epkowa` plugin. Real 48-bit data
+is **not yet proven**. SANE exposes no infrared/ICE control on this device path,
+so IR-assisted restoration remains unavailable until a different transport is
+found or the hardware is tested through another application. The immediate
+blocker is a USB bulk-write timeout, not a permissions error: the USB node is
+`crw-rw-rw-` and `sanei_usb_open` succeeds before the timeout. Power-cycling the
+scanner, closing the lid, and retrying is the next physical verification step.
+
+**Follow-up retry after device re-enumeration:** `scanimage -L` then reported
+`epkowa:interpreter:001:030` as *Epson Perfection V550 Photo* (the USB index
+changed from `029` to `030`). Using that device name, a 16-bit Color scan at
+400 dpi reached `scanimage: scanning image of size 392x472 pixels at 48
+bits/pixel` and `scanimage: acquiring RGB frame`, but exited 1 and left only a
+240-byte TIFF header. A second attempt failed at open with `Error during device
+I/O`; `scanimage -L` then reported the device as `Epson (unknown model)`. An
+8-bit retry with a larger buffer failed at open as well.
+
+**Interpretation update:** the 16-bit option is accepted and the backend does
+begin a 48-bits/pixel RGB acquisition, so high-bit-depth is *Detected* but not
+*Tested*. The device becomes unresponsive after a failed attempt and needs
+another clean power cycle before further tests. This is a hardware/transport
+stability issue, not permission-related.
+
+**Not performed:** VueScan was not installed or used. No proprietary binary was
+analysed. No application code was written.

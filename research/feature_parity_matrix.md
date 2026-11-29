@@ -100,8 +100,8 @@ Every substantive capability claim carries one of the required labels: **Verifie
 - [S15] SilverFast SE product page, LaserSoft Imaging — <https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se/> — Accessed: 2026-11-29.
 - [S16] SilverFast SE Plus product page, LaserSoft Imaging — <https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se-plus/> — Accessed: 2026-11-29.
 - [S17] SilverFast Ai Studio product page, LaserSoft Imaging — <https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-ai-studio/> — Accessed: 2026-11-29.
-- [P1] PickleScan Proposed Technical Architecture, local project document — <file:///home/river/Workspace/OrganizationStation/picklescan/ARCHITECTURE.md> — Accessed: 2026-11-29.
-- [P2] PickleScan Detailed Implementation Backlog, local project document — <file:///home/river/Workspace/OrganizationStation/picklescan/backlog/implementation_backlog.md> — Accessed: 2026-11-29.
+- [P1] PickleScan Proposed Technical Architecture, local project document — <file:///home/river/Workspace/OrganizationStation/pickle-negatives/ARCHITECTURE.md> — Accessed: 2026-11-29.
+- [P2] PickleScan Detailed Implementation Backlog, local project document — <file:///home/river/Workspace/OrganizationStation/pickle-negatives/backlog/implementation_backlog.md> — Accessed: 2026-11-29.
 
 [S1]: https://vuescan.com
 [S2]: https://www.hamrick.com/support/frequently-asked-questions/vuescan-options-by-edition.html
@@ -120,8 +120,8 @@ Every substantive capability claim carries one of the required labels: **Verifie
 [S15]: https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se/
 [S16]: https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se-plus/
 [S17]: https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-ai-studio/
-[P1]: file:///home/river/Workspace/OrganizationStation/picklescan/ARCHITECTURE.md
-[P2]: file:///home/river/Workspace/OrganizationStation/picklescan/backlog/implementation_backlog.md
+[P1]: file:///home/river/Workspace/OrganizationStation/pickle-negatives/ARCHITECTURE.md
+[P2]: file:///home/river/Workspace/OrganizationStation/pickle-negatives/backlog/implementation_backlog.md
 
 ## Environment verification (2026-11-29)
 
@@ -140,6 +140,18 @@ Recorded per ADR-0003 immediate next step 3.
 | AppImages | `find /home/river -maxdepth 3 -iname '*.appimage' …` | No Negative Vibes, minilab or NegPy AppImage found | Trial blocked pending user-supplied artifact (BLK-004) |
 | Python packaging | `python3 -m pip --version` | `No module named pip` | No pip-based install path without further changes |
 
-**Verified** — no real scan has been performed, no scanning application has
-been trialled, and no implementation work has been assigned. Boss Pickle has
-not yet recorded the ADR-0003 approve/reject decision.
+**Verified** — no successful real scan has yet been performed and no scanning
+application has been trialled. The V550 is now connected: `lsusb` shows
+`04b8:013b` and `scanimage -L` lists it through `epkowa` and `epsonscan2`, but
+both backends fail with `Error during device I/O` (USB bulk-write timeout).
+Full details are in `research/epson_v550_sane.md`.
+
+**Verified** — name checks in this session: no GitHub user `PickleNegatives` and
+no GitHub user `brine-and-silver` (GitHub API 404); no PyPI project
+`pickle-negatives` or `brine-and-silver` (PyPI API 404). Boss Pickle approved
+**Pickle Negatives** as the canonical name in ADR-0004. Exact availability under
+a specific GitHub account still requires an authenticated check. `picklescan`
+remains occupied by an unrelated Python malware scanner.
+
+**Verified** — ADR-0003 was approved by Boss Pickle on 2026-11-29: option A
+adopted, greenfield build parked, no implementation work assigned.

@@ -11,13 +11,15 @@ A adopted, existing scanning software to be used for real work, greenfield build
 parked. ADR-0002 and Phases 2–7 are parked indefinitely. No implementation work
 is assigned and no application code is authorized.
 
+The canonical name is **Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-project-name.md));
+`PickleScan` is the historical codename. The local repository is private.
+
 ## Blocked
 
 | ID | Item | Owner | Blocker | Escalation |
 |----|------|-------|---------|------------|
-| BLK-002 | Connect Epson V550 and confirm SANE detection | Big Pickle / hardware owner | `scanimage -L` reports no scanners; `lsusb` shows no Epson scanner | Physical connection required; no hardware validation possible yet |
-| BLK-003 | Choose a new project name before any public repository | Boss Pickle | GitHub `picklescan` is an unrelated Python malware scanner (431 stars) | Required before a public repo; local directory name is unchanged |
-| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle | Flatpak has only Oversteer; no Negative Vibes/minilab/NegPy AppImage found; no pip; `sudo` needs a password | Needs a user-supplied AppImage/Flatpak or approval to install |
+| BLK-002 | Acquire a real scan from the Epson V550 | Big Pickle / hardware owner | Scanner is connected and detected but unstable. USB debug shows bulk-write timeouts (`1B 03`). After re-enumeration (`029` → `030`), one 16-bit attempt began a 48-bits/pixel RGB acquisition but exited 1 and produced only a 240-byte TIFF header; subsequent attempts fail at open and the device reports as `Epson (unknown model)` | Needs another clean power cycle with lid closed; then retry using the current `scanimage -L` device name. Do not hammer the device between attempts |
+| BLK-004 | Run a real-strip trial of Negative Vibes / minilab / NegPy | Big Pickle | Flatpak has only Oversteer; no Negative Vibes/minilab/NegPy AppImage found; no pip; `sudo` needs a password | Needs a user-supplied AppImage/Flatpak or approval to install; also depends on BLK-002 |
 
 BLK-001 is resolved (see Completed).
 
@@ -29,7 +31,8 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
-| ENV-01 | Verify ADR-0003 environment claims (git, OS, SANE, USB, tools) | Big Pickle | Done 2026-11-29; recorded in `research/feature_parity_matrix.md` |
+| ENV-02 | Verify V550 hardware and SANE capability options | Big Pickle | Detection verified; acquisition blocked by USB I/O timeout (BLK-002); details in `research/epson_v550_sane.md` |
+| NAME-02 | Authenticated GitHub name/reservation check before publishing | Big Pickle | Deferred until a public repository is actually requested |
 
 ## Awaiting review
 
@@ -49,14 +52,17 @@ no implementation is authorized.
 | ID | Item | Owner | Notes |
 |----|------|-------|-------|
 | ADR-0003 | Project direction decision | Boss Pickle | Approved option A on 2026-11-29: reuse existing software, park greenfield build |
+| ADR-0004 | Canonical project name | Boss Pickle | Approved **Pickle Negatives** on 2026-11-29; local directory renamed; public repo still deferred |
+| BLK-003 | Name collision with `picklescan` | Big Pickle | Resolved by ADR-0004; authenticated GitHub check remains as NAME-02 |
 | DEC-01 | Approve or reject ADR-0003 | Boss Pickle | Approved |
 | BLK-001 | Git availability / repository scaffold | Big Pickle | Resolved: `git 2.53.0` at `~/.local/bin/git`; local repo initialized on `main` |
+| ENV-01 | Verify ADR-0003 environment claims | Big Pickle | Done 2026-11-29; recorded in `research/feature_parity_matrix.md` |
 | GOV-01 | Governance and agent charters established | Big Pickle | `GOVERNANCE.md`, `AGENTS/` |
 | PLAN-01 | Roadmap and task board established | Big Pickle | `ROADMAP.md`, this board |
 | STD-01 | Development standards and source policy drafted | Big Pickle | `docs/standards.md`, `research/SOURCES.md` |
 | BLG-01 | Detailed implementation backlog drafted | Big Pickle | `backlog/implementation_backlog.md` |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Six files in `research/`; retained as learning record |
-| REP-01 | Initial documentation commit | Big Pickle | Documentation only; no application code |
+| REP-01 | Initial documentation commit | Big Pickle | `9a1562c` — documentation only; no application code |
 
 ## Update rules
 
