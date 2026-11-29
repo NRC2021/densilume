@@ -152,7 +152,75 @@ and trims a few pixels. Neither result has been visually or colorimetrically
 validated against a known reference negative; these are black-box capability
 trials only.
 
+## TRL-04 — darktable `negadoctor`
+
+**Documented route (Reported):** darktable-cli supports
+`darktable-cli <input> [<xmp>] <output> [--core <darktable options>]`
+(https://docs.darktable.org/usermanual/5.6/en/special-topics/program-invocation/darktable-cli/);
+`negadoctor` is the colour-negative inversion module
+(https://docs.darktable.org/usermanual/5.6/en/module-reference/processing-modules/negadoctor/).
+
+**Verified — snap CLI defect and workaround.** `darktable 5.4.0` is installed
+as a snap. `snap run darktable.cli --version` reports `darktable 5.4.0`, but the
+snap's CLI wrapper injects GUI/core options before the positional arguments, so
+real exports print usage and exit 1. Running the snap's own `darktable-cli`
+binary from inside `snap run --shell darktable.cli` with explicit
+`--core --datadir/--moduledir/--configdir/--cachedir` paths works. The strict
+snap cannot see `/tmp/opencode`, so the source TIFF was staged briefly under
+`/home/river/dt-negative-trial/` and that directory was removed afterwards.
+`--verbose` must be placed before `--core`.
+
+Working command shape:
+
+```
+snap run --shell darktable.cli <<'EOF'
+/snap/darktable/current/usr/bin/darktable-cli \
+  /home/river/dt-negative-trial/src/full.tiff \
+  /home/river/dt-negative-trial/src/full.xmp \
+  /home/river/dt-negative-trial/out/full_color.jpg \
+  --verbose --core \
+  --datadir /snap/darktable/current/usr/share/darktable \
+  --moduledir /snap/darktable/current/usr/lib/x86_64-linux-gnu/darktable \
+  --configdir /home/river/dt-negative-trial/config \
+  --cachedir /home/river/dt-negative-trial/cache \
+  --library :memory: \
+  --conf write_sidecar_files=never \
+  --conf plugins/imageio/format/jpeg/quality=95 \
+  --disable-opencl
+exit
+EOF
+```
+
+Two XMP history stacks were built from darktable's own 5.4 preset blobs in
+`/home/river/snap/darktable/394/data.db`:
+
+- `negadoctor_color.xmp` — built-in colour-film preset (Dmin `1.13, 0.49, 0.27`).
+- `negadoctor_color_base.xmp` — same preset, but Dmin measured from a uniform
+  unexposed film-base strip in this scan (approximately x=424..848; linear
+  mean `0.210516, 0.231777, 0.264252`).
+
+Both exports exited 0 and logged `● negadoctor` with `exported to ...`.
+
+**Verified — outputs and statistics.**
+
+| Image | Size | Mean RGB | Median RGB |
+|---|---|---|---|
+| Source 8-bit TIFF | 3392 × 4679 | [73.13, 74.23, 77.78] | [40, 39, 40] |
+| Built-in preset `full_color.jpg` | 3392 × 4679 | [204.47, 142.41, 113.04] | [234, 202, 179] |
+| Measured-Dmin `full_color_base.jpg` | 3392 × 4679 | [105.96, 113.88, 116.21] | [167, 179, 182] |
+
+Artifacts under `/tmp/opencode/tools/darktable/`: `full_color.jpg` (4.5 MiB),
+`full_color_base.jpg` (3.7 MiB), `preview_compare.jpg`,
+`preview_compare_3panel.jpg`, the XMP files, and export logs. The built-in
+preset has a strong warm/orange cast (channel spread about 91 levels); the
+measured-Dmin version is much more neutral (spread about 10 levels) and is the
+recommended starting point, though still somewhat dark and cool.
+
+**Interpretation.** darktable `negadoctor` is usable non-interactively here,
+but only with the in-snap CLI workaround. For production, prefer a darktable
+build whose CLI wrapper does not inject GUI-only options. No visual or
+colorimetric reference evaluation was performed; these are capability trials.
+
 ## Pending trials
 
 - TRL-01 Negative Vibes — in progress.
-- TRL-04 darktable `negadoctor` — in progress.
