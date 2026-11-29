@@ -177,7 +177,9 @@ class ConvertPage(Gtk.Box):
             file = dialog.get_file()
             if file:
                 path = file.get_path()
-                if self._settings is not None:
+                # get_path() is None for non-local files (remote URIs);
+                # remember the folder only when there is one.
+                if path and self._settings is not None:
                     self._settings.set("last_input_dir", str(Path(path).parent))
                 self.set_input_path(path)
         dialog.destroy()

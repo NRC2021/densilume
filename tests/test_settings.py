@@ -167,6 +167,7 @@ class SettingsGuiWiringTests(unittest.TestCase):
         if not Gtk.init_check():
             raise unittest.SkipTest("no display available for GUI wiring tests")
         cls.Adw = Adw
+        cls.Gtk = Gtk
 
     def setUp(self):
         self.tmp = make_scratch_dir()
@@ -268,6 +269,23 @@ class SettingsGuiWiringTests(unittest.TestCase):
         export2 = second._pages["export"]
         self.assertFalse(export2._contact_sheet_check.get_active())
         self.assertEqual(int(export2._quality_spin.get_value()), 80)
+
+    def test_input_chooser_survives_non_local_files(self):
+        """A chooser result without a local path must not crash.
+
+        get_path() returns None for non-local GIO files; the settings
+        write must be skipped and the input cleared gracefully (found
+        during the PR #19 self-review).
+        """
+        window = self.make_window()
+        convert = window._pages["convert"]
+        fake_file = SimpleNamespace(get_path=lambda: None)
+        fake_dialog = SimpleNamespace(get_file=lambda: fake_file, destroy=lambda: None)
+
+        convert._on_input_chosen(fake_dialog, self.Gtk.ResponseType.ACCEPT)
+
+        self.assertIsNone(convert._input_path)
+        self.assertFalse(self.path.exists(), "no settings write may happen")
 
     def test_export_directory_is_remembered(self):
         """A previously chosen export destination is pre-applied."""
