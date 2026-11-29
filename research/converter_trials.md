@@ -75,8 +75,84 @@ not its preferred format: it expects linear/16-bit scanner data and automatic
 black-box conversion, not a quality reference. No pixel-level evaluation of
 colour accuracy has been performed.
 
+## TRL-03 — NegPy (upstream AppImage) and local FilmScanKit
+
+**Upstream (Reported):** `marcinz606/NegPy` (formerly DarkroomPy),
+https://github.com/marcinz606/NegPy . Latest release observed: **0.71.1**
+(published 2026-11-26). A Linux x86_64 AppImage is published; no install is
+needed. Source dependencies include Python ≥3.13, rawpy, tifffile, numpy,
+onnxruntime, PyQt6/QtCharts, wgpu and a Rust `negpy-core`.
+
+**Verified — install and run.** The official AppImage was downloaded,
+SHA256-verified against release metadata, extracted, and run headlessly with
+`QT_QPA_PLATFORM=offscreen` and a CPU-backend override. No sudo, pip, scanner or
+GUI session was used:
+
+```
+curl -fL -o NegPy-0.71.1-x86_64.AppImage \
+  https://github.com/marcinz606/NegPy/releases/download/0.71.1/NegPy-0.71.1-x86_64.AppImage
+chmod +x NegPy-0.71.1-x86_64.AppImage
+./NegPy-0.71.1-x86_64.AppImage --appimage-extract
+NEGPY_USER_DIR=/tmp/opencode/tools/negpy/userdir QT_QPA_PLATFORM=offscreen \
+  ./squashfs-root/AppRun --render /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+  --format jpeg --quality 92 --color-space srgb --long-edge 1600 \
+  --output-dir /tmp/opencode/tools/negpy/out-preview
+NEGPY_USER_DIR=/tmp/opencode/tools/negpy/userdir QT_QPA_PLATFORM=offscreen \
+  ./squashfs-root/AppRun --render /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+  --format tiff --bit-depth 16 --color-space srgb --original-size \
+  --output-dir /tmp/opencode/tools/negpy/out-full
+```
+
+Both `--render` runs exited 0. `--render` is documented as headless: it writes
+positives and exits without opening a window. No `.negpy` sidecar was created
+beside the source TIFF.
+
+Outputs:
+
+- `/tmp/opencode/tools/negpy/out-full/pickle_negatives_first_real_scan.tiff` —
+  74 MiB, TIFF `uint16` RGB, 3392 × 4679, Deflate compression.
+- `/tmp/opencode/tools/negpy/out-preview/pickle_negatives_first_real_scan.jpg` —
+  369 KiB, JPEG RGB, 1159 × 1600.
+- `/tmp/opencode/tools/negpy/negpy-full-preview.jpg` — PIL-downscaled preview.
+- Logs: `render-preview.log`, `render-full.log`, `userdir/negpy.log`.
+
+**Verified — local FilmScanKit alternative.** The existing
+`/home/river/Applications/FilmScanKit/` project was run through its venv from
+its own directory (running from elsewhere gives `ModuleNotFoundError: filmscan`):
+
+```
+cd /home/river/Applications/FilmScanKit
+/home/river/.venvs/filmscan/bin/python -m filmscan.cli process \
+  /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+  --out /tmp/opencode/tools/negpy/filmscan-out \
+  --negative --film color_negative --layout none
+```
+
+Exit 0. Outputs: `filmscan-out/frame-001.tiff` (91 MiB, `uint16` RGB,
+3384 × 4671 — 4 px padding is trimmed on each edge),
+`filmscan-out/defect-mask.png` (78 KiB, 8-bit grayscale), and
+`filmscan-preview.jpg` (427 KiB, 1159 × 1600). Log: `filmscan-process.log`.
+
+FilmScanKit describes itself as a clean-room, simplified implementation of the
+NegPy / negadoctor log-density inversion approach, not upstream NegPy.
+
+**Verified — numerical readback.** Mean RGB values via PIL:
+
+| Image | Size | Mean RGB |
+|---|---|---|
+| Input 8-bit TIFF | 3392 × 4679 | [73.13, 74.23, 77.78] |
+| NegPy full TIFF (`uint16`) | 3392 × 4679 | [105.94, 108.18, 110.04] |
+| FilmScanKit TIFF (`uint16`) | 3384 × 4671 | [154.97, 151.21, 151.43] |
+| FilmScanKit defect mask | 3392 × 4679 | [2.66] grayscale |
+
+**Interpretation.** Upstream NegPy is the authoritative converter here: it is
+runnable headlessly with no installation and preserves the full frame and
+16-bit output depth. FilmScanKit is a useful local comparison but is simpler
+and trims a few pixels. Neither result has been visually or colorimetrically
+validated against a known reference negative; these are black-box capability
+trials only.
+
 ## Pending trials
 
 - TRL-01 Negative Vibes — in progress.
-- TRL-03 NegPy approach via local `FilmScanKit` — in progress.
 - TRL-04 darktable `negadoctor` — in progress.
