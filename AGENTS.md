@@ -40,6 +40,7 @@ pickle-negatives/
 │   ├── main.py           # GTK app entry point
 │   ├── acquire.py        # Scanner acquisition (SANE epkowa)
 │   ├── export.py         # Export/archive module
+│   ├── icc.py            # ICC profile resolution + embedding (issue #4)
 │   ├── settings.py       # User settings (~/.config/pickle-negatives/settings.json)
 │   ├── adapters/         # Converter adapter wrappers
 │   │   ├── base.py       # Abstract contract (do not modify without review)
@@ -85,6 +86,9 @@ bin/minilab                 # minilab 0.10.2
 share/xmp/negadoctor_color.xmp
 share/xmp/negadoctor_color_base.xmp   # measured-Dmin preset
 share/xmp/negadoctor_bw.xmp
+share/icc/                   # optional: user ICC profiles overriding the
+                             # system ones (issue #4); named files win, e.g.
+                             # ProPhoto-RGB.icc, compatibleWithAdobeRGB1998.icc
 lib/libsane.so              # symlink shim for nv-cli rebuilds
 pkgconfig/sane-backends.pc  # pkg-config shim
 tools_manifest.json          # versions + SHA-256
