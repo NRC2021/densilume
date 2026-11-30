@@ -318,8 +318,7 @@ class AcquireFramesTests(unittest.TestCase):
         result = acquire.preview_scan(out, device=V550_DEVICE)
 
         cmd = backend.calls[0]
-        self.assertIn("--preview", cmd)
-        self.assertEqual(cmd[cmd.index("--preview") + 1], "yes")
+        self.assertIn("--preview=yes", cmd)
         self.assertNotIn("--resolution", cmd)
         # Full-platen geometry.
         self.assertEqual(cmd[cmd.index("-l") + 1], "0")
