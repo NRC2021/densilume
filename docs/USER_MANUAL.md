@@ -118,14 +118,17 @@ the scanner immediately; Convert and Queue detect available adapters.
 
 Choices are remembered in `~/.config/pickle-negatives/settings.json`,
 written on every change: scan resolution and source (defaults 400 dpi,
-Flatbed), the output bit depth (8-bit), the multi-pass capture switch
-(off) and its extra-pass brightness offset (−40), the adapter
+Flatbed), the output bit depth (8-bit), the preview quality
+(`Detailed (400 dpi)`), the multi-pass defaults new exposures start
+from (switch off, extra-pass brightness offset −40), the adapter
 checkboxes on Convert and Queue (NegPy and
 darktable pre-checked on Queue), the contact-sheet toggle and its
 JPEG quality (on, 95), the export color profile and custom profile
 path (sRGB, none), and your last-used folders (scan output, export
 destination, Library, input). The file is plain JSON and safe to
-delete — see Troubleshooting for a reset.
+delete — see Troubleshooting for a reset. Per-exposure
+brightness/contrast/multi-pass values live with the exposures and are
+not persisted.
 
 ### Opening scans from the file manager ("Open With")
 
@@ -173,8 +176,8 @@ for several).
   real location — the default under `/tmp` is wiped on reboot.
 
 `Start Scan` always covers the full platen (215.9 × 297.2 mm); for
-per-frame areas use the preview window (`Preview & Select Frames…`,
-described below) — it scans just the selected frame regions.
+individual exposures use the embedded preview (`Preview`, described
+below) — it scans just the exposure regions you select.
 
 ### Output bit depth
 
@@ -215,64 +218,94 @@ scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
 
-### The preview window (`Preview & Select Frames…`)
+### The embedded preview (`Preview`)
 
-*Screenshot: Preview window with frames selected — TODO (to be captured on a desktop session)*
+*Screenshot: embedded preview with hand-drawn exposures — TODO (to be captured on a desktop session)*
 
-For scanning a strip frame by frame, click `Preview & Select Frames…`
-(next to `Start Scan`; it is enabled only when the scanner is
+For scanning a strip exposure by exposure, click `Preview` (next to
+`Start Scan`, or press Ctrl+P; it is enabled only when the scanner is
 healthy, and disabled while a scan or preview session is running).
-A modal window opens — `Preview — Select Frames` — and immediately
-scans a fast preview of the whole platen (~19 s at 400 dpi in the
-live verification; the preview file is disposable, at
-`~/.cache/pickle-negatives/preview.tiff`). The window's own
-buttons: `Refresh Preview` (scan a fresh preview and re-detect),
-`Detect Frames` (re-run detection on the current preview, no new
-scan), `Stop`, and `Scan Selected Frames…`.
+The preview appears **inline, on the Scan page** — there is no
+separate window — and immediately scans the source area: the whole
+platen on `Flatbed`, the backlit Transparency Unit film area
+(68.58 × 242.316 mm) on `Transparency Unit`. The preview file is
+disposable, at `~/.cache/pickle-negatives/preview.tiff`, and is
+rewritten on every `Preview` click. While it scans, the status reads
+`Scanning a preview of the whole platen…`.
 
-When the preview loads, the exposures of the strip are
-auto-detected and every frame starts selected, drawn as rectangles
-over the preview image and listed under "Frames" (`Each selected
-exposure scans to its own file.`). Toggle selection either way:
-click a frame's rectangle in the preview, tick or untick its
-checklist row (labels read `Frame 1 — 36.5 × 24.0 mm`), or use the
-`All` / `None` rows — the overlay and the checklist stay in sync.
-If no frames are detected, the status explains why and suggests
-adjusting the strip placement so the gaps between exposures are
-visible; re-place the film, then `Refresh Preview` or `Detect
-Frames`.
+**Preview quality.** The `Preview Quality` row chooses what "preview"
+means: `Detailed (400 dpi)` (the default) is a true 400-dpi scan of
+the source area (~20–35 s); `Fast (preview mode)` uses the scanner's
+own preview mode — quicker to deliver but lower resolution, and its
+TIFF dpi tag is not trustworthy (the app computes the real per-axis
+DPI itself and uses the tag for reporting only).
 
-**Optional multi-pass capture.** In the "Multi-pass Capture" group,
-enable `Multi-pass capture (auto-align and merge)` to scan a second
-pass at a shifted brightness, and set `Extra-pass brightness
-offset` (default −40). The second pass is automatically aligned
-with the first — translation and rotation — and the two are merged
-into ONE file per frame, fixing the misaligned multi-exposure
-layers other software produces. Capture stays 8-bit; the align and
-merge are done in software, and the individual pass files are kept
-on disk (`_p1`/`_p2` suffixes), never deleted.
+**Drawing exposures by hand.** The preview is a zoomable canvas, and
+the exposures are yours. The canvas tooltip states the full contract:
+`Drag on empty space to draw an exposure box; drag inside a box to
+move it; drag its corner handles to resize; double-click to zoom to
+it; scroll to zoom; Ctrl+drag or middle-drag to pan; Delete removes
+the selected exposure`. Escape cancels a half-drawn box. Zoom
+buttons sit under the canvas: zoom in and zoom out (the magnifier
+icons), `Fit` (the whole preview in view) and `100%` (pixels at
+1:1).
 
-**Scanning.** `Scan Selected Frames…` scans the selected frames
-sequentially (the status narrates `Scanning frame 2 of 4…`); one
-frame's failure never aborts the rest. Each frame lands in the
-same folder as your chosen scan output (`Save to…` on the Scan
-page), one file per frame — `<stem>_frame01.tiff`,
-`<stem>_frame02.tiff`, … — merged into that single file when
-multi-pass is on. With `Output Bit Depth` deeper than 8-bit, the
-deep file takes the frame's name and the 8-bit product is
-preserved as `<stem>_frame01_capture8.tiff`.
+Auto-detection is a helper, not the workflow. `Detect Frames` re-runs
+frame detection on the current preview (no new scan) and turns the
+result into editable exposures — `N exposures detected — untick or
+redraw boxes to adjust`. When nothing is found the status explains
+why — `No exposures detected (…) — adjust the strip placement so gaps
+between frames are visible — or draw boxes by hand` — and hand-drawn
+boxes are the reliable path.
 
-When the session ends, results route by count: **one** frame is
+**The exposure list.** Every exposure is listed under "Exposures",
+labeled `Exposure 1 — 36.5 × 24.0 mm` (its measured size at the
+computed per-axis DPI). The group description is the contract:
+`Tick the exposures to scan — each scans to its own file. Click a row
+to select it for per-exposure settings.` Use the `All` / `None` rows
+for bulk changes, the row's checkbox to include or skip one, and the
+row's delete button (or `Remove this exposure`) to remove it. Clicking
+a row selects the exposure — on the canvas and in the per-exposure
+settings below.
+
+**Per-exposure settings.** Selecting an exposure reveals its
+`Exposure N` group: `Brightness` and `Contrast` shifts (-100..100,
+this exposure only), and optional multi-pass capture —
+`Multi-pass capture (auto-align and merge)` scans a second pass at a
+shifted brightness (`Extra-pass brightness offset`, default −40),
+automatically aligns it with the first — translation and rotation —
+and merges the two into ONE file, fixing the misaligned
+multi-exposure layers other software produces. Capture stays 8-bit;
+the align and merge are done in software, and the individual pass
+files are kept on disk (`_p1`/`_p2` suffixes), never deleted.
+
+**Scanning.** `Scan Selected Exposures…` scans every ticked exposure
+sequentially (the status narrates `Scanning exposure 2 of 4…`); one
+exposure's failure never aborts the rest. Each exposure lands in the
+same folder as your chosen scan output (`Save to…` on the Scan page),
+one file per exposure — `<stem>_exposure01.tiff`,
+`<stem>_exposure02.tiff`, … — merged into that single file when
+multi-pass is on. With `Output Bit Depth` deeper than 8-bit, the deep
+file takes the exposure's name and the 8-bit capture is preserved as
+`<stem>_exposure01_capture8.tiff`. The completion status summarizes
+the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
+settings used per exposure, and `multi-pass exposures were
+brightness-shifted, auto-aligned and merged in software (pass files
+kept)` when multi-pass ran); with nothing ticked it explains `No
+exposures selected — tick at least one exposure (or draw boxes by
+hand) before scanning.`
+
+When the session ends, results route by count: **one** result is
 handed to the Convert pane exactly like a completed `Start Scan`;
-**several** frames load onto the Queue pane for batch processing —
-the right home for a batch of frames.
+**several** results load onto the Queue pane for batch processing —
+the right home for a batch of exposures.
 
-**Stop is honest.** `Stop` (or `Escape`) lets the frame in progress
-finish and stops between frames; the status confirms `stopped
-early — the frame in progress was allowed to finish`. While the
-preview window is open, the Scan page's `Start Scan` and `Preview
-& Select Frames…` stay disabled — one scanner, one session at a
-time.
+**Stop is honest.** `Stop` (or `Escape`) ends the session after the
+exposure in progress: `Stopping — the scan in progress will finish,
+then the session ends.`, closing with `stopped early — the scan in
+progress was allowed to finish`. While a preview or exposure session
+runs, `Start Scan`, `Preview` and `Scan Selected Exposures…` stay
+disabled — one scanner, one session at a time.
 
 ### Scanning limitations
 
@@ -287,13 +320,13 @@ The same honesty as everywhere else in the app:
   exposes no IR/ICE option (probed 2026-11-29). Hardware ICE is
   unreachable on this path; dust handling stays software-only
   (Negative Vibes, FilmScanKit). Parked as a future feature.
-- **Frame detection needs visible gaps.** With the owner's current
+- **Auto-detection needs visible gaps.** With the owner's current
   strip placement the loaded strip reads as one large region at
   default thresholds (a small sliver at tighter thresholds — two
-  regions); individual 35 mm-style frames did not resolve cleanly
-  at the 400 dpi preview. Adjust the strip placement so the gaps
-  between frames are visible — the preview window can still scan
-  any detected region.
+  regions); individual 35 mm-style frames did not resolve cleanly at
+  the preview resolution. Adjust the strip placement so the gaps
+  between frames are visible — or skip detection and draw the
+  exposure boxes by hand, which is the reliable path.
 
 ### Finding scans with the Library pane
 

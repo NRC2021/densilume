@@ -42,8 +42,6 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing — absorbed by the rename issue #44 |
-| FRM-45 | Preview acquisition v2 — TPU, effective DPI, contrast ([GitHub #45](https://github.com/NRC2021/pickle-negatives/issues/45)) | Worker agent (Block 1) | Dispatched after probe |
-| FRM-46 | Embedded preview canvas — zoom, manual boxes, per-exposure settings ([GitHub #46](https://github.com/NRC2021/pickle-negatives/issues/46)) | Worker agent (Block 2) | Awaiting #45 |
 | REN-44 | Rename to a film-related name ([GitHub #44](https://github.com/NRC2021/pickle-negatives/issues/44)) | River / Luz (owner) | Parked — owner decision, no implementation |
 | MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/pickle-negatives/issues/47)) | — | Parked — future feature per ADR-0008 |
 
@@ -115,6 +113,8 @@ no implementation is authorized.
 | FRM-34 | Align + merge module for multi-pass scans ([GitHub #34](https://github.com/NRC2021/pickle-negatives/issues/34)) | Worker agent (Block C) | Done 2026-11-29 via PR #39: `studio/hdr.py` + venv script — cv2 ECC alignment (translation + rotation) with pure-PIL translation fallback; midrange-weighted merge, `rms_between_passes` reporting; 19 tests |
 | FRM-35 | Preview dialog + Scan page wiring ([GitHub #35](https://github.com/NRC2021/pickle-negatives/issues/35)) | Worker agent (Block D) | Done 2026-11-29 via PR #40: `PreviewDialog` with auto-detected selectable frames (snapshot-based overlay, All/None, honest stop), per-frame files with multi-pass merge + depth; Scan page Output Bit Depth ComboRow + `_capture8` post-scan hook + Preview button; 34 tests; suite 229 OK |
 | FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/pickle-negatives/issues/36)) | Boss Pickle (Block E) | Done 2026-11-29 via PRs #37–#41: features live-verified on the real V550 (preview 18.9 s, frame scans, multi-pass align & merge, 48-bit readback), preview-flag bug fixed (#41); release 1.0.1 |
+| FRM-45 | Preview acquisition v2 — TPU, effective DPI, contrast ([GitHub #45](https://github.com/NRC2021/pickle-negatives/issues/45)) | Worker agent (Block 1) | Done via PR #48 (2026-11-29): `preview_scan` v2 honors the source (TPU film area vs full platen), detailed/fast quality, contrast; per-axis computed DPI fixes the preview DPI mapping bug |
+| FRM-46 | Embedded preview canvas — zoom, manual boxes, per-exposure settings ([GitHub #46](https://github.com/NRC2021/pickle-negatives/issues/46)) | Worker agent (Block 2) | Done via PR #49 (2026-11-29): inline `Preview` (Ctrl+P) canvas with zoom/pan and hand-drawn exposures, per-exposure brightness/contrast/multi-pass, `Scan Selected Exposures…`; separate preview window removed |
 
 ## Update rules
 

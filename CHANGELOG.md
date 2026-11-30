@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Embedded preview canvas on the Scan page** (GitHub #46, PR #49):
+  the separate preview window is gone — a `Preview` button (Ctrl+P)
+  reveals the preview inline, where exposures are drawn by hand (drag
+  to draw, drag to move, corner handles to resize, Delete to remove),
+  zoomed (wheel zoom at the cursor, zoom in/out/`Fit`/`100%` buttons,
+  double-click an exposure to zoom to it, Ctrl+drag or middle-drag to
+  pan) and scanned. `Detect Frames` auto-detection remains as a helper
+  whose results become editable exposures. Per-exposure settings:
+  `Brightness` and `Contrast` (-100..100) shifts and optional
+  multi-pass capture (a second pass at a shifted brightness,
+  auto-aligned and merged into ONE file — no more misaligned
+  multi-exposure layers); labels use the owner's vocabulary
+  (`Exposure 1 — 36.5 × 24.0 mm`). `Scan Selected Exposures…` scans
+  each ticked exposure to its own file (`<stem>_exposure01.tiff`,
+  …), keeps `_capture8` originals when a deeper output is chosen,
+  routes one result to Convert and several to the Queue page, and
+  stops honestly between exposures (Stop/Escape; the scan in progress
+  finishes). Preview acquisition honors the source — backlit
+  Transparency Unit previews cover the TPU film area (68.58 ×
+  242.316 mm, live-probed) — and a new `Preview Quality` setting
+  chooses `Detailed (400 dpi)` (a true 400-dpi scan, ~20–35 s live)
+  or `Fast (preview mode)`.
+
+### Fixed
+
+- **Preview DPI mapping bug** (GitHub #45, part of PR #48): exposure
+  boxes landed ~2× off because the pixel-to-mm mapping trusted the
+  TIFF dpi tag — live probe: epkowa's preview mode delivers ~200×320
+  dpi while the tag claims 400×400. The DPI is now computed per axis
+  from requested-mm vs delivered-px (flatbed and Transparency Unit
+  alike), and the tag is report-only.
+
 ## [1.0.1] — 2026-11-29
 
 ### Added — Owner feature round (GitHub #32–#35, PRs #37–#41)
