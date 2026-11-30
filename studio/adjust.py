@@ -1,0 +1,423 @@
+"""Image adjustment engine (GitHub issue #52).
+
+Pure image-processing primitives behind the pro-adjustment round:
+histogram, levels, sharpening, grain reduction, software defect
+repair and white balance. Every function takes a ``PIL.Image`` and
+returns a NEW ``PIL.Image``; inputs are never mutated or closed —
+originals are sacred (AGENTS.md hard constraint, asserted by
+``tests/test_adjust.py``).
+
+Honesty note (ADR-0006): :func:`smart_heal` is SOFTWARE dust and
+scratch detection + repair. The V550 exposes no infrared channel via
+SANE, so nothing here reads hardware defect data — the name describes
+what the code does with pixels and nothing more. Film stock profiles
+that build on this module (``studio/filmprofiles.py``) are inspired by
+stock characteristics and are not manufacturer data.
+
+Import-light like ``studio/icc.py``: stdlib + PIL only, no GTK, so the
+whole module is headless-testable and never imports numpy/cv2 (the
+filmscan venv stays subprocess-only elsewhere).
+
+Mode policy: "L" and "RGB" images keep their mode (per-channel
+operations act on the single channel for "L"); any other mode is
+converted to "RGB" first. The returned image is always new.
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/52
+"""
+
+import math
+
+from PIL import Image, ImageChops, ImageFilter
+
+#: Rec.601 luma as integer weights over 256: luma = (77r + 150g + 29b) >> 8.
+_LUMA_R = 77
+_LUMA_G = 150
+_LUMA_B = 29
+
+#: Work modes kept as-is; anything else converts to "RGB".
+_WORK_MODES = ("L", "RGB")
+
+#: Median background kernel for defect detection (top-hat scale).
+_DEFECT_BACKGROUND_SIZE = 9
+
+#: Contract cap on returned defect boxes.
+_MAX_DEFECT_BOXES = 500
+
+#: How far around a defect box the healing ring is taken from.
+_HEAL_RING = 2
+
+
+def _number(value, name, lo, hi):
+    """Validate a numeric parameter in [lo, hi]; return it as float.
+
+    Bools are not numbers here; non-finite values are rejected.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+    result = float(value)
+    if not math.isfinite(result) or result < lo or result > hi:
+        raise ValueError(f"{name} must be between {lo} and {hi}, got {value!r}")
+    return result
+
+
+def _integer(value, name, lo, hi):
+    """Like :func:`_number` but the value must also be whole."""
+    result = _number(value, name, lo, hi)
+    if result != int(result):
+        raise ValueError(f"{name} must be a whole number, got {value!r}")
+    return int(result)
+
+
+def _work_copy(image):
+    """A private pixel copy in a work mode ("L" or "RGB").
+
+    The input is never mutated or closed; modes outside the work
+    policy convert to "RGB" (alpha is dropped).
+    """
+    if image.mode in _WORK_MODES:
+        return image.copy()
+    return image.convert("RGB")
+
+
+def _gain_lut(gain):
+    """256-entry per-channel multiply LUT, clamped 0..255."""
+    return [min(255, max(0, int(round(v * gain)))) for v in range(256)]
+
+
+def _median(values):
+    """Median of a non-empty int list (lower middle on even counts)."""
+    values.sort()
+    return values[len(values) // 2]
+
+
+def _mask_boxes(mask):
+    """Connected components of a 0/255 "L" mask as overlapping-safe boxes.
+
+    Run-length labeling + union-find across adjacent rows (C-speed
+    row scans via ``bytes.find``), then the boxes are sorted largest
+    first and greedily thinned so no two returned boxes overlap by
+    more than 50% of the smaller one.
+    """
+    w, h = mask.size
+    data = mask.tobytes()
+    parent = []
+    boxes = []
+
+    def find(i):
+        root = i
+        while parent[root] != root:
+            root = parent[root]
+        while parent[i] != root:
+            parent[i], i = root, parent[i]
+        return root
+
+    prev = []
+    for y in range(h):
+        row = data[y * w:(y + 1) * w]
+        cur = []
+        start = 0
+        while True:
+            i = row.find(255, start)
+            if i < 0:
+                break
+            j = i + 1
+            while j < w and row[j] == 255:
+                j += 1
+            label = len(parent)
+            parent.append(label)
+            boxes.append([i, y, j, y + 1])
+            cur.append((label, i, j))
+            start = j
+        p = 0
+        for label, x0, x1 in cur:
+            while p < len(prev) and prev[p][2] <= x0:
+                p += 1
+            k = p
+            while k < len(prev) and prev[k][1] < x1:
+                if prev[k][2] > x0:
+                    a = find(prev[k][0])
+                    b = find(label)
+                    if a != b:
+                        parent[b] = a
+                k += 1
+        prev = cur
+
+    merged = {}
+    for label in range(len(boxes)):
+        root = find(label)
+        x0, y0, x1, y1 = boxes[label]
+        box = merged.get(root)
+        if box is None:
+            merged[root] = [x0, y0, x1, y1]
+        else:
+            box[0] = min(box[0], x0)
+            box[1] = min(box[1], y0)
+            box[2] = max(box[2], x1)
+            box[3] = max(box[3], y1)
+
+    candidates = sorted(
+        merged.values(),
+        key=lambda b: (-((b[2] - b[0]) * (b[3] - b[1])), b[1], b[0]),
+    )
+    kept = []
+    for box in candidates:
+        area = (box[2] - box[0]) * (box[3] - box[1])
+        overlapping = False
+        for other in kept:
+            ix = min(box[2], other[2]) - max(box[0], other[0])
+            iy = min(box[3], other[3]) - max(box[1], other[1])
+            if ix > 0 and iy > 0:
+                other_area = (other[2] - other[0]) * (other[3] - other[1])
+                if 2 * ix * iy > min(area, other_area):
+                    overlapping = True
+                    break
+        if not overlapping:
+            kept.append(box)
+            if len(kept) >= _MAX_DEFECT_BOXES:
+                break
+    return [
+        {"x": b[0], "y": b[1], "w": b[2] - b[0], "h": b[3] - b[1]}
+        for b in kept
+    ]
+
+
+def histogram(image) -> dict:
+    """Per-bucket channel and luma counts: keys red, green, blue, luma.
+
+    Each value is a list of 256 counts; luma uses the Rec.601 integer
+    approximation ``(77r + 150g + 29b) >> 8``. The input is untouched.
+    """
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    hist = rgb.histogram()
+    luma = [0] * 256
+    luma_r, luma_g, luma_b = _LUMA_R, _LUMA_G, _LUMA_B
+    for r, g, b in rgb.getdata():
+        luma[(luma_r * r + luma_g * g + luma_b * b) >> 8] += 1
+    return {
+        "red": hist[0:256],
+        "green": hist[256:512],
+        "blue": hist[512:768],
+        "luma": luma,
+    }
+
+
+def levels(image, black=0, mid=1.0, white=255) -> Image:
+    """Per-channel levels LUT: out = 255 * ((in-black)/(white-black)) ** (1/mid).
+
+    ``black``/``white`` are ints in 0..255 with ``black < white``;
+    ``mid`` is the gamma in 0.1..10.0 (mid > 1 brightens mid-grays,
+    mid < 1 darkens them). Values outside the endpoints clamp to 0
+    and 255. Raises ValueError on invalid parameters.
+    """
+    black_i = _integer(black, "black", 0, 255)
+    white_i = _integer(white, "white", 0, 255)
+    if black_i >= white_i:
+        raise ValueError(
+            f"black must be less than white, got {black!r} >= {white!r}"
+        )
+    mid_v = _number(mid, "mid", 0.1, 10.0)
+    span = white_i - black_i
+    lut = []
+    for v in range(256):
+        x = (v - black_i) / span
+        if x <= 0.0:
+            out = 0
+        elif x >= 1.0:
+            out = 255
+        else:
+            out = int(round(255.0 * (x ** (1.0 / mid_v))))
+        lut.append(min(255, max(0, out)))
+    if image.mode == "L":
+        return image.point(lut)
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    r, g, b = rgb.split()
+    return Image.merge("RGB", (r.point(lut), g.point(lut), b.point(lut)))
+
+
+def unsharp_mask(image, radius=2.0, amount=1.0, threshold=3) -> Image:
+    """PIL ``ImageFilter.UnsharpMask`` wrapper on a NEW image.
+
+    ``radius`` 0.1..100, ``amount`` 0..10 (1.0 = 100% sharpening),
+    ``threshold`` 0..255 (minimum contrast that gets sharpened).
+    Raises ValueError on invalid parameters.
+    """
+    radius_v = _number(radius, "radius", 0.1, 100.0)
+    amount_v = _number(amount, "amount", 0.0, 10.0)
+    threshold_i = _integer(threshold, "threshold", 0, 255)
+    work = _work_copy(image)
+    return work.filter(
+        ImageFilter.UnsharpMask(
+            radius=radius_v,
+            # PIL takes percent as an integer (1% steps).
+            percent=int(round(amount_v * 100.0)),
+            threshold=threshold_i,
+        )
+    )
+
+
+def reduce_grain(image, strength=3) -> Image:
+    """Median filter grain reduction; ``strength`` 0..7.
+
+    The kernel size is ``strength`` forced odd (PIL requires odd
+    kernels) with a floor of 3 — PIL's rank filter aborts on kernel
+    size 1, and strength 1..3 all mean "lightest". ``strength`` 0
+    returns a plain untouched copy. Raises ValueError on invalid
+    parameters.
+    """
+    strength_i = _integer(strength, "strength", 0, 7)
+    if strength_i == 0:
+        return image.copy()
+    kernel = max(3, strength_i | 1)
+    work = _work_copy(image)
+    return work.filter(ImageFilter.MedianFilter(size=kernel))
+
+
+def detect_defects(image, sensitivity=50) -> list[dict]:
+    """Find bright/dark specks (dust, small scratches) as pixel boxes.
+
+    Software top-hat detection: defects survive a median background
+    subtraction of the luma channel (no hardware assist — the V550
+    exposes no infrared channel, ADR-0006). ``sensitivity`` 0..100
+    (50 default) maps to the contrast threshold a speck must beat.
+
+    Returns ``[{"x", "y", "w", "h"}...]`` in image pixels, largest
+    first, at most 500 boxes, never overlapping by more than 50% of
+    the smaller box. Raises ValueError on invalid parameters.
+    """
+    sens = _number(sensitivity, "sensitivity", 0.0, 100.0)
+    gray = image if image.mode == "L" else image.convert("L")
+    w, h = gray.size
+    if w == 0 or h == 0:
+        return []
+    kernel = max(3, min(_DEFECT_BACKGROUND_SIZE, min(w, h)) | 1)
+    background = gray.filter(ImageFilter.MedianFilter(size=kernel))
+    diff = ImageChops.difference(gray, background)
+    threshold = max(2, int(round(255.0 * (1.0 - sens / 100.0) ** 2)))
+    mask = diff.point([255 if v >= threshold else 0 for v in range(256)])
+    return _mask_boxes(mask)
+
+
+def smart_heal(image, sensitivity=50) -> Image:
+    """Detect defects and fill each one from its surrounding ring.
+
+    For every :func:`detect_defects` box the per-channel median of the
+    ring of pixels just outside the box replaces the box, so specks
+    vanish into their neighborhood. This is SOFTWARE defect detection
+    + repair only (ADR-0006: no infrared channel on the V550).
+    Returns a new image; the input is never mutated or closed.
+    """
+    boxes = detect_defects(image, sensitivity)
+    work = _work_copy(image)
+    if not boxes:
+        return work
+    px = work.load()
+    w, h = work.size
+    rgb_mode = work.mode == "RGB"
+    for box in boxes:
+        x0 = box["x"]
+        y0 = box["y"]
+        x1 = x0 + box["w"]
+        y1 = y0 + box["h"]
+        rx0 = max(0, x0 - _HEAL_RING)
+        ry0 = max(0, y0 - _HEAL_RING)
+        rx1 = min(w, x1 + _HEAL_RING)
+        ry1 = min(h, y1 + _HEAL_RING)
+        if rgb_mode:
+            reds, greens, blues = [], [], []
+            for y in range(ry0, ry1):
+                for x in range(rx0, rx1):
+                    if x0 <= x < x1 and y0 <= y < y1:
+                        continue
+                    r, g, b = px[x, y]
+                    reds.append(r)
+                    greens.append(g)
+                    blues.append(b)
+            if not reds:
+                continue
+            fill = (_median(reds), _median(greens), _median(blues))
+        else:
+            values = []
+            for y in range(ry0, ry1):
+                for x in range(rx0, rx1):
+                    if x0 <= x < x1 and y0 <= y < y1:
+                        continue
+                    values.append(px[x, y])
+            if not values:
+                continue
+            fill = _median(values)
+        work.paste(fill, (x0, y0, x1, y1))
+    return work
+
+
+def white_balance_gains(sample_rgb) -> tuple:
+    """(r, g, b) float gains neutralizing ``sample_rgb`` to its luma.
+
+    gain_c = luma / max(sample_c, 1) with Rec.601 float luma, so
+    applying the gains maps the sample to neutral gray. Raises
+    ValueError on an empty/wrong-length sample, non-numeric or
+    negative values, or an all-zero sample.
+    """
+    try:
+        values = tuple(sample_rgb)
+    except TypeError:
+        raise ValueError(
+            f"sample_rgb must be a 3-sequence of numbers, got {sample_rgb!r}"
+        ) from None
+    if len(values) != 3:
+        raise ValueError(
+            f"sample_rgb must hold exactly 3 values, got {len(values)}"
+        )
+    nums = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(
+                f"sample_rgb values must be numbers, got {sample_rgb!r}"
+            )
+        num = float(value)
+        if not math.isfinite(num) or num < 0.0:
+            raise ValueError(
+                f"sample_rgb values must be finite and >= 0, got {sample_rgb!r}"
+            )
+        nums.append(num)
+    r, g, b = nums
+    if r == 0.0 and g == 0.0 and b == 0.0:
+        raise ValueError("sample_rgb must not be all zeros")
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    return (luma / max(r, 1.0), luma / max(g, 1.0), luma / max(b, 1.0))
+
+
+def apply_white_balance(image, gains) -> Image:
+    """Per-channel multiply by ``gains`` = (r, g, b) floats, clamped.
+
+    Returns a new image; the input is never mutated or closed. On "L"
+    input the luma-weighted gain is applied to the single channel.
+    Raises ValueError on wrong-length, negative or non-numeric gains.
+    """
+    try:
+        values = tuple(gains)
+    except TypeError:
+        raise ValueError(
+            f"gains must be a 3-sequence of numbers, got {gains!r}"
+        ) from None
+    if len(values) != 3:
+        raise ValueError(f"gains must hold exactly 3 values, got {len(values)}")
+    nums = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"gains values must be numbers, got {gains!r}")
+        num = float(value)
+        if not math.isfinite(num) or num < 0.0:
+            raise ValueError(
+                f"gains values must be finite and >= 0, got {gains!r}"
+            )
+        nums.append(num)
+    gain_r, gain_g, gain_b = nums
+    if image.mode == "L":
+        gain = 0.299 * gain_r + 0.587 * gain_g + 0.114 * gain_b
+        return image.point(_gain_lut(gain))
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    r, g, b = rgb.split()
+    return Image.merge(
+        "RGB",
+        (r.point(_gain_lut(gain_r)), g.point(_gain_lut(gain_g)), b.point(_gain_lut(gain_b))),
+    )

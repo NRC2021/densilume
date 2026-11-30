@@ -1,0 +1,382 @@
+"""Issue #52 — image adjustment engine (studio/adjust).
+
+Headless and scanner-free, like tests/test_icc.py. Covers the Block A
+contract: histogram bucket sums + Rec.601 integer luma, levels
+endpoints and gamma direction, sharpening/grain on new images, top-hat
+defect detection on synthetic specks (and [] on clean images),
+software healing that reduces defect contrast, white-balance gain
+neutralization, and the ValueError contract on every parameter.
+
+Every image function is asserted to leave its input untouched: pixels
+compared before/after, and a real TIFF on disk compared byte-for-byte
+before/after — originals are sacred (AGENTS.md hard constraint).
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/52
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_adjust -v
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import studio.adjust as adjust
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+
+def make_scratch_dir():
+    """A private throwaway directory for one test."""
+    return Path(
+        tempfile.mkdtemp(prefix="pn-adjust-tests-", dir=_SCRATCH_BASE)
+    ).resolve()
+
+
+def flat_rgb(size=(64, 48), color=(100, 100, 100)):
+    return Image.new("RGB", size, color)
+
+
+def flat_l(size=(64, 48), value=100):
+    return Image.new("L", size, value)
+
+
+def paint_speck(image, x, y, w, h, color):
+    """Paint a solid rectangular speck (defect) into ``image``."""
+    ImageDraw.Draw(image).rectangle([x, y, x + w - 1, y + h - 1], fill=color)
+
+
+class HistogramTests(unittest.TestCase):
+    def test_bucket_sums_match_pixel_count(self):
+        img = Image.new("RGB", (64, 48), (200, 100, 50))
+        for x in range(64):
+            for y in range(48):
+                img.putpixel((x, y), ((x * 4) % 256, (y * 5) % 256, (x + y) % 256))
+        hist = adjust.histogram(img)
+        self.assertEqual(sorted(hist), ["blue", "green", "luma", "red"])
+        for key in ("red", "green", "blue", "luma"):
+            self.assertEqual(len(hist[key]), 256)
+            self.assertEqual(sum(hist[key]), 64 * 48, key)
+
+    def test_luma_uses_rec601_integer_weights(self):
+        # (77*100 + 150*150 + 29*200) >> 8 = 36000 >> 8 = 140.
+        img = flat_rgb((16, 16), (100, 150, 200))
+        hist = adjust.histogram(img)
+        self.assertEqual(hist["luma"][140], 256)
+        self.assertEqual(hist["red"][100], 256)
+        self.assertEqual(hist["green"][150], 256)
+        self.assertEqual(hist["blue"][200], 256)
+
+    def test_input_untouched(self):
+        img = flat_rgb()
+        before = img.tobytes()
+        adjust.histogram(img)
+        self.assertEqual(img.tobytes(), before)
+
+
+class LevelsTests(unittest.TestCase):
+    def test_identity_at_defaults(self):
+        img = Image.new("L", (256, 1), 0)
+        img.putdata(list(range(256)))
+        out = adjust.levels(img)
+        self.assertEqual(list(out.getdata()), list(range(256)))
+
+    def test_endpoints_map_to_endpoints(self):
+        img = Image.new("L", (8, 1), 0)
+        img.putdata([0, 32, 100, 128, 160, 200, 255, 64])
+        out = adjust.levels(img, black=32, mid=1.0, white=200)
+        values = list(out.getdata())
+        self.assertEqual(values[0], 0)    # 0 clamps under black
+        self.assertEqual(values[1], 0)    # black maps to 0
+        self.assertEqual(values[5], 255)  # white maps to 255
+        self.assertEqual(values[6], 255)  # 255 clamps over white
+
+    def test_mid_above_one_brightens_mid_gray(self):
+        img = flat_rgb((8, 8), (128, 128, 128))
+        out = adjust.levels(img, mid=2.0)
+        r, g, b = out.getpixel((4, 4))
+        self.assertEqual((r, g, b), (r, r, r))
+        self.assertGreater(r, 128)
+        self.assertAlmostEqual(r, 255 * (128 / 255) ** 0.5, delta=2)
+
+    def test_mid_below_one_darkens_mid_gray(self):
+        img = flat_rgb((8, 8), (128, 128, 128))
+        out = adjust.levels(img, mid=0.5)
+        r, _, _ = out.getpixel((4, 4))
+        self.assertLess(r, 128)
+
+    def test_returns_new_image_and_input_untouched(self):
+        img = flat_rgb()
+        before = img.tobytes()
+        out = adjust.levels(img, black=10, mid=1.2, white=200)
+        self.assertIsNot(out, img)
+        self.assertEqual(img.tobytes(), before)
+
+    def test_preserves_grayscale_mode(self):
+        img = flat_l()
+        out = adjust.levels(img, black=10, mid=2.0, white=200)
+        self.assertEqual(out.mode, "L")
+
+    def test_rejects_invalid_parameters(self):
+        img = flat_rgb()
+        for kwargs in (
+            {"black": -1}, {"black": 256}, {"black": 10.5},
+            {"white": 0}, {"white": 256},
+            {"black": 10, "white": 10}, {"black": 20, "white": 10},
+            {"mid": 0.05}, {"mid": 10.5}, {"mid": "1"},
+        ):
+            with self.assertRaises(ValueError, msg=kwargs):
+                adjust.levels(img, **kwargs)
+
+
+class UnsharpMaskTests(unittest.TestCase):
+    def test_returns_new_image_and_input_untouched(self):
+        img = flat_rgb()
+        before = img.tobytes()
+        out = adjust.unsharp_mask(img, radius=2.0, amount=1.5, threshold=3)
+        self.assertIsNot(out, img)
+        self.assertEqual(img.tobytes(), before)
+
+    def test_sharpening_changes_edge_pixels(self):
+        # A pure 0/255 edge would overshoot straight into the clamps,
+        # so the step sits below the rails where sharpening is visible.
+        img = Image.new("RGB", (32, 32), (64, 64, 64))
+        ImageDraw.Draw(img).rectangle([16, 0, 31, 31], fill=(192, 192, 192))
+        out = adjust.unsharp_mask(img, radius=2.0, amount=1.0, threshold=0)
+        self.assertNotEqual(out.tobytes(), img.tobytes())
+
+    def test_rejects_invalid_parameters(self):
+        img = flat_rgb()
+        for kwargs in (
+            {"radius": 0.05}, {"radius": 101}, {"radius": -1},
+            {"amount": -0.5}, {"amount": 11},
+            {"threshold": -1}, {"threshold": 256}, {"threshold": 1.5},
+        ):
+            with self.assertRaises(ValueError, msg=kwargs):
+                adjust.unsharp_mask(img, **kwargs)
+
+
+class ReduceGrainTests(unittest.TestCase):
+    def noisy(self):
+        img = Image.new("L", (32, 32), 100)
+        for x in range(32):
+            for y in range(32):
+                if (x * 7 + y * 13) % 5 == 0:
+                    img.putpixel((x, y), 200 if (x + y) % 2 else 0)
+        return img
+
+    def test_strength_zero_is_plain_copy(self):
+        img = flat_rgb()
+        out = adjust.reduce_grain(img, 0)
+        self.assertIsNot(out, img)
+        self.assertEqual(out.mode, img.mode)
+        self.assertEqual(out.tobytes(), img.tobytes())
+
+    def test_returns_new_image_and_input_untouched(self):
+        img = self.noisy()
+        before = img.tobytes()
+        out = adjust.reduce_grain(img, 3)
+        self.assertIsNot(out, img)
+        self.assertEqual(img.tobytes(), before)
+        self.assertNotEqual(out.tobytes(), before)
+
+    def test_even_strength_is_forced_odd(self):
+        img = self.noisy()
+        for strength in (2, 4, 6):
+            out = adjust.reduce_grain(img, strength)
+            self.assertEqual(out.size, img.size)
+
+    def test_rejects_invalid_strength(self):
+        img = flat_rgb()
+        for bad in (-1, 8, 2.5, "3", None):
+            with self.assertRaises(ValueError, msg=bad):
+                adjust.reduce_grain(img, bad)
+
+
+class DetectDefectsTests(unittest.TestCase):
+    def speckled(self):
+        img = flat_rgb((96, 96), (100, 100, 100))
+        paint_speck(img, 10, 10, 5, 5, (255, 255, 255))   # dust
+        paint_speck(img, 50, 40, 4, 4, (0, 0, 0))          # dark speck
+        paint_speck(img, 80, 20, 3, 3, (255, 255, 255))    # dust
+        return img
+
+    def test_finds_injected_specks(self):
+        boxes = adjust.detect_defects(self.speckled())
+        self.assertEqual(len(boxes), 3)
+        for box in boxes:
+            self.assertIsInstance(box["x"], int)
+            self.assertIsInstance(box["y"], int)
+            self.assertGreaterEqual(box["w"], 1)
+            self.assertGreaterEqual(box["h"], 1)
+        for sx, sy, sw, sh in ((10, 10, 5, 5), (50, 40, 4, 4), (80, 20, 3, 3)):
+            covering = [
+                b for b in boxes
+                if b["x"] <= sx and b["y"] <= sy
+                and b["x"] + b["w"] >= sx + sw
+                and b["y"] + b["h"] >= sy + sh
+            ]
+            self.assertTrue(covering, (sx, sy))
+
+    def test_boxes_are_exact_largest_first(self):
+        img = flat_rgb((96, 96), (100, 100, 100))
+        paint_speck(img, 5, 5, 6, 6, (255, 255, 255))
+        paint_speck(img, 40, 40, 4, 4, (255, 255, 255))
+        paint_speck(img, 80, 80, 2, 2, (255, 255, 255))
+        boxes = adjust.detect_defects(img)
+        self.assertEqual(
+            boxes,
+            [
+                {"x": 5, "y": 5, "w": 6, "h": 6},
+                {"x": 40, "y": 40, "w": 4, "h": 4},
+                {"x": 80, "y": 80, "w": 2, "h": 2},
+            ],
+        )
+
+    def test_clean_images_have_no_defects(self):
+        self.assertEqual(adjust.detect_defects(flat_rgb()), [])
+        self.assertEqual(adjust.detect_defects(flat_l()), [])
+        ramp = Image.new("L", (64, 64), 0)
+        ramp.putdata([min(255, x * 4 + y) for y in range(64) for x in range(64)])
+        self.assertEqual(adjust.detect_defects(ramp), [])
+
+    def test_caps_at_500_boxes(self):
+        img = flat_rgb((500, 750), (100, 100, 100))
+        for row in range(30):
+            for col in range(20):
+                paint_speck(img, col * 25 + 2, row * 25 + 2, 3, 3, (255, 255, 255))
+        boxes = adjust.detect_defects(img)
+        self.assertEqual(len(boxes), 500)
+
+    def test_rejects_invalid_sensitivity(self):
+        img = flat_rgb()
+        for bad in (-1, 101, "50", None):
+            with self.assertRaises(ValueError, msg=bad):
+                adjust.detect_defects(img, bad)
+
+
+class SmartHealTests(unittest.TestCase):
+    def speckled(self):
+        img = flat_rgb((64, 64), (100, 100, 100))
+        paint_speck(img, 20, 20, 5, 5, (255, 255, 255))
+        paint_speck(img, 40, 40, 4, 4, (0, 0, 0))
+        return img
+
+    def deviation(self, img, x, y, w, h):
+        worst = 0
+        for yy in range(y, y + h):
+            for xx in range(x, x + w):
+                pixel = img.getpixel((xx, yy))
+                if not isinstance(pixel, tuple):
+                    pixel = (pixel,)
+                for value in pixel:
+                    worst = max(worst, abs(value - 100))
+        return worst
+
+    def test_reduces_defect_contrast(self):
+        img = self.speckled()
+        self.assertEqual(self.deviation(img, 20, 20, 5, 5), 155)
+        self.assertEqual(self.deviation(img, 40, 40, 4, 4), 100)
+        healed = adjust.smart_heal(img)
+        self.assertLessEqual(self.deviation(healed, 20, 20, 5, 5), 2)
+        self.assertLessEqual(self.deviation(healed, 40, 40, 4, 4), 2)
+
+    def test_returns_new_image_and_input_untouched(self):
+        img = self.speckled()
+        before = img.tobytes()
+        out = adjust.smart_heal(img)
+        self.assertIsNot(out, img)
+        self.assertEqual(img.tobytes(), before)
+
+    def test_clean_image_is_plain_copy(self):
+        img = flat_rgb()
+        out = adjust.smart_heal(img)
+        self.assertIsNot(out, img)
+        self.assertEqual(out.tobytes(), img.tobytes())
+
+
+class WhiteBalanceTests(unittest.TestCase):
+    def test_gains_neutralize_known_cast(self):
+        gains = adjust.white_balance_gains((200, 100, 50))
+        self.assertAlmostEqual(gains[0], 124.2 / 200, places=3)
+        self.assertAlmostEqual(gains[1], 124.2 / 100, places=3)
+        self.assertAlmostEqual(gains[2], 124.2 / 50, places=3)
+        img = flat_rgb((8, 8), (200, 100, 50))
+        out = adjust.apply_white_balance(img, gains)
+        r, g, b = out.getpixel((4, 4))
+        self.assertLessEqual(max(r, g, b) - min(r, g, b), 1)
+        self.assertAlmostEqual((r + g + b) / 3, 124.2, delta=1)
+
+    def test_gains_reject_bad_samples(self):
+        for bad in ((), [], (0, 0, 0), (1, 2), (1, 2, 3, 4), (1, 2, "x"), (-1, 1, 1), 5):
+            with self.assertRaises(ValueError, msg=bad):
+                adjust.white_balance_gains(bad)
+
+    def test_apply_clamps(self):
+        img = flat_rgb((8, 8), (200, 200, 200))
+        out = adjust.apply_white_balance(img, (2.0, 2.0, 2.0))
+        self.assertEqual(out.getpixel((4, 4)), (255, 255, 255))
+
+    def test_apply_returns_new_image_input_untouched(self):
+        img = flat_rgb()
+        before = img.tobytes()
+        out = adjust.apply_white_balance(img, (1.1, 1.0, 0.9))
+        self.assertIsNot(out, img)
+        self.assertEqual(img.tobytes(), before)
+
+    def test_apply_rejects_bad_gains(self):
+        img = flat_rgb()
+        for bad in ((), (1, 2), (1, 2, 3, 4), (-1, 1, 1), (1, 2, None), "rgb"):
+            with self.assertRaises(ValueError, msg=bad):
+                adjust.apply_white_balance(img, bad)
+
+
+class OriginalsNeverModifiedTests(unittest.TestCase):
+    def operations(self):
+        return [
+            lambda im: adjust.histogram(im),
+            lambda im: adjust.levels(im, 10, 1.2, 200),
+            lambda im: adjust.unsharp_mask(im, 2.0, 1.5, 3),
+            lambda im: adjust.reduce_grain(im, 3),
+            lambda im: adjust.detect_defects(im),
+            lambda im: adjust.smart_heal(im),
+            lambda im: adjust.apply_white_balance(im, (1.1, 1.0, 0.9)),
+        ]
+
+    def test_every_function_leaves_input_pixels_untouched(self):
+        for factory in (flat_rgb, flat_l):
+            img = factory()
+            before = img.tobytes()
+            for op in self.operations():
+                op(img)
+                img.load()  # input object must still be usable
+                self.assertEqual(img.tobytes(), before)
+
+    def test_source_file_bytes_unchanged(self):
+        scratch = make_scratch_dir()
+        path = scratch / "scan.tiff"
+        img = flat_rgb((32, 24), (120, 130, 140))
+        paint_speck(img, 8, 8, 3, 3, (255, 255, 255))
+        img.save(path, format="TIFF")
+        before = path.read_bytes()
+        handle = Image.open(path)
+        try:
+            for op in self.operations():
+                op(handle)
+            handle.load()  # input object must still be usable
+        finally:
+            handle.close()  # we close our own handle; modules never do
+        self.assertEqual(path.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
