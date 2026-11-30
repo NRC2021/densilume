@@ -151,10 +151,15 @@ class ScanPageDepthTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
         self._windows = []
+        self._pages = []
 
     def tearDown(self):
         for window in self._windows:
             window.destroy()
+        # Issue #55: the Scan page creates a preview window per test.
+        for page in self._pages:
+            if page._preview_window is not None:
+                page._preview_window.destroy()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     # -- helpers -----------------------------------------------------------
@@ -176,6 +181,7 @@ class ScanPageDepthTests(unittest.TestCase):
 
         root = FakeRoot()
         page = ScanPage(settings=settings)
+        self._pages.append(page)
         root.set_child(page)
         self._windows.append(root)
         return page, root
@@ -504,7 +510,13 @@ class ScanPageDepthTests(unittest.TestCase):
         self.assertEqual(third._preview_quality, "detailed")
 
     def test_multiexposure_defaults_still_round_trip(self):
-        """The multiexposure_* defaults survive and seed new exposures."""
+        """The multiexposure_* settings survive and seed new exposures.
+
+        The per-exposure machinery moved into the preview window
+        (issue #55), so the seeding is checked there — through the
+        Scan page's created-once window, whose canvas still takes the
+        defaults from the same settings.
+        """
         settings = Settings(path=self.path)
         settings.set("multiexposure_enabled", True)
         settings.set("multiexposure_offset", -55)
@@ -516,20 +528,22 @@ class ScanPageDepthTests(unittest.TestCase):
 
         # And a new exposure seeds its multi-pass state from them.
         page, _root = self.make_page(settings=Settings(path=self.path))
-        page._canvas.set_preview(None, (600, 300), (200.0, 300.0))
-        index = page._canvas.add_exposure_px((0, 0, 100, 100))
-        exposure = page._canvas.exposures[index]
+        window = page._get_preview_window()
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        index = window._canvas.add_exposure_px((0, 0, 100, 100))
+        exposure = window._canvas.exposures[index]
         self.assertEqual(exposure["multipass"], -55)
-        self.assertEqual(int(page._offset_row.get_value()), -55)
+        self.assertEqual(int(window._offset_row.get_value()), -55)
 
         # Multi-pass off: new exposures default to a single pass and
         # the offset row still defaults from multiexposure_offset.
         settings.set("multiexposure_enabled", False)
         page2, _ = self.make_page(settings=Settings(path=self.path))
-        page2._canvas.set_preview(None, (600, 300), (200.0, 300.0))
-        index2 = page2._canvas.add_exposure_px((0, 0, 100, 100))
-        self.assertIsNone(page2._canvas.exposures[index2]["multipass"])
-        self.assertEqual(page2._offset_default, -55)
+        window2 = page2._get_preview_window()
+        window2._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        index2 = window2._canvas.add_exposure_px((0, 0, 100, 100))
+        self.assertIsNone(window2._canvas.exposures[index2]["multipass"])
+        self.assertEqual(window2._offset_default, -55)
 
 
 if __name__ == "__main__":

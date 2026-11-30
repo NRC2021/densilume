@@ -1,0 +1,1474 @@
+"""Issue #55 — the SilverFast-style preview window.
+
+Layers, all with the scanner stubbed (a hard project constraint — no
+test may ever touch the real V550):
+
+1. ``AdjustmentTests`` — the pure software-adjustment pipeline:
+   the FIXED apply order (smart heal -> white balance -> film profile
+   -> levels -> grain reduction -> sharpen), each step conditional on
+   being set, no adjustments -> no steps and no file, and the
+   "originals are never modified" guarantee (inputs byte-identical
+   after the pipeline).
+
+2. ``PreviewWindowTests`` — construction headless (title, 1280x800,
+   the canvas contained in a Gtk.ScrolledWindow), "+ Add Exposure"
+   (36x24 mm box centered in the view, selectable), the exposure
+   count label ALWAYS equalling the list length, the ALWAYS-visible
+   per-exposure settings group, and the pick pipette / white balance
+   flow.
+
+3. ``DetectionTests`` — ``show_preview`` lands the preview and runs
+   ``framedetect`` v2 with ``dpi=(xdpi, ydpi)`` and the sensitivity
+   scale's value; real detection on a synthetic strip; the honest
+   "no exposures" message.
+
+4. ``TestScanTests`` — Test Scan calls ``acquire.scan_frame`` with
+   ONLY the selected exposure's mm box + settings, applies that
+   exposure's adjustments to the ``_test.tiff`` cache product and
+   shows a result window that says "originals are never modified".
+
+5. ``ScanSessionTests`` — "Scan Selected Exposures…" (the issue #46
+   flow, moved here in #55): ``{stem}_exposureNN.tiff`` naming,
+   ``_capture8`` convention, multi-pass merge, per-exposure
+   adjustments to ``*_adjusted.tiff`` (captures untouched), failure
+   isolation, honest Stop between items, and completion routing.
+
+6. ``ScanPageQualityTests`` — the Scan page's Preview Quality combo:
+   Ultra (800 dpi) sends ``quality="ultra"`` and the preview lands in
+   the (created-once) preview window.
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/55
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_preview_window -v
+"""
+
+import hashlib
+import json
+import os
+import random
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+#: Synthetic strip geometry (same construction as the old flow tests).
+STRIP_LONG = 600
+STRIP_SHORT = 300
+FRAME_COUNT = 3
+FRAME_SPAN = 150
+GAP_SPAN = 50
+MARGIN = 25
+GAP_COLOUR = (128, 128, 128)
+PREVIEW_DPI = 150.0
+
+HEALTHY_SCANNER = SimpleNamespace(
+    device_name="epkowa:interpreter:001:041",
+    model="Epson Perfection V550 Photo",
+)
+
+
+def make_scratch_dir() -> Path:
+    """A private throwaway directory for one test."""
+    return Path(
+        tempfile.mkdtemp(prefix="pn-preview-window-tests-", dir=_SCRATCH_BASE)
+    ).resolve()
+
+
+def wait_until(predicate, timeout=10.0):
+    """Pump the main loop (non-blocking) until predicate() is true."""
+    import gi
+
+    gi.require_version("GLib", "2.0")
+    from gi.repository import GLib
+
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.001)
+    return True
+
+
+def stub_scanner_probes(test_case):
+    """House rule: every test that pumps the main loop stubs the probe.
+
+    Pumping dispatches leftover idle device probes from OTHER tests'
+    ScanPages (e.g. tests/test_icc.py's StudioWindow) — they must hit
+    a stub here, never the real `scanimage -L`.
+    """
+    for name, stub in (
+        ("list_scanners", lambda timeout=30: [HEALTHY_SCANNER]),
+        ("is_scanner_healthy", lambda timeout=30: True),
+    ):
+        probe = mock.patch.object(scan_module, name, stub)
+        probe.start()
+        test_case.addCleanup(probe.stop)
+
+
+def _gtk_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        gi.require_version("Gdk", "4.0")
+        gi.require_version("Graphene", "1.0")
+        return True
+    except Exception:
+        return False
+
+
+GTK_AVAILABLE = _gtk_available()
+
+
+if GTK_AVAILABLE:
+    import studio.adjust as adjust_module
+    import studio.filmprofiles as filmprofiles_module
+    import studio.acquire as acquire_module
+    import studio.depth as depth_module
+    import studio.framedetect as framedetect_module
+    import studio.hdr as hdr_module
+    import studio.ui.preview_window as preview_window_module
+    import studio.ui.scan_page as scan_module
+    from studio.acquire import AcquisitionError
+    from studio.settings import Settings
+    from studio.ui.preview_window import (
+        PreviewWindow,
+        adjustment_steps,
+        apply_exposure_adjustments,
+    )
+    from studio.ui.scan_page import ScanPage
+
+
+def build_strip(path) -> Path:
+    """Write a deterministic synthetic 3-frame strip preview scan."""
+    size = (STRIP_LONG, STRIP_SHORT)
+    im = Image.new("RGB", size, GAP_COLOUR)
+    rng = random.Random(42)
+    for index in range(FRAME_COUNT):
+        start = MARGIN + index * (FRAME_SPAN + GAP_SPAN)
+        base = (30 + 30 * index, 60 + 20 * index, 90 + 10 * index)
+        pixels = [
+            tuple(
+                max(0, min(255, base[channel] + rng.randrange(64) - 32))
+                for channel in range(3)
+            )
+            for _ in range(FRAME_SPAN * STRIP_SHORT)
+        ]
+        frame = Image.new("RGB", (FRAME_SPAN, STRIP_SHORT))
+        frame.putdata(pixels)
+        im.paste(frame, (start, 0))
+    im.save(path, format="TIFF")
+    return Path(path)
+
+
+def write_frame_tiff(path) -> Path:
+    """A tiny real TIFF (>= 1000 bytes) standing in for one scan."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (40, 30), (100, 120, 140)).save(path, format="TIFF")
+    return path
+
+
+def default_exposure(**overrides):
+    """An exposure dict exactly as PreviewCanvas.make_exposure builds it."""
+    exposure = {
+        "px": (0.0, 0.0, 100.0, 100.0),
+        "mm": (0.0, 0.0, 12.7, 12.7),
+        "checked": True,
+        "brightness": 0,
+        "contrast": 0,
+        "multipass": None,
+        "levels": (0, 1.0, 255),
+        "profile": None,
+        "sharpen": 0.0,
+        "grain": 0,
+        "heal": False,
+        "heal_sensitivity": 50,
+        "wb_gains": None,
+    }
+    exposure.update(overrides)
+    return exposure
+
+
+class _DisplayTestCase(unittest.TestCase):
+    """Shared display canary for widget-building test classes."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"no usable display for GUI wiring tests: {exc}")
+        cls.Gtk = Gtk
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class AdjustmentTests(unittest.TestCase):
+    """The fixed-order software adjustment pipeline (pure)."""
+
+    def test_adjustment_order_is_fixed(self):
+        """smart heal -> wb -> profile -> levels -> grain -> sharpen."""
+        calls = []
+
+        def recorder(name):
+            def fn(image, *args, **kwargs):
+                calls.append((name, args, kwargs))
+                return image.copy()
+
+            return fn
+
+        exposure = default_exposure(
+            heal=True,
+            heal_sensitivity=80,
+            wb_gains=(1.1, 1.0, 0.9),
+            profile="portra-400",
+            levels=(10, 2.0, 240),
+            grain=3,
+            sharpen=1.5,
+        )
+        image = Image.new("RGB", (20, 10), (120, 120, 120))
+        with mock.patch.object(
+            adjust_module, "smart_heal", recorder("smart heal")
+        ), mock.patch.object(
+            adjust_module, "apply_white_balance", recorder("white balance")
+        ), mock.patch.object(
+            filmprofiles_module, "apply_profile", recorder("film profile")
+        ), mock.patch.object(
+            adjust_module, "levels", recorder("levels")
+        ), mock.patch.object(
+            adjust_module, "reduce_grain", recorder("grain reduction")
+        ), mock.patch.object(
+            adjust_module, "unsharp_mask", recorder("sharpen")
+        ):
+            result, steps = apply_exposure_adjustments(image, exposure)
+
+        self.assertEqual(
+            steps,
+            [
+                "smart heal",
+                "white balance",
+                "film profile",
+                "levels",
+                "grain reduction",
+                "sharpen",
+            ],
+        )
+        self.assertEqual([name for name, _a, _k in calls], steps)
+        self.assertIsNot(result, image)
+        # Parameters flow through: heal sensitivity and sharpen amount.
+        self.assertEqual(calls[0][1], (80,))
+        self.assertEqual(calls[-1][2], {"amount": 1.5})
+
+    def test_no_adjustments_returns_the_input_and_no_steps(self):
+        exposure = default_exposure()
+        image = Image.new("RGB", (20, 10), (120, 120, 120))
+        result, steps = apply_exposure_adjustments(image, exposure)
+        self.assertEqual(steps, [])
+        self.assertIs(result, image)   # nothing ran -> NO _adjusted file
+        self.assertEqual(adjustment_steps(exposure), [])
+
+    def test_levels_apply_only_when_non_default(self):
+        image = Image.new("RGB", (20, 10), (120, 120, 120))
+        identity = default_exposure(levels=(0, 1.0, 255))
+        _result, steps = apply_exposure_adjustments(image, identity)
+        self.assertEqual(steps, [])
+
+        moved = default_exposure(levels=(0, 0.5, 255))
+        _result, steps = apply_exposure_adjustments(image, moved)
+        self.assertEqual(steps, ["levels"])
+        self.assertEqual(adjustment_steps(moved), ["levels"])
+
+    def test_each_step_is_conditional(self):
+        image = Image.new("RGB", (20, 10), (120, 120, 120))
+        cases = [
+            (default_exposure(heal=True), ["smart heal"]),
+            (default_exposure(wb_gains=(1.2, 1.0, 0.8)), ["white balance"]),
+            (default_exposure(profile="hp5-plus"), ["film profile"]),
+            (default_exposure(grain=3), ["grain reduction"]),
+            (default_exposure(sharpen=2.0), ["sharpen"]),
+        ]
+        for exposure, expected in cases:
+            _result, steps = apply_exposure_adjustments(image, exposure)
+            self.assertEqual(steps, expected, exposure)
+
+    def test_smart_heal_uses_the_exposure_sensitivity(self):
+        seen = []
+        original = adjust_module.smart_heal
+
+        def spy(image, sensitivity=50):
+            seen.append(sensitivity)
+            return original(image, sensitivity)
+
+        exposure = default_exposure(heal=True, heal_sensitivity=75)
+        with mock.patch.object(adjust_module, "smart_heal", spy):
+            apply_exposure_adjustments(
+                Image.new("RGB", (20, 10), (120, 120, 120)), exposure
+            )
+        self.assertEqual(seen, [75])
+
+    def test_original_image_is_never_modified(self):
+        """The real pipeline leaves the input bytes untouched."""
+        rng = random.Random(7)
+        pixels = [
+            (
+                rng.randrange(256),
+                rng.randrange(256),
+                rng.randrange(256),
+            )
+            for _ in range(40 * 30)
+        ]
+        image = Image.new("RGB", (40, 30))
+        image.putdata(pixels)
+        before = image.tobytes()
+
+        exposure = default_exposure(
+            heal=True,
+            wb_gains=(1.15, 0.95, 0.9),
+            profile="portra-400",
+            levels=(5, 1.2, 250),
+            grain=3,
+            sharpen=1.0,
+        )
+        result, steps = apply_exposure_adjustments(image, exposure)
+        self.assertEqual(len(steps), 6)
+        self.assertEqual(image.tobytes(), before)
+        self.assertIsNot(result, image)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PreviewWindowTests(_DisplayTestCase):
+    """Window construction, Add Exposure, count label, settings, pick."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self._windows = []
+
+    def tearDown(self):
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self, settings=None):
+        if settings is None:
+            settings = Settings(path=self.tmp / "settings.json")
+        window = PreviewWindow(settings=settings)
+        self._windows.append(window)
+        return window
+
+    def make_preview(self, window, size=(2000, 1000), dpi=(200.0, 200.0)):
+        window._canvas.set_preview(None, size, dpi)
+        window._canvas.zoom_fit()
+
+    # -- construction -----------------------------------------------------
+
+    def test_window_constructs_headless_with_the_spec_frame(self):
+        from gi.repository import Gtk
+
+        window = self.make_window()
+        self.assertEqual(window.get_title(), "Preview — Pickle Negatives Studio")
+        self.assertEqual(window.get_default_size(), (1280, 800))
+
+        # The canvas lives inside a ScrolledWindow — the preview can
+        # never draw outside its container (issue #55 complaint #1).
+        self.assertIsNotNone(window._canvas.get_ancestor(Gtk.ScrolledWindow))
+
+        # The settings group is ALWAYS visible (issue #55 complaint #3).
+        self.assertTrue(window._settings_group.get_visible())
+
+    def test_settings_group_is_visible_but_insensitive_without_selection(self):
+        window = self.make_window()
+        self.make_preview(window)
+        self.assertIsNone(window._canvas.get_selected_index())
+        self.assertTrue(window._settings_group.get_visible())
+        self.assertFalse(window._settings_group.get_sensitive())
+        self.assertIn(
+            "Select an exposure", window._settings_group.get_description()
+        )
+
+        window._canvas.add_exposure_px((100, 100, 300, 300))
+        self.assertTrue(window._settings_group.get_visible())
+        self.assertTrue(window._settings_group.get_sensitive())
+
+    # -- Add Exposure + count label --------------------------------------
+
+    def test_add_exposure_creates_a_selectable_36x24_box(self):
+        window = self.make_window()
+        self.make_preview(window)  # view centered in the middle of the image
+
+        window._on_add_exposure(None)
+        self.assertEqual(len(window._canvas.exposures), 1)
+        index = window._canvas.get_selected_index()
+        self.assertEqual(index, 0)  # added -> selected
+        exposure = window._canvas.exposures[index]
+        _left, _top, width, height = exposure["mm"]
+        self.assertAlmostEqual(width, 36.0, delta=0.01)
+        self.assertAlmostEqual(height, 24.0, delta=0.01)
+
+        # Selectable via the row too.
+        window._canvas.set_selected(None)
+        window._exposure_rows[0]["row"].activate()
+        self.assertEqual(window._canvas.get_selected_index(), 0)
+
+    def test_count_label_always_equals_the_list_length(self):
+        """The "2 exposures detected" vs 3 rows bug (issue #55 #8)."""
+        window = self.make_window()
+        self.make_preview(window)
+        self.assertEqual(window._count_label.get_text(), "0 exposures")
+
+        for expected in (1, 2, 3):
+            window._on_add_exposure(None)
+            count = len(window._canvas.exposures)
+            self.assertEqual(count, expected)
+            self.assertEqual(
+                window._count_label.get_text(),
+                f"{expected} exposures" if expected != 1 else "1 exposure",
+            )
+
+        window._canvas.remove_exposure(1)
+        self.assertEqual(window._count_label.get_text(), "2 exposures")
+        window._canvas.remove_exposure(0)
+        window._canvas.remove_exposure(0)
+        self.assertEqual(window._count_label.get_text(), "0 exposures")
+
+    def test_row_checkboxes_toggle_checked(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._on_add_exposure(None)
+        window._on_add_exposure(None)
+
+        window._exposure_rows[1]["check"].set_active(False)
+        self.assertFalse(window._canvas.exposures[1]["checked"])
+        window._exposure_rows[1]["check"].set_active(True)
+        self.assertTrue(window._canvas.exposures[1]["checked"])
+
+    # -- per-exposure settings -------------------------------------------
+
+    def test_settings_controls_update_the_exposure_dict_immediately(self):
+        window = self.make_window()
+        self.make_preview(window)
+        index = window._canvas.add_exposure_px((100, 100, 300, 300))
+        exposure = window._canvas.exposures[index]
+
+        window._brightness_row.set_value(5)
+        self.assertEqual(exposure["brightness"], 5)
+        window._contrast_row.set_value(-10)
+        self.assertEqual(exposure["contrast"], -10)
+
+        window._multi_switch.set_active(True)
+        self.assertIsNotNone(exposure["multipass"])
+        window._offset_row.set_value(-55)
+        self.assertEqual(exposure["multipass"], -55)
+        window._multi_switch.set_active(False)
+        self.assertIsNone(exposure["multipass"])
+
+        window._on_levels_changed(20, 1.5, 240)
+        self.assertEqual(exposure["levels"], (20, 1.5, 240))
+
+        window._profile_dropdown.set_selected(1)  # first real profile
+        self.assertEqual(exposure["profile"], "portra-400")
+        window._profile_dropdown.set_selected(0)  # None
+        self.assertIsNone(exposure["profile"])
+
+        window._sharpen_row.set_value(2.5)
+        self.assertEqual(exposure["sharpen"], 2.5)
+        window._grain_row.set_value(4)
+        self.assertEqual(exposure["grain"], 4)
+
+        window._heal_switch.set_active(True)
+        self.assertIs(exposure["heal"], True)
+        window._heal_sensitivity_row.set_value(70)
+        self.assertEqual(exposure["heal_sensitivity"], 70)
+
+        # Per-exposure values are runtime state: nothing persisted.
+        disk = self.tmp / "settings.json"
+        if disk.exists():
+            text = disk.read_text()
+            self.assertNotIn('"brightness"', text)
+            self.assertNotIn('"sharpen"', text)
+
+    def test_histogram_levels_land_in_the_exposure(self):
+        window = self.make_window()
+        self.make_preview(window)
+        index = window._canvas.add_exposure_px((100, 100, 300, 300))
+        window._histogram.on_levels_changed(10, 2.0, 200)
+        self.assertEqual(window._canvas.exposures[index]["levels"], (10, 2.0, 200))
+
+    def test_multiexposure_defaults_seed_new_exposures(self):
+        settings = Settings(path=self.tmp / "settings.json")
+        settings.set("multiexposure_enabled", True)
+        settings.set("multiexposure_offset", -55)
+        window = self.make_window(settings=settings)
+        self.make_preview(window)
+
+        window._on_add_exposure(None)
+        self.assertEqual(window._canvas.exposures[0]["multipass"], -55)
+        self.assertEqual(int(window._offset_row.get_value()), -55)
+
+        settings.set("multiexposure_enabled", False)
+        second = self.make_window(settings=Settings(path=self.tmp / "settings.json"))
+        self.make_preview(second)
+        second._on_add_exposure(None)
+        self.assertIsNone(second._canvas.exposures[0]["multipass"])
+        self.assertEqual(second._offset_default, -55)
+
+    # -- pick tool / white balance ---------------------------------------
+
+    def install_preview_image(self, window, colour=(200, 100, 50)):
+        """A tiny in-memory preview: 1 px == 1 mm for easy assertions."""
+        window._preview_image = Image.new("RGB", (100, 80), colour)
+        window._canvas.set_preview(None, (100, 80), (25.4, 25.4))
+
+    def test_pick_reports_rgb_and_mm_and_sets_wb_on_the_selection(self):
+        window = self.make_window()
+        self.install_preview_image(window)
+        index = window._canvas.add_exposure_px((0, 0, 50, 50))
+
+        window._on_pick(10.0, 20.0)
+        self.assertEqual(
+            window._readout_label.get_text(),
+            "RGB(200, 100, 50) at (10.0 mm, 20.0 mm)",
+        )
+        self.assertTrue(window._use_wb_button.get_sensitive())
+
+        window._on_use_wb(None)
+        gains = window._canvas.exposures[index]["wb_gains"]
+        self.assertIsNotNone(gains)
+        luma = 0.299 * 200 + 0.587 * 100 + 0.114 * 50
+        for gain, sample in zip(gains, (200, 100, 50)):
+            self.assertAlmostEqual(gain, luma / sample, places=3)
+        self.assertIn("R", window._wb_row.get_subtitle())
+
+    def test_pick_without_selection_sets_the_window_default(self):
+        window = self.make_window()
+        self.install_preview_image(window)
+
+        window._on_pick(10.0, 20.0)
+        window._on_use_wb(None)
+        self.assertIsNotNone(window._default_wb_gains)
+
+        # The default seeds NEW exposures.
+        window._on_add_exposure(None)
+        self.assertEqual(
+            window._canvas.exposures[0]["wb_gains"], window._default_wb_gains
+        )
+
+    def test_wb_reset_clears_the_gains(self):
+        window = self.make_window()
+        self.install_preview_image(window)
+        index = window._canvas.add_exposure_px((0, 0, 50, 50))
+        window._on_pick(10.0, 20.0)
+        window._on_use_wb(None)
+        self.assertIsNotNone(window._canvas.exposures[index]["wb_gains"])
+
+        window._on_wb_reset(None)
+        self.assertIsNone(window._canvas.exposures[index]["wb_gains"])
+
+    def test_pick_outside_the_preview_is_honest(self):
+        window = self.make_window()
+        self.install_preview_image(window)
+        window._on_pick(500.0, 500.0)
+        self.assertIsNone(window._picked)
+        self.assertFalse(window._use_wb_button.get_sensitive())
+        self.assertIn("No preview pixel", window._status_label.get_text())
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class DetectionTests(_DisplayTestCase):
+    """show_preview + framedetect v2 wiring (dpi + sensitivity)."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.strip = build_strip(self.tmp / "strip.tiff")
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json")
+        )
+        self._windows.append(window)
+        return window
+
+    def make_result(self, image=None, dpi=(PREVIEW_DPI, PREVIEW_DPI)):
+        image = Path(image or self.strip)
+        with Image.open(image) as im:
+            width, height = im.size
+        return {
+            "output_path": str(image),
+            "width": width,
+            "height": height,
+            "dpi": dpi,
+            "requested_mm": (0.0, 0.0, 215.9, 297.18),
+        }
+
+    def test_show_preview_detects_the_strip_and_counts_the_rows(self):
+        window = self.make_window()
+        window.show_preview(self.make_result())
+
+        exposures = window._canvas.exposures
+        self.assertEqual(len(exposures), 3)
+        self.assertEqual(window._canvas.get_dpi(), (PREVIEW_DPI, PREVIEW_DPI))
+        self.assertEqual(
+            window._canvas.get_preview_px_size(), (STRIP_LONG, STRIP_SHORT)
+        )
+        self.assertIn("3 exposures detected", window._status_label.get_text())
+        self.assertEqual(window._count_label.get_text(), "3 exposures")
+
+    def test_detection_receives_dpi_and_the_sensitivity_scale(self):
+        calls = []
+
+        def fake_detect(image_path, options=None):
+            calls.append((str(image_path), dict(options or {})))
+            return {
+                "frames": [{"x0": 0, "y0": 0, "x1": 50, "y1": 50}],
+                "axis": "vertical",
+                "width": 600,
+                "height": 300,
+                "count": 1,
+                "error": None,
+                "note": None,
+                "strips": 1,
+            }
+
+        window = self.make_window()
+        with mock.patch.object(
+            framedetect_module, "detect_frames", fake_detect
+        ):
+            window.show_preview(self.make_result(dpi=(299.3, 319.9)))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(
+                calls[0][1], {"dpi": (299.3, 319.9), "sensitivity": 50}
+            )
+
+            # The Sensitivity scale (0..100, default 50) feeds the
+            # next detection run when the button is pressed.
+            window._sensitivity_scale.set_value(80)
+            window._on_detect_frames(None)
+            self.assertEqual(calls[1][1]["sensitivity"], 80)
+            self.assertEqual(
+                window._sensitivity_button.get_label(), "Sensitivity: 80"
+            )
+
+        # Both runs replaced the list; the count label always matches.
+        self.assertEqual(len(window._canvas.exposures), 1)
+        self.assertEqual(window._count_label.get_text(), "1 exposure")
+
+    def test_detection_failure_and_no_frames_is_honest(self):
+        window = self.make_window()
+        flat = self.tmp / "flat.tiff"
+        Image.new("RGB", (STRIP_LONG, STRIP_SHORT), (100, 100, 100)).save(
+            flat, format="TIFF"
+        )
+        window.show_preview(self.make_result(image=flat))
+        self.assertEqual(window._canvas.exposures, [])
+        status = window._status_label.get_text()
+        self.assertIn("No exposures detected", status)
+        self.assertIn("draw boxes by hand", status)
+
+    def test_detect_without_a_preview_is_honest(self):
+        window = self.make_window()
+        window._on_detect_frames(None)
+        self.assertIn(
+            "No preview yet", window._status_label.get_text()
+        )
+
+    def test_bad_preview_result_is_honest(self):
+        window = self.make_window()
+        window.show_preview({"width": 0, "height": 0, "dpi": (1.0, 1.0)})
+        self.assertIn(
+            "no usable image", window._status_label.get_text()
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class TestScanTests(_DisplayTestCase):
+    """Test Scan: one exposure's box at its settings + adjustments."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+        for name, path in (
+            ("TEST_SCAN_CAPTURE", self.tmp / "test_scan_capture.tiff"),
+            ("TEST_SCAN_RESULT", self.tmp / "scan_test.tiff"),
+        ):
+            patcher = mock.patch.object(preview_window_module, name, path)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def install_scan_stub(self, fail=False):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append(
+                {
+                    "path": str(output_path),
+                    "area_mm": tuple(area_mm),
+                    "brightness": brightness,
+                    "contrast": contrast,
+                    "resolution": resolution,
+                    "source": source,
+                    "film_type": film_type,
+                }
+            )
+            if fail:
+                raise AcquisitionError("test scan exploded (stubbed)")
+            write_frame_tiff(output_path)
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_window(self, exposure=None):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json")
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 800,
+                "source": "Transparency Unit",
+                "film_type": "Negative Film",
+                "depth_id": "8",
+                "output_path": str(self.tmp / "roll.tiff"),
+            }
+        )
+        window._preview_image = Image.new("RGB", (500, 300), (120, 110, 100))
+        window._canvas.set_preview(None, (500, 300), (200.0, 200.0))
+        window._canvas.zoom_fit()
+        window._on_add_exposure(None)
+        if exposure:
+            window._canvas.exposures[0].update(exposure)
+        return window
+
+    def run_test_scan(self, window):
+        window._test_scan_button.emit("clicked")
+        self.assertTrue(window._test_running)
+        ok = wait_until(lambda: not window._test_running)
+        self.assertTrue(ok, "the stubbed test scan never completed")
+
+    def test_test_scan_scans_only_the_exposure_box_with_its_settings(self):
+        self.install_scan_stub()
+        window = self.make_window(
+            exposure={"brightness": 5, "contrast": -3, "levels": (10, 1.5, 250)}
+        )
+        self.run_test_scan(window)
+
+        self.assertEqual(len(self.scan_calls), 1)
+        call = self.scan_calls[0]
+        # Only the exposure's mm box, with its own brightness/contrast
+        # and the Scan page's resolution/source/film type.
+        self.assertAlmostEqual(call["area_mm"][2], 36.0, delta=0.01)
+        self.assertAlmostEqual(call["area_mm"][3], 24.0, delta=0.01)
+        self.assertEqual(call["brightness"], 5)
+        self.assertEqual(call["contrast"], -3)
+        self.assertEqual(call["resolution"], 800)
+        self.assertEqual(call["source"], "Transparency Unit")
+        self.assertEqual(call["film_type"], "Negative Film")
+
+        # Adjustments applied to the _test.tiff product in the cache.
+        self.assertTrue(Path(str(preview_window_module.TEST_SCAN_RESULT)).is_file())
+        self.assertIsNotNone(window._test_window)  # result window shown
+        self.assertIn("originals are never modified", window._test_window.get_content().get_last_child().get_text().lower())
+
+    def test_test_scan_without_adjustments_shows_the_capture(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        self.run_test_scan(window)
+
+        self.assertFalse(
+            Path(str(preview_window_module.TEST_SCAN_RESULT)).exists()
+        )
+        self.assertTrue(
+            Path(str(preview_window_module.TEST_SCAN_CAPTURE)).is_file()
+        )
+
+    def test_test_scan_failure_is_honest_and_recovers(self):
+        self.install_scan_stub(fail=True)
+        window = self.make_window()
+        window._test_scan_button.emit("clicked")
+        ok = wait_until(
+            lambda: "Test scan failed" in window._status_label.get_text()
+        )
+        self.assertTrue(ok)
+        self.assertIn("stubbed", window._status_label.get_text())
+        self.assertTrue(window._test_scan_button.get_sensitive())
+        self.assertFalse(window._test_running)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ScanSessionTests(_DisplayTestCase):
+    """Scan Selected Exposures… (issue #46 flow, moved here in #55)."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.merge_calls = []
+        self.convert_calls = []
+        self.routed = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -- stubs ------------------------------------------------------------
+
+    def install_scan_stub(self, window=None, stop_after_call=None, fail_on_call=None):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append(
+                {
+                    "path": str(output_path),
+                    "area_mm": tuple(area_mm),
+                    "brightness": brightness,
+                    "contrast": contrast,
+                    "resolution": resolution,
+                    "source": source,
+                    "film_type": film_type,
+                }
+            )
+            if fail_on_call is not None and len(self.scan_calls) == fail_on_call:
+                raise AcquisitionError("scan exploded (stubbed)")
+            write_frame_tiff(output_path)
+            self.scan_calls[-1]["md5"] = hashlib.md5(
+                Path(output_path).read_bytes()
+            ).hexdigest()
+            if (
+                stop_after_call is not None
+                and len(self.scan_calls) == stop_after_call
+                and window is not None
+            ):
+                window._stop_requested = True  # the user pressed Stop
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_merge_stub(self):
+        def fake_merge_passes(input_paths, output_path):
+            self.merge_calls.append((list(input_paths), str(output_path)))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {"rms_between_passes": 0.0},
+            }
+
+        patcher = mock.patch.object(hdr_module, "merge_passes", fake_merge_passes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # -- helpers ----------------------------------------------------------
+
+    def make_window(self, output_name="roll.tiff", dpi=(200.0, 300.0)):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / output_name),
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), dpi)
+        return window
+
+    def add_exposure(self, window, px, **values):
+        index = window._canvas.add_exposure_px(px)
+        window._canvas.exposures[index].update(values)
+        return index
+
+    def run_session(self, window):
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed exposure session never completed")
+
+    # -- the tests --------------------------------------------------------
+
+    def test_two_exposures_scan_with_their_own_settings_and_paths(self):
+        self.install_scan_stub()
+        self.install_merge_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100), brightness=5, contrast=10)
+        self.add_exposure(window, (0, 150, 100, 250), brightness=-20, contrast=0)
+
+        self.run_session(window)
+
+        self.assertEqual(len(self.scan_calls), 2)
+        first, second = self.scan_calls
+        self.assertEqual(first["brightness"], 5)
+        self.assertEqual(first["contrast"], 10)
+        self.assertEqual(second["brightness"], -20)
+        self.assertEqual(second["contrast"], 0)
+
+        out = self.tmp
+        self.assertEqual(first["path"], str(out / "roll_exposure01.tiff"))
+        self.assertEqual(second["path"], str(out / "roll_exposure02.tiff"))
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertTrue((out / "roll_exposure02.tiff").is_file())
+
+        # Per-axis mm reached the stub: 100 px at 200x300 dpi.
+        self.assertAlmostEqual(first["area_mm"][2], 12.7)
+        self.assertAlmostEqual(first["area_mm"][3], 100 * 25.4 / 300.0)
+
+        # Depth 8, single pass: no merge, no conversion, no adjustments.
+        self.assertEqual(self.merge_calls, [])
+        self.assertEqual(self.convert_calls, [])
+        self.assertFalse((out / "roll_exposure01_adjusted.tiff").exists())
+
+        # Completion callback routes the outputs (Convert/Queue).
+        self.assertEqual(
+            self.routed,
+            [[str(out / "roll_exposure01.tiff"), str(out / "roll_exposure02.tiff")]],
+        )
+
+        status = window._status_label.get_text()
+        self.assertIn("2 exposures scanned to", status)
+        self.assertIn("brightness +5, contrast +10", status)
+
+    def test_adjustments_write_adjusted_files_and_captures_stay_untouched(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        self.add_exposure(
+            window,
+            (0, 0, 100, 100),
+            levels=(10, 1.5, 250),
+            heal=True,
+            grain=3,
+        )
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_session(window)
+
+        out = self.tmp
+        capture1 = out / "roll_exposure01.tiff"
+        adjusted1 = out / "roll_exposure01_adjusted.tiff"
+        capture2 = out / "roll_exposure02.tiff"
+
+        # Exposure 1's adjustments went to a NEW file; the capture is
+        # byte-identical to what the scanner wrote (originals sacred).
+        self.assertTrue(adjusted1.is_file())
+        self.assertEqual(
+            hashlib.md5(capture1.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+        # Exposure 2 sets nothing -> NO adjusted file.
+        self.assertTrue(capture2.is_file())
+        self.assertFalse((out / "roll_exposure02_adjusted.tiff").exists())
+
+        # The adjusted product is what gets routed.
+        self.assertEqual(self.routed, [[str(adjusted1), str(capture2)]])
+
+        status = window._status_label.get_text()
+        self.assertIn("adjustments: smart heal, levels, grain reduction", status)
+
+    def test_adjusted_file_feeds_the_depth_conversion(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        self.add_exposure(window, (0, 0, 100, 100), levels=(0, 0.5, 255))
+
+        self.run_session(window)
+
+        out = self.tmp
+        capture = out / "roll_exposure01_capture8.tiff"
+        adjusted = out / "roll_exposure01_adjusted.tiff"
+        final = out / "roll_exposure01.tiff"
+
+        self.assertTrue(capture.is_file())
+        self.assertTrue(adjusted.is_file())
+        self.assertEqual(
+            self.convert_calls, [(str(adjusted), str(final), "16-gray")]
+        )
+        self.assertEqual(self.routed, [[str(final)]])
+
+    def test_multipass_scans_two_passes_and_merges(self):
+        self.install_scan_stub()
+        self.install_merge_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100), brightness=5, contrast=10)
+        self.add_exposure(window, (0, 150, 100, 250))
+        window._canvas.exposures[0]["multipass"] = -40
+        window._canvas.exposures[1]["checked"] = False
+
+        self.run_session(window)
+
+        self.assertEqual(len(self.scan_calls), 2)
+        first, second = self.scan_calls
+        self.assertEqual(first["brightness"], 5)
+        self.assertEqual(second["brightness"], -35)  # 5 + (-40)
+        self.assertEqual(first["path"], str(self.tmp / "roll_exposure01_p1.tiff"))
+        self.assertEqual(second["path"], str(self.tmp / "roll_exposure01_p2.tiff"))
+
+        stem = self.tmp / "roll_exposure01"
+        self.assertEqual(
+            self.merge_calls,
+            [
+                (
+                    [f"{stem}_p1.tiff", f"{stem}_p2.tiff"],
+                    f"{stem}.tiff",
+                )
+            ],
+        )
+        for path in (f"{stem}_p1.tiff", f"{stem}_p2.tiff", f"{stem}.tiff"):
+            self.assertTrue(Path(path).is_file(), f"{path} must stay on disk")
+        self.assertEqual(self.convert_calls, [])  # depth 8
+        self.assertIn("auto-aligned and merged", window._status_label.get_text())
+
+    def test_multipass_plus_depth_uses_capture8_convention(self):
+        self.install_scan_stub()
+        self.install_merge_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        self.add_exposure(window, (0, 0, 100, 100))
+        window._canvas.exposures[0]["multipass"] = -40
+
+        self.run_session(window)
+
+        stem = self.tmp / "roll_exposure01"
+        self.assertEqual(
+            self.merge_calls,
+            [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}_capture8.tiff")],
+        )
+        self.assertEqual(
+            self.convert_calls,
+            [(f"{stem}_capture8.tiff", f"{stem}.tiff", "16-gray")],
+        )
+        for suffix in ("_p1.tiff", "_p2.tiff", "_capture8.tiff", ".tiff"):
+            self.assertTrue(Path(f"{stem}{suffix}").is_file())
+        self.assertIn("capture8", window._status_label.get_text())
+
+    def test_scan_settings_reach_the_stub_and_mm_clamps_by_source(self):
+        self.install_scan_stub()
+        window = self.make_window(dpi=(200.0, 300.0))
+        window.set_scan_config(
+            {
+                "resolution": 800,
+                "source": "Transparency Unit",
+                "film_type": "Negative Film",
+            }
+        )
+        # The whole 600px-wide preview maps to 76.2 mm — wider than
+        # the TPU's 68.58 mm, so the scan area must clamp.
+        self.add_exposure(window, (0, 0, 600, 300))
+
+        self.run_session(window)
+
+        call = self.scan_calls[0]
+        self.assertEqual(call["resolution"], 800)
+        self.assertEqual(call["source"], "Transparency Unit")
+        self.assertEqual(call["film_type"], "Negative Film")
+        self.assertAlmostEqual(call["area_mm"][2], 68.58)  # TPU_MAX_X_MM
+
+    def test_failure_is_isolated_and_later_exposures_continue(self):
+        self.install_scan_stub(fail_on_call=2)
+        window = self.make_window()
+        for top in (0, 100, 200):
+            self.add_exposure(window, (0, top, 100, top + 80))
+
+        self.run_session(window)
+
+        self.assertEqual(len(self.scan_calls), 3)
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertFalse((out / "roll_exposure02.tiff").exists())
+        self.assertTrue((out / "roll_exposure03.tiff").is_file())
+
+        self.assertEqual(
+            self.routed,
+            [[str(out / "roll_exposure01.tiff"), str(out / "roll_exposure03.tiff")]],
+        )
+        status = window._status_label.get_text()
+        self.assertIn("1 of 3 exposure(s) failed", status)
+        self.assertIn("exposure 2", status)
+        self.assertIn("scan exploded (stubbed)", status)
+
+    def test_stop_flag_prevents_later_exposures(self):
+        window = self.make_window()
+        self.install_scan_stub(window=window, stop_after_call=1)
+        for top in (0, 100, 200):
+            self.add_exposure(window, (0, top, 100, top + 80))
+
+        self.run_session(window)
+
+        self.assertEqual(len(self.scan_calls), 1)
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertFalse((out / "roll_exposure02.tiff").exists())
+
+        self.assertEqual(
+            self.routed, [[str(out / "roll_exposure01.tiff")]]
+        )
+        status = window._status_label.get_text()
+        self.assertIn("stopped early", status)
+        self.assertFalse(window._stop_button.get_sensitive())
+        self.assertTrue(window._scan_exposures_button.get_sensitive())
+
+    def test_stop_flag_between_passes_skips_the_merge(self):
+        window = self.make_window()
+        self.install_scan_stub(window=window, stop_after_call=1)
+        self.install_merge_stub()
+        self.add_exposure(window, (0, 0, 100, 100))
+        window._canvas.exposures[0]["multipass"] = -40
+
+        self.run_session(window)
+
+        self.assertEqual(len(self.scan_calls), 1)
+        self.assertEqual(self.merge_calls, [])
+        self.assertIn("stopped early", window._status_label.get_text())
+
+    def test_scan_with_no_selection_is_an_honest_noop(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100))
+        window._canvas.exposures[0]["checked"] = False
+
+        window._scan_exposures_button.emit("clicked")
+
+        self.assertEqual(self.scan_calls, [])
+        self.assertFalse(window._session_running)
+        self.assertIn("No exposures selected", window._status_label.get_text())
+
+    def test_stop_button_and_escape_request_stop(self):
+        window = self.make_window()
+        window._session_running = True
+        window.request_stop()
+        self.assertTrue(window._stop_requested)
+        self.assertIn("Stopping", window._status_label.get_text())
+
+        from gi.repository import Gdk
+
+        window._stop_requested = False
+        window._session_running = False
+        self.assertFalse(window._on_key_pressed(None, Gdk.KEY_Escape, 0, 0))
+        self.assertFalse(window._stop_requested)
+
+        window._session_running = True
+        self.assertTrue(window._on_key_pressed(None, Gdk.KEY_Escape, 0, 0))
+        self.assertTrue(window._stop_requested)
+
+    def test_progress_narration_names_each_exposure(self):
+        observed = []
+        holder = {}
+
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append({"path": str(output_path)})
+            window = holder["window"]
+            expected = f"Scanning exposure {len(self.scan_calls)} of 2…"
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                text = window._status_label.get_text()
+                if expected in text:
+                    break
+                time.sleep(0.005)
+            observed.append(window._status_label.get_text())
+            write_frame_tiff(output_path)
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "file_size": Path(output_path).stat().st_size,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        window = self.make_window()
+        holder["window"] = window
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_session(window)
+
+        self.assertEqual(len(self.scan_calls), 2)
+        for text in observed:
+            self.assertIn("Scanning exposure", text)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ScanPageQualityTests(_DisplayTestCase):
+    """The Scan page's Preview Quality combo drives acquire.preview_scan."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.preview_calls = []
+        self._windows = []
+        self._pages = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        for page in self._pages:
+            if page._preview_window is not None:
+                page._preview_window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def install_preview_stub(self):
+        image = build_strip(self.tmp / "strip.tiff")
+
+        def fake_preview_scan(
+            output_path,
+            device=None,
+            source="Flatbed",
+            film_type=None,
+            quality="detailed",
+            timeout=300,
+        ):
+            self.preview_calls.append(
+                {
+                    "source": source,
+                    "film_type": film_type,
+                    "quality": quality,
+                }
+            )
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(image, path)
+            with Image.open(image) as im:
+                width, height = im.size
+            return {
+                "exit_code": 0,
+                "duration": 0.1,
+                "output_path": str(path),
+                "command": "stubbed preview",
+                "stdout": "",
+                "stderr": "",
+                "file_size": path.stat().st_size,
+                "dpi": (PREVIEW_DPI, PREVIEW_DPI),
+                "dpi_tag": (400.0, 400.0),
+                "requested_mm": (0.0, 0.0, 215.9, 297.18),
+                "width": width,
+                "height": height,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "preview_scan", fake_preview_scan
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(
+            scan_module, "PREVIEW_FILE", self.tmp / "preview.tiff"
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_page(self):
+        class FakeRoot(self.Gtk.Window):
+            def on_scan_complete(self, scan_path):
+                pass
+
+        root = FakeRoot()
+        self._windows.append(root)
+        page = ScanPage(settings=Settings(path=self.tmp / "settings.json"))
+        self._pages.append(page)
+        root.set_child(page)
+        page._check_scanner()
+        return page
+
+    def test_ultra_sends_quality_ultra(self):
+        """Ultra (800 dpi) — the owner's "so I can pinpoint" request."""
+        self.install_preview_stub()
+        page = self.make_page()
+        self.assertEqual(page._quality_row.get_model().get_n_items(), 3)
+
+        page._quality_row.set_selected(2)   # Ultra (800 dpi)
+        self.assertEqual(page._preview_quality, "ultra")
+        page._preview_button.emit("clicked")
+        ok = wait_until(lambda: not page._preview_running)
+        self.assertTrue(ok, "the stubbed preview never completed")
+
+        self.assertEqual(self.preview_calls[0]["quality"], "ultra")
+
+    def test_preview_lands_in_the_created_once_window(self):
+        self.install_preview_stub()
+        page = self.make_page()
+        page._source_row.set_selected(1)   # Transparency Unit
+        page._film_row.set_selected(0)     # Negative Film
+
+        page._preview_button.emit("clicked")
+        ok = wait_until(lambda: not page._preview_running)
+        self.assertTrue(ok)
+
+        call = self.preview_calls[0]
+        self.assertEqual(call["source"], "Transparency Unit")
+        self.assertEqual(call["film_type"], "Negative Film")
+        self.assertEqual(call["quality"], "detailed")
+
+        window = page._preview_window
+        self.assertIsNotNone(window)
+        # Detection ran on the strip: 3 exposures + matching count.
+        self.assertEqual(len(window._canvas.exposures), 3)
+        self.assertEqual(window._count_label.get_text(), "3 exposures")
+        self.assertEqual(
+            window._canvas.get_preview_px_size(), (STRIP_LONG, STRIP_SHORT)
+        )
+
+        # Created once, reused.
+        page._preview_button.emit("clicked")
+        ok = wait_until(lambda: not page._preview_running)
+        self.assertTrue(ok)
+        self.assertIs(page._preview_window, window)
+
+    def test_ultra_quality_round_trips_through_settings(self):
+        self.install_preview_stub()
+        page = self.make_page()
+        page._quality_row.set_selected(2)
+        disk = json.loads((self.tmp / "settings.json").read_text())
+        self.assertEqual(disk["preview_quality"], "ultra")
+
+        second = self.make_page()
+        self.assertEqual(second._quality_row.get_selected(), 2)
+        self.assertEqual(second._preview_quality, "ultra")
+
+    def test_start_scan_refuses_while_the_preview_window_scans(self):
+        """The single-scanner contract spans both windows (issue #55)."""
+        self.install_preview_stub()
+        page = self.make_page()
+        window = page._get_preview_window()
+        window._session_running = True
+
+        page._scan_button.emit("clicked")
+
+        self.assertFalse(page._scan_running)
+        self.assertIn(
+            "preview window is scanning", page._status_label.get_text()
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

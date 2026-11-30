@@ -1,0 +1,1628 @@
+"""SilverFast-style preview window (issue #55, ADR-0009).
+
+A separate, non-modal preview window — "kinda like SilverFast but
+more user friendly" — replacing the inline Scan-page preview (issue
+#46; ADR-0009 amends ADR-0008). Left: the ``PreviewCanvas`` inside a
+``Gtk.ScrolledWindow`` so the preview NEVER draws outside its
+container. Top: tool toggle (Draw / Pan / Pick Color), zoom controls,
+and frame detection with a sensitivity scale. Right: the exposure
+list with "+ Add Exposure" and the ALWAYS-VISIBLE per-exposure
+settings (brightness/contrast/multi-pass, histogram + levels, film
+profile, sharpen, grain reduction, Smart Heal, white balance), then
+Test Scan / Scan Selected Exposures… / Stop. Bottom: a live RGB + mm
+readout and the exposure count.
+
+Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
+
+- Originals are NEVER modified. Every software adjustment runs on a
+  NEW image/file; the 8-bit captures and pass files are preserved on
+  disk and only ``*_adjusted.tiff`` products carry the adjustments.
+- "Smart Heal" is SOFTWARE dust & scratch detection + repair — the
+  V550 exposes no infrared channel (ADR-0006). NO "AI", NO "Digital
+  ICE" claims anywhere.
+- Film stock profiles are inspired by stock characteristics — never
+  manufacturer data (``studio/filmprofiles.py``).
+- The preview TIFF and the ``_test.tiff`` products are DISPOSABLE
+  cache files, not original scans.
+
+The scan settings (resolution/source/film-type/depth/output path)
+come from the Scan page via ``set_scan_config``; scan completion is
+reported through the ``on_scan_completed`` callback (the Scan page
+routes outputs to Convert/Queue exactly as before).
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/55
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_preview_window -v
+"""
+
+import os
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Pango", "1.0")
+
+from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
+
+from PIL import Image
+
+from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr
+from .histogram_widget import HistogramWidget, clamp_levels
+from .preview_canvas import (
+    MM_PER_INCH,
+    PREVIEW_DIR,
+    PreviewCanvas,
+    format_exposure_label,
+    mm_to_scan_area_v2,
+)
+
+#: Window geometry and title (issue #55).
+WINDOW_TITLE = "Preview — Pickle Negatives Studio"
+WINDOW_WIDTH = 1280
+WINDOW_HEIGHT = 800
+SIDEBAR_WIDTH = 340
+
+#: Default extra-pass brightness offset when settings are unavailable
+#: (moved here from scan_page with the per-exposure flow).
+DEFAULT_OFFSET = -40
+
+#: Size of the box "+ Add Exposure" creates, in millimetres, centered
+#: in the current view.
+NEW_EXPOSURE_MM = (36.0, 24.0)
+
+#: Test Scan products in the DISPOSABLE cache directory. The raw
+#: capture is never adjusted in place; when the exposure sets software
+#: adjustments the result is written to ``*_test.tiff`` and shown.
+TEST_SCAN_CAPTURE = PREVIEW_DIR / "test_scan_capture.tiff"
+TEST_SCAN_RESULT = PREVIEW_DIR / "scan_test.tiff"
+
+#: The no-adjustments levels tuple (identity for ``adjust.levels``).
+NO_LEVELS = (0, 1.0, 255)
+
+
+def adjustment_steps(exposure):
+    """Names of the software adjustments ``exposure`` sets, in order.
+
+    The order is fixed (issue #55): smart heal -> white balance ->
+    film profile -> levels -> grain reduction -> sharpen. ``levels``
+    counts only when it differs from the identity ``(0, 1.0, 255)``,
+    so an untouched exposure sets NO adjustments and NO ``_adjusted``
+    file is produced for it.
+    """
+    steps = []
+    if exposure.get("heal"):
+        steps.append("smart heal")
+    if exposure.get("wb_gains"):
+        steps.append("white balance")
+    if exposure.get("profile"):
+        steps.append("film profile")
+    if clamp_levels(*tuple(exposure.get("levels") or NO_LEVELS)) != NO_LEVELS:
+        steps.append("levels")
+    if int(exposure.get("grain") or 0) > 0:
+        steps.append("grain reduction")
+    if float(exposure.get("sharpen") or 0.0) > 0:
+        steps.append("sharpen")
+    return steps
+
+
+def apply_exposure_adjustments(image, exposure):
+    """Apply an exposure's software adjustments; return (image, steps).
+
+    Each step runs on a NEW image — the input is never mutated or
+    closed (originals are sacred). Order is fixed:
+
+    1. ``adjust.smart_heal`` when ``heal`` (with ``heal_sensitivity``)
+    2. ``adjust.apply_white_balance`` when ``wb_gains``
+    3. ``filmprofiles.apply_profile`` when ``profile``
+    4. ``adjust.levels`` when ``levels`` differs from ``(0, 1.0, 255)``
+    5. ``adjust.reduce_grain`` when ``grain > 0``
+    6. ``adjust.unsharp_mask`` when ``sharpen > 0``
+
+    Returns ``(new_image, steps)`` where ``steps`` lists the applied
+    steps in order. With NO adjustments set the input image is
+    returned alongside ``[]`` and the caller writes NO file.
+    """
+    steps = []
+    current = image
+    if exposure.get("heal"):
+        current = adjust.smart_heal(
+            current, exposure.get("heal_sensitivity", 50)
+        )
+        steps.append("smart heal")
+    gains = exposure.get("wb_gains")
+    if gains:
+        current = adjust.apply_white_balance(current, gains)
+        steps.append("white balance")
+    profile = exposure.get("profile")
+    if profile:
+        current = filmprofiles.apply_profile(current, profile)
+        steps.append("film profile")
+    black, mid, white = clamp_levels(*tuple(exposure.get("levels") or NO_LEVELS))
+    if (black, mid, white) != NO_LEVELS:
+        current = adjust.levels(current, black, mid, white)
+        steps.append("levels")
+    grain = int(exposure.get("grain") or 0)
+    if grain > 0:
+        current = adjust.reduce_grain(current, grain)
+        steps.append("grain reduction")
+    sharpen = float(exposure.get("sharpen") or 0.0)
+    if sharpen > 0:
+        current = adjust.unsharp_mask(current, amount=sharpen)
+        steps.append("sharpen")
+    return current, steps
+
+
+def _source_bounds(source):
+    """Source-aware scan-area bounds for mm clamping (never hardcoded)."""
+    if source == "Transparency Unit":
+        return (acquire.TPU_MAX_X_MM, acquire.TPU_MAX_Y_MM)
+    return (acquire.PLATEN_MAX_X_MM, acquire.PLATEN_MAX_Y_MM)
+
+
+def _set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8)."""
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
+class PreviewWindow(Adw.Window):
+    """The preview window: canvas + tools + per-exposure settings.
+
+    Exposure dicts live on the canvas (see
+    ``studio.ui.preview_canvas.PreviewCanvas.make_exposure``); this
+    window owns their UI, the detection flow, the Test Scan and the
+    "Scan Selected Exposures…" session. Scanner calls happen in
+    background threads exactly like the Scan page's, so tests stub
+    ``studio.acquire`` and never touch the real V550.
+    """
+
+    def __init__(self, settings=None, on_scan_completed=None, **kwargs):
+        super().__init__(**kwargs)
+        self.set_title(WINDOW_TITLE)
+        self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
+
+        self._settings = settings
+        self._on_scan_completed = on_scan_completed
+        #: Optional callable -> True while the Scan page scans, so the
+        #: single-scanner contract holds across both windows.
+        self._busy_elsewhere = None
+
+        self._scan_config = {
+            "resolution": 400,
+            "source": "Flatbed",
+            "film_type": None,
+            "depth_id": "8",
+            "output_path": "/tmp/pickle_negatives_scan.tiff",
+        }
+
+        self._preview_image = None   # PIL image for sampling + crops
+        self._preview_path = None
+        self._session_running = False
+        self._test_running = False
+        self._stop_requested = False
+        self._loading = False        # suppress save-on-restore
+        self._syncing_tools = False
+        self._pulse_source = None
+        self._picked = None          # last picked (r, g, b) sample
+        self._default_wb_gains = None  # pipette default for new exposures
+        self._test_window = None     # keep the Test Scan result alive
+
+        self._offset_default = DEFAULT_OFFSET
+        if self._settings is not None:
+            try:
+                self._offset_default = int(
+                    self._settings.get("multiexposure_offset", DEFAULT_OFFSET)
+                )
+            except (TypeError, ValueError):
+                self._offset_default = DEFAULT_OFFSET
+
+        self._build_ui()
+
+        # Escape stops a running session honestly (between items).
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(keys)
+
+        # Closing hides, never destroys: the window is created once by
+        # the Scan page and reused (exposures survive).
+        self.connect("close-request", self._on_close_request)
+
+    # --- UI construction -------------------------------------------------
+
+    def _build_ui(self):
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.set_content(outer)
+
+        # The canvas is created first: the toolbar's tool toggles
+        # reach it as soon as they are set up.
+        self._canvas = PreviewCanvas()
+
+        self._build_toolbar(outer)
+
+        main = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        main.set_margin_top(8)
+        main.set_margin_bottom(8)
+        main.set_margin_start(12)
+        main.set_margin_end(12)
+        main.set_vexpand(True)
+        outer.append(main)
+
+        # LEFT: the canvas inside a ScrolledWindow — the preview is
+        # contained and clipped to its container (issue #55's "the
+        # preview free-floats over other widgets" complaint).
+        self._scrolled = Gtk.ScrolledWindow()
+        self._scrolled.set_policy(
+            Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC
+        )
+        self._scrolled.set_hexpand(True)
+        self._scrolled.set_vexpand(True)
+        self._canvas.set_tooltip_text(
+            "Draw tool: drag empty space to draw an exposure box; drag "
+            "inside a box to move it; drag its corner handles to "
+            "resize; double-click to zoom to it. Pan tool: drag to "
+            "move the view. Pick tool: click to read a pixel's RGB and "
+            "mm position. Scroll zooms at the cursor; Delete removes "
+            "the selected exposure."
+        )
+        _set_accessible_label(self._canvas, "Preview image with exposure boxes")
+        self._canvas.on_exposures_changed = self._on_canvas_exposures_changed
+        self._canvas.on_selection_changed = self._on_canvas_selection_changed
+        self._canvas.on_pick = self._on_pick
+        self._canvas.on_motion = self._on_canvas_motion
+        self._canvas.default_multipass = self._default_multipass()
+        self._scrolled.set_child(self._canvas)
+        main.append(self._scrolled)
+
+        # The status bar is built before the sidebar: the exposure
+        # rows update the count label as they are built.
+        self._build_status_bar(outer)
+        self._build_sidebar(main)
+
+    def _build_toolbar(self, outer):
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        toolbar.set_margin_top(8)
+        toolbar.set_margin_start(12)
+        toolbar.set_margin_end(12)
+        outer.append(toolbar)
+
+        tool_label = Gtk.Label(label="Tool:")
+        tool_label.add_css_class("dim-label")
+        toolbar.append(tool_label)
+
+        self._tool_buttons = {}
+        for tool, label in (
+            ("draw", "Draw"),
+            ("pan", "Pan"),
+            ("pick", "Pick Color"),
+        ):
+            button = Gtk.ToggleButton(label=label)
+            button.set_tooltip_text(
+                {
+                    "draw": "Draw, move and resize exposure boxes",
+                    "pan": "Drag to pan the preview (no Ctrl needed)",
+                    "pick": "Click to read RGB/mm and set white balance",
+                }[tool]
+            )
+            _set_accessible_label(button, f"{label} tool")
+            button.connect("toggled", self._make_tool_handler(tool))
+            toolbar.append(button)
+            self._tool_buttons[tool] = button
+        self._tool_buttons["draw"].set_active(True)
+
+        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+
+        self._zoom_out_button = Gtk.Button.new_from_icon_name(
+            "zoom-out-symbolic"
+        )
+        self._zoom_out_button.set_tooltip_text("Zoom out")
+        _set_accessible_label(self._zoom_out_button, "Zoom out")
+        self._zoom_out_button.connect("clicked", lambda b: self._canvas.zoom_out())
+        toolbar.append(self._zoom_out_button)
+
+        self._zoom_in_button = Gtk.Button.new_from_icon_name("zoom-in-symbolic")
+        self._zoom_in_button.set_tooltip_text("Zoom in")
+        _set_accessible_label(self._zoom_in_button, "Zoom in")
+        self._zoom_in_button.connect("clicked", lambda b: self._canvas.zoom_in())
+        toolbar.append(self._zoom_in_button)
+
+        self._zoom_fit_button = Gtk.Button(label="Fit")
+        self._zoom_fit_button.set_tooltip_text("Fit the whole preview in view")
+        _set_accessible_label(self._zoom_fit_button, "Fit preview in view")
+        self._zoom_fit_button.connect("clicked", lambda b: self._canvas.zoom_fit())
+        toolbar.append(self._zoom_fit_button)
+
+        self._zoom_100_button = Gtk.Button(label="100%")
+        self._zoom_100_button.set_tooltip_text("Show pixels at 1:1")
+        _set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
+        self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
+        toolbar.append(self._zoom_100_button)
+
+        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+
+        self._detect_button = Gtk.Button(label="Detect Frames")
+        self._detect_button.set_tooltip_text(
+            "Find individual photos in the current preview at the "
+            "chosen sensitivity (no new scan)"
+        )
+        _set_accessible_label(self._detect_button, "Detect frames")
+        self._detect_button.connect("clicked", self._on_detect_frames)
+        toolbar.append(self._detect_button)
+
+        self._sensitivity_button = Gtk.MenuButton(label="Sensitivity: 50")
+        self._sensitivity_button.set_tooltip_text(
+            "Frame-detection sensitivity (0..100) — higher finds more, "
+            "smaller boxes; lower is stricter"
+        )
+        _set_accessible_label(self._sensitivity_button, "Detection sensitivity")
+        popover = Gtk.Popover()
+        popover_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=6
+        )
+        popover_box.set_margin_top(10)
+        popover_box.set_margin_bottom(10)
+        popover_box.set_margin_start(10)
+        popover_box.set_margin_end(10)
+        popover_label = Gtk.Label(label="Detection sensitivity")
+        popover_label.add_css_class("heading")
+        popover_box.append(popover_label)
+        self._sensitivity_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0, 100, 1
+        )
+        self._sensitivity_scale.set_draw_value(False)
+        self._sensitivity_scale.set_size_request(220, -1)
+        self._sensitivity_scale.set_value(50)
+        self._sensitivity_scale.connect(
+            "value-changed", self._on_sensitivity_changed
+        )
+        _set_accessible_label(self._sensitivity_scale, "Sensitivity value")
+        popover_box.append(self._sensitivity_scale)
+        popover.set_child(popover_box)
+        self._sensitivity_button.set_popover(popover)
+        toolbar.append(self._sensitivity_button)
+
+    def _build_sidebar(self, main):
+        sidebar_scroll = Gtk.ScrolledWindow()
+        sidebar_scroll.set_policy(
+            Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC
+        )
+        sidebar_scroll.set_size_request(SIDEBAR_WIDTH, -1)
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        sidebar_scroll.set_child(sidebar)
+        main.append(sidebar_scroll)
+
+        # --- exposure list ------------------------------------------------
+        self._exposures_group = Adw.PreferencesGroup(
+            title="Exposures",
+            description=(
+                "Tick the exposures to scan — each scans to its own "
+                "file. Click a row to select it for per-exposure "
+                "settings."
+            ),
+        )
+        sidebar.append(self._exposures_group)
+        self._exposure_rows = []  # [{"row", "check", "remove"}]
+        self._rebuild_exposure_rows()
+
+        self._add_button = Gtk.Button(label="+ Add Exposure")
+        self._add_button.set_tooltip_text(
+            "Add a 36 × 24 mm exposure box centered in the current view"
+        )
+        _set_accessible_label(self._add_button, "Add exposure")
+        self._add_button.connect("clicked", self._on_add_exposure)
+        sidebar.append(self._add_button)
+
+        # --- per-exposure settings (ALWAYS visible — issue #55) ----------
+        self._settings_group = Adw.PreferencesGroup(title="Exposure Settings")
+        self._settings_group.set_description(
+            "Select an exposure (or add one) to adjust its settings."
+        )
+        sidebar.append(self._settings_group)
+
+        self._brightness_row = Adw.SpinRow(title="Brightness")
+        self._brightness_row.set_adjustment(
+            Gtk.Adjustment(
+                value=0, lower=-100, upper=100,
+                step_increment=1, page_increment=10, page_size=0,
+            )
+        )
+        self._brightness_row.set_tooltip_text(
+            "Brightness shift for this exposure, -100 to 100"
+        )
+        _set_accessible_label(self._brightness_row, "Exposure brightness")
+        self._brightness_row.connect(
+            "notify::value", self._on_brightness_changed
+        )
+        self._settings_group.add(self._brightness_row)
+
+        self._contrast_row = Adw.SpinRow(title="Contrast")
+        self._contrast_row.set_adjustment(
+            Gtk.Adjustment(
+                value=0, lower=-100, upper=100,
+                step_increment=1, page_increment=10, page_size=0,
+            )
+        )
+        self._contrast_row.set_tooltip_text(
+            "Contrast shift for this exposure, -100 to 100"
+        )
+        _set_accessible_label(self._contrast_row, "Exposure contrast")
+        self._contrast_row.connect("notify::value", self._on_contrast_changed)
+        self._settings_group.add(self._contrast_row)
+
+        self._multi_switch = Adw.SwitchRow(
+            title="Multi-pass capture (auto-align and merge)",
+        )
+        self._multi_switch.set_subtitle(
+            "Scans a second pass at a shifted brightness, automatically "
+            "aligns it with the first, and merges the two into ONE file. "
+            "Capture stays 8-bit; the align and merge are software."
+        )
+        _set_accessible_label(
+            self._multi_switch, "Multi-pass capture, auto-align and merge"
+        )
+        self._multi_switch.connect("notify::active", self._on_multi_toggled)
+        self._settings_group.add(self._multi_switch)
+
+        self._offset_row = Adw.SpinRow(title="Extra-pass brightness offset")
+        self._offset_row.set_adjustment(
+            Gtk.Adjustment(
+                value=self._offset_default, lower=-100, upper=100,
+                step_increment=5, page_increment=25, page_size=0,
+            )
+        )
+        self._offset_row.set_tooltip_text(
+            "Extra-pass brightness offset, -100 to 100"
+        )
+        _set_accessible_label(
+            self._offset_row, "Extra-pass brightness offset"
+        )
+        self._offset_row.connect("notify::value", self._on_offset_changed)
+        self._settings_group.add(self._offset_row)
+
+        # Histogram + levels (markers are the levels sliders).
+        levels_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=6
+        )
+        levels_box.set_margin_top(6)
+        levels_box.set_margin_bottom(6)
+        levels_label = Gtk.Label(
+            label="Levels — drag the black / mid / white markers"
+        )
+        levels_label.set_halign(Gtk.Align.START)
+        levels_label.add_css_class("dim-label")
+        levels_box.append(levels_label)
+        self._histogram = HistogramWidget()
+        self._histogram.set_hexpand(True)
+        self._histogram.set_tooltip_text(
+            "R/G/B histogram of this exposure's preview crop; drag the "
+            "markers to set the black point, mid gamma and white point"
+        )
+        _set_accessible_label(self._histogram, "Histogram with level markers")
+        self._histogram.on_levels_changed = self._on_levels_changed
+        levels_box.append(self._histogram)
+        self._settings_group.add(levels_box)
+
+        self._profile_row = Adw.ActionRow(
+            title="Film profile",
+            subtitle="Inspired by stock characteristics — not manufacturer data",
+        )
+        profile_names = ["None"] + [
+            profile["name"] for profile in filmprofiles.list_profiles()
+        ]
+        self._profile_ids = [None] + [
+            profile["id"] for profile in filmprofiles.list_profiles()
+        ]
+        self._profile_dropdown = Gtk.DropDown.new_from_strings(profile_names)
+        self._profile_dropdown.set_valign(Gtk.Align.CENTER)
+        self._profile_dropdown.set_tooltip_text(
+            "Film-stock-inspired profile applied at scan time"
+        )
+        _set_accessible_label(self._profile_dropdown, "Film profile")
+        self._profile_dropdown.connect(
+            "notify::selected", self._on_profile_changed
+        )
+        self._profile_row.add_suffix(self._profile_dropdown)
+        self._settings_group.add(self._profile_row)
+
+        self._sharpen_row = Adw.SpinRow(title="Sharpen")
+        self._sharpen_row.set_adjustment(
+            Gtk.Adjustment(
+                value=0, lower=0, upper=10,
+                step_increment=0.5, page_increment=2, page_size=0,
+            )
+        )
+        self._sharpen_row.set_digits(1)
+        self._sharpen_row.set_subtitle("Unsharp-mask amount (0 = off)")
+        self._sharpen_row.set_tooltip_text("Sharpening amount, 0 to 10")
+        _set_accessible_label(self._sharpen_row, "Sharpen amount")
+        self._sharpen_row.connect("notify::value", self._on_sharpen_changed)
+        self._settings_group.add(self._sharpen_row)
+
+        self._grain_row = Adw.SpinRow(title="Grain reduction")
+        self._grain_row.set_adjustment(
+            Gtk.Adjustment(
+                value=0, lower=0, upper=7,
+                step_increment=1, page_increment=2, page_size=0,
+            )
+        )
+        self._grain_row.set_subtitle("Median-filter strength (0 = off)")
+        self._grain_row.set_tooltip_text("Grain reduction strength, 0 to 7")
+        _set_accessible_label(self._grain_row, "Grain reduction strength")
+        self._grain_row.connect("notify::value", self._on_grain_changed)
+        self._settings_group.add(self._grain_row)
+
+        self._heal_switch = Adw.SwitchRow(title="Smart Heal")
+        self._heal_switch.set_subtitle(
+            "Software dust &amp; scratch detection + repair. There is NO "
+            "infrared channel on the V550 — this works on pixels only."
+        )
+        self._heal_switch.set_tooltip_text(
+            "Software defect detection + repair for this exposure"
+        )
+        _set_accessible_label(self._heal_switch, "Smart Heal")
+        self._heal_switch.connect("notify::active", self._on_heal_toggled)
+        self._settings_group.add(self._heal_switch)
+
+        self._heal_sensitivity_row = Adw.SpinRow(title="Heal sensitivity")
+        self._heal_sensitivity_row.set_adjustment(
+            Gtk.Adjustment(
+                value=50, lower=0, upper=100,
+                step_increment=5, page_increment=25, page_size=0,
+            )
+        )
+        self._heal_sensitivity_row.set_tooltip_text(
+            "Defect-detection sensitivity, 0 to 100"
+        )
+        _set_accessible_label(self._heal_sensitivity_row, "Heal sensitivity")
+        self._heal_sensitivity_row.connect(
+            "notify::value", self._on_heal_sensitivity_changed
+        )
+        self._settings_group.add(self._heal_sensitivity_row)
+
+        self._wb_row = Adw.ActionRow(title="White balance")
+        self._wb_row.set_subtitle("None — use the Pick Color tool")
+        self._wb_row.set_tooltip_text(
+            "Gains set by the Pick Color tool's \"Use as white balance\""
+        )
+        self._wb_reset_button = Gtk.Button(label="Reset")
+        self._wb_reset_button.set_valign(Gtk.Align.CENTER)
+        self._wb_reset_button.set_tooltip_text(
+            "Remove this exposure's white-balance gains"
+        )
+        _set_accessible_label(self._wb_reset_button, "Reset white balance")
+        self._wb_reset_button.connect("clicked", self._on_wb_reset)
+        self._wb_row.add_suffix(self._wb_reset_button)
+        self._settings_group.add(self._wb_row)
+
+        # --- action buttons ----------------------------------------------
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sidebar.append(actions)
+
+        self._test_scan_button = Gtk.Button(label="Test Scan")
+        self._test_scan_button.set_tooltip_text(
+            "Scan ONLY the selected exposure's box at its current "
+            "settings and show the result (originals are never modified)"
+        )
+        _set_accessible_label(self._test_scan_button, "Test scan")
+        self._test_scan_button.connect("clicked", self._on_test_scan)
+        actions.append(self._test_scan_button)
+
+        self._scan_exposures_button = Gtk.Button(
+            label="Scan Selected Exposures…"
+        )
+        self._scan_exposures_button.add_css_class("suggested-action")
+        self._scan_exposures_button.set_tooltip_text(
+            "Scan every ticked exposure to its own file"
+        )
+        _set_accessible_label(
+            self._scan_exposures_button, "Scan selected exposures"
+        )
+        self._scan_exposures_button.connect("clicked", self._on_scan_exposures)
+        actions.append(self._scan_exposures_button)
+
+        self._stop_button = Gtk.Button(label="Stop")
+        self._stop_button.set_sensitive(False)
+        self._stop_button.set_tooltip_text(
+            "Stop after the scan in progress (it finishes honestly)"
+        )
+        _set_accessible_label(self._stop_button, "Stop the exposure scans")
+        self._stop_button.connect("clicked", self._on_stop_clicked)
+        actions.append(self._stop_button)
+
+    def _build_status_bar(self, outer):
+        bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        bottom.set_margin_top(6)
+        bottom.set_margin_bottom(8)
+        bottom.set_margin_start(12)
+        bottom.set_margin_end(12)
+        outer.append(bottom)
+
+        self._readout_label = Gtk.Label(label="—")
+        self._readout_label.set_halign(Gtk.Align.START)
+        self._readout_label.add_css_class("dim-label")
+        self._readout_label.set_tooltip_text(
+            "RGB and mm position under the cursor"
+        )
+        bottom.append(self._readout_label)
+
+        self._use_wb_button = Gtk.Button(label="Use as white balance")
+        self._use_wb_button.set_sensitive(False)
+        self._use_wb_button.set_tooltip_text(
+            "Compute white-balance gains from the last picked pixel"
+        )
+        _set_accessible_label(self._use_wb_button, "Use picked pixel as white balance")
+        self._use_wb_button.connect("clicked", self._on_use_wb)
+        bottom.append(self._use_wb_button)
+
+        self._status_label = Gtk.Label()
+        self._status_label.set_halign(Gtk.Align.START)
+        self._status_label.set_hexpand(True)
+        self._status_label.set_ellipsize(Pango.EllipsizeMode.END)
+        self._status_label.set_tooltip_text("Preview window status")
+        bottom.append(self._status_label)
+
+        self._count_label = Gtk.Label(label="0 exposures")
+        self._count_label.set_halign(Gtk.Align.END)
+        self._count_label.add_css_class("dim-label")
+        self._count_label.set_tooltip_text(
+            "Number of exposures in the list"
+        )
+        bottom.append(self._count_label)
+
+        self._progress_bar = Gtk.ProgressBar()
+        self._progress_bar.set_visible(False)
+        outer.append(self._progress_bar)
+
+    # --- config / lifecycle ---------------------------------------------
+
+    def set_scan_config(self, config):
+        """Install the Scan page's current settings (issue #55).
+
+        Keys: ``resolution``, ``source``, ``film_type``, ``depth_id``
+        and ``output_path`` — everything Test Scan and the per-exposure
+        session need besides the exposure's own settings.
+        """
+        if config:
+            self._scan_config.update(config)
+
+    def set_busy_provider(self, provider):
+        """Callable -> True while something ELSE holds the scanner."""
+        self._busy_elsewhere = provider
+
+    def is_busy(self):
+        """True while this window runs a scan (Test Scan or session)."""
+        if self._session_running or self._test_running:
+            return True
+        provider = self._busy_elsewhere
+        return bool(provider()) if provider is not None else False
+
+    def _on_close_request(self, window):
+        self.hide()
+        return True
+
+    def _make_tool_handler(self, tool):
+        def handler(button):
+            if self._syncing_tools:
+                return
+            if button.get_active():
+                self._canvas.set_tool(tool)
+                self._syncing_tools = True
+                try:
+                    for name, other in self._tool_buttons.items():
+                        other.set_active(name == tool)
+                finally:
+                    self._syncing_tools = False
+            else:
+                # Never leave every tool off — keep this one on.
+                self._syncing_tools = True
+                try:
+                    button.set_active(True)
+                finally:
+                    self._syncing_tools = False
+
+        return handler
+
+    # --- preview landing + detection ------------------------------------
+
+    def show_preview(self, result):
+        """Install a finished preview scan and run detection.
+
+        ``result`` is ``acquire.preview_scan``'s dict: the delivered
+        pixel size, the COMPUTED per-axis dpi (never the TIFF tag) and
+        the output path of the disposable preview TIFF.
+        """
+        width = int(result.get("width") or 0)
+        height = int(result.get("height") or 0)
+        dpi = result.get("dpi") or (400.0, 400.0)
+        output_path = str(result.get("output_path") or "")
+        if width <= 0 or height <= 0 or not output_path:
+            self.set_status("the preview scan reported no usable image")
+            return
+        try:
+            with Image.open(output_path) as im:
+                self._preview_image = im.convert("RGB")
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file(output_path)
+            texture = Gdk.Texture.new_for_pixbuf(pixbuf)
+        except Exception as exc:
+            self._preview_image = None
+            self.set_status(f"the preview image could not be loaded: {exc}")
+            return
+
+        self._preview_path = Path(output_path)
+        self._canvas.set_preview(
+            texture, (width, height), (float(dpi[0]), float(dpi[1]))
+        )
+        self._run_detection()
+
+    def _on_detect_frames(self, button):
+        """Re-run detection on the current preview (no new scan)."""
+        if self._preview_path is None:
+            self.set_status(
+                "No preview yet — press Preview on the Scan page first."
+            )
+            return
+        self._run_detection()
+
+    def _on_sensitivity_changed(self, scale):
+        value = int(scale.get_value())
+        self._sensitivity_button.set_label(f"Sensitivity: {value}")
+
+    def _run_detection(self):
+        """Detection is a helper: results become editable exposures.
+
+        ``framedetect`` v2 (issue #53) receives the computed per-axis
+        dpi and the sensitivity scale's value, so gaps and minimum
+        sizes are physical (mm) and the owner can tune the result.
+        """
+        if self._preview_path is None:
+            self.set_status(
+                "No preview yet — press Preview on the Scan page first."
+            )
+            return
+        options = {
+            "dpi": tuple(self._canvas.get_dpi()),
+            "sensitivity": int(self._sensitivity_scale.get_value()),
+        }
+        detection = framedetect.detect_frames(str(self._preview_path), options)
+        frames = detection.get("frames") or []
+        if frames:
+            exposures = [
+                self._canvas.make_exposure(
+                    (box["x0"], box["y0"], box["x1"], box["y1"]),
+                    self._canvas.default_multipass,
+                )
+                for box in frames
+            ]
+            self._canvas.set_exposures(exposures)
+            self.set_status(
+                f"{len(self._canvas.exposures)} exposures detected — "
+                f"refine the boxes or draw your own"
+            )
+        else:
+            note = (
+                detection.get("note")
+                or detection.get("error")
+                or "no inter-frame gaps found"
+            )
+            self._canvas.set_exposures([])
+            self.set_status(
+                f"No exposures detected ({note}) — adjust the strip "
+                f"placement so gaps between frames are visible, raise "
+                f"the sensitivity, or draw boxes by hand"
+            )
+
+    def _default_multipass(self):
+        """Multi-pass default for a NEW exposure (settings defaults)."""
+        if self._settings is None:
+            return None
+        if not self._settings.get("multiexposure_enabled", False):
+            return None
+        try:
+            return int(self._settings.get("multiexposure_offset", DEFAULT_OFFSET))
+        except (TypeError, ValueError):
+            return DEFAULT_OFFSET
+
+    # --- exposure list ---------------------------------------------------
+
+    def _on_canvas_exposures_changed(self):
+        """Canvas state -> rows + labels (the count == list length)."""
+        exposures = self._canvas.exposures
+        if len(self._exposure_rows) != len(exposures):
+            self._rebuild_exposure_rows()
+        else:
+            self._loading = True
+            try:
+                for index, exposure in enumerate(exposures):
+                    entry = self._exposure_rows[index]
+                    entry["row"].set_title(
+                        format_exposure_label(index + 1, exposure["mm"])
+                    )
+                    entry["check"].set_active(bool(exposure.get("checked")))
+            finally:
+                self._loading = False
+        self._update_count_label()
+        self._update_exposure_settings()
+
+    def _on_canvas_selection_changed(self):
+        self._sync_selection_rows()
+        self._update_exposure_settings()
+
+    def _rebuild_exposure_rows(self):
+        for entry in self._exposure_rows:
+            self._exposures_group.remove(entry["row"])
+        self._exposure_rows = []
+
+        for index, exposure in enumerate(self._canvas.exposures):
+            row = Adw.ActionRow(
+                title=format_exposure_label(index + 1, exposure["mm"])
+            )
+            row.set_activatable(True)
+            row.set_tooltip_text("Select this exposure for per-exposure settings")
+            row.connect("activated", self._make_row_handler(index))
+
+            check = Gtk.CheckButton()
+            check.set_valign(Gtk.Align.CENTER)
+            check.set_active(bool(exposure.get("checked")))
+            check.set_tooltip_text("Include this exposure in the scan")
+            _set_accessible_label(check, f"Scan exposure {index + 1}")
+            check.connect("toggled", self._make_check_handler(index))
+            row.add_suffix(check)
+
+            remove = Gtk.Button.new_from_icon_name("edit-delete-symbolic")
+            remove.set_valign(Gtk.Align.CENTER)
+            remove.set_tooltip_text(f"Remove exposure {index + 1}")
+            _set_accessible_label(remove, f"Remove exposure {index + 1}")
+            remove.connect("clicked", self._make_remove_handler(index))
+            row.add_suffix(remove)
+
+            self._exposures_group.add(row)
+            self._exposure_rows.append(
+                {"row": row, "check": check, "remove": remove}
+            )
+
+        self._sync_selection_rows()
+        self._update_count_label()
+
+    def _make_check_handler(self, index):
+        def handler(check):
+            if self._loading:
+                return
+            if 0 <= index < len(self._canvas.exposures):
+                self._canvas.exposures[index]["checked"] = bool(check.get_active())
+
+        return handler
+
+    def _make_row_handler(self, index):
+        def handler(row):
+            self._canvas.set_selected(index)
+
+        return handler
+
+    def _make_remove_handler(self, index):
+        def handler(button):
+            self._canvas.remove_exposure(index)
+
+        return handler
+
+    def _sync_selection_rows(self):
+        selected = self._canvas.get_selected_index()
+        for index, entry in enumerate(self._exposure_rows):
+            if index == selected:
+                entry["row"].add_css_class("selected")
+            else:
+                entry["row"].remove_css_class("selected")
+
+    def _update_count_label(self):
+        """The ONE count: ALWAYS the exposure list's length (issue #55's
+        "2 exposures detected" vs 3 rows bug)."""
+        count = len(self._canvas.exposures)
+        self._count_label.set_text(
+            f"{count} exposure" + ("s" if count != 1 else "")
+        )
+
+    def _on_add_exposure(self, button):
+        """"+ Add Exposure": a 36x24 mm box centered in the current view."""
+        dpi_x, dpi_y = self._canvas.get_dpi()
+        width_px = NEW_EXPOSURE_MM[0] * dpi_x / MM_PER_INCH
+        height_px = NEW_EXPOSURE_MM[1] * dpi_y / MM_PER_INCH
+        center_x, center_y = self._canvas.view_center_preview()
+        self._canvas.add_exposure_px(
+            (
+                center_x - width_px / 2.0,
+                center_y - height_px / 2.0,
+                center_x + width_px / 2.0,
+                center_y + height_px / 2.0,
+            )
+        )
+
+    # --- per-exposure settings ------------------------------------------
+
+    def _selected_exposure(self):
+        return self._canvas.selected_exposure()
+
+    def _update_exposure_settings(self):
+        """Refresh the ALWAYS-visible settings group for the selection.
+
+        Values live in the exposure dict (runtime state — per-exposure
+        values are NEVER persisted); controls update the dict
+        immediately. With no selection the group stays visible but
+        insensitive and says so — settings are never hidden again
+        (issue #55's "per-exposure settings invisible" complaint).
+        """
+        exposure = self._selected_exposure()
+        self._settings_group.set_sensitive(exposure is not None)
+        if exposure is None:
+            self._settings_group.set_description(
+                "Select an exposure (or add one) to adjust its settings."
+            )
+            self._histogram.set_source(None)
+            self._histogram.set_levels(*NO_LEVELS)
+            self._update_wb_row(None)
+            return
+
+        index = self._canvas.get_selected_index()
+        self._settings_group.set_description(
+            f"Editing Exposure {index + 1} — adjustments are written to "
+            f"NEW files at scan time; originals are never modified."
+        )
+        self._loading = True
+        try:
+            self._brightness_row.set_value(int(exposure.get("brightness") or 0))
+            self._contrast_row.set_value(int(exposure.get("contrast") or 0))
+            multipass = exposure.get("multipass")
+            self._multi_switch.set_active(multipass is not None)
+            self._offset_row.set_value(
+                int(multipass) if multipass is not None else self._offset_default
+            )
+            black, mid, white = tuple(exposure.get("levels") or NO_LEVELS)
+            self._histogram.set_levels(black, mid, white)
+            profile = exposure.get("profile")
+            self._profile_dropdown.set_selected(
+                self._profile_ids.index(profile) if profile in self._profile_ids else 0
+            )
+            self._sharpen_row.set_value(float(exposure.get("sharpen") or 0.0))
+            self._grain_row.set_value(int(exposure.get("grain") or 0))
+            self._heal_switch.set_active(bool(exposure.get("heal")))
+            self._heal_sensitivity_row.set_value(
+                int(exposure.get("heal_sensitivity", 50))
+            )
+        finally:
+            self._loading = False
+        self._offset_row.set_sensitive(multipass is not None)
+        self._heal_sensitivity_row.set_sensitive(bool(exposure.get("heal")))
+        self._refresh_histogram(exposure)
+        self._update_wb_row(exposure)
+
+    def _refresh_histogram(self, exposure):
+        """Feed the histogram the preview crop of the exposure's box."""
+        crop = None
+        px = exposure.get("px")
+        if self._preview_image is not None and px is not None:
+            x0, y0, x1, y1 = (int(v) for v in px)
+            if x1 > x0 and y1 > y0:
+                crop = self._preview_image.crop((x0, y0, x1, y1))
+        self._histogram.set_source(crop)
+
+    def _on_brightness_changed(self, row, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["brightness"] = int(row.get_value())
+
+    def _on_contrast_changed(self, row, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["contrast"] = int(row.get_value())
+
+    def _on_multi_toggled(self, row, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is None:
+            return
+        if row.get_active():
+            exposure["multipass"] = int(self._offset_row.get_value())
+        else:
+            exposure["multipass"] = None
+        self._offset_row.set_sensitive(row.get_active())
+
+    def _on_offset_changed(self, row, param):
+        if self._loading:
+            return
+        value = int(row.get_value())
+        self._offset_default = value
+        exposure = self._selected_exposure()
+        if exposure is not None and exposure.get("multipass") is not None:
+            exposure["multipass"] = value
+
+    def _on_levels_changed(self, black, mid, white):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["levels"] = clamp_levels(black, mid, white)
+
+    def _on_profile_changed(self, dropdown, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is None:
+            return
+        index = int(dropdown.get_selected())
+        exposure["profile"] = (
+            self._profile_ids[index]
+            if 0 <= index < len(self._profile_ids)
+            else None
+        )
+
+    def _on_sharpen_changed(self, row, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["sharpen"] = float(row.get_value())
+
+    def _on_grain_changed(self, row, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["grain"] = int(row.get_value())
+
+    def _on_heal_toggled(self, row, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is None:
+            return
+        exposure["heal"] = bool(row.get_active())
+        self._heal_sensitivity_row.set_sensitive(exposure["heal"])
+
+    def _on_heal_sensitivity_changed(self, row, param):
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["heal_sensitivity"] = int(row.get_value())
+
+    def _format_gains(self, gains):
+        r, g, b = gains
+        return f"R {r:.2f} · G {g:.2f} · B {b:.2f}"
+
+    def _update_wb_row(self, exposure):
+        gains = (exposure or {}).get("wb_gains")
+        if gains:
+            self._wb_row.set_subtitle(self._format_gains(gains))
+        elif self._default_wb_gains:
+            self._wb_row.set_subtitle(
+                f"None — new exposures use {self._format_gains(self._default_wb_gains)}"
+            )
+        else:
+            self._wb_row.set_subtitle("None — use the Pick Color tool")
+
+    def _on_wb_reset(self, button):
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["wb_gains"] = None
+        self._update_wb_row(exposure)
+        self.set_status("White balance removed from the selected exposure.")
+
+    # --- pick tool / readout --------------------------------------------
+
+    def _sample_pixel(self, px_x, px_y):
+        """RGB tuple under the preview-px point, or None outside."""
+        if self._preview_image is None:
+            return None
+        width, height = self._preview_image.size
+        x, y = int(px_x), int(px_y)
+        if not (0 <= x < width and 0 <= y < height):
+            return None
+        pixel = self._preview_image.getpixel((x, y))
+        return tuple(int(value) for value in pixel[:3])
+
+    def _update_readout(self, px_x, px_y):
+        sample = self._sample_pixel(px_x, px_y)
+        dpi_x, dpi_y = self._canvas.get_dpi()
+        mm_x = float(px_x) * MM_PER_INCH / float(dpi_x)
+        mm_y = float(px_y) * MM_PER_INCH / float(dpi_y)
+        if sample is None:
+            self._readout_label.set_text("—")
+            return
+        r, g, b = sample
+        self._readout_label.set_text(
+            f"RGB({r}, {g}, {b}) at ({mm_x:.1f} mm, {mm_y:.1f} mm)"
+        )
+
+    def _on_canvas_motion(self, px_x, px_y):
+        self._update_readout(px_x, px_y)
+
+    def _on_pick(self, px_x, px_y):
+        """Pick tool click: readout + "Use as white balance" (issue #55)."""
+        sample = self._sample_pixel(px_x, px_y)
+        self._update_readout(px_x, px_y)
+        if sample is None:
+            self._picked = None
+            self._use_wb_button.set_sensitive(False)
+            self.set_status("No preview pixel under that click.")
+            return
+        self._picked = sample
+        self._use_wb_button.set_sensitive(True)
+        r, g, b = sample
+        self.set_status(
+            f"Picked RGB({r}, {g}, {b}) — click \"Use as white balance\" "
+            f"to store gains on the selected exposure."
+        )
+
+    def _on_use_wb(self, button):
+        if self._picked is None:
+            return
+        try:
+            gains = adjust.white_balance_gains(self._picked)
+        except ValueError as exc:
+            self.set_status(f"Could not compute white balance: {exc}")
+            return
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure["wb_gains"] = gains
+            where = (
+                f"Exposure {self._canvas.get_selected_index() + 1}"
+            )
+        else:
+            # No selection: a window-level default applied to NEW
+            # exposures (interaction spec, issue #55).
+            self._default_wb_gains = gains
+            self._canvas.default_wb_gains = gains
+            where = "the window default for new exposures"
+        self._update_wb_row(exposure)
+        self.set_status(
+            f"White-balance gains ({self._format_gains(gains)}) stored "
+            f"on {where}."
+        )
+
+    # --- Test Scan -------------------------------------------------------
+
+    def _on_test_scan(self, button):
+        """Scan ONLY the selected exposure's box at its current settings."""
+        exposure = self._selected_exposure()
+        if exposure is None:
+            self.set_status("Select an exposure to test-scan.")
+            return
+        if self.is_busy():
+            self.set_status(
+                "The scanner is busy — stop the running scan first."
+            )
+            return
+
+        config = dict(self._scan_config)
+        bounds = _source_bounds(config["source"])
+        mm = mm_to_scan_area_v2(exposure.get("mm"), bounds)
+        brightness = int(exposure.get("brightness") or 0)
+        contrast = int(exposure.get("contrast") or 0)
+        snapshot = dict(exposure)
+
+        self._test_running = True
+        self._set_session_ui(True)
+        self.set_status(
+            f"Test-scanning Exposure {self._canvas.get_selected_index() + 1}…"
+        )
+        threading.Thread(
+            target=self._test_scan_worker,
+            args=(snapshot, mm, brightness, contrast, config),
+            daemon=True,
+        ).start()
+
+    def _test_scan_worker(self, exposure, mm, brightness, contrast, config):
+        try:
+            capture = Path(str(TEST_SCAN_CAPTURE))
+            capture.parent.mkdir(parents=True, exist_ok=True)
+            acquire.scan_frame(
+                str(capture),
+                mm,
+                brightness,
+                contrast=contrast,
+                resolution=config["resolution"],
+                source=config["source"],
+                film_type=config["film_type"],
+            )
+            with Image.open(capture) as im:
+                im.load()
+                adjusted, steps = apply_exposure_adjustments(im, exposure)
+            if steps:
+                result_path = Path(str(TEST_SCAN_RESULT))
+                adjusted.save(result_path, format="TIFF")
+            else:
+                result_path = capture
+            GLib.idle_add(
+                self._test_scan_done,
+                str(result_path), steps, brightness, contrast,
+            )
+        except Exception as exc:
+            GLib.idle_add(self._test_scan_failed, str(exc))
+
+    def _test_scan_done(self, result_path, steps, brightness, contrast):
+        self._test_running = False
+        self._set_session_ui(False)
+        adjustments = ", ".join(steps) if steps else "none"
+        self.set_status(f"Test scan ready: {result_path}")
+
+        window = Adw.Window(title="Test Scan — Pickle Negatives Studio")
+        window.set_default_size(900, 700)
+        window.set_transient_for(self)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        box.set_margin_top(12)
+        box.set_margin_bottom(12)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+
+        picture_scroll = Gtk.ScrolledWindow()
+        picture_scroll.set_policy(
+            Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC
+        )
+        picture_scroll.set_vexpand(True)
+        picture_scroll.set_child(Gtk.Picture.new_for_filename(result_path))
+        box.append(picture_scroll)
+
+        settings_label = Gtk.Label(
+            label=(
+                f"brightness {brightness:+d}, contrast {contrast:+d} — "
+                f"software adjustments: {adjustments}"
+            )
+        )
+        settings_label.set_halign(Gtk.Align.START)
+        box.append(settings_label)
+
+        note_label = Gtk.Label(
+            label=(
+                "Originals are never modified — this test file is a "
+                "disposable copy in ~/.cache/pickle-negatives/."
+            )
+        )
+        note_label.set_halign(Gtk.Align.START)
+        note_label.add_css_class("dim-label")
+        box.append(note_label)
+
+        window.set_content(box)
+        window.present()
+        self._test_window = window
+
+    def _test_scan_failed(self, message):
+        self._test_running = False
+        self._set_session_ui(False)
+        self.set_status(f"Test scan failed: {message}")
+
+    # --- Scan Selected Exposures (issue #46 flow, moved here in #55) -----
+
+    def _on_scan_exposures(self, button):
+        """Scan every ticked exposure to its own file."""
+        if self.is_busy():
+            self.set_status(
+                "The scanner is busy — stop the running scan first."
+            )
+            return
+        selected = [
+            (index, exposure)
+            for index, exposure in enumerate(self._canvas.exposures)
+            if exposure.get("checked")
+        ]
+        if not selected:
+            self.set_status(
+                "No exposures selected — tick at least one exposure (or "
+                "draw boxes by hand) before scanning."
+            )
+            return
+
+        output = Path(
+            self._scan_config.get("output_path")
+            or "/tmp/pickle_negatives_scan.tiff"
+        )
+        out_dir = str(output.parent)
+        stem = output.stem
+        depth_id = self._scan_config.get("depth_id") or "8"
+        resolution = int(self._scan_config.get("resolution") or 400)
+        source = self._scan_config.get("source") or "Flatbed"
+        film_type = self._scan_config.get("film_type")
+
+        self._session_running = True
+        self._stop_requested = False
+        self._set_session_ui(True)
+        self._start_progress()
+
+        threading.Thread(
+            target=self._exposure_worker,
+            args=(
+                selected, out_dir, stem, depth_id,
+                resolution, source, film_type, _source_bounds(source),
+            ),
+            daemon=True,
+        ).start()
+
+    def _exposure_worker(
+        self, selected, out_dir, stem, depth_id, resolution, source, film_type, bounds
+    ):
+        """Background thread: one ``acquire.scan_frame`` call per pass.
+
+        Per the plan correction for issue #46 the loop drives
+        ``acquire.scan_frame`` per exposure per pass so every exposure
+        carries its own brightness/contrast; naming, ``_pN`` pass
+        suffixes, the stop check and progress are managed here. The
+        stop flag is checked before every pass/exposure: the scan in
+        progress finishes, the stop lands between items. One
+        exposure's failure is recorded and the rest continue.
+
+        Issue #55 adds the per-exposure software adjustments: after
+        the capture (or multi-pass merge) each exposure's adjustments
+        run in the fixed order and are written to a NEW
+        ``{stem}_exposureNN_adjusted.tiff`` — the captures stay
+        untouched and the adjusted file feeds the depth conversion.
+        """
+        outputs = []
+        errors = []
+        settings_used = []
+        stopped = False
+        multipass_used = False
+        total = len(selected)
+
+        try:
+            for nn, (_index, exposure) in enumerate(selected, start=1):
+                if self._stop_requested:
+                    stopped = True
+                    break
+                mm = mm_to_scan_area_v2(exposure.get("mm"), bounds)
+                brightness = int(exposure.get("brightness") or 0)
+                contrast = int(exposure.get("contrast") or 0)
+                multipass = exposure.get("multipass")
+
+                final_path = os.path.join(
+                    out_dir, f"{stem}_exposure{nn:02d}.tiff"
+                )
+                if depth_id != "8":
+                    # Same convention as the single-scan flow: the
+                    # 8-bit product keeps a _capture8 name and the
+                    # deep file takes the exposure's final name.
+                    target_path = os.path.join(
+                        out_dir, f"{stem}_exposure{nn:02d}_capture8.tiff"
+                    )
+                else:
+                    target_path = final_path
+
+                try:
+                    if multipass is not None:
+                        pass_paths = (
+                            os.path.join(out_dir, f"{stem}_exposure{nn:02d}_p1.tiff"),
+                            os.path.join(out_dir, f"{stem}_exposure{nn:02d}_p2.tiff"),
+                        )
+                        pass_settings = (
+                            (brightness, contrast),
+                            (brightness + int(multipass), contrast),
+                        )
+                    else:
+                        pass_paths = (target_path,)
+                        pass_settings = ((brightness, contrast),)
+
+                    scanned = []
+                    for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
+                        if self._stop_requested:
+                            stopped = True
+                            break
+                        GLib.idle_add(
+                            self.set_status,
+                            f"Scanning exposure {nn} of {total}…",
+                        )
+                        acquire.scan_frame(
+                            pass_path,
+                            mm,
+                            pass_b,
+                            contrast=pass_c,
+                            resolution=resolution,
+                            source=source,
+                            film_type=film_type,
+                        )
+                        scanned.append(pass_path)
+                    if stopped:
+                        break
+
+                    if multipass is not None:
+                        merge = hdr.merge_passes(scanned, target_path)
+                        if not merge.get("success"):
+                            errors.append(
+                                (nn, f"merge failed: {merge.get('error')}")
+                            )
+                            continue
+                        multipass_used = True
+
+                    # Software adjustments (issue #55) — NEW file, the
+                    # capture is never modified.
+                    adjusted_path = None
+                    steps = []
+                    with Image.open(target_path) as im:
+                        im.load()
+                        adjusted_image, steps = apply_exposure_adjustments(
+                            im, exposure
+                        )
+                    if steps:
+                        adjusted_path = os.path.join(
+                            out_dir, f"{stem}_exposure{nn:02d}_adjusted.tiff"
+                        )
+                        adjusted_image.save(adjusted_path, format="TIFF")
+                    pipeline_input = adjusted_path or target_path
+
+                    if depth_id != "8":
+                        conversion = depth.convert_depth(
+                            pipeline_input, final_path, depth_id
+                        )
+                        if not conversion.get("success"):
+                            errors.append(
+                                (
+                                    nn,
+                                    f"depth conversion failed: "
+                                    f"{conversion.get('error')} — the 8-bit "
+                                    f"capture is preserved at {target_path}",
+                                )
+                            )
+                            continue
+
+                    if depth_id != "8":
+                        outputs.append(final_path)
+                    else:
+                        outputs.append(pipeline_input)
+                    summary = (
+                        f"exposure {nn}: brightness {brightness:+d}, "
+                        f"contrast {contrast:+d}"
+                    )
+                    if multipass is not None:
+                        summary += f", multi-pass offset {int(multipass):+d}"
+                    if steps:
+                        summary += ", adjustments: " + ", ".join(steps)
+                    settings_used.append(summary)
+                except Exception as exc:  # one failure never stops the rest
+                    errors.append((nn, str(exc)))
+        except Exception as exc:  # session-level safety net
+            GLib.idle_add(
+                self._exposure_session_done,
+                outputs,
+                errors,
+                {
+                    "stopped": stopped,
+                    "total": total,
+                    "depth_id": depth_id,
+                    "multipass_used": multipass_used,
+                    "settings_used": settings_used,
+                    "session_error": str(exc),
+                },
+            )
+            return
+
+        GLib.idle_add(
+            self._exposure_session_done,
+            outputs,
+            errors,
+            {
+                "stopped": stopped,
+                "total": total,
+                "depth_id": depth_id,
+                "multipass_used": multipass_used,
+                "settings_used": settings_used,
+                "session_error": None,
+            },
+        )
+
+    def _exposure_session_done(self, outputs, errors, info):
+        """Idle callback: the session ended — honest summary + routing."""
+        self._session_running = False
+        self._stop_progress()
+        self._set_session_ui(False)
+
+        depth_id = info.get("depth_id") or "8"
+        stopped = bool(info.get("stopped"))
+        total = int(info.get("total") or 0)
+
+        parts = []
+        if outputs:
+            if len(outputs) == 1:
+                parts.append(f"1 exposure scanned to {outputs[0]}")
+            else:
+                directory = os.path.dirname(str(outputs[0])) or "."
+                parts.append(f"{len(outputs)} exposures scanned to {directory}")
+            settings_used = info.get("settings_used") or []
+            if settings_used:
+                parts.append("settings used — " + "; ".join(settings_used))
+            if info.get("multipass_used"):
+                parts.append(
+                    "multi-pass exposures were brightness-shifted, "
+                    "auto-aligned and merged in software (pass files kept)"
+                )
+            if depth_id != "8":
+                parts.append(
+                    f"output depth: {depth.DEPTH_LABELS.get(depth_id, depth_id)}; "
+                    "the 8-bit captures are preserved as *_capture8.tiff"
+                )
+        else:
+            parts.append("No exposures were scanned")
+        if stopped:
+            parts.append(
+                "stopped early — the scan in progress was allowed to finish"
+            )
+        if errors:
+            first_nn, first_message = errors[0]
+            parts.append(
+                f"{len(errors)} of {total} exposure(s) failed — "
+                f"exposure {first_nn}: {first_message}"
+            )
+        if info.get("session_error"):
+            parts.append(f"session error: {info['session_error']}")
+
+        self.set_status("; ".join(parts))
+
+        # Routing: exactly one output feeds the Convert page like a
+        # completed scan; several go to the Queue page — the Scan page's
+        # completion callback decides (unchanged behavior).
+        if self._on_scan_completed is not None and outputs:
+            self._on_scan_completed(list(outputs))
+
+    def request_stop(self):
+        """Ask the running session to stop (Stop / Escape).
+
+        Honest like the Convert page's Escape: the flag is consulted
+        between passes/exposures, so the scan in progress finishes.
+        """
+        self._stop_requested = True
+        if self._session_running:
+            self.set_status(
+                "Stopping — the scan in progress will finish, then the "
+                "session ends."
+            )
+
+    def _on_stop_clicked(self, button):
+        self.request_stop()
+
+    def _on_key_pressed(self, controller, keyval, keycode, state):
+        """Escape requests a stop while a session runs."""
+        if keyval == Gdk.KEY_Escape and self._session_running:
+            self.request_stop()
+            return True
+        return False
+
+    def _set_session_ui(self, running):
+        """Busy state: at most one scanner user at a time."""
+        self._test_scan_button.set_sensitive(not running)
+        self._scan_exposures_button.set_sensitive(not running)
+        self._stop_button.set_sensitive(running)
+        self._add_button.set_sensitive(not running)
+        if running:
+            self._start_progress()
+        else:
+            self._stop_progress()
+
+    # --- status + progress ----------------------------------------------
+
+    def set_status(self, text):
+        self._status_label.set_text(text)
+
+    def _start_progress(self):
+        self._progress_bar.set_visible(True)
+        self._progress_bar.pulse()
+        if self._pulse_source is None:
+            self._pulse_source = GLib.timeout_add(120, self._pulse_tick)
+
+    def _stop_progress(self):
+        self._progress_bar.set_visible(False)
+        if self._pulse_source is not None:
+            GLib.source_remove(self._pulse_source)
+            self._pulse_source = None
+
+    def _pulse_tick(self):
+        if not self._progress_bar.get_visible():
+            self._pulse_source = None
+            return GLib.SOURCE_REMOVE
+        self._progress_bar.pulse()
+        return GLib.SOURCE_CONTINUE
