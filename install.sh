@@ -178,7 +178,7 @@ StartupWMClass=densilume
 Categories=Graphics;Photography;Scanner;
 Keywords=film;negative;scan;scanner;tiff;negpy;darktable;minilab;photography;analog;
 MimeType=image/tiff;
-X-Densilume-Version=1.0.1
+X-Densilume-Version=1.1.0
 DESKTOP_EOF
 say "  desktop entry installed"
 

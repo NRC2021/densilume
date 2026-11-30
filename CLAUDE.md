@@ -60,7 +60,7 @@ print(is_scanner_healthy())
 - Original scans are never modified
 - Git at `~/.local/bin/git`; commit as `Dmax <dmax@localhost>`
 - 16-bit acquisition is a verified hardware limitation — don't try to "fix" it
-- Current release: 1.0.1 (2026-11-29); the next release has no fixed
+- Current release: 1.1.0 (2026-11-30); the next release has no fixed
   number yet — it waits until all open GitHub Issues are resolved
 
 ## Dependencies (external, not bundled)
