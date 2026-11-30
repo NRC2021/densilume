@@ -43,7 +43,7 @@ _None currently open._ BLK-001, BLK-002, BLK-004 and BLK-005 are
 resolved (see Completed). BLK-002 is closed as a **verified limitation**,
 not as a successful 16-bit scan. BLK-005 closed after the owner issued a
 new fine-grained PAT and the V1–V6 matrix passed with the default token.
-NAME-02 is deferred rather than blocked.
+NAME-02 is completed (see Completed).
 
 ## Assigned
 
@@ -54,7 +54,6 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Bulk Loader | In progress |
-| NAME-02 | Authenticated GitHub name check | Bulk Loader | Deferred until publishing — absorbed by the rename issue #44 |
 | MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/densilume/issues/47)) | — | Parked — future feature per ADR-0008 |
 
 ## Awaiting review
@@ -135,7 +134,8 @@ no implementation is authorized.
 | POL-56 | UI polish pass — professional but fun ([GitHub #56](https://github.com/NRC2021/densilume/issues/56)) | Worker agent (Block E) | Done via PR #62 (2026-11-30): `studio/ui/style.css`, symbolic icons (2 dead icon names fixed), toasts on silent actions, friendly empty states, spacing consistency; zero behavior changes |
 | DOC-G | User manual + changelog for the preview window round | Worker agent (Block G) | Done via PR #61 (2026-11-30): USER_MANUAL preview chapter rewritten against source strings, honesty section ("What this software does NOT do"), CHANGELOG Unreleased; 3 plan-vs-code discrepancies documented (adjusted-file naming, quality label order, test-scan filenames) |
 | DET-63 | Detection v3 — split strips into individual photos ([GitHub #63](https://github.com/NRC2021/densilume/issues/63)) | Dmax (Block F live round, 2026-11-30) | Done via PR #64: live testing on the owner's 4-photo 35mm TPU strip caught detection returning one giant box + holder-label garbage. Fixed three root causes (mask-rail axis hijack → dual-orientation scoring; edge-marking gap hiding → extreme-trimmed line stats + margin trim; canvas clipping → tone+flatness line classes with run-assignment) plus strip-sized-region rejection. Live-verified: 4 photo boxes, every edge within 1.4 mm of pixel-derived ground truth; 2 new regression tests (realistic strip fixture); 384 tests + CI green |
-| REN-44 | Rename to Densilume Studio ([GitHub #44](https://github.com/NRC2021/densilume/issues/44)) | River / Luz (owner) | Owner-directed naming decision 2026-11-30; full purge |
+| REN-44 | Rename to Densilume Studio ([GitHub #44](https://github.com/NRC2021/densilume/issues/44)) | River / Luz (owner) | Owner-directed naming decision 2026-11-30; full purge. PR #65 merged 2026-11-30 (384 tests + CI green); live cutover complete — repo renamed, tools/settings migrated with backup, launcher/desktop/icon swapped, workspace directory renamed |
+| NAME-02 | Authenticated GitHub name check | Dmax | Done 2026-11-30 as part of REN-44: authenticated GitHub, PyPI and Flathub name checks completed during the rename; the canonical name verified clean everywhere |
 
 ## Update rules
 
