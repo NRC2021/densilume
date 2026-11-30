@@ -1,0 +1,604 @@
+"""Multi-pass alignment and merging (GitHub issue #34).
+
+SilverFast's multi-exposure TIFF layers "don't line up most the time",
+which forced per-image manual fixing. This module auto-registers
+multi-pass scans of the same frame (captured at shifted brightness)
+and fuses them into ONE aligned file per frame. Capture is 8-bit
+(verified V550/epkowa limit, ADR-0006), so merged output stays 8-bit —
+deeper output files are ``studio/depth.py``'s job, not this one's.
+
+Two backends behind one never-raise contract (error dicts, exactly
+like ``studio/framedetect.py``):
+
+- ``venv-ecc`` — when the filmscan venv
+  (``~/.venvs/filmscan/bin/python``) can import cv2+numpy+tifffile,
+  ``studio/hdr_venv_script.py`` is subprocess-run with the input
+  paths. It aligns with ``cv2.findTransformECC`` (MOTION_EUCLIDEAN,
+  analysis downscaled to ≤1000 px on the long edge, ≤100 iterations
+  per pyramid level) and warps the moving pass at FULL resolution.
+  Recovers translation AND rotation.
+- ``pil-translation`` — pure stdlib+PIL fallback (CI has no venv):
+  exhaustive integer search dx, dy ∈ [-32, 32] on ≤256-px-wide
+  grayscale thumbnails (``ImageChops.difference`` +
+  ``ImageStat.Stat(...).rms``), a small full-resolution integer
+  refinement around the scaled estimate (removes the thumbnail's
+  quantization), then ``Image.transform`` at full resolution.
+  Rotation is not recoverable on this path — ``rotated`` is always
+  False.
+
+Merge weights follow the exposure-fusion rule
+``w = 1 - |2*(v/255) - 1|``: a mid-range pixel is fully trusted,
+clipped pixels (0 or 255) contribute nothing. Each weight map is
+Gaussian-smoothed (σ = 8 px) so the selection between passes has no
+seams, and the blend is ``Σ w·v / (Σ w + 1e-6)`` per channel. Where
+every pass clips the same pixel (Σw ≈ 0 — dense black film margins,
+specular whites) that formula would collapse to 0/ε = black, a value
+no pass ever measured; there the honest output is the unweighted
+mean of the passes instead.
+
+Conventions shared with ``hdr_venv_script.py`` and asserted by
+``tests/test_hdr.py``:
+
+- ``dx``/``dy`` are the CONTENT displacement of the moving image
+  relative to the reference, in full-resolution pixels:
+  ``moving(x, y) ≈ reference(x - dx, y - dy)``. NOTE: the plan
+  sketched the full-resolution shift as
+  ``transform(..., (1, 0, -dx, 0, 1, -dy))`` — that sign is
+  inconsistent with the plan's own acceptance test ("recovers dx≈7,
+  dy≈-4" for content shifted by (+7, -4)) and would double the
+  shift instead of removing it. The consistent convention is applied
+  here: aligning samples the moving image at (x + dx, y + dy), i.e.
+  ``transform(..., (1, 0, +dx, 0, 1, +dy))``, and cv2's ECC warp
+  translation column reports the same quantity directly.
+- ``rotated`` is ``abs(alpha) > 0.0005`` radians (~0.03°).
+
+Inputs are only ever read and results go to NEW files — the
+project's originals-are-sacred rule holds by construction and is
+enforced: an output path equal to an input is rejected.
+
+This module never imports GTK (headless-testable) and never imports
+the venv's numpy/cv2 — the venv is only ever a subprocess. Its
+script's stdout is machine-parsed JSON (the last non-empty line);
+human chatter and errors stay on stderr.
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/34
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_hdr -v
+"""
+
+import json
+import math
+import os
+import subprocess
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageStat
+
+#: The sanctioned filmscan venv interpreter (hard constraint #4).
+VENV_PYTHON = Path.home() / ".venvs" / "filmscan" / "bin" / "python"
+
+#: Standalone worker script executed BY the venv python (never imported).
+SCRIPT_PATH = Path(__file__).with_name("hdr_venv_script.py")
+
+#: What "the venv is usable" means for this module.
+VENV_IMPORT_CHECK = "import cv2, numpy, tifffile"
+
+#: Generous ceiling for one venv align/merge subprocess (large scans).
+VENV_TIMEOUT_S = 600
+
+#: PIL fallback: thumbnail width and exhaustive search half-range.
+PIL_SEARCH_WIDTH = 256
+PIL_SEARCH_RANGE = 32
+
+#: Full-resolution refinement window: at least this many px around the
+#: scaled thumbnail estimate, grown to cover one thumbnail pixel's
+#: worth of full-resolution px (the thumbnail's quantization step).
+PIL_REFINE_MIN_RANGE = 4
+
+#: Central refinement crop edge — bounds the cost on huge scans.
+PIL_REFINE_WINDOW_MAX = 800
+
+#: |alpha| above this (radians) counts as a rotated pass.
+ROTATION_THRESHOLD_RAD = 0.0005
+
+#: Gaussian smoothing of the merge weight maps, in px.
+BLUR_SIGMA = 8
+
+#: Σw below this means every pass clipped the pixel: fall back to the
+#: unweighted pass mean (0.02 in 0..1 weight units, ~5 in 0..255).
+WEIGHT_FLOOR = 0.02
+
+#: TIFF ImageDescription stamped onto merged output (spec wording).
+MERGE_DESCRIPTION = "Merged from {count} aligned passes (Pickle Negatives Studio)"
+
+#: Module-level cache for :func:`venv_available`.
+_VENV_CACHE = None
+
+
+def venv_available():
+    """True when the filmscan venv python exists and imports cv2+numpy+tifffile.
+
+    The probe result is cached at module level (the venv does not
+    appear or vanish mid-run). Never raises.
+    """
+    global _VENV_CACHE
+    if _VENV_CACHE is None:
+        _VENV_CACHE = _probe_venv()
+    return _VENV_CACHE
+
+
+def align_passes(reference_path, moving_path, output_path):
+    """Register the moving pass onto the reference; write the aligned TIFF.
+
+    Never raises. Returns ``{"success": bool, "error": None|str,
+    "dx": float, "dy": float, "rotated": bool, "method":
+    "venv-ecc"|"pil-translation", "output_path": str|None,
+    "converged": bool|None}`` — ``dx``/``dy`` are the CONTENT
+    displacement of the moving image relative to the reference, in
+    full-resolution pixels. ``converged`` reports whether the ECC
+    optimizer converged (True on the exhaustive PIL search).
+    Inputs are only ever read; the aligned image goes to
+    ``output_path`` (which must be a new file).
+    """
+    try:
+        _require_readable(reference_path, "reference")
+        _require_readable(moving_path, "moving")
+        _require_new_output(output_path, (reference_path, moving_path))
+        _ensure_parent(output_path)
+        if venv_available():
+            return _align_venv(reference_path, moving_path, output_path)
+        return _align_pil(reference_path, moving_path, output_path)
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+            "dx": 0.0,
+            "dy": 0.0,
+            "rotated": False,
+            "method": "venv-ecc" if venv_available() else "pil-translation",
+            "output_path": None,
+            "converged": None,
+        }
+
+
+def merge_passes(input_paths, output_path):
+    """Align every pass to pass 0 and blend them into one 8-bit RGB TIFF.
+
+    Never raises. Requires ≥2 existing input paths. Returns
+    ``{"success": bool, "error": None|str, "method": "venv"|"pil",
+    "report": dict}`` where ``report`` carries per-pass ``dx``/``dy``
+    and ``rms_between_passes`` — the RMS of the grayscale difference
+    between the RAW first two passes, before alignment, which tells
+    the caller whether brightness-shifted passes actually carried
+    different data. The PIL fallback handles exactly two passes; more
+    requires the venv. Inputs are only ever read; the merged image is
+    a NEW file at ``output_path``.
+    """
+    try:
+        paths = [str(p) for p in input_paths]
+        if len(paths) < 2:
+            raise ValueError(
+                "merge_passes needs at least two input passes, got "
+                f"{len(paths)}"
+            )
+        for index, path in enumerate(paths):
+            _require_readable(path, f"input pass {index}")
+        _require_new_output(output_path, paths)
+        _ensure_parent(output_path)
+        if venv_available():
+            return _merge_venv(paths, output_path)
+        if len(paths) > 2:
+            raise ValueError(
+                "merging more than two passes requires the filmscan venv "
+                "(cv2/numpy backend); the PIL fallback handles two passes only"
+            )
+        return _merge_pil(paths[0], paths[1], output_path)
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+            "method": "venv" if venv_available() else "pil",
+            "report": {},
+        }
+
+
+# --- venv backend -------------------------------------------------------
+
+
+def _probe_venv():
+    """One-time existence + import probe for the filmscan venv."""
+    try:
+        if not VENV_PYTHON.is_file():
+            return False
+        probe = subprocess.run(
+            [str(VENV_PYTHON), "-c", VENV_IMPORT_CHECK],
+            capture_output=True,
+            timeout=60,
+        )
+        return probe.returncode == 0
+    except Exception:
+        return False
+
+
+def _run_venv(script_args):
+    """Run hdr_venv_script.py; parse its last stdout line as JSON.
+
+    Returns ``{"error": None|str, "report": dict}``. Only stdout is
+    machine-parsed; script chatter and cv2 noise stay on stderr and
+    never break the JSON parse. Never raises.
+    """
+    if not SCRIPT_PATH.is_file():
+        return {"error": f"venv helper script missing: {SCRIPT_PATH}",
+                "report": {}}
+    command = [str(VENV_PYTHON), str(SCRIPT_PATH)] + [str(a) for a in script_args]
+    try:
+        proc = subprocess.run(
+            command, capture_output=True, text=True, timeout=VENV_TIMEOUT_S
+        )
+    except subprocess.TimeoutExpired:
+        return {"error": f"venv backend timed out after {VENV_TIMEOUT_S}s",
+                "report": {}}
+    except Exception as e:
+        return {"error": f"venv backend failed to start: {e}", "report": {}}
+    if proc.returncode != 0:
+        return {
+            "error": f"venv backend exited {proc.returncode}: "
+                     f"{_stderr_tail(proc.stderr)}",
+            "report": {},
+        }
+    line = _last_line(proc.stdout)
+    if not line:
+        return {
+            "error": "venv backend printed no JSON report: "
+                      f"{_stderr_tail(proc.stderr)}",
+            "report": {},
+        }
+    try:
+        report = json.loads(line)
+    except ValueError as e:
+        return {"error": f"venv backend report unparsable: {e}", "report": {}}
+    return {"error": None, "report": report}
+
+
+def _align_venv(reference_path, moving_path, output_path):
+    """Align via the venv ECC worker; map its JSON onto the contract."""
+    outcome = _run_venv(["align", reference_path, moving_path, output_path])
+    if outcome["error"] is not None:
+        return _align_failure(outcome["error"])
+    if not os.path.isfile(str(output_path)):
+        return _align_failure("venv backend reported success but wrote no output")
+    report = outcome["report"]
+    alpha = float(report.get("alpha", 0.0))
+    return {
+        "success": True,
+        "error": None,
+        "dx": float(report.get("dx", 0.0)),
+        "dy": float(report.get("dy", 0.0)),
+        "rotated": abs(alpha) > ROTATION_THRESHOLD_RAD,
+        "method": "venv-ecc",
+        "output_path": str(output_path),
+        "converged": bool(report.get("converged", False)),
+    }
+
+
+def _merge_venv(paths, output_path):
+    """Merge via the venv worker: align all passes to pass 0, weighted blend."""
+    script_args = ["merge", str(output_path), "--ref", "0"] + paths
+    outcome = _run_venv(script_args)
+    if outcome["error"] is not None:
+        return {"success": False, "error": outcome["error"],
+                "method": "venv", "report": {}}
+    if not os.path.isfile(str(output_path)):
+        return {"success": False,
+                "error": "venv backend reported success but wrote no output",
+                "method": "venv", "report": {}}
+    return {"success": True, "error": None, "method": "venv",
+            "report": outcome["report"]}
+
+
+def _align_failure(message):
+    """A full align contract dict for a failed venv run."""
+    return {
+        "success": False,
+        "error": message,
+        "dx": 0.0,
+        "dy": 0.0,
+        "rotated": False,
+        "method": "venv-ecc",
+        "output_path": None,
+        "converged": False,
+    }
+
+
+# --- PIL backend --------------------------------------------------------
+
+
+def _align_pil(reference_path, moving_path, output_path):
+    """Translation-only alignment, pure PIL (the no-venv path)."""
+    with Image.open(str(reference_path)) as im:
+        reference = im.convert("RGB")
+    with Image.open(str(moving_path)) as im:
+        moving = im.convert("RGB")
+    if reference.size != moving.size:
+        raise ValueError(
+            f"pass sizes differ: {reference.size} vs {moving.size}"
+        )
+    dx, dy = _recover_translation(reference, moving)
+    aligned = moving.transform(
+        reference.size, Image.AFFINE, (1, 0, dx, 0, 1, dy)
+    )
+    _save_tiff(aligned, output_path)
+    return {
+        "success": True,
+        "error": None,
+        "dx": float(dx),
+        "dy": float(dy),
+        "rotated": False,
+        "method": "pil-translation",
+        "output_path": str(output_path),
+        "converged": True,
+    }
+
+
+def _merge_pil(reference_path, moving_path, output_path):
+    """Two-pass weighted merge, pure PIL (the no-venv path)."""
+    with Image.open(str(reference_path)) as im:
+        reference = im.convert("RGB")
+    with Image.open(str(moving_path)) as im:
+        moving = im.convert("RGB")
+    if reference.size != moving.size:
+        raise ValueError(
+            f"pass sizes differ: {reference.size} vs {moving.size}"
+        )
+    dx, dy = _recover_translation(reference, moving)
+    aligned = moving.transform(
+        reference.size, Image.AFFINE, (1, 0, dx, 0, 1, dy)
+    )
+    merged = _blend_two(reference, aligned)
+    _save_tiff(merged, output_path, description=MERGE_DESCRIPTION.format(count=2))
+    report = {
+        "passes": [
+            {"index": 0, "dx": 0.0, "dy": 0.0, "alpha": 0.0, "converged": True},
+            {"index": 1, "dx": float(dx), "dy": float(dy), "alpha": 0.0,
+             "converged": True},
+        ],
+        "rms_between_passes": _pil_rms_between(reference, moving),
+        "converged": True,
+        "reference_index": 0,
+    }
+    return {"success": True, "error": None, "method": "pil", "report": report}
+
+
+def _recover_translation(reference_rgb, moving_rgb):
+    """Full-resolution integer content shift of moving relative to reference.
+
+    1. Both passes are downscaled to ≤ ``PIL_SEARCH_WIDTH`` px wide
+       (grayscale) and the integer (dx, dy) ∈ [-32, 32]² minimizing
+       the RMS difference — ``ImageChops.difference`` +
+       ``ImageStat.Stat(...).rms`` — is found exhaustively on a
+       fixed central window (inset by the search range, so every
+       candidate crops a fully valid region of both thumbnails).
+    2. The thumbnail shift is scaled to full resolution and refined
+       ± the thumbnail quantization (plus slack) integer px on a
+       central full-resolution window — the ≤256-px search cannot
+       see sub-thumbnail fractions, this step recovers them.
+    """
+    reference_gray = reference_rgb.convert("L")
+    moving_gray = moving_rgb.convert("L")
+    width, height = reference_gray.size
+    scale = min(1.0, PIL_SEARCH_WIDTH / width)
+    if scale < 1.0:
+        thumb_size = (PIL_SEARCH_WIDTH, max(1, round(height * scale)))
+        reference_thumb = reference_gray.resize(thumb_size, Image.LANCZOS)
+        moving_thumb = moving_gray.resize(thumb_size, Image.LANCZOS)
+    else:
+        reference_thumb, moving_thumb = reference_gray, moving_gray
+
+    dx_thumb, dy_thumb = _search_translation(
+        reference_thumb, moving_thumb, PIL_SEARCH_RANGE
+    )
+    full_per_thumb = 1.0 / scale
+    refine_range = max(PIL_REFINE_MIN_RANGE, math.ceil(full_per_thumb) + 2)
+    return _refine_translation(
+        reference_gray,
+        moving_gray,
+        dx_thumb * full_per_thumb,
+        dy_thumb * full_per_thumb,
+        refine_range,
+    )
+
+
+def _search_translation(reference_thumb, moving_thumb, search_range):
+    """Exhaustive integer search over ±search_range thumbnail pixels."""
+    thumb_w, thumb_h = reference_thumb.size
+    inset = search_range
+    while inset > 0 and (thumb_w - 2 * inset < 8 or thumb_h - 2 * inset < 8):
+        inset -= 1
+    box = (inset, inset, thumb_w - inset, thumb_h - inset)
+    reference_window = reference_thumb.crop(box)
+    best = (0, 0)
+    best_rms = None
+    for dx in range(-search_range, search_range + 1):
+        for dy in range(-search_range, search_range + 1):
+            moving_window = moving_thumb.crop(
+                (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+            )
+            rms = ImageStat.Stat(
+                ImageChops.difference(reference_window, moving_window)
+            ).rms[0]
+            if best_rms is None or rms < best_rms:
+                best_rms = rms
+                best = (dx, dy)
+    return best
+
+
+def _refine_translation(reference_gray, moving_gray, dx_est, dy_est, refine_range):
+    """Integer hill-climb around the scaled estimate at full resolution.
+
+    Candidates are scored on a central ≤ ``PIL_REFINE_WINDOW_MAX``
+    window, inset enough that every candidate crop stays inside the
+    moving image (no black-fill padding in the comparison).
+    """
+    cx = int(round(dx_est))
+    cy = int(round(dy_est))
+    width, height = reference_gray.size
+    margin_x = abs(cx) + refine_range + 2
+    margin_y = abs(cy) + refine_range + 2
+    crop_w = min(width - 2 * margin_x, PIL_REFINE_WINDOW_MAX)
+    crop_h = min(height - 2 * margin_y, PIL_REFINE_WINDOW_MAX)
+    if crop_w < 8 or crop_h < 8:
+        # Degenerate geometry (tiny image or an absurd estimate):
+        # the estimate is the honest answer we have.
+        return cx, cy
+    x0 = (width - crop_w) // 2
+    y0 = (height - crop_h) // 2
+    box = (x0, y0, x0 + crop_w, y0 + crop_h)
+    reference_window = reference_gray.crop(box)
+    best = (cx, cy)
+    best_rms = None
+    for dx in range(cx - refine_range, cx + refine_range + 1):
+        for dy in range(cy - refine_range, cy + refine_range + 1):
+            moving_window = moving_gray.crop(
+                (box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy)
+            )
+            rms = ImageStat.Stat(
+                ImageChops.difference(reference_window, moving_window)
+            ).rms[0]
+            if best_rms is None or rms < best_rms:
+                best_rms = rms
+                best = (dx, dy)
+    return best
+
+
+def _blend_two(reference_rgb, aligned_rgb):
+    """PIL exposure fusion of two aligned passes.
+
+    Closeness masks come from ``point()`` LUTs on grayscale copies —
+    ``255 - |2v - 255|``, i.e. weight 1 at mid-range and 0 at the
+    clipped ends — blurred with ``GaussianBlur(BLUR_SIGMA)`` so the
+    pass selection has no seams. The weighted average
+    ``Σ w·v / (Σ w + ε)`` runs per channel through ``ImageMath``
+    (PIL 12's ``lambda_eval``) in exact 32-bit integer arithmetic
+    with round-to-nearest; ``ImageChops.add(scale=2)`` supplies the
+    unweighted mean for the degenerate all-clipped guard.
+    """
+    reference_gray = reference_rgb.convert("L")
+    aligned_gray = aligned_rgb.convert("L")
+    lut = lambda v: 255 - abs(2 * v - 255)
+    reference_mask = reference_gray.point(lut).filter(
+        ImageFilter.GaussianBlur(BLUR_SIGMA)
+    )
+    aligned_mask = aligned_gray.point(lut).filter(
+        ImageFilter.GaussianBlur(BLUR_SIGMA)
+    )
+    channels = [
+        ImageMath.lambda_eval(
+            _blend_callable,
+            a=reference_rgb.getchannel(index),
+            b=aligned_rgb.getchannel(index),
+            wa=reference_mask,
+            wb=aligned_mask,
+        )
+        for index in range(3)
+    ]
+    merged = Image.merge("RGB", channels)
+
+    # Degenerate all-clipped pixels: Σw ≈ 0 would collapse the blend
+    # to 0/ε = black, a value no pass measured. Paste the honest
+    # unweighted pass mean there instead (ImageChops.add with
+    # scale=2 averages without clipping).
+    weight_sum = ImageChops.add(reference_mask, aligned_mask, 2.0)
+    low = weight_sum.point(
+        lambda s: 255 if s < WEIGHT_FLOOR * 255 else 0
+    )
+    if low.getextrema()[1]:
+        mean_channels = [
+            ImageChops.add(
+                reference_rgb.getchannel(index),
+                aligned_rgb.getchannel(index),
+                2.0,
+            )
+            for index in range(3)
+        ]
+        merged.paste(Image.merge("RGB", mean_channels), (0, 0), low)
+    return merged
+
+
+def _blend_callable(env):
+    """ImageMath function body for the weighted two-pass blend.
+
+    ``(2·num + den) / (2·den)`` divides with round-to-nearest in
+    integer arithmetic (plain ``/`` truncates); ``den``'s ``+1`` is
+    the ε that keeps all-clipped pixels finite (they are repainted
+    by the degenerate guard afterwards). Operands stay far below
+    2³¹.
+    """
+    a, b, wa, wb = env["a"], env["b"], env["wa"], env["wb"]
+    numerator = (a * wa + b * wb) * 255
+    denominator = (wa + wb) * 255 + 1
+    return env["convert"](
+        (2 * numerator + denominator) / (2 * denominator), "L"
+    )
+
+
+def _pil_rms_between(reference_rgb, moving_rgb):
+    """RMS of the grayscale difference between two RAW passes."""
+    diff = ImageChops.difference(
+        reference_rgb.convert("L"), moving_rgb.convert("L")
+    )
+    return float(ImageStat.Stat(diff).rms[0])
+
+
+# --- shared helpers -----------------------------------------------------
+
+
+def _require_readable(path, label):
+    """Raise FileNotFoundError for a missing input (never-raise callers)."""
+    if not os.path.isfile(str(path)):
+        raise FileNotFoundError(f"{label} file not found: {path}")
+    return str(path)
+
+
+def _require_new_output(output_path, input_paths):
+    """Reject an output path that IS an input (originals are sacred)."""
+    output_real = os.path.realpath(str(output_path))
+    for path in input_paths:
+        if os.path.realpath(str(path)) == output_real:
+            raise ValueError(
+                "output must be a new file, never an input pass "
+                "(original scans are never modified)"
+            )
+
+
+def _ensure_parent(output_path):
+    """Create the output's parent directory if needed."""
+    parent = os.path.dirname(os.path.abspath(str(output_path)))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+
+
+def _save_tiff(image, output_path, description=None):
+    """Write a TIFF; never fail the save over the description nicety."""
+    if description:
+        try:
+            image.save(str(output_path), format="TIFF", description=description)
+            return
+        except TypeError:
+            pass  # a PIL build without the description kwarg
+    image.save(str(output_path), format="TIFF")
+
+
+def _last_line(stdout):
+    """The last non-empty stdout line, stripped; '' when there is none."""
+    for line in reversed((stdout or "").splitlines()):
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _stderr_tail(stderr):
+    """A short, single-line tail of a failed run's stderr."""
+    text = (stderr or "").strip().replace("\n", " | ")
+    return text[-300:]
