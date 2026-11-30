@@ -290,7 +290,8 @@ class DetectDefectsTests(unittest.TestCase):
             )
             for box in boxes:
                 self.assertLessEqual(
-                    min(box["w"], box["h"]), adjust._DEFECT_MAX_THICKNESS
+                    box["w"] * box["h"],
+                    img.size[0] * img.size[1] * adjust._DEFECT_MAX_BOX_FRACTION,
                 )
 
     def test_speck_survives_texture_guard(self):
@@ -305,30 +306,52 @@ class DetectDefectsTests(unittest.TestCase):
         boxes = adjust.detect_defects(self.speckled(), sensitivity=100)
         self.assertEqual(len(boxes), 3)
 
+    def test_default_reaches_low_contrast_film_band(self):
+        # Issue #68: film dust measured at 32..63 contrast levels must
+        # be found at the DEFAULT sensitivity; below the band stays quiet.
+        img = flat_l((64, 64), 100)
+        paint_speck(img, 10, 10, 4, 4, 139)   # 39-level contrast
+        paint_speck(img, 40, 40, 4, 4, 148)   # 48-level contrast
+        paint_speck(img, 20, 45, 4, 4, 128)   # 28-level contrast
+        covered = {
+            (b["x"], b["y"]) for b in adjust.detect_defects(img)
+        }
+        self.assertIn((10, 10), covered)
+        self.assertIn((40, 40), covered)
+        self.assertNotIn((20, 45), covered)
+
     def test_no_box_is_a_large_structure_at_any_sensitivity(self):
         img = texture_l()
         paint_speck(img, 64, 64, 3, 3, 255)
         for sensitivity in (0, 25, 50, 75, 100):
             for box in adjust.detect_defects(img, sensitivity=sensitivity):
-                self.assertLessEqual(
-                    min(box["w"], box["h"]),
-                    adjust._DEFECT_MAX_THICKNESS,
+                self.assertLess(
+                    box["w"] * box["h"],
+                    img.size[0] * img.size[1] * adjust._DEFECT_MAX_BOX_FRACTION,
                     sensitivity,
                 )
-                self.assertLess(
-                    box["w"] * box["h"], img.size[0] * img.size[1] * 0.10
-                )
 
-    def test_thick_structures_are_not_defects(self):
+    def test_heal_touches_only_detected_pixels(self):
+        # Issue #68 contract: repairs are pixel-scoped — every changed
+        # pixel is a detected defect pixel, so flat blocks are impossible.
+        img = flat_rgb((96, 96), (100, 100, 100))
+        paint_speck(img, 20, 20, 6, 6, (255, 255, 255))
+        paint_speck(img, 60, 30, 2, 40, (255, 255, 255))
+        before = img.tobytes()
+        healed = adjust.smart_heal(img)
+        _boxes, mask = adjust._detect_defects_mask(img, 50)
+        mp, hp, ip = mask.load(), healed.load(), img.load()
+        for y in range(96):
+            for x in range(96):
+                if not mp[x, y]:
+                    self.assertEqual(hp[x, y], ip[x, y], (x, y))
+        self.assertEqual(img.tobytes(), before)
+
+    def test_structure_interior_never_repainted(self):
         img = flat_rgb((96, 96), (100, 100, 100))
         paint_speck(img, 20, 20, 20, 20, (255, 255, 255))   # structure blob
-        paint_speck(img, 60, 30, 2, 40, (255, 255, 255))    # thin scratch
-        boxes = adjust.detect_defects(img)
-        self.assertIn({"x": 60, "y": 30, "w": 2, "h": 40}, boxes)
-        for box in boxes:
-            self.assertLessEqual(
-                min(box["w"], box["h"]), adjust._DEFECT_MAX_THICKNESS
-            )
+        healed = adjust.smart_heal(img)
+        self.assertEqual(healed.getpixel((30, 30)), (255, 255, 255))
 
 
 class SmartHealTests(unittest.TestCase):

@@ -323,13 +323,14 @@ never modified:
 - `Smart Heal` — software dust & scratch detection and repair, with
   `Heal sensitivity` (0–100). Honest limit: it is software defect
   removal only — the V550 exposes no infrared channel, so this is
-  **not Digital ICE** and involves no AI; specks are found by
-  contrast against their surroundings and filled from the ring of
-  pixels around them. It targets isolated dust specks and small
-  scratches only: structures thicker than about 8 pixels count as
-  image content and are left alone, and dense texture is skipped
-  instead of peppered with edits. Long scratch reconstruction is
-  future work (backlog REST-006).
+  **not Digital ICE** and involves no AI; defects are found by
+  contrast against their surroundings and repaired **pixel by pixel**
+  (content-aware inpainting — only the defective pixels are ever
+  replaced, so surrounding texture is never smeared into flat
+  patches). The default sensitivity is calibrated for real film;
+  dense texture is skipped instead of peppered with edits.
+  Restoration-grade scratch reconstruction and masks are future work
+  (backlog REST-006).
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
 
