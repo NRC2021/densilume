@@ -1,0 +1,786 @@
+"""Embedded preview canvas for the Scan page (GitHub issue #46).
+
+The owner's headline UX request: no separate preview window — the
+preview appears immediately, INLINE on the Scan page, where they draw
+a square around each exposure, zoom into each one, tweak settings per
+exposure, and scan each exposure to its own file. This module is the
+canvas widget plus its pure geometry helpers; the page flow (preview
+scan, detection, per-exposure scan session) lives in
+``studio/ui/scan_page.py``.
+
+Honesty rules (ADR-0006/0007/0008, same as every other pane):
+
+- The preview file (``~/.cache/pickle-negatives/preview.tiff``) is a
+  DISPOSABLE preview, not an original scan; it is rewritten on every
+  Preview click. Exposure scans and every pass/merge/depth product are
+  NEW files; nothing captured is ever modified in place.
+- Geometry is stored in PREVIEW PIXELS and mapped to millimetres with
+  the per-axis effective DPI computed by ``acquire.preview_scan`` v2 —
+  the TIFF dpi tag is never trusted (v1's single-dpi mapping bug).
+- Capture is 8-bit (verified V550/epkowa limit); multi-pass is
+  brightness-shifted capture aligned and merged in SOFTWARE.
+
+Rendering note (verified fact): this system's PyGObject lacks the
+cairo foreign-struct converter (no python3-gi-cairo), so
+``Gtk.DrawingArea`` + ``set_draw_func`` dies with "Couldn't find
+foreign struct converter for 'cairo.Context'". The canvas therefore
+renders with the GTK4-native snapshot API (``do_snapshot`` +
+``Gtk.Snapshot`` ``append_texture``/``append_color``/``append_border``)
+— the same technique the old ``preview_dialog.FrameOverlay`` used.
+No cairo anywhere.
+
+Headless-testing seams (covered by tests/test_preview_canvas.py):
+
+- the module-level pure functions ``px_to_mm_v2``,
+  ``mm_to_scan_area_v2``, ``hit_test_exposures``, ``hit_test_handles``,
+  ``rubber_band``, ``zoom_at_cursor``, ``format_exposure_label`` and
+  the ``widget_to_preview``/``preview_to_widget`` transform helpers;
+- the exposure lifecycle (add/move/resize/remove/select) is plain
+  methods on the widget and needs no realized window;
+- the canvas never talks to the scanner: the page owns every
+  ``acquire`` call and tests stub them.
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/46
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_preview_canvas -v
+"""
+
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("Graphene", "1.0")
+gi.require_version("Gsk", "4.0")
+
+from gi.repository import Gdk, Graphene, Gsk, Gtk
+
+#: Disposable preview cache location. The preview is NOT an original
+#: scan; it is rewritten on every Preview click.
+PREVIEW_DIR = Path.home() / ".cache" / "pickle-negatives"
+PREVIEW_FILE = PREVIEW_DIR / "preview.tiff"
+
+#: mm per inch — the px<->mm conversions below.
+MM_PER_INCH = 25.4
+
+#: Interactive zoom limits (wheel, buttons).
+MIN_ZOOM = 0.2
+MAX_ZOOM = 8.0
+
+#: Zoom factor per wheel tick / zoom-button press.
+ZOOM_STEP = 1.25
+
+#: Corner handles of the selected exposure: ~8 px squares in WIDGET
+#: px (constant on screen regardless of zoom) with a matching hit
+#: radius; the hit test converts the radius to preview px.
+HANDLE_PX = 8.0
+HANDLE_HIT_PX = 10.0
+
+#: Smallest exposure box, in preview px (resize guard).
+MIN_EXPOSURE_PX = 8.0
+
+#: A rubber-band drag must move at least this many WIDGET px on both
+#: axes before it creates an Exposure (smaller = a click).
+BAND_MIN_PX = 3.0
+
+#: Selection fill/border colors, matching the libadwaita accent.
+SELECTED_FILL = (53 / 255.0, 132 / 255.0, 225 / 255.0, 0.35)
+SELECTED_BORDER = (53 / 255.0, 132 / 255.0, 225 / 255.0, 1.0)
+UNSELECTED_BORDER = (0.5, 0.5, 0.5, 1.0)
+BAND_BORDER = (53 / 255.0, 132 / 255.0, 225 / 255.0, 1.0)
+
+#: Fallback canvas size when the widget has no allocation yet (tests,
+#: pre-layout fit) — mirrors the widget's size request.
+FALLBACK_WIDTH = 240
+FALLBACK_HEIGHT = 400
+
+
+# --- pure geometry helpers (headless-tested) -------------------------------
+
+
+def px_to_mm_v2(box, dpi_x, dpi_y):
+    """Preview-pixel box to millimetres, PER AXIS (issue #46).
+
+    ``box`` is ``(x0, y0, x1, y1)`` in preview pixels (a dict with
+    those keys is accepted too — the shape ``framedetect`` returns).
+    ``dpi_x`` maps the x axis and ``dpi_y`` the y axis:
+
+        mm = px * 25.4 / dpi
+
+    This is the v2 fix for the v1 bug: one dpi value must never map
+    both axes (epkowa's preview mode delivers ~200x320 dpi on the
+    flatbed and ~300x320 on the TPU). Returns ``(left, top, width,
+    height)`` in mm.
+    """
+    x0, y0, x1, y1 = _unpack_box(box)
+    xdpi = float(dpi_x)
+    ydpi = float(dpi_y)
+    if xdpi <= 0 or ydpi <= 0:
+        raise ValueError(f"dpi values must be positive, got ({dpi_x!r}, {dpi_y!r})")
+
+    def mm(value, axis_dpi):
+        return float(value) * MM_PER_INCH / axis_dpi
+
+    left = mm(x0, xdpi)
+    top = mm(y0, ydpi)
+    width = mm(x1 - x0, xdpi)
+    height = mm(y1 - y0, ydpi)
+    return (left, top, width, height)
+
+
+def mm_to_scan_area_v2(mm_box, bounds):
+    """Clamp an mm box into the scan-area bounds; return clean floats.
+
+    ``bounds`` is ``(max_x_mm, max_y_mm)`` — the source-aware scan
+    area from ``acquire`` (``PLATEN_MAX_X_MM``/``PLATEN_MAX_Y_MM`` for
+    the flatbed, ``TPU_MAX_X_MM``/``TPU_MAX_Y_MM`` for the
+    Transparency Unit) at the origin (0, 0). Slightly-out boxes are
+    pulled into bounds; the result is ``(left, top, width, height)``
+    of floats.
+    """
+    left, top, width, height = (float(v) for v in mm_box)
+    max_x, max_y = (float(v) for v in bounds)
+    c_left = min(max(left, 0.0), max_x)
+    c_top = min(max(top, 0.0), max_y)
+    c_right = min(max(left + width, 0.0), max_x)
+    c_bottom = min(max(top + height, 0.0), max_y)
+    return (c_left, c_top, c_right - c_left, c_bottom - c_top)
+
+
+def hit_test_exposures(exposures, x, y):
+    """Index of the topmost exposure containing the preview-px point.
+
+    Every edge and corner counts as inside (inclusive bounds — the
+    owner is clicking hand-drawn boxes, forgiving edges matter).
+    "Topmost" is the LAST exposure in list order: exposures are
+    painted in list order, so the most recent one sits on top and
+    wins when boxes overlap. Returns ``None`` when no exposure
+    contains the point.
+    """
+    for index in range(len(exposures) - 1, -1, -1):
+        x0, y0, x1, y1 = exposures[index]["px"]
+        if x0 <= x <= x1 and y0 <= y <= y1:
+            return index
+    return None
+
+
+def hit_test_handles(exposure, x, y, radius):
+    """Corner handle under the preview-px point, or None.
+
+    Returns ``"nw"``, ``"ne"``, ``"sw"`` or ``"se"`` when ``(x, y)``
+    is within ``radius`` px (euclidean) of that corner of
+    ``exposure["px"]``, else ``None``. Corners are checked nw, ne,
+    sw, se, so a point in range of two handles resolves to the first.
+    """
+    x0, y0, x1, y1 = exposure["px"]
+    corners = {
+        "nw": (x0, y0),
+        "ne": (x1, y0),
+        "sw": (x0, y1),
+        "se": (x1, y1),
+    }
+    for name in ("nw", "ne", "sw", "se"):
+        cx, cy = corners[name]
+        dx = float(x) - float(cx)
+        dy = float(y) - float(cy)
+        if (dx * dx + dy * dy) <= float(radius) ** 2:
+            return name
+    return None
+
+
+def rubber_band(a, b):
+    """Normalize two drag points into ``(x0, y0, x1, y1)``.
+
+    Handles negative width/height: the result always has
+    ``x0 <= x1`` and ``y0 <= y1``.
+    """
+    ax, ay = float(a[0]), float(a[1])
+    bx, by = float(b[0]), float(b[1])
+    return (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))
+
+
+def zoom_at_cursor(old_zoom, pan, cursor, factor):
+    """Zoom by ``factor`` keeping the image point under ``cursor``.
+
+    ``pan`` and ``cursor`` are ``(x, y)`` pairs in WIDGET px; the
+    canvas transform is ``widget = preview * zoom + pan``. Returns
+    ``(new_zoom, (new_pan_x, new_pan_y))`` with the zoom clamped to
+    ``MIN_ZOOM .. MAX_ZOOM``. The image point that sat under
+    ``cursor`` maps to the same widget point afterwards.
+    """
+    old_zoom = float(old_zoom)
+    if old_zoom <= 0:
+        raise ValueError(f"old_zoom must be positive, got {old_zoom!r}")
+    new_zoom = min(max(old_zoom * float(factor), MIN_ZOOM), MAX_ZOOM)
+    image_x, image_y = widget_to_preview(cursor, old_zoom, pan)
+    new_pan = (
+        float(cursor[0]) - image_x * new_zoom,
+        float(cursor[1]) - image_y * new_zoom,
+    )
+    return (new_zoom, new_pan)
+
+
+def format_exposure_label(index, mm_box):
+    """Checklist title for one exposure: "Exposure 1 — 36.5 × 24.0 mm".
+
+    The owner's vocabulary: an **Exposure**, not a Frame.
+    """
+    _left, _top, width, height = mm_box
+    return f"Exposure {index} — {width:.1f} × {height:.1f} mm"
+
+
+def preview_to_widget(point, zoom, pan):
+    """Preview-px point -> widget-px point (``widget = px * zoom + pan``)."""
+    return (
+        float(point[0]) * float(zoom) + float(pan[0]),
+        float(point[1]) * float(zoom) + float(pan[1]),
+    )
+
+
+def widget_to_preview(point, zoom, pan):
+    """Widget-px point -> preview-px point (the inverse transform)."""
+    zoom = float(zoom)
+    if zoom <= 0:
+        raise ValueError(f"zoom must be positive, got {zoom!r}")
+    return (
+        (float(point[0]) - float(pan[0])) / zoom,
+        (float(point[1]) - float(pan[1])) / zoom,
+    )
+
+
+def _unpack_box(box):
+    """Accept ``(x0, y0, x1, y1)`` or a ``{"x0", ...}`` dict."""
+    if isinstance(box, dict):
+        return (box["x0"], box["y0"], box["x1"], box["y1"])
+    x0, y0, x1, y1 = box
+    return (x0, y0, x1, y1)
+
+
+class PreviewCanvas(Gtk.Widget):
+    """Zoomable, hand-boxable preview image (issue #46).
+
+    State (all geometry in preview px):
+
+    - the preview image (a ``Gdk.Texture``) and its pixel size;
+    - the per-axis effective dpi used for every px -> mm mapping;
+    - zoom and pan (``widget = preview * zoom + pan``);
+    - ``exposures``: a list of dicts
+      ``{"px": (x0, y0, x1, y1), "mm": (l, t, w, h), "checked": bool,
+      "brightness": int, "contrast": int, "multipass": None|int}``
+      where ``multipass`` is the extra-pass brightness offset (None =
+      single pass). ``brightness``/``contrast``/``multipass`` are
+      RUNTIME state edited by the page's per-exposure controls; this
+      widget only stores and reports them.
+    - the selected index (or None), the active rubber band, and the
+      grab mode (``None | "pan" | "move" | "nw" | "ne" | "sw" |
+      "se" | "band"``).
+
+    Interaction:
+
+    - left-drag on empty space draws a rubber band; released at
+      >= ``BAND_MIN_PX`` widget px on both axes it creates a new
+      Exposure (clamped to the image bounds), selected. Escape
+      cancels the band.
+    - left-drag inside an exposure moves it (clamped to the image);
+    - the selected exposure's corner handles resize from that corner
+      (minimum ``MIN_EXPOSURE_PX``);
+    - left-click selects an exposure (click on empty deselects);
+      double-click zooms to fit that exposure;
+    - the scroll wheel zooms centered on the cursor (clamped
+      ``MIN_ZOOM``..``MAX_ZOOM``); Ctrl+left-drag or middle-drag pans;
+    - the Delete key removes the selected exposure.
+
+    The page hooks ``on_exposures_changed`` and
+    ``on_selection_changed`` — plain Python callables called with no
+    arguments whenever the respective state changes.
+
+    Rendering is GTK4-native ``do_snapshot`` (no cairo — see the
+    module docstring): image, then unselected boxes, then the
+    selected box with its handles, then the rubber band.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.set_focusable(True)
+        self.set_size_request(FALLBACK_WIDTH, FALLBACK_HEIGHT)
+
+        self._texture = None
+        self._preview_px_size = None  # (width, height) preview px
+        self._dpi = (400.0, 400.0)    # (xdpi, ydpi) computed, never the tag
+        self._zoom = 1.0
+        self._pan = (0.0, 0.0)
+        self._fit_pending = False
+        self._cursor = (FALLBACK_WIDTH / 2.0, FALLBACK_HEIGHT / 2.0)
+
+        self.exposures = []
+        self._selected = None
+        self._band = None            # ((x0, y0), (x1, y1)) preview px
+        self._grab = None            # None|"pan"|"move"|"nw"|"ne"|"sw"|"se"|"band"
+        self._press = None           # widget-px press point
+        self._grab_box = None        # px box captured at grab time
+        self._pan_start = None       # pan captured at pan-grab time
+
+        #: default multipass offset for NEW exposures (set by the page)
+        self.default_multipass = None
+
+        self.on_exposures_changed = None
+        self.on_selection_changed = None
+
+        click = Gtk.GestureClick()
+        click.set_button(Gdk.BUTTON_PRIMARY)
+        click.connect("pressed", self._on_pressed)
+        click.connect("released", self._on_released)
+        self.add_controller(click)
+
+        drag = Gtk.GestureDrag()
+        drag.set_button(Gdk.BUTTON_PRIMARY)
+        drag.connect("drag-update", self._on_drag_update)
+        drag.connect("drag-end", self._on_drag_end)
+        self.add_controller(drag)
+
+        pan_drag = Gtk.GestureDrag()
+        pan_drag.set_button(Gdk.BUTTON_MIDDLE)
+        pan_drag.connect("drag-begin", self._on_pan_begin)
+        pan_drag.connect("drag-update", self._on_pan_update)
+        self.add_controller(pan_drag)
+
+        scroll = Gtk.EventControllerScroll(
+            flags=Gtk.EventControllerScrollFlags.VERTICAL
+        )
+        scroll.connect("scroll", self._on_scroll)
+        self.add_controller(scroll)
+
+        motion = Gtk.EventControllerMotion()
+        motion.connect("enter", self._on_motion)
+        motion.connect("motion", self._on_motion)
+        self.add_controller(motion)
+
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(keys)
+
+    # --- rendering (GTK4 snapshot API; never cairo) ----------------------
+
+    def do_snapshot(self, snapshot):
+        width = self.get_width()
+        height = self.get_height()
+        if width <= 0 or height <= 0:
+            return
+        if self._fit_pending and self._texture is not None:
+            # First draw after a new preview: fit now that the
+            # allocation exists (queued draws arrive immediately).
+            self._fit_pending = False
+            self._fit_now(width, height)
+
+        zoom = self._zoom
+        pan = self._pan
+
+        if self._texture is not None and self._preview_px_size:
+            px_w, px_h = self._preview_px_size
+            x, y = preview_to_widget((0.0, 0.0), zoom, pan)
+            rect = Graphene.Rect().init(x, y, px_w * zoom, px_h * zoom)
+            snapshot.append_texture(self._texture, rect)
+
+        # Draw order: unselected boxes, then the selected box (with
+        # fill and corner handles), then the rubber band on top.
+        for index, exposure in enumerate(self.exposures):
+            if index == self._selected:
+                continue
+            self._stroke_box(snapshot, exposure["px"], zoom, pan, UNSELECTED_BORDER, 1.0)
+
+        if self._selected is not None and 0 <= self._selected < len(self.exposures):
+            px = self.exposures[self._selected]["px"]
+            x, y = preview_to_widget((px[0], px[1]), zoom, pan)
+            x1, y1 = preview_to_widget((px[2], px[3]), zoom, pan)
+            rect = Graphene.Rect().init(x, y, x1 - x, y1 - y)
+            snapshot.append_color(Gdk.RGBA(*SELECTED_FILL), rect)
+            self._stroke_box(snapshot, px, zoom, pan, SELECTED_BORDER, 2.0)
+            for hx, hy in ((x, y), (x1, y), (x, y1), (x1, y1)):
+                handle = Graphene.Rect().init(
+                    hx - HANDLE_PX / 2.0, hy - HANDLE_PX / 2.0, HANDLE_PX, HANDLE_PX
+                )
+                snapshot.append_color(Gdk.RGBA(*SELECTED_BORDER), handle)
+
+        if self._band is not None:
+            (bx0, by0), (bx1, by1) = self._band
+            box = rubber_band((bx0, by0), (bx1, by1))
+            self._stroke_box(snapshot, box, zoom, pan, BAND_BORDER, 2.0)
+
+    @staticmethod
+    def _stroke_box(snapshot, px, zoom, pan, color, thickness):
+        x, y = preview_to_widget((px[0], px[1]), zoom, pan)
+        x1, y1 = preview_to_widget((px[2], px[3]), zoom, pan)
+        rect = Graphene.Rect().init(x, y, x1 - x, y1 - y)
+        outline = Gsk.RoundedRect()
+        outline.init_from_rect(rect, 0.0)
+        rgba = Gdk.RGBA(*color)
+        snapshot.append_border(outline, [thickness] * 4, [rgba] * 4)
+
+    # --- preview image ---------------------------------------------------
+
+    def set_preview(self, texture, px_size, dpi):
+        """Install a new preview image; stale exposures are cleared.
+
+        ``texture`` is a ``Gdk.Texture`` (or None for geometry-only
+        tests), ``px_size`` the delivered ``(width, height)`` in
+        preview px and ``dpi`` the COMPUTED ``(xdpi, ydpi)`` pair from
+        ``acquire.preview_scan`` — the only dpi this canvas ever uses.
+        The zoom refits on the next draw (the allocation may not
+        exist yet when the preview lands).
+        """
+        self._texture = texture
+        self._preview_px_size = (int(px_size[0]), int(px_size[1]))
+        self._dpi = (float(dpi[0]), float(dpi[1]))
+        self._fit_pending = True
+        self.exposures = []
+        self._selected = None
+        self._band = None
+        self._grab = None
+        self._fire_exposures_changed()
+        self._fire_selection_changed()
+        self.queue_draw()
+
+    def get_preview_px_size(self):
+        return self._preview_px_size
+
+    def get_dpi(self):
+        return self._dpi
+
+    # --- exposure lifecycle ---------------------------------------------
+
+    def make_exposure(self, px_box, multipass=None):
+        """Build one exposure dict from a preview-px box (clamped)."""
+        px = self._clamp_box(px_box)
+        mm = px_to_mm_v2(px, self._dpi[0], self._dpi[1])
+        return {
+            "px": px,
+            "mm": mm,
+            "checked": True,
+            "brightness": 0,
+            "contrast": 0,
+            "multipass": multipass,
+        }
+
+    def set_exposures(self, exposures):
+        """Replace the exposure list wholesale (e.g. after detection)."""
+        self.exposures = list(exposures)
+        self._selected = None
+        self._band = None
+        self._fire_exposures_changed()
+        self._fire_selection_changed()
+        self.queue_draw()
+
+    def add_exposure_px(self, px_box, multipass=None):
+        """Append an exposure from a preview-px box; select and return it."""
+        if multipass is None:
+            multipass = self.default_multipass
+        exposure = self.make_exposure(px_box, multipass)
+        self.exposures.append(exposure)
+        self._selected = len(self.exposures) - 1
+        self._fire_exposures_changed()
+        self._fire_selection_changed()
+        self.queue_draw()
+        return self._selected
+
+    def move_exposure(self, index, dx, dy):
+        """Translate exposure ``index`` by preview-px ``(dx, dy)``.
+
+        The box is clamped to the image bounds: it slides along the
+        edge rather than leaving the preview.
+        """
+        exposure = self.exposures[index]
+        translated = self._translate_box(exposure["px"], dx, dy)
+        self._commit_box(index, translated)
+
+    def _translate_box(self, box, dx, dy):
+        """Shift a px box by ``(dx, dy)`` and keep it inside the image."""
+        x0, y0, x1, y1 = box
+        box_w = x1 - x0
+        box_h = y1 - y0
+        nx0 = x0 + dx
+        ny0 = y0 + dy
+        if self._preview_px_size:
+            w, h = self._preview_px_size
+            nx0 = min(max(nx0, 0.0), max(float(w) - box_w, 0.0))
+            ny0 = min(max(ny0, 0.0), max(float(h) - box_h, 0.0))
+        return (nx0, ny0, nx0 + box_w, ny0 + box_h)
+
+    def resize_exposure(self, index, corner, point):
+        """Resize exposure ``index`` from ``corner`` toward ``point``.
+
+        ``corner`` is ``"nw"``/``"ne"``/``"sw"``/``"se"`` and
+        ``point`` the new corner position in preview px; the opposite
+        corner stays fixed. The result keeps at least
+        ``MIN_EXPOSURE_PX`` on each axis and stays inside the image.
+        """
+        exposure = self.exposures[index]
+        x0, y0, x1, y1 = exposure["px"]
+        if corner == "nw":
+            fixed = (x1, y1)
+        elif corner == "ne":
+            fixed = (x0, y1)
+        elif corner == "sw":
+            fixed = (x1, y0)
+        else:
+            fixed = (x0, y0)
+        nx0, ny0, nx1, ny1 = rubber_band(fixed, point)
+        if nx1 - nx0 < MIN_EXPOSURE_PX:
+            if corner in ("nw", "sw"):
+                nx0 = nx1 - MIN_EXPOSURE_PX
+            else:
+                nx1 = nx0 + MIN_EXPOSURE_PX
+        if ny1 - ny0 < MIN_EXPOSURE_PX:
+            if corner in ("nw", "ne"):
+                ny0 = ny1 - MIN_EXPOSURE_PX
+            else:
+                ny1 = ny0 + MIN_EXPOSURE_PX
+        self._commit_box(index, (nx0, ny0, nx1, ny1))
+
+    def remove_exposure(self, index):
+        """Remove one exposure; the selection is cleared."""
+        if 0 <= index < len(self.exposures):
+            del self.exposures[index]
+            self._selected = None
+            self._fire_exposures_changed()
+            self._fire_selection_changed()
+            self.queue_draw()
+
+    def remove_selected(self):
+        """Remove the selected exposure (Delete key, remove buttons)."""
+        if self._selected is not None:
+            self.remove_exposure(self._selected)
+
+    def set_selected(self, index):
+        """Select exposure ``index`` (or None) and notify the page."""
+        if index is not None and not (0 <= index < len(self.exposures)):
+            index = None
+        self._selected = index
+        self._fire_selection_changed()
+        self.queue_draw()
+
+    def get_selected_index(self):
+        return self._selected
+
+    def selected_exposure(self):
+        if self._selected is not None and 0 <= self._selected < len(self.exposures):
+            return self.exposures[self._selected]
+        return None
+
+    def _commit_box(self, index, px):
+        """Store a new px box for one exposure and refresh its mm."""
+        exposure = self.exposures[index]
+        exposure["px"] = self._clamp_box(px)
+        exposure["mm"] = px_to_mm_v2(
+            exposure["px"], self._dpi[0], self._dpi[1]
+        )
+        self._fire_exposures_changed()
+        self.queue_draw()
+
+    def _clamp_box(self, box):
+        bx0, by0, bx1, by1 = _unpack_box(box)
+        x0, y0, x1, y1 = rubber_band((bx0, by0), (bx1, by1))
+        if self._preview_px_size:
+            w, h = self._preview_px_size
+            x0 = min(max(x0, 0.0), float(w))
+            x1 = min(max(x1, 0.0), float(w))
+            y0 = min(max(y0, 0.0), float(h))
+            y1 = min(max(y1, 0.0), float(h))
+        return (x0, y0, x1, y1)
+
+    # --- zoom / pan ------------------------------------------------------
+
+    def zoom_in(self):
+        self._zoom_by(ZOOM_STEP)
+
+    def zoom_out(self):
+        self._zoom_by(1.0 / ZOOM_STEP)
+
+    def _zoom_by(self, factor):
+        center = self._widget_center()
+        self._zoom, self._pan = zoom_at_cursor(self._zoom, self._pan, center, factor)
+        self.queue_draw()
+
+    def zoom_100(self):
+        """Reset to 1:1 pixels, keeping the widget center's image point."""
+        center = self._widget_center()
+        self._zoom, self._pan = zoom_at_cursor(
+            self._zoom, self._pan, center, 1.0 / self._zoom
+        )
+        self.queue_draw()
+
+    def zoom_fit(self):
+        """Zoom/pan so the whole preview fits the widget."""
+        self._fit_now(self.get_width(), self.get_height())
+        self.queue_draw()
+
+    def _fit_now(self, width, height):
+        if not self._preview_px_size:
+            return
+        width = max(int(width), FALLBACK_WIDTH)
+        height = max(int(height), FALLBACK_HEIGHT)
+        px_w, px_h = self._preview_px_size
+        if px_w <= 0 or px_h <= 0:
+            return
+        zoom = min(width / float(px_w), height / float(px_h))
+        self._zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
+        self._pan = (
+            (width - px_w * self._zoom) / 2.0,
+            (height - px_h * self._zoom) / 2.0,
+        )
+
+    def zoom_to_exposure(self, index):
+        """Zoom/pan so exposure ``index`` fills the widget with margin."""
+        if not (0 <= index < len(self.exposures)):
+            return
+        x0, y0, x1, y1 = self.exposures[index]["px"]
+        box_w = max(x1 - x0, 1.0)
+        box_h = max(y1 - y0, 1.0)
+        width = max(self.get_width(), FALLBACK_WIDTH)
+        height = max(self.get_height(), FALLBACK_HEIGHT)
+        zoom = min(width / (box_w * 1.15), height / (box_h * 1.15))
+        self._zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
+        center_x, center_y = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        self._pan = (
+            width / 2.0 - center_x * self._zoom,
+            height / 2.0 - center_y * self._zoom,
+        )
+        self.queue_draw()
+
+    def _widget_center(self):
+        width = max(self.get_width(), FALLBACK_WIDTH)
+        height = max(self.get_height(), FALLBACK_HEIGHT)
+        return (width / 2.0, height / 2.0)
+
+    # --- gestures --------------------------------------------------------
+
+    def _on_motion(self, controller, x, y):
+        self._cursor = (x, y)
+
+    def _on_scroll(self, controller, dx, dy):
+        if not self._preview_px_size:
+            return False
+        factor = ZOOM_STEP ** (-float(dy))
+        self._zoom, self._pan = zoom_at_cursor(
+            self._zoom, self._pan, self._cursor, factor
+        )
+        self.queue_draw()
+        return True
+
+    def _on_pressed(self, gesture, n_press, x, y):
+        self.grab_focus()
+        if n_press >= 2:
+            px, py = self._to_preview(x, y)
+            index = hit_test_exposures(self.exposures, px, py)
+            self._grab = None
+            if index is not None:
+                self.zoom_to_exposure(index)
+            return
+        self._press = (x, y)
+        state = 0
+        if gesture is not None:
+            state = gesture.get_current_event_state() or 0
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            self._grab = "pan"
+            self._pan_start = self._pan
+            return
+        px, py = self._to_preview(x, y)
+        selected = self._selected
+        if selected is not None and 0 <= selected < len(self.exposures):
+            radius = HANDLE_HIT_PX / max(self._zoom, 1e-6)
+            corner = hit_test_handles(self.exposures[selected], px, py, radius)
+            if corner is not None:
+                self._grab = corner
+                self._grab_box = self.exposures[selected]["px"]
+                return
+        index = hit_test_exposures(self.exposures, px, py)
+        if index is not None:
+            self.set_selected(index)
+            self._grab = "move"
+            self._grab_box = self.exposures[index]["px"]
+        else:
+            self.set_selected(None)
+            self._grab = "band"
+            self._band = ((px, py), (px, py))
+
+    def _on_released(self, gesture, n_press, x, y):
+        # A pure click never fires drag-end: close out the grab here.
+        if self._grab == "band":
+            self._band = None
+            self.queue_draw()
+        self._grab = None
+
+    def _on_drag_update(self, gesture, dx, dy):
+        if self._press is None or self._grab is None:
+            return
+        x = self._press[0] + dx
+        y = self._press[1] + dy
+        px, py = self._to_preview(x, y)
+        if self._grab == "pan":
+            self._pan = (self._pan_start[0] + dx, self._pan_start[1] + dy)
+        elif self._grab == "band":
+            px0, py0 = self._band[0]
+            self._band = ((px0, py0), (px, py))
+        elif self._grab == "move" and self._selected is not None:
+            sx, sy = self._to_preview(*self._press)
+            self._commit_box(
+                self._selected,
+                self._translate_box(self._grab_box, px - sx, py - sy),
+            )
+        elif self._grab in ("nw", "ne", "sw", "se") and self._selected is not None:
+            self.resize_exposure(self._selected, self._grab, (px, py))
+        self.queue_draw()
+
+    def _on_drag_end(self, gesture, dx, dy):
+        if self._grab == "band" and self._band is not None:
+            (ax, ay), (bx, by) = self._band
+            widget_dx = abs(bx - ax) * self._zoom
+            widget_dy = abs(by - ay) * self._zoom
+            if widget_dx >= BAND_MIN_PX and widget_dy >= BAND_MIN_PX:
+                self.add_exposure_px(rubber_band((ax, ay), (bx, by)))
+        self._band = None
+        self._grab = None
+        self._press = None
+        self.queue_draw()
+
+    def _on_pan_begin(self, gesture, start_x, start_y):
+        self._grab = "pan"
+        self._pan_start = self._pan
+        self._press = (start_x, start_y)
+
+    def _on_pan_update(self, gesture, dx, dy):
+        if self._pan_start is not None:
+            self._pan = (self._pan_start[0] + dx, self._pan_start[1] + dy)
+            self.queue_draw()
+
+    def _on_key_pressed(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            if self._band is not None or self._grab == "band":
+                self._band = None
+                self._grab = None
+                self.queue_draw()
+                return True
+            return False
+        if keyval in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
+            if self._selected is not None:
+                self.remove_selected()
+                return True
+            return False
+        return False
+
+    def _to_preview(self, x, y):
+        return widget_to_preview((x, y), self._zoom, self._pan)
+
+    # --- change notifications --------------------------------------------
+
+    def _fire_exposures_changed(self):
+        callback = self.on_exposures_changed
+        if callback is not None:
+            callback()
+
+    def _fire_selection_changed(self):
+        callback = self.on_selection_changed
+        if callback is not None:
+            callback()

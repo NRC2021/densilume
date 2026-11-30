@@ -44,6 +44,7 @@ PAGES = [
 SHORTCUT_ACCELS = {
     "win.open-file": ["<primary>o"],
     "win.scan": ["<primary>s"],
+    "win.preview": ["<primary>p"],
     "win.export": ["<primary>e"],
     **{
         f"win.page-{position}": [f"<primary>{position}"]
@@ -56,6 +57,7 @@ SHORTCUT_ACCELS = {
 SHORTCUT_HELP_TEXT = (
     "Ctrl+O — Open a scan file in the Convert pane\n"
     "Ctrl+S — Start a scan\n"
+    "Ctrl+P — Preview the scan\n"
     "Ctrl+E — Export the archive\n"
     "Ctrl+1 — Switch to the Scan pane\n"
     "Ctrl+2 — Switch to the Library pane\n"
@@ -262,6 +264,7 @@ class StudioWindow(Adw.ApplicationWindow):
         handlers = [
             ("open-file", self._on_action_open_file),
             ("scan", self._on_action_scan),
+            ("preview", self._on_action_preview),
             ("export", self._on_action_export),
             ("cancel", self._on_action_cancel),
             ("help", self._on_action_help),
@@ -303,6 +306,17 @@ class StudioWindow(Adw.ApplicationWindow):
         scan_page = self._pages["scan"]
         if scan_page._scan_button.get_sensitive():
             scan_page._on_scan(None)
+
+    def _on_action_preview(self, action, param):
+        """Ctrl+P — preview the scan, only when the preview is ready.
+
+        The preview button's sensitivity is the readiness gate; it is
+        never bypassed (same gating pattern as Ctrl+S).
+        """
+        self._list_box.select_row(self._nav_rows["scan"])
+        scan_page = self._pages["scan"]
+        if scan_page._preview_button.get_sensitive():
+            scan_page._on_preview(None)
 
     def _on_action_export(self, action, param):
         """Ctrl+E — export, only when the export button is ready."""

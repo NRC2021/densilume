@@ -1,4 +1,4 @@
-"""Issue #35 — Scan page wiring: output depth + preview button.
+"""Issue #35/46 — Scan page wiring: output depth, preview button, quality.
 
 GUI-wiring tests in the house style of tests/test_settings.py and
 tests/test_framedetect.py: a real ``ScanPage`` widget tree against a
@@ -15,12 +15,16 @@ Coverage:
   files in the completion status and routes the chosen path to
   ``on_scan_complete``; depth "8" is byte-identical to the legacy
   flow; a failed conversion is honest and preserves the capture;
-- the "Preview & Select Frames…" button: gated on scanner health
-  exactly like Start Scan, opens the dialog transient for the root
-  window with the current scan settings, and locks both scan
-  controls while it is open (single-scanner contract).
+- the "Preview" button (issue #46 — the dialog is gone, the preview
+  is embedded): gated on scanner health exactly like Start Scan,
+  locks both scan controls while its scan runs and re-enables them
+  after; a second click while running is ignored;
+- the "Preview Quality" ComboRow (issue #46): ``preview_quality``
+  persists as "detailed"/"fast" and restores; and the
+  multiexposure_* defaults still round-trip and seed new exposures.
 
 Issue: https://github.com/NRC2021/pickle-negatives/issues/35
+Issue: https://github.com/NRC2021/pickle-negatives/issues/46
 
 Run from the repo root:
 
@@ -32,6 +36,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -90,7 +95,6 @@ if GTK_AVAILABLE:
     import studio.depth as depth_module
     import studio.ui.scan_page as scan_module
     from studio.settings import Settings
-    from studio.ui.preview_dialog import PreviewDialog
     from studio.ui.scan_page import ScanPage
 
 
@@ -136,8 +140,8 @@ class ScanPageDepthTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-        # Insurance for the preview-dialog tests: its constructor
-        # queues a preview refresh which must never reach a scanner.
+        # Insurance: the preview flow must never reach a real scanner
+        # even if a test forgets its own stub.
         patcher = mock.patch.object(
             acquire_module,
             "preview_scan",
@@ -147,16 +151,8 @@ class ScanPageDepthTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
         self._windows = []
-        self._dialogs = []
 
     def tearDown(self):
-        for dialog in self._dialogs:
-            # Freeze the dialog's queued idle refresh before destroy:
-            # it was never presented, so unrealize/close-request never
-            # fire and the queued callback must not reach a later
-            # test's main-loop pump.
-            dialog._destroyed = True
-            dialog.destroy()
         for window in self._windows:
             window.destroy()
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -431,48 +427,109 @@ class ScanPageDepthTests(unittest.TestCase):
         self.assertFalse(page._scan_button.get_sensitive())
         self.assertFalse(page._preview_button.get_sensitive())
 
-    def test_preview_button_opens_dialog_and_locks_scan(self):
-        """Opening the dialog locks both scan controls until it closes."""
-        page, root = self.make_page()
-        page._check_scanner()
-        page._depth_row.set_selected(1)  # so scan_options carry 16-gray
+    def test_preview_busy_locks_both_buttons_until_done(self):
+        """While the preview scan runs, both scan controls are locked."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+        calls = []
 
-        page._on_preview(page._preview_button)
+        def gated_preview(output_path, **kwargs):
+            calls.append(dict(kwargs, output_path=output_path))
+            release.wait(timeout=5)
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (40, 30), (90, 90, 90)).save(path, format="TIFF")
+            return {
+                "exit_code": 0,
+                "duration": 0.1,
+                "output_path": str(path),
+                "command": "stubbed preview",
+                "file_size": path.stat().st_size,
+                "dpi": (400.0, 400.0),
+                "dpi_tag": (400.0, 400.0),
+                "requested_mm": (0.0, 0.0, 215.9, 297.18),
+                "width": 40,
+                "height": 30,
+            }
 
-        dialog = page._preview_dialog
-        self.assertIsInstance(dialog, PreviewDialog)
-        self._dialogs.append(dialog)
+        with mock.patch.object(acquire_module, "preview_scan", gated_preview), \
+             mock.patch.object(scan_module, "PREVIEW_FILE", self.tmp / "preview.tiff"):
+            page, _root = self.make_page()
+            page._check_scanner()
+            page._preview_button.emit("clicked")
 
-        # Transient for the root window; scan options carry the
-        # current scan settings.
-        self.assertIs(dialog.get_transient_for(), root)
-        options = dialog._scan_options
-        self.assertEqual(options["resolution"], 400)
-        self.assertEqual(options["source"], "Flatbed")
-        self.assertIsNone(options["film_type"])
-        self.assertEqual(options["depth_id"], "16-gray")
-        self.assertEqual(options["output_path"], "/tmp/pickle_negatives_scan.tiff")
+            # Busy (single-scanner contract): both controls locked.
+            self.assertTrue(page._preview_running)
+            self.assertFalse(page._scan_button.get_sensitive())
+            self.assertFalse(page._preview_button.get_sensitive())
 
-        # Single-scanner contract: both scan controls are locked.
-        self.assertFalse(page._scan_button.get_sensitive())
-        self.assertFalse(page._preview_button.get_sensitive())
+            release.set()
+            ok = wait_until(lambda: not page._preview_running)
+            self.assertTrue(ok, "the stubbed preview never completed")
+            self.assertTrue(page._scan_button.get_sensitive())
+            self.assertTrue(page._preview_button.get_sensitive())
 
-        # Closing the dialog re-enables them per scanner health.
-        page._on_preview_close_request(dialog)
-        self.assertIsNone(page._preview_dialog)
-        self.assertTrue(page._scan_button.get_sensitive())
-        self.assertTrue(page._preview_button.get_sensitive())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["quality"], "detailed")
 
-    def test_a_second_preview_click_while_open_is_rejected(self):
-        """With a dialog already open, the handler re-presents it."""
-        page, _ = self.make_page()
-        page._check_scanner()
-        page._on_preview(page._preview_button)
-        dialog = page._preview_dialog
-        self._dialogs.append(dialog)
+    def test_second_preview_click_while_running_is_ignored(self):
+        """While a preview is running, another click must not start one."""
+        calls = []
+        with mock.patch.object(
+            acquire_module, "preview_scan", lambda *a, **kw: calls.append(kw)
+        ):
+            page, _root = self.make_page()
+            page._preview_running = True
+            page._on_preview(None)
+        self.assertEqual(calls, [])
+        page._preview_running = False
 
-        page._on_preview(page._preview_button)
-        self.assertIs(page._preview_dialog, dialog)
+    def test_preview_quality_row_roundtrip(self):
+        """preview_quality persists as "detailed"/"fast" and restores."""
+        page, _root = self.make_page()
+        self.assertEqual(page._quality_row.get_selected(), 0)
+        self.assertEqual(page._preview_quality, "detailed")
+
+        page._quality_row.set_selected(1)  # Fast (preview mode)
+        self.assertEqual(self.on_disk()["preview_quality"], "fast")
+
+        second, _ = self.make_page()  # fresh page, same settings file
+        self.assertEqual(second._quality_row.get_selected(), 1)
+        self.assertEqual(second._preview_quality, "fast")
+
+        # An unknown persisted value falls back to Detailed.
+        Settings(path=self.path).set("preview_quality", "bogus")
+        third, _ = self.make_page()
+        self.assertEqual(third._quality_row.get_selected(), 0)
+        self.assertEqual(third._preview_quality, "detailed")
+
+    def test_multiexposure_defaults_still_round_trip(self):
+        """The multiexposure_* defaults survive and seed new exposures."""
+        settings = Settings(path=self.path)
+        settings.set("multiexposure_enabled", True)
+        settings.set("multiexposure_offset", -55)
+
+        # A fresh Settings instance reads them back.
+        restored = Settings(path=self.path)
+        self.assertIs(restored.get("multiexposure_enabled"), True)
+        self.assertEqual(restored.get("multiexposure_offset"), -55)
+
+        # And a new exposure seeds its multi-pass state from them.
+        page, _root = self.make_page(settings=Settings(path=self.path))
+        page._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        index = page._canvas.add_exposure_px((0, 0, 100, 100))
+        exposure = page._canvas.exposures[index]
+        self.assertEqual(exposure["multipass"], -55)
+        self.assertEqual(int(page._offset_row.get_value()), -55)
+
+        # Multi-pass off: new exposures default to a single pass and
+        # the offset row still defaults from multiexposure_offset.
+        settings.set("multiexposure_enabled", False)
+        page2, _ = self.make_page(settings=Settings(path=self.path))
+        page2._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        index2 = page2._canvas.add_exposure_px((0, 0, 100, 100))
+        self.assertIsNone(page2._canvas.exposures[index2]["multipass"])
+        self.assertEqual(page2._offset_default, -55)
 
 
 if __name__ == "__main__":
