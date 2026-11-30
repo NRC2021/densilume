@@ -8,7 +8,7 @@
 - **Product:** Densilume Studio (GTK4/libadwaita film scanning application)
 - **License:** GPL-3.0 (conservative; see `docs/LEGAL_COMPLIANCE.md`)
 - **Repository:** `/home/river/Workspace/OrganizationStation/densilume/`
-- **Current release:** 1.1.1 (2026-11-30)
+- **Current release:** 1.1.2 (2026-11-30)
 - **Next release:** no fixed number yet — must not be cut until all
   open GitHub Issues are resolved
 
@@ -202,7 +202,7 @@ the GUI to defaults.
 
 ## Release policy
 
-- **1.1.1** is the current release (2026-11-30)
+- **1.1.2** is the current release (2026-11-30)
 - The next release has no fixed number yet — it must not be cut until
   ALL open GitHub Issues are resolved
 - Every release gets a CHANGELOG.md entry and a git tag
