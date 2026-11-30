@@ -28,7 +28,10 @@ def make_recovery_group():
     options dict for ``run_with_recovery()``:
     ``{"max_retries": int, "retry_backoff": float, "timeout": int}``.
     """
-    group = Adw.PreferencesGroup(title="Recovery")
+    group = Adw.PreferencesGroup(
+        title="Recovery",
+        description="Retry a failed converter run before giving up on it.",
+    )
 
     retries_row = Adw.ActionRow(
         title="Max retries",

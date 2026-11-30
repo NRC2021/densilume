@@ -40,6 +40,18 @@ def _set_accessible_label(widget, label):
         pass
 
 
+def _notify(widget, title):
+    """Raise a toast on the main window's overlay (issue #56).
+
+    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
+    through their toplevel. Test roots without the overlay are a
+    silent no-op.
+    """
+    root = widget.get_ancestor(Gtk.Window)
+    if root is not None and hasattr(root, "_show_toast"):
+        root._show_toast(title)
+
+
 class ConvertPage(Gtk.Box):
     """Convert pane with adapter selection and batch execution."""
 
@@ -80,15 +92,25 @@ class ConvertPage(Gtk.Box):
 
     def _build_ui(self):
         # --- Header ---
-        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>Convert</span>")
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title_icon = Gtk.Image.new_from_icon_name("preferences-color-symbolic")
+        title_icon.add_css_class("page-title-icon")
+        title_icon.set_pixel_size(24)
+        header.append(title_icon)
+        title = Gtk.Label(label="Convert")
+        title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
-        title_box.append(title)
-        self.append(title_box)
+        header.append(title)
+        self.append(header)
 
         # --- Input file ---
-        input_frame = Adw.PreferencesGroup(title="Input Scan")
+        input_frame = Adw.PreferencesGroup(
+            title="Input Scan",
+            description=(
+                "The scan to convert — the file itself is only ever "
+                "read, never modified."
+            ),
+        )
         self.append(input_frame)
 
         self._input_row = Adw.ActionRow(
@@ -107,12 +129,21 @@ class ConvertPage(Gtk.Box):
         self._input_row.add_suffix(self._input_clear)
 
         # --- Adapter selection ---
-        adapter_frame = Adw.PreferencesGroup(title="Converter Adapters")
+        adapter_frame = Adw.PreferencesGroup(
+            title="Converter Adapters",
+            description=(
+                "Each selected adapter converts the scan into its own "
+                "output folder, side by side."
+            ),
+        )
         self.append(adapter_frame)
         self._adapter_frame = adapter_frame
 
         # --- Frames (issue #5): multi-frame strip auto-detection ---
-        self._frames_group = Adw.PreferencesGroup(title="Frames")
+        self._frames_group = Adw.PreferencesGroup(
+            title="Frames",
+            description="Split a strip scan into individual photos first.",
+        )
         self.append(self._frames_group)
 
         # --- Recovery options (issue #2) ---
@@ -145,9 +176,24 @@ class ConvertPage(Gtk.Box):
         self.append(self._progress_bar)
 
         # --- Results ---
-        results_frame = Adw.PreferencesGroup(title="Results")
+        results_frame = Adw.PreferencesGroup(
+            title="Results",
+            description="How each adapter did on this scan.",
+        )
         self.append(results_frame)
         self._results_frame = results_frame
+
+        # Friendly empty state (issue #56): shown until the first
+        # result row arrives. NOT tracked in _result_rows.
+        self._results_empty_row = Adw.ActionRow(
+            title="No results yet",
+            subtitle="Run a conversion — each adapter's outcome lands here.",
+        )
+        self._results_empty_row.set_activatable(False)
+        self._results_empty_row.add_prefix(
+            Gtk.Image.new_from_icon_name("starred-symbolic")
+        )
+        results_frame.add(self._results_empty_row)
 
     def _populate_adapters(self):
         """Discover available adapters and create checkbox rows."""
@@ -242,6 +288,8 @@ class ConvertPage(Gtk.Box):
                 # remember the folder only when there is one.
                 if path and self._settings is not None:
                     self._settings.set("last_input_dir", str(Path(path).parent))
+                if path:
+                    _notify(self, f"Opened {Path(path).name}")
                 self.set_input_path(path)
         dialog.destroy()
 
@@ -592,10 +640,16 @@ class ConvertPage(Gtk.Box):
             self._progress_label.set_text(
                 f"Stopped — {batch['launched']}/{batch['total']} conversions ran"
             )
+            _notify(self, "Frame conversions stopped")
         else:
             self._progress_label.set_text(
                 f"Frames done — {batch['succeeded']}/{batch['total']}"
                 " conversions succeeded"
+            )
+            _notify(
+                self,
+                f"Frames done — {batch['succeeded']}/{batch['total']}"
+                " conversions succeeded",
             )
         self._progress_bar.set_visible(False)
         self._update_convert_state()
@@ -615,6 +669,7 @@ class ConvertPage(Gtk.Box):
         self._stop_requested = False
         self._progress_bar.set_visible(True)
         self._progress_bar.set_fraction(0.0)
+        _notify(self, "Conversion started")
 
         # Output directory next to the input
         input_dir = str(Path(self._input_path).parent)
@@ -681,12 +736,14 @@ class ConvertPage(Gtk.Box):
 
         if index + 1 >= total:
             self._converting = False
+            passed = sum(1 for r in self._results.values() if r['status'] == 'pass')
             self._progress_label.set_text(
-                f"Done — {sum(1 for r in self._results.values() if r['status'] == 'pass')}"
+                f"Done — {passed}"
                 f"/{total} adapters succeeded"
             )
             self._progress_bar.set_visible(False)
             self._update_convert_state()
+            _notify(self, f"Conversion finished — {passed}/{total} succeeded")
 
             # Notify the Compare pane
             root = self.get_ancestor(Gtk.Window)
@@ -695,6 +752,7 @@ class ConvertPage(Gtk.Box):
 
     def _add_result_row(self, name, info):
         """Add a result row to the Results group."""
+        self._results_empty_row.set_visible(False)
         status = info["status"]
         icon = {
             "pass": "emblem-ok-symbolic",

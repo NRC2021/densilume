@@ -194,6 +194,10 @@ class PreviewWindow(Adw.Window):
         #: Optional callable -> True while the Scan page scans, so the
         #: single-scanner contract holds across both windows.
         self._busy_elsewhere = None
+        #: Optional callable(title) raising a toast on the MAIN
+        #: window's overlay (issue #56) — the preview window never
+        #: grows a second ToastOverlay (issue #14 owns the one).
+        self._toast_sink = None
 
         self._scan_config = {
             "resolution": 400,
@@ -288,6 +292,7 @@ class PreviewWindow(Adw.Window):
 
     def _build_toolbar(self, outer):
         toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        toolbar.add_css_class("preview-toolbar")
         toolbar.set_margin_top(8)
         toolbar.set_margin_start(12)
         toolbar.set_margin_end(12)
@@ -304,6 +309,7 @@ class PreviewWindow(Adw.Window):
             ("pick", "Pick Color"),
         ):
             button = Gtk.ToggleButton(label=label)
+            button.add_css_class("tool-button")
             button.set_tooltip_text(
                 {
                     "draw": "Draw, move and resize exposure boxes",
@@ -316,30 +322,35 @@ class PreviewWindow(Adw.Window):
             toolbar.append(button)
             self._tool_buttons[tool] = button
         self._tool_buttons["draw"].set_active(True)
+        self._tool_buttons["draw"].add_css_class("active-tool")
 
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
         self._zoom_out_button = Gtk.Button.new_from_icon_name(
             "zoom-out-symbolic"
         )
+        self._zoom_out_button.add_css_class("tool-button")
         self._zoom_out_button.set_tooltip_text("Zoom out")
         _set_accessible_label(self._zoom_out_button, "Zoom out")
         self._zoom_out_button.connect("clicked", lambda b: self._canvas.zoom_out())
         toolbar.append(self._zoom_out_button)
 
         self._zoom_in_button = Gtk.Button.new_from_icon_name("zoom-in-symbolic")
+        self._zoom_in_button.add_css_class("tool-button")
         self._zoom_in_button.set_tooltip_text("Zoom in")
         _set_accessible_label(self._zoom_in_button, "Zoom in")
         self._zoom_in_button.connect("clicked", lambda b: self._canvas.zoom_in())
         toolbar.append(self._zoom_in_button)
 
         self._zoom_fit_button = Gtk.Button(label="Fit")
+        self._zoom_fit_button.add_css_class("tool-button")
         self._zoom_fit_button.set_tooltip_text("Fit the whole preview in view")
         _set_accessible_label(self._zoom_fit_button, "Fit preview in view")
         self._zoom_fit_button.connect("clicked", lambda b: self._canvas.zoom_fit())
         toolbar.append(self._zoom_fit_button)
 
         self._zoom_100_button = Gtk.Button(label="100%")
+        self._zoom_100_button.add_css_class("tool-button")
         self._zoom_100_button.set_tooltip_text("Show pixels at 1:1")
         _set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
         self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
@@ -348,6 +359,7 @@ class PreviewWindow(Adw.Window):
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
         self._detect_button = Gtk.Button(label="Detect Frames")
+        self._detect_button.add_css_class("tool-button")
         self._detect_button.set_tooltip_text(
             "Find individual photos in the current preview at the "
             "chosen sensitivity (no new scan)"
@@ -395,6 +407,7 @@ class PreviewWindow(Adw.Window):
         )
         sidebar_scroll.set_size_request(SIDEBAR_WIDTH, -1)
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        sidebar.add_css_class("preview-sidebar")
         sidebar_scroll.set_child(sidebar)
         main.append(sidebar_scroll)
 
@@ -490,8 +503,12 @@ class PreviewWindow(Adw.Window):
         levels_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6
         )
+        levels_box.add_css_class("card")
+        levels_box.add_css_class("levels-card")
         levels_box.set_margin_top(6)
         levels_box.set_margin_bottom(6)
+        levels_box.set_margin_start(2)
+        levels_box.set_margin_end(2)
         levels_label = Gtk.Label(
             label="Levels — drag the black / mid / white markers"
         )
@@ -638,6 +655,7 @@ class PreviewWindow(Adw.Window):
 
     def _build_status_bar(self, outer):
         bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        bottom.add_css_class("status-bar")
         bottom.set_margin_top(6)
         bottom.set_margin_bottom(8)
         bottom.set_margin_start(12)
@@ -696,6 +714,15 @@ class PreviewWindow(Adw.Window):
         """Callable -> True while something ELSE holds the scanner."""
         self._busy_elsewhere = provider
 
+    def set_toast_sink(self, sink):
+        """Callable(title) that raises toasts on the main window (issue #56)."""
+        self._toast_sink = sink
+
+    def _toast(self, title):
+        """Raise a toast through the sink; silent without one (tests)."""
+        if self._toast_sink is not None:
+            self._toast_sink(title)
+
     def is_busy(self):
         """True while this window runs a scan (Test Scan or session)."""
         if self._session_running or self._test_running:
@@ -717,6 +744,10 @@ class PreviewWindow(Adw.Window):
                 try:
                     for name, other in self._tool_buttons.items():
                         other.set_active(name == tool)
+                        if name == tool:
+                            other.add_css_class("active-tool")
+                        else:
+                            other.remove_css_class("active-tool")
                 finally:
                     self._syncing_tools = False
             else:
@@ -724,6 +755,7 @@ class PreviewWindow(Adw.Window):
                 self._syncing_tools = True
                 try:
                     button.set_active(True)
+                    button.add_css_class("active-tool")
                 finally:
                     self._syncing_tools = False
 
@@ -1215,6 +1247,7 @@ class PreviewWindow(Adw.Window):
         self.set_status(
             f"Test-scanning Exposure {self._canvas.get_selected_index() + 1}…"
         )
+        self._toast("Test scan started")
         threading.Thread(
             target=self._test_scan_worker,
             args=(snapshot, mm, brightness, contrast, config),
@@ -1254,6 +1287,7 @@ class PreviewWindow(Adw.Window):
         self._set_session_ui(False)
         adjustments = ", ".join(steps) if steps else "none"
         self.set_status(f"Test scan ready: {result_path}")
+        self._toast("Test scan ready")
 
         window = Adw.Window(title="Test Scan — Pickle Negatives Studio")
         window.set_default_size(900, 700)
@@ -1299,6 +1333,7 @@ class PreviewWindow(Adw.Window):
         self._test_running = False
         self._set_session_ui(False)
         self.set_status(f"Test scan failed: {message}")
+        self._toast("Test scan failed")
 
     # --- Scan Selected Exposures (issue #46 flow, moved here in #55) -----
 
@@ -1336,6 +1371,7 @@ class PreviewWindow(Adw.Window):
         self._stop_requested = False
         self._set_session_ui(True)
         self._start_progress()
+        self._toast(f"Scanning {len(selected)} exposures — one file each")
 
         threading.Thread(
             target=self._exposure_worker,
@@ -1562,6 +1598,12 @@ class PreviewWindow(Adw.Window):
             parts.append(f"session error: {info['session_error']}")
 
         self.set_status("; ".join(parts))
+        if stopped:
+            self._toast("Scan session stopped")
+        elif outputs:
+            self._toast(f"Scan session finished — {len(outputs)} file(s)")
+        else:
+            self._toast("Scan session finished")
 
         # Routing: exactly one output feeds the Convert page like a
         # completed scan; several go to the Queue page — the Scan page's
@@ -1581,6 +1623,7 @@ class PreviewWindow(Adw.Window):
                 "Stopping — the scan in progress will finish, then the "
                 "session ends."
             )
+            self._toast("Stopping after the current scan…")
 
     def _on_stop_clicked(self, button):
         self.request_stop()

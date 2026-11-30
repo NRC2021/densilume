@@ -26,6 +26,18 @@ def srgb_to_linear(value: float) -> float:
     return ((v + 0.055) / 1.055) ** 2.4
 
 
+def _notify(widget, title):
+    """Raise a toast on the main window's overlay (issue #56).
+
+    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
+    through their toplevel. Test roots without the overlay are a
+    silent no-op.
+    """
+    root = widget.get_ancestor(Gtk.Window)
+    if root is not None and hasattr(root, "_show_toast"):
+        root._show_toast(title)
+
+
 class CalibrationPage(Gtk.Box):
     """Calibration pane for measuring film base density."""
 
@@ -44,10 +56,16 @@ class CalibrationPage(Gtk.Box):
 
     def _build_ui(self):
         # --- Header ---
-        title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>Calibration</span>")
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title_icon = Gtk.Image.new_from_icon_name("color-select-symbolic")
+        title_icon.add_css_class("page-title-icon")
+        title_icon.set_pixel_size(24)
+        header.append(title_icon)
+        title = Gtk.Label(label="Calibration")
+        title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
-        self.append(title)
+        header.append(title)
+        self.append(header)
 
         desc = Gtk.Label()
         desc.set_text(
@@ -60,7 +78,10 @@ class CalibrationPage(Gtk.Box):
         self.append(desc)
 
         # --- Input ---
-        input_frame = Adw.PreferencesGroup(title="Scan File")
+        input_frame = Adw.PreferencesGroup(
+            title="Scan File",
+            description="A TIFF scan that shows a strip of unexposed film base.",
+        )
         self.append(input_frame)
 
         self._input_row = Adw.ActionRow(
@@ -72,7 +93,10 @@ class CalibrationPage(Gtk.Box):
         input_frame.add(self._input_row)
 
         # --- Preview ---
-        preview_frame = Adw.PreferencesGroup(title="Preview")
+        preview_frame = Adw.PreferencesGroup(
+            title="Preview",
+            description="A reduced view to find the unexposed film base.",
+        )
         self.append(preview_frame)
 
         self._preview = Gtk.Picture()
@@ -131,7 +155,10 @@ class CalibrationPage(Gtk.Box):
         button_box.append(self._measure_button)
 
         # --- Results ---
-        results_frame = Adw.PreferencesGroup(title="Measured Dmin")
+        results_frame = Adw.PreferencesGroup(
+            title="Measured Dmin",
+            description="Linear film base density of the selected region.",
+        )
         self.append(results_frame)
         self._results_frame = results_frame
 
@@ -143,7 +170,10 @@ class CalibrationPage(Gtk.Box):
         results_frame.add(self._result_row)
 
         # --- Save preset ---
-        save_frame = Adw.PreferencesGroup(title="Save as Preset")
+        save_frame = Adw.PreferencesGroup(
+            title="Save as Preset",
+            description="A negadoctor XMP preset for the darktable adapter.",
+        )
         self.append(save_frame)
 
         self._save_button = Gtk.Button(label="Save darktable XMP preset")
@@ -327,6 +357,7 @@ class CalibrationPage(Gtk.Box):
                 f"Use this preset with the darktable adapter via: "
                 f'options={{"xmp_path": "{output_path}"}}'
             )
+            _notify(self, "Preset saved")
         except Exception as e:
             self._preset_label.set_text(f"Save failed: {e}")
 
