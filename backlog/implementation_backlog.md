@@ -166,3 +166,15 @@ architecture approval · `[L]` longer-term innovation.
 | LAB-003 | Initial inversion profile generation | PickleFilm | Reproducible from reference set |
 | LAB-004 | Per-channel and tonal response adjustment + comparison view | PickleFilm + PickleUI | Non-destructive; side-by-side comparison |
 | LAB-005 | Local save and community sharing with versioning | PickleFilm + PickleArchive + PickleDocs | Contributor attribution; independently testable profiles |
+
+## Parked — owner feature round follow-ups (2026-11-29)
+
+Live verification of release 1.0.1 (ADR-0007 round, issues #32–#36,
+PRs #37–#41) surfaced two follow-ups. Both are **parked and
+unauthorized pending a Boss Pickle decision** — no implementation
+is started.
+
+| ID | Item | Status | Notes |
+|----|------|--------|-------|
+| OFR-001 | Infrared / hardware Digital ICE | Parked — unauthorized, pending a Boss Pickle decision | Future feature, blocked on a driver path that exposes the IR channel. Probe result (2026-11-29): the epkowa option list exposes NO infrared/ICE option, so hardware ICE is unreachable on this path. ADR-0006's ICE row stands; ADR-0007 parked it per the owner's instruction. Software dust (Negative Vibes, FilmScanKit) remains the available path. |
+| OFR-002 | Frame-detection sensitivity controls in the preview window | Parked — unauthorized, pending a Boss Pickle decision | Live finding (2026-11-29): with the owner's current strip placement, the loaded strip resolves as one large region at default thresholds (a small sliver at tighter thresholds — 2 regions); individual 35 mm-style frames did not resolve cleanly at the 400 dpi preview. Detection needs visible inter-frame gaps. Candidate work: expose `min_gap_ratio`/`min_frame_ratio`/`flat_threshold` tuning in the preview window, or improve the detection algorithm. Practical advice meanwhile: adjust the strip placement so the gaps between frames are visible — the preview window can still scan any detected region. |

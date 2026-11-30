@@ -7,9 +7,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.0.1] — 2026-11-29
 
-### Added
+### Added — Owner feature round (GitHub #32–#35, PRs #37–#41)
+
+- **Output bit-depth options** (GitHub #32, PR #37): new headless
+  `studio/depth.py` (+ a venv-side script) turns the 8-bit scan
+  into honestly-labeled deeper output files — an 8-bit option that
+  is a byte-identical copy, 16-bit grayscale (pure PIL, mode
+  `I;16`, each value widened ×257 onto the full 0–65535 range),
+  and 48-bit RGB / 64-bit RGBA via the sanctioned filmscan venv's
+  tifffile backend (subprocess only, never imported). The input is
+  never modified (verified, not assumed), conversion never raises,
+  and every converted TIFF embeds an ImageDescription noting the
+  upconversion. Without the venv the 48/64-bit options honestly
+  drop out of the list. Live-verified: a 48-bit RGB conversion of
+  a merged frame read back as bits per sample [16, 16, 16], input
+  file unchanged.
+- **Acquisition core: preview, per-frame and multi-pass scanning**
+  (GitHub #33, PR #38): `studio/acquire.py` gained `preview_scan`
+  (native `--preview=yes` full-platen scan with the real DPI read
+  back from the TIFF, not assumed), `scan_frame` (mm-area scans
+  with platen clamping and brightness control) and `scan_frames`
+  (sequential multi-frame/multi-pass orchestration — `{index}`
+  template naming, `_pN` pass suffixes, per-frame failure
+  isolation, a `stop_check` hook, progress callbacks). Live-
+  verified on the real V550: preview 18.9 s at read-back
+  400×400 dpi (1696×3743 px, ~19 MB); a 36×24 mm frame window at
+  400 dpi scanned in 16.4 s to a valid TIFF.
+- **Multi-pass auto-align & merge** (GitHub #34, PR #39): new
+  headless `studio/hdr.py` (+ a venv-side script). `align_passes`
+  registers a moving pass to a reference — cv2 `findTransformECC`
+  (EUCLIDEAN: translation AND rotation) via the filmscan venv,
+  pure-PIL exhaustive translation search as the venv-less
+  fallback. `merge_passes` blends passes with midrange-closeness
+  weights (clipped pixels contribute nothing), Gaussian-smoothed
+  to avoid seams, into ONE 8-bit TIFF; the report includes
+  per-pass offsets and `rms_between_passes`. Live-verified with
+  passes at brightness 0 and −40 (32.8 s for both): ECC found
+  genuine mechanical drift — dx −0.43 px, dy −0.02 px, rotation ≈
+  −0.006° — and corrected it; `rms_between_passes` = 33.6 proves
+  the brightness-shifted pass genuinely carries different
+  captured data (real information to merge, not a LUT remap).
+- **Preview window with selectable frames** (GitHub #35, PR #40):
+  `studio/ui/preview_dialog.py` — a modal window over the Scan
+  page showing the preview scan with frames auto-detected via
+  `framedetect`, drawn as clickable selectable rectangles (GTK4
+  snapshot-based overlay), a synced All/None checklist, optional
+  multi-pass capture (switch + extra-pass brightness offset),
+  per-frame scanning to separate files with merge and depth
+  applied, and an honest Stop (the frame in progress finishes;
+  the session stops between frames). One result routes to the
+  Convert page, several to the Queue page. The Scan page gained
+  an "Output Bit Depth" ComboRow with the honest capture-is-8-bit
+  subtitle and the `_capture8` post-scan convention (8-bit
+  captures preserved on disk as `*_capture8.tiff`; the deep file
+  takes the chosen name), plus a "Preview & Select Frames…" button
+  gated on scanner health. New persisted settings: `depth_index`,
+  `multiexposure_enabled`, `multiexposure_offset`. GUI smoke and
+  the installed-launcher regression both pass (exit 124, zero
+  GLib-GIO-CRITICAL); suite totals: 229 tests green under system
+  `python3 -m unittest discover`, venv pytest 165 passed / 64
+  skipped (GUI tests skip there by design).
+
+### Added — 2026-11-29 issue sweep
 
 - **Multi-frame strip auto-detection** (GitHub #5): new pure-Pillow
   `studio/framedetect.py` (no GTK, no numpy) finds frame boundaries in
@@ -101,6 +162,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stub executables and an 8×6 TIFF fixture (the darktable adapter's snap
   plumbing runs through a fake `snap` on PATH). Runs with stdlib
   `python3 -m unittest discover -s tests` or the filmscan venv's pytest.
+- **Adapter error recovery and retry logic** (GitHub #2): failed
+  adapter runs are retried with configurable exponential backoff;
+  missing tools and missing inputs fail fast with actionable
+  suggestions; each adapter honours a configurable timeout. A
+  shared "Recovery" group on the Convert and Queue pages exposes
+  max retries, retry backoff and per-adapter timeout; one
+  adapter's failure never blocks the remaining ones. Verified by
+  `tests/test_recovery.py` and `tests/integration_recovery.py`.
 
 ### Changed
 
@@ -123,18 +192,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   license. `docs/LEGAL_COMPLIANCE.md` updated — no dependency remains
   unlicensed. Verified by `tests/test_filmscankit_license.py`.
 
-### Added
-
-- **Adapter error recovery and retry logic** (GitHub #2): failed
-  adapter runs are retried with configurable exponential backoff;
-  missing tools and missing inputs fail fast with actionable
-  suggestions; each adapter honours a configurable timeout. A
-  shared "Recovery" group on the Convert and Queue pages exposes
-  max retries, retry backoff and per-adapter timeout; one
-  adapter's failure never blocks the remaining ones. Verified by
-  `tests/test_recovery.py` and `tests/integration_recovery.py`.
-
 ### Fixed
+
+- **Preview flag form on epkowa** (GitHub #41, part of #36): live
+  verification on the real V550 found that `scanimage` rejects
+  `--preview yes` — epkowa's `--preview` is a `(yes|no)` option
+  that only accepts the equals form. `preview_scan` now passes
+  `--preview=yes`; re-verified live (18.9 s full-platen preview,
+  400×400 dpi read back from the TIFF, 1696×3743 px, ~19 MB).
 
 - **Default `gh` token now covers issue/PR management** (GitHub #13): a
   new fine-grained PAT (Issues, Pull requests, Contents: read & write)
@@ -163,6 +228,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   page.
 - `python3 -m studio` now propagates the application exit code
   instead of always exiting 0.
+
+### Known limitations
+
+- **Capture is 8-bit.** The owner declined the planned one-careful
+  16-bit re-test (owner decision recorded 2026-11-29); ADR-0006's
+  verified capture limitation stands as final. The 16/48/64-bit
+  output options are upconversions of 8-bit captures, and the UI
+  and the converted files say so.
+- **No infrared / hardware Digital ICE.** The epkowa option list
+  exposes no IR/ICE option (probed 2026-11-29); hardware ICE is
+  unreachable on this driver path and is parked as a future
+  feature (see `backlog/implementation_backlog.md`).
+- **Frame detection depends on visible inter-frame gaps.** On the
+  owner's current strip placement the loaded strip resolved as one
+  large region at default thresholds (a small sliver at tighter
+  thresholds — 2 regions); individual 35 mm-style frames did not
+  resolve cleanly at the 400 dpi preview. The preview window can
+  still scan any detected region; adjusting the strip placement so
+  the gaps between frames are visible is the practical fix, and
+  sensitivity controls are parked in the backlog.
+
+### Governance
+
+- ADR-0007: owner feature round authorized — output depth,
+  preview/frame scanning, multi-pass align & merge; ADR-0006's
+  "Multi-exposure/HDR not available" row is superseded by the
+  software-emulated multi-pass above.
+- ADR-0006 appendix (2026-11-29): the 16-bit re-test skip (owner
+  decision), the epkowa IR probe result, and the live verification
+  numbers are recorded there.
 
 ## [0.0.1] — 2026-11-29
 
@@ -218,21 +313,11 @@ on Linux.
 
 ---
 
-## Planned for [1.0.1]
+## Planned for the next release
 
-See GitHub Issues for the full task list. The next release will not be cut
-until all open issues are resolved. Key targets — status after the
-2026-11-29 issue sweep:
-- Unit test suite for all adapters — **done** (#1, PR #19)
-- Error recovery and retry logic — **done** (#2, PR #17)
-- User preferences / settings persistence — **done** (#3, PR #19)
-- ICC profile management — **done** (#4, PR #23)
-- Multi-frame strip auto-detection — **done** (#5)
-- Proper installation script — **done** (#6, PR #25)
-- Keyboard shortcuts and accessibility — **done** (#8, PR #27)
-- User documentation / manual — **done** (#9, PR #26)
-- CI pipeline — **done** (#10, PR #24)
-- Bytecode untracking — **done** (#15, PR #20)
-- Non-TIFF Open With toast — **done** (#14, PR #22)
-- Remaining: #13 (fine-grained PAT scopes — account owner action on
-  GitHub)
+No fixed number yet. Open and parked work is tracked in GitHub Issues
+and `backlog/implementation_backlog.md`; the next release will not be
+cut until all open issues are resolved. Parked pending a Boss Pickle
+decision: infrared/hardware ICE (blocked on a driver path that exposes
+the IR channel) and frame-detection sensitivity controls in the
+preview window.
