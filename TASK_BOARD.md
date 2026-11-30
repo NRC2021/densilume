@@ -138,6 +138,7 @@ no implementation is authorized.
 | NAME-02 | Authenticated GitHub name check | Dmax | Done 2026-11-30 as part of REN-44: authenticated GitHub, PyPI and Flathub name checks completed during the rename; the canonical name verified clean everywhere |
 | IMPL-P9 | Packaging, launcher polish, documentation | Dmax (audit) | Closed 2026-11-30 at release-prep audit: packaging surface complete — install.sh/uninstall.sh, launcher + .desktop + icon (INS-06), README + USER_MANUAL (DOC-09/DOC-G), UI polish (POL-56); no remaining work |
 | ISS-66 | Smart Heal detection floods on real content ([GitHub #66](https://github.com/NRC2021/densilume/issues/66)) | Dmax | Fixed 2026-11-30 via PR #67: contrast-threshold floor + speck/scratch shape scope + texture sparsity guard in `studio/adjust.py`; 6 regression tests, suite 390; live-verified on a real scan (500-box saturation → 173 boxes, heal impact 3% → 0.37%); release 1.1.1 |
+| ISS-68 | Smart Heal misses real film defects and paints flat blocks ([GitHub #68](https://github.com/NRC2021/densilume/issues/68)) | Dmax | Fixed 2026-11-30 via PR #69: real-film sensitivity calibration (default now reaches the 32–63 dust band) + pixel-scoped content-aware repair (OpenCV Telea via filmscan venv, `studio/inpaint.py`, PIL fallback); suite 398; verified on the owner's capture (0 pixels changed outside the defect mask; defect contrast 39.5→19.0 at default); release 1.1.2 |
 
 ## Update rules
 
