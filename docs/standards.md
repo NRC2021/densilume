@@ -2,6 +2,18 @@
 
 **Status:** Draft, maintained by Dmax (agent); owner: River / Luz.
 
+> **Partly stale (status note 2026-11-30).** The "Language and tooling" and
+> "Git standards" sections describe the parked Rust design (ADR-0003). In
+> practice:
+> - the code is Python 3 + PyGObject;
+> - CI lints with `ruff` (`E9,F401,F821,F823`) and runs `unittest`;
+> - branches are named `feat/issue-N-slug`, `fix/issue-N-slug` or
+>   `docs/<slug>`, and merge through PRs;
+> - commit messages use the form `type: description (issue #N)`.
+>
+> See `CLAUDE.md`. The research, license and quality standards below still
+> apply.
+
 ## Language and tooling
 
 - Rust core; formatting with `rustfmt`; linting with `clippy` (warnings denied in CI).
