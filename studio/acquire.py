@@ -9,7 +9,7 @@ Beyond the single-shot `scan_8bit`, this module also provides the
 frame-level acquisition plumbing for the preview-window feature
 (issue #33):
 
-- `preview_scan` — fast native preview (`--preview yes`) of the full
+- `preview_scan` — fast native preview (`--preview=yes`) of the full
   platen, reporting the image's real DPI so callers can map preview
   pixels to platen millimetres.
 - `scan_frame` — one frame (a sub-area of the platen in mm) with a
@@ -225,7 +225,7 @@ def preview_scan(
 ) -> dict:
     """Run a fast native preview scan of the full platen.
 
-    Uses the backend's `--preview yes` mode at its own fast preview
+    Uses the backend's `--preview=yes` mode at its own fast preview
     resolution — no `--resolution` flag is passed; the backend's
     preview default is the quick path. The image's actual DPI is read
     back from the TIFF so callers can convert preview pixels into
@@ -268,7 +268,10 @@ def preview_scan(
         "-d", device,
         "--mode", "Color",
         "--depth", "8",
-        "--preview", "yes",
+        # epkowa's --preview is a `(yes|no)` option: scanimage only
+        # accepts the equals form, `--preview yes` is rejected with
+        # "argument without option" (found in live verification #36).
+        "--preview=yes",
         "--source", source,
         "--format", "tiff",
         "-o", str(output),
