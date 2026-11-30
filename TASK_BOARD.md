@@ -16,7 +16,7 @@ Current implementation plan:
 [`docs/plans/pickle-negatives-studio.md`](docs/plans/pickle-negatives-studio.md).
 
 **Owner feature round (2026-11-29, ADR-0007):** output depth, preview/
-frame scanning, multi-pass align & merge authorized as issues #31–#35;
+frame scanning, multi-pass align & merge authorized as issues #32–#36;
 plan: [`docs/plans/owner-feature-round-2026-11.md`](docs/plans/owner-feature-round-2026-11.md).
 
 ## Blocked
