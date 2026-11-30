@@ -1,7 +1,7 @@
 # Plan: Resolve Issue #13 — widen fine-grained PAT scopes (owner action, then verify)
 
-**Issue:** https://github.com/NRC2021/pickle-negatives/issues/13
-**Prepared by:** Boss Pickle, 2026-11-29 · **Scale:** small — one owner-gated
+**Issue:** https://github.com/NRC2021/densilume/issues/13
+**Prepared by:** Dmax, 2026-11-29 · **Scale:** small — one owner-gated
 action, one verification lane
 
 ---
@@ -28,7 +28,7 @@ leaves `.git/config`.
 - All repo labels exist (`bug`, `priority-high`, `infrastructure`, …),
   so the empty assignees/labels on issue #11 were permission failures,
   not missing labels.
-- **Trap for future agents:** `gh api repos/NRC2021/pickle-negatives
+- **Trap for future agents:** `gh api repos/NRC2021/densilume
   --jq .permissions` returns
   `{"admin":true,"maintain":true,"pull":true,"push":true,"triage":true}`.
   That reflects the **account's ownership** of the repo, not the
@@ -59,7 +59,7 @@ Sign in to github.com as **NRC2021**, then:
 2. Select the token whose value starts
    `github_pat_11BCCIKNI0yXI2PDqWafSf_…` (the one `gh auth status`
    shows on this host).
-3. Confirm *Repository access* includes `NRC2021/pickle-negatives`
+3. Confirm *Repository access* includes `NRC2021/densilume`
    (or is set to "All repositories").
 4. Under *Repository permissions*, set:
    - **Metadata:** Read-only (mandatory; almost certainly already set)
@@ -81,12 +81,12 @@ Run from the repo root. Every command must succeed with **no**
 
 | # | Command | Expected |
 |---|---------|----------|
-| V1 | `gh issue comment 13 --repo NRC2021/pickle-negatives --body 'Verification: default token comment works (issue #13 criterion 1).'` | comment visible on #13 |
-| V2 | `gh label create pn-verify-probe --repo NRC2021/pickle-negatives --color 0e8a16 --description 'temporary probe for issue #13 verification'` then `gh label delete pn-verify-probe --repo NRC2021/pickle-negatives --yes` | both succeed; no leftover label |
-| V3 | `gh issue edit 13 --repo NRC2021/pickle-negatives --add-assignee @me` then `gh issue view 13 --repo NRC2021/pickle-negatives --json assignees --jq '.assignees[].login'` | `NRC2021` is retained |
-| V4 | `gh issue create --repo NRC2021/pickle-negatives --title 'probe: assignee/label retention (issue #13)' --body 'Temporary verification issue for #13 — closed immediately after checking.' --assignee @me --label infrastructure` then `gh issue view <n> --repo NRC2021/pickle-negatives --json assignees,labels` | both retained — no silent drops; close the probe with `gh issue close <n> --repo NRC2021/pickle-negatives --comment 'probe closed: #13 criterion verified'` |
-| V5 | on a trivial docs branch: `gh pr create --repo NRC2021/pickle-negatives --base main --head <branch> …` then `gh pr merge <branch> --repo NRC2021/pickle-negatives --merge` | both succeed with the default token |
-| V6 | de-tokenized push: `gh auth setup-git` → `git remote set-url origin https://github.com/NRC2021/pickle-negatives.git` → `git switch -c probe/v6-push` → commit a one-line docs tweak → `git push -u origin probe/v6-push` → `git push origin --delete probe/v6-push` | push **and** branch-delete succeed via the gh credential helper, no PAT in `git remote -v` |
+| V1 | `gh issue comment 13 --repo NRC2021/densilume --body 'Verification: default token comment works (issue #13 criterion 1).'` | comment visible on #13 |
+| V2 | `gh label create pn-verify-probe --repo NRC2021/densilume --color 0e8a16 --description 'temporary probe for issue #13 verification'` then `gh label delete pn-verify-probe --repo NRC2021/densilume --yes` | both succeed; no leftover label |
+| V3 | `gh issue edit 13 --repo NRC2021/densilume --add-assignee @me` then `gh issue view 13 --repo NRC2021/densilume --json assignees --jq '.assignees[].login'` | `NRC2021` is retained |
+| V4 | `gh issue create --repo NRC2021/densilume --title 'probe: assignee/label retention (issue #13)' --body 'Temporary verification issue for #13 — closed immediately after checking.' --assignee @me --label infrastructure` then `gh issue view <n> --repo NRC2021/densilume --json assignees,labels` | both retained — no silent drops; close the probe with `gh issue close <n> --repo NRC2021/densilume --comment 'probe closed: #13 criterion verified'` |
+| V5 | on a trivial docs branch: `gh pr create --repo NRC2021/densilume --base main --head <branch> …` then `gh pr merge <branch> --repo NRC2021/densilume --merge` | both succeed with the default token |
+| V6 | de-tokenized push: `gh auth setup-git` → `git remote set-url origin https://github.com/NRC2021/densilume.git` → `git switch -c probe/v6-push` → commit a one-line docs tweak → `git push -u origin probe/v6-push` → `git push origin --delete probe/v6-push` | push **and** branch-delete succeed via the gh credential helper, no PAT in `git remote -v` |
 
 ## Block H — hardening (after V1–V6 pass)
 

@@ -1,20 +1,20 @@
 # Plan: Resolve Issue #7 — FilmScanKit license
 
-**Issue:** https://github.com/NRC2021/pickle-negatives/issues/7
-**Planner:** Big Pickle (GLM-5.3 planner session), 2026-11-29
+**Issue:** https://github.com/NRC2021/densilume/issues/7
+**Planner:** Bulk Loader (GLM-5.3 planner session), 2026-11-29
 **Scale:** small — one lane, three blocks
-**Decision authority:** Boss Pickle (approved in-session 2026-11-29)
+**Decision authority:** Dmax (approved in-session 2026-11-29)
 
 ---
 
 ## Goal
 
 Give the local FilmScanKit project at `/home/river/Applications/FilmScanKit/`
-an explicit license so that no dependency of Pickle Negatives Studio remains
+an explicit license so that no dependency of Densilume Studio remains
 unlicensed before the 1.0.1 release, and update `docs/LEGAL_COMPLIANCE.md`
 to record the resolution.
 
-## Decision (approved by Boss Pickle, 2026-11-29)
+## Decision (approved by Dmax, 2026-11-29)
 
 Two resolution paths were offered by the issue:
 
@@ -44,7 +44,7 @@ Facts the decision rests on (verified, do not re-derive):
   no reverse engineering, originals never modified. Nothing in this plan
   needs any of them. FilmScanKit is outside this repo but inside `$HOME`,
   which ADR-0005 permits ("no writes outside `$HOME` and `/tmp`").
-- **Commits:** author as `Big Pickle <big-pickle@localhost>`, message
+- **Commits:** author as `Bulk Loader <bulk-loader@localhost>`, message
   format `docs: …`. Always invoke git as
   `PATH="$HOME/.local/bin:$PATH" git …`.
 - **Files off-limits:** `research/**` (read-only), `studio/**` (no code

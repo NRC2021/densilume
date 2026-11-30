@@ -5,7 +5,7 @@ LICENSE, records its copyright holders, documents the bundled LaMa ONNX
 model as Apache-2.0, and that this repo's compliance document reflects
 the resolution.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/7
+Issue: https://github.com/NRC2021/densilume/issues/7
 Plan: docs/plans/issue-7-filmscankit-license.md
 
 Run from the repo root:

@@ -1,12 +1,12 @@
-# PickleScan Development Standards
+# Densilume Development Standards
 
-**Status:** Draft, maintained by Boss Pickle (agent); owner: River / Luz.
+**Status:** Draft, maintained by Dmax (agent); owner: River / Luz.
 
 ## Language and tooling
 
 - Rust core; formatting with `rustfmt`; linting with `clippy` (warnings denied in CI).
 - GTK4 for the desktop shell; no image math in the UI layer.
-- All shared types live in `pickle-types`; all cross-module contracts in `spec/`.
+- All shared types live in the shared types module; all cross-module contracts in `spec/`.
 - No direct dependency between processing modules; dependencies flow through
   documented interfaces.
 
@@ -16,7 +16,7 @@
 - Pixel formats and bit depths explicit; no implicit 8-bit conversion.
 - Processing operations deterministic given pinned inputs, profiles and model IDs.
 - Errors typed; hardware, IO, color and processing errors distinguishable.
-- Every module ships unit tests; integration tests live in `pickle-qa`.
+- Every module ships unit tests; integration tests live in the QA module.
 - Untested code is not complete (governance rule 4).
 
 ## Git standards
@@ -24,7 +24,7 @@
 - Branch naming: `agent/<agent-id>/<short-name>`.
 - Integration branches: `integration/<milestone>`.
 - Protected `main`; changes enter via reviewed integration.
-- One agent per shared file at a time; coordination through Boss Pickle.
+- One agent per shared file at a time; coordination through Dmax.
 - Commit messages: `<scope>: <imperative summary>` with issue/task ID where applicable.
 
 ## Research standards

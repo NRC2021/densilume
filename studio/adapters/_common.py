@@ -15,7 +15,7 @@ from typing import Iterable, List
 from .base import ConversionResult, image_stats, sha256_file
 
 #: Root of the persisted converter tool installation.
-TOOLS_ROOT = Path.home() / ".local" / "opt" / "pickle-negatives"
+TOOLS_ROOT = Path.home() / ".local" / "opt" / "densilume"
 
 #: JSON manifest written when the tools were installed.
 TOOLS_MANIFEST = TOOLS_ROOT / "tools_manifest.json"

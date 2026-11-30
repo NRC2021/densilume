@@ -10,7 +10,7 @@ is the canvas widget plus its pure geometry helpers only.
 
 Honesty rules (ADR-0006/0007/0008, same as every other pane):
 
-- The preview file (``~/.cache/pickle-negatives/preview.tiff``) is a
+- The preview file (``~/.cache/densilume/preview.tiff``) is a
   DISPOSABLE preview, not an original scan; it is rewritten on every
   Preview click. Exposure scans and every pass/merge/depth product are
   NEW files; nothing captured is ever modified in place.
@@ -40,7 +40,7 @@ Headless-testing seams (covered by tests/test_preview_canvas.py):
 - the canvas never talks to the scanner: the page owns every
   ``acquire`` call and tests stub them.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/46
+Issue: https://github.com/NRC2021/densilume/issues/46
 
 Run from the repo root:
 
@@ -60,7 +60,7 @@ from gi.repository import Gdk, Graphene, Gsk, Gtk
 
 #: Disposable preview cache location. The preview is NOT an original
 #: scan; it is rewritten on every Preview click.
-PREVIEW_DIR = Path.home() / ".cache" / "pickle-negatives"
+PREVIEW_DIR = Path.home() / ".cache" / "densilume"
 PREVIEW_FILE = PREVIEW_DIR / "preview.tiff"
 
 #: mm per inch — the px<->mm conversions below.

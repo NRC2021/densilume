@@ -22,7 +22,7 @@ Headless, scanner-free checks mirroring tests/test_framedetect.py:
 No GTK, no scanner, no real converter tool. Runs under both the
 system python3 and the filmscan venv's pytest.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/32
+Issue: https://github.com/NRC2021/densilume/issues/32
 
 Run from the repo root:
 

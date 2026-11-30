@@ -17,7 +17,7 @@ untouched input: 0.0 is a plain copy, 1.0 is the full effect.
 
 Pure stdlib + PIL + ``studio.adjust`` — no GTK, headless-testable.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/52
+Issue: https://github.com/NRC2021/densilume/issues/52
 """
 
 import copy

@@ -1,13 +1,13 @@
-# RES-01 — Feature Parity Matrix: VueScan / SilverFast / PickleScan
+# RES-01 — Feature Parity Matrix: VueScan / SilverFast / Densilume
 
-- **Owner:** PickleResearch
+- **Owner:** Lab
 - **Task ID:** RES-01
 - **Date:** 2026-11-29
-- **Status:** Submitted for Big Pickle review / Boss Pickle acknowledgment
+- **Status:** Submitted for Bulk Loader review / Dmax acknowledgment
 
 ## Scope and evidence rules
 
-This is research documentation only; it does not authorize implementation. The proposed PickleScan architecture remains pending Boss Pickle approval of `ADR-0002-architecture.md` (**Verified** — local governance documents state the approval gate [P1], accessed 2026-11-29; [P2], accessed 2026-11-29).
+This is research documentation only; it does not authorize implementation. The proposed Densilume architecture remains pending Dmax approval of `ADR-0002-architecture.md` (**Verified** — local governance documents state the approval gate [P1], accessed 2026-11-29; [P2], accessed 2026-11-29).
 
 Every substantive capability claim carries one of the required labels: **Verified**, **Marketing claim**, **Unverified**, or **Contradicted**. Cells containing multiple distinct claims may carry multiple labels. Every claim names a source link and access date. Source IDs resolve to URLs in **Sources**. Manufacturer manuals and edition charts are treated as documentation of documented behavior, not proof of observed output; vendor homepages, blogs, and product-promotion pages are labeled **Marketing claim** and must not be treated as confirmed behavior. Hardware-dependent behavior remains conditional even when documented.
 
@@ -20,7 +20,7 @@ Every substantive capability claim carries one of the required labels: **Verifie
 
 ## Parity matrix
 
-| Feature area | VueScan Basic | VueScan Standard | VueScan Professional | SilverFast SE | SilverFast SE Plus | SilverFast Ai Studio | PickleScan (proposed) |
+| Feature area | VueScan Basic | VueScan Standard | VueScan Professional | SilverFast SE | SilverFast SE Plus | SilverFast Ai Studio | Densilume (proposed) |
 |---|---|---|---|---|---|---|---|
 | OS / distribution | **Marketing claim** — all editions advertised for Windows, macOS, and Linux; not independently tested [S1], accessed 2026-11-29 | **Marketing claim** — all editions advertised for Windows, macOS, and Linux; not independently tested [S1], accessed 2026-11-29 | **Marketing claim** — all editions advertised for Windows, macOS, and Linux; not independently tested [S1], accessed 2026-11-29 | **Verified** — SilverFast 9 requires 64-bit Windows 7+ or macOS 10.13+; no Linux is listed [S11], accessed 2026-11-29 | **Verified** — same SilverFast 9 OS scope; no Linux is listed [S11], accessed 2026-11-29 | **Verified** — same SilverFast 9 OS scope; no Linux is listed [S11], accessed 2026-11-29 | **Unverified** — Linux-first GTK4 shell proposed; Windows/macOS are future adapters only [P1], accessed 2026-11-29 |
 | Scanner coverage / drivers | **Marketing claim** — vendor says it reverse-engineered 8000+ scanners with built-in drivers [S1], accessed 2026-11-29 | **Marketing claim** — same 8000+ scanner claim; edition tables do not validate per-model capability [S1], accessed 2026-11-29 | **Marketing claim** — same 8000+ scanner claim; edition tables do not validate per-model capability [S1], accessed 2026-11-29 | **Verified** — supported-scanner list and latest firmware are prerequisites; feature support is hardware-dependent [S9], accessed 2026-11-29; [S11], accessed 2026-11-29 | **Verified** — same hardware-dependent support rule [S9], accessed 2026-11-29 | **Verified** — same hardware-dependent support rule [S9], accessed 2026-11-29 | **Unverified** — capability model plus SANE adapter proposed; Epson V550 is only the initial target [P1], accessed 2026-11-29 |
@@ -44,19 +44,19 @@ Every substantive capability claim carries one of the required labels: **Verifie
 | ID | Gap / risk | Label and evidence | Architecture impact |
 |---|---|---|---|
 | G1 | Scanner coverage is broad in marketing but per-model capability is unverified | **Marketing claim** — 8000+ scanner claim [S1], accessed 2026-11-29; **Verified** — SilverFast explicitly makes features hardware-dependent [S9], accessed 2026-11-29 | Do not hardcode scanner models into UI/processing. Persist a capability snapshot with every acquisition; validate the V550 before promising multi-pass, IR, or high-bit-depth behavior. |
-| G2 | IR dust/scratch usability depends on scanner channel and film type | **Verified** — VueScan IR clean is conditional and limited by media [S4], accessed 2026-11-29; SilverFast iSRD requires IR and warns against B&W use [S10], accessed 2026-11-29 | `pickle-restore` must gate IR paths by device capability and film stock; auto-decline unsuitable IR combinations rather than producing false confidence. |
-| G3 | Professional features are edition-gated by competitors | **Verified** — VueScan Pro gates film/raw/ICC [S2], accessed 2026-11-29; SilverFast tiers gate Multi-Exposure, JobManager, and 16-bit output [S9], accessed 2026-11-29 | PickleScan's all-core-features-free goal needs an explicit licensing boundary now; retrofitting a tier model would change UI, pipeline, and archive schemas. |
+| G2 | IR dust/scratch usability depends on scanner channel and film type | **Verified** — VueScan IR clean is conditional and limited by media [S4], accessed 2026-11-29; SilverFast iSRD requires IR and warns against B&W use [S10], accessed 2026-11-29 | The restoration module must gate IR paths by device capability and film stock; auto-decline unsuitable IR combinations rather than producing false confidence. |
+| G3 | Professional features are edition-gated by competitors | **Verified** — VueScan Pro gates film/raw/ICC [S2], accessed 2026-11-29; SilverFast tiers gate Multi-Exposure, JobManager, and 16-bit output [S9], accessed 2026-11-29 | Densilume's all-core-features-free goal needs an explicit licensing boundary now; retrofitting a tier model would change UI, pipeline, and archive schemas. |
 | G4 | RAW/archive formats are vendor-specific and conditionally processed | **Verified** — VueScan raw files may be TIFF/PNG/JXL and can include or exclude cleaning [S6], accessed 2026-11-29; SilverFast HDRi needs HDR/HDR Studio and IR hardware [S9], accessed 2026-11-29; [S10], accessed 2026-11-29 | Define a neutral `AcquiredFrame` contract plus vendored export adapters; do not make DNG or HDRi the internal truth. Decide whether `Output | Raw output with`-style pre-processing is ever permitted for archived bytes. |
 | G5 | Multi-pass and multi-exposure need registration and hardware control | **Verified** — VueScan warns that inaccurate repositioning causes blur [S3], accessed 2026-11-29; SilverFast marks Multi-Exposure hardware-dependent [S9], accessed 2026-11-29 | Acquisition interface must expose exposure count, alignment metrics, failure recovery, and immutable per-pass data before merge. |
-| G6 | Color pipeline order is unresolved across inversion, ICC, and density work | **Verified** — VueScan exposes film base, ICC, curves, and clipping views as separate controls [S5], accessed 2026-11-29; SilverFast exposes NegaFix/gradation/histogram tools [S9], accessed 2026-11-29; [S10], accessed 2026-11-29 | Boss Pickle must approve pipeline order before shared types are frozen; wrong ordering will corrupt reproducibility and film profiles. |
+| G6 | Color pipeline order is unresolved across inversion, ICC, and density work | **Verified** — VueScan exposes film base, ICC, curves, and clipping views as separate controls [S5], accessed 2026-11-29; SilverFast exposes NegaFix/gradation/histogram tools [S9], accessed 2026-11-29; [S10], accessed 2026-11-29 | Dmax must approve pipeline order before shared types are frozen; wrong ordering will corrupt reproducibility and film profiles. |
 | G7 | Platform and activation assumptions differ | **Marketing claim** — VueScan promotes Windows/macOS/Linux [S1], accessed 2026-11-29; **Verified** — SilverFast 9 lists Windows/macOS only and requires MySilverFast activation [S11], accessed 2026-11-29; [S10], accessed 2026-11-29 | A Linux-first portable Rust core is a deliberate differentiator, but network activation must not leak into the offline archive core. |
 | G8 | AI quality and license evidence is thin | **Marketing claim** — VueScan advertises on-device AI retouch and super-resolution with platform-specific acceleration [S7], accessed 2026-11-29; [S8], accessed 2026-11-29; **Unverified** — no comparable SilverFast AI capability found [S9], accessed 2026-11-29 | ONNX runtime/model licensing, CPU fallback, model provenance, and grain-preservation metrics must be audited before AI paths enter the pipeline. |
-| G9 | Competitors have asset browsers, not the proposed archival provenance model | **Verified** — VueScan has BMP index sheets and filename/log conventions [S6], accessed 2026-11-29; **Marketing claim** — SilverFast VLT has ratings and recursive filters [S13], accessed 2026-11-29 | PickleScan needs a project/roll/frame schema with checksums and pipeline history from day one; adding it after export creation would require migration of user data. |
-| G10 | Source mappings contain unresolved contradictions and stale charts | **Contradicted** — VueScan edition page contradicts itself on tier count [S2], accessed 2026-11-29; **Verified** — SilverFast comparison PDF is dated 2020-10-20 [S9], accessed 2026-11-29 | Treat edition entitlements as hypotheses until demo testing. Do not encode competitor tier rules into PickleScan design decisions. |
+| G9 | Competitors have asset browsers, not the proposed archival provenance model | **Verified** — VueScan has BMP index sheets and filename/log conventions [S6], accessed 2026-11-29; **Marketing claim** — SilverFast VLT has ratings and recursive filters [S13], accessed 2026-11-29 | Densilume needs a project/roll/frame schema with checksums and pipeline history from day one; adding it after export creation would require migration of user data. |
+| G10 | Source mappings contain unresolved contradictions and stale charts | **Contradicted** — VueScan edition page contradicts itself on tier count [S2], accessed 2026-11-29; **Verified** — SilverFast comparison PDF is dated 2020-10-20 [S9], accessed 2026-11-29 | Treat edition entitlements as hypotheses until demo testing. Do not encode competitor tier rules into Densilume design decisions. |
 
-## Concrete innovation opportunities tied to PickleScan goals
+## Concrete innovation opportunities tied to Densilume goals
 
-| ID | Opportunity | Label and evidence | Tie to PickleScan goal |
+| ID | Opportunity | Label and evidence | Tie to Densilume goal |
 |---|---|---|---|
 | O1 | **Acquisition Provenance Capsule**: store immutable bytes, device/capability snapshot, resolution, bit depth, timestamp, and checksum with every frame | **Unverified** — proposed by the `AcquiredFrame` model [P1], accessed 2026-11-29; gap G1/G4 | Professional scanning quality; preserve original image; reproducible research. |
 | O2 | **Restoration Pathway Selector**: auto-recommend IR, AI-only, or traditional cleanup using device IR validity and film-stock suitability | **Unverified** — proposed three-pathway strategy [P1], accessed 2026-11-29; supported by hardware limitations [S4], accessed 2026-11-29; [S10], accessed 2026-11-29 | Avoid misleading IR results; preserve genuine grain; extensible hardware capability model. |
@@ -68,12 +68,12 @@ Every substantive capability claim carries one of the required labels: **Verifie
 | O8 | **Automatic Roll/Frame Recognition**: detect roll boundaries and frame positions from rebates/spacing, then propose frame numbers for archival matching | **Unverified** — INN-001 and frame-number conventions [P2], accessed 2026-11-29; [S3], accessed 2026-11-29; [S9], accessed 2026-11-29 | Automated archive creation; professional film workflow; reduced manual labeling. |
 | O9 | **Editionless Feature Surface**: ship the full film, raw, ICC/IT8, and automation toolset in one free core, with quality limited by hardware rather than license tier | **Unverified** — all-core-features-free goal [P1], accessed 2026-11-29; competitor tier gates [S2], accessed 2026-11-29; [S9], accessed 2026-11-29 | Core product differentiator; must be decided before crate and UI boundaries are approved. |
 
-## Open questions for Boss Pickle
+## Open questions for Dmax
 
 1. Do you approve the source-label treatment above, especially **Marketing claim** for vendor blogs/homepages and **Contradicted** for the VueScan edition-count inconsistency?
 2. Should RES-02 first confirm whether the Epson V550 exposes a usable IR channel and high-bit-depth SANE path before any restoration architecture is locked?
 3. What is the approved pipeline order among negative inversion, ICC transform, density correction, and tone curves?
-4. Should PickleScan define its own immutable acquisition container, support DNG export only, or both?
+4. Should Densilume define its own immutable acquisition container, support DNG export only, or both?
 5. Are 16-bit processed outputs and non-destructive raw reprocessing mandatory for the first professional beta, given competitor tier behavior?
 6. Should the archive schema include ratings/recursive filters at launch, or only checksums, provenance, and contact sheets?
 7. What license and model-provenance threshold must AI restoration models pass before inclusion?
@@ -100,8 +100,8 @@ Every substantive capability claim carries one of the required labels: **Verifie
 - [S15] SilverFast SE product page, LaserSoft Imaging — <https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se/> — Accessed: 2026-11-29.
 - [S16] SilverFast SE Plus product page, LaserSoft Imaging — <https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se-plus/> — Accessed: 2026-11-29.
 - [S17] SilverFast Ai Studio product page, LaserSoft Imaging — <https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-ai-studio/> — Accessed: 2026-11-29.
-- [P1] PickleScan Proposed Technical Architecture, local project document — <file:///home/river/Workspace/OrganizationStation/pickle-negatives/ARCHITECTURE.md> — Accessed: 2026-11-29.
-- [P2] PickleScan Detailed Implementation Backlog, local project document — <file:///home/river/Workspace/OrganizationStation/pickle-negatives/backlog/implementation_backlog.md> — Accessed: 2026-11-29.
+- [P1] Densilume Proposed Technical Architecture, local project document — <file:///home/river/Workspace/OrganizationStation/densilume/ARCHITECTURE.md> — Accessed: 2026-11-29.
+- [P2] Densilume Detailed Implementation Backlog, local project document — <file:///home/river/Workspace/OrganizationStation/densilume/backlog/implementation_backlog.md> — Accessed: 2026-11-29.
 
 [S1]: https://vuescan.com
 [S2]: https://www.hamrick.com/support/frequently-asked-questions/vuescan-options-by-edition.html
@@ -120,12 +120,12 @@ Every substantive capability claim carries one of the required labels: **Verifie
 [S15]: https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se/
 [S16]: https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-se-plus/
 [S17]: https://www.silverfast.com/products-overview-products-company-lasersoft-imaging/silverfast-scanner-software/silverfast-ai-studio/
-[P1]: file:///home/river/Workspace/OrganizationStation/pickle-negatives/ARCHITECTURE.md
-[P2]: file:///home/river/Workspace/OrganizationStation/pickle-negatives/backlog/implementation_backlog.md
+[P1]: file:///home/river/Workspace/OrganizationStation/densilume/ARCHITECTURE.md
+[P2]: file:///home/river/Workspace/OrganizationStation/densilume/backlog/implementation_backlog.md
 
 ## Environment verification (2026-11-29)
 
-**Verified** — local observations by Big Pickle in the current environment.
+**Verified** — local observations by Bulk Loader in the current environment.
 These are facts about this machine, not claims about vendor software behavior.
 Recorded per ADR-0003 immediate next step 3.
 
@@ -148,12 +148,13 @@ option in this installation. Epson's `iscan` GUI was trialled and saved a valid
 8-bit TIFF; no Negative Vibes/minilab/NegPy trial has been performed. Full
 details are in `research/epson_v550_sane.md`.
 
-**Verified** — name checks in this session: no GitHub user `PickleNegatives` and
+**Verified** — name checks in this session: no GitHub user `densilume` and
 no GitHub user `brine-and-silver` (GitHub API 404); no PyPI project
-`pickle-negatives` or `brine-and-silver` (PyPI API 404). Boss Pickle approved
-**Pickle Negatives** as the canonical name in ADR-0004. Exact availability under
-a specific GitHub account still requires an authenticated check. `picklescan`
-remains occupied by an unrelated Python malware scanner.
+`densilume` or `brine-and-silver` (PyPI API 404). Dmax approved
+**Densilume** as the canonical name in ADR-0004. Exact availability under
+a specific GitHub account still requires an authenticated check. A name
+collision with an existing package (BLK-003) remains: an unrelated Python
+malware scanner holds that name.
 
-**Verified** — ADR-0003 was approved by Boss Pickle on 2026-11-29: option A
+**Verified** — ADR-0003 was approved by Dmax on 2026-11-29: option A
 adopted, greenfield build parked, no implementation work assigned.

@@ -46,7 +46,7 @@ XMP_PRESETS = {
 #: The snap-private home is the only spot under $HOME that is writable from
 #: outside the snap and readable inside it (the snap's `home` interface
 #: blocks /tmp and hidden directories like ~/.cache or ~/.local).
-STAGING_ROOT = Path.home() / "snap" / "darktable" / "current" / "pickle-negatives-staging"
+STAGING_ROOT = Path.home() / "snap" / "darktable" / "current" / "densilume-staging"
 
 
 class DarktableAdapter(BaseAdapter):

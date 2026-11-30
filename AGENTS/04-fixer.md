@@ -1,4 +1,4 @@
-# Agent 04 — PickleRestore
+# Agent 04 — Fixer
 
 **Department:** AI and Traditional Image Restoration  
 **Deliverable:** A professional restoration laboratory.
@@ -20,7 +20,7 @@ must not destroy genuine photographic detail or remove intentional film grain.
 
 ## Boundaries
 
-- Owns `pickle-restore` crate and restoration research files.
+- Owns the restoration crate and restoration research files.
 - Does not implement acquisition or film inversion.
 - All models require license audit before distribution; ONNX-compatible runtime
   with portable fallback.

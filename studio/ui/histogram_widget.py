@@ -24,7 +24,7 @@ Headless-testing seams (covered by tests/test_histogram_widget.py):
 Honesty note (ADR-0006): this is a plain pixel histogram of whatever
 image region it is fed; it reads no hardware data of any kind.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/55
 
 Run from the repo root:
 

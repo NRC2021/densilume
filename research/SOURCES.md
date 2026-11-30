@@ -1,6 +1,6 @@
 # Research Source Policy
 
-**Applies to:** PickleResearch and all agents producing research deliverables.
+**Applies to:** Lab and all agents producing research deliverables.
 
 ## Claim labels
 

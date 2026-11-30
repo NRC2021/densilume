@@ -23,8 +23,8 @@ Coverage:
   persists as "detailed"/"fast" and restores; and the
   multiexposure_* defaults still round-trip and seed new exposures.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/35
-Issue: https://github.com/NRC2021/pickle-negatives/issues/46
+Issue: https://github.com/NRC2021/densilume/issues/35
+Issue: https://github.com/NRC2021/densilume/issues/46
 
 Run from the repo root:
 

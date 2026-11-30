@@ -1,9 +1,9 @@
-# PickleScan Master Roadmap
+# Densilume Master Roadmap
 
 **Owner:** River / Luz  
-**Maintained by:** Boss Pickle (agent)  
+**Maintained by:** Dmax (agent)  
 **Current state (2026-11-29):** Implementation is authorized (ADR-0005)
-and shipped as **Pickle Negatives Studio** — GTK4/libadwaita, five
+and shipped as **Densilume Studio** — GTK4/libadwaita, five
 converter adapters, SANE `epkowa` acquisition: the "reuse existing
 software" principle of ADR-0003 in practice. Release 1.0.1 (2026-11-29)
 is live-verified on the real V550 and covers parts of Phases 2 and 6
@@ -15,7 +15,7 @@ live in `backlog/implementation_backlog.md`.
 Activities: establish repository, architecture documentation, VueScan/SilverFast
 feature research, parity matrix, SANE investigation, Epson V550 investigation,
 development standards, inversion/restoration/color/QA requirement research,
-Boss Pickle review.
+Dmax review.
 
 **Exit requirement:** Approved technical architecture (ADR-0002) plus completed
 Phase 1 research deliverables and detailed implementation backlog.

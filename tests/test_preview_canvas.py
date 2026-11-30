@@ -21,8 +21,8 @@ test may ever touch the real V550):
 The preview-window flow (detection, per-exposure settings, Test Scan,
 the per-exposure scan session) lives in tests/test_preview_window.py.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/46
-Issue: https://github.com/NRC2021/pickle-negatives/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/46
+Issue: https://github.com/NRC2021/densilume/issues/55
 
 Run from the repo root:
 

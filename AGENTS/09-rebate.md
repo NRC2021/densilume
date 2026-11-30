@@ -1,4 +1,4 @@
-# Agent 09 — PickleDocs
+# Agent 09 — Rebate
 
 **Department:** Documentation and Community  
 **Deliverable:** Complete project documentation.
@@ -19,7 +19,7 @@
 ## Definition of done
 
 Docs build/link check passes; examples reproducible; license register complete;
-release notes reviewed by Boss Pickle.
+release notes reviewed by Dmax.
 
 ## Current assignment
 

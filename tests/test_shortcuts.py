@@ -18,7 +18,7 @@ Two layers (mirrors tests/test_settings.py):
    stubbed with fakes, so no real converter tool and no scanner is
    ever touched.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/8
+Issue: https://github.com/NRC2021/densilume/issues/8
 
 Run from the repo root:
 

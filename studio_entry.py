@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone entry point for Pickle Negatives Studio.
+"""Standalone entry point for Densilume Studio.
 
 This file sits at the repository root so it can be invoked directly
 without needing `python3 -m studio`. It imports the studio package

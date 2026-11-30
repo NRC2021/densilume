@@ -1,13 +1,13 @@
-# AGENTS.md — Pickle Negatives
+# AGENTS.md — Densilume
 
 **For all AI agents working on this project.** Read this file first.
 
 ## Project identity
 
-- **Canonical name:** Pickle Negatives
-- **Product:** Pickle Negatives Studio (GTK4/libadwaita film scanning application)
+- **Canonical name:** Densilume
+- **Product:** Densilume Studio (GTK4/libadwaita film scanning application)
 - **License:** GPL-3.0 (conservative; see `docs/LEGAL_COMPLIANCE.md`)
-- **Repository:** `/home/river/Workspace/OrganizationStation/pickle-negatives/`
+- **Repository:** `/home/river/Workspace/OrganizationStation/densilume/`
 - **Current release:** 1.0.1 (2026-11-29)
 - **Next release:** no fixed number yet — must not be cut until all
   open GitHub Issues are resolved
@@ -17,8 +17,15 @@
 | Role | Who | Authority |
 |---|---|---|
 | **River / Luz** | Account owner (human) | Ultimate authority; owns the repo and the GitHub account |
-| **Boss Pickle** | Project agent (AI coordinator) | Day-to-day implementation, task board, commits, review, merges |
+| **Dmax** | Project agent (AI coordinator) | Day-to-day implementation, task board, commits, review, merges |
 | **Specialist agents** | Subagents | Research, testing, specific deliverables |
+
+Role charters live in `AGENTS/`: `AGENTS/dmax.md` (Dmax),
+`AGENTS/bulk-loader.md` (Bulk Loader — retired coordinator persona), and
+the specialist charters `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,
+`AGENTS/03-chroma.md`, `AGENTS/04-fixer.md`, `AGENTS/05-sleeve.md`,
+`AGENTS/06-platen.md`, `AGENTS/07-lab.md`, `AGENTS/08-loupe.md`,
+`AGENTS/09-rebate.md`.
 
 ## Hard constraints (violating these voids your work)
 
@@ -36,13 +43,13 @@
 ## Codebase structure
 
 ```
-pickle-negatives/
+densilume/
 ├── studio/               # The application (Python + GTK4)
 │   ├── main.py           # GTK app entry point
 │   ├── acquire.py        # Scanner acquisition (SANE epkowa)
 │   ├── export.py         # Export/archive module
 │   ├── icc.py            # ICC profile resolution + embedding (issue #4)
-│   ├── settings.py       # User settings (~/.config/pickle-negatives/settings.json)
+│   ├── settings.py       # User settings (~/.config/densilume/settings.json)
 │   ├── adapters/         # Converter adapter wrappers
 │   │   ├── base.py       # Abstract contract (do not modify without review)
 │   │   ├── _common.py    # Shared helpers
@@ -78,7 +85,7 @@ pickle-negatives/
 
 ## Tool locations (persisted)
 
-All converter tools live at `~/.local/opt/pickle-negatives/`:
+All converter tools live at `~/.local/opt/densilume/`:
 
 ```
 bin/NegPy-0.71.1-x86_64.AppImage
@@ -120,7 +127,7 @@ These are **not bugs** — they are documented in ADR-0006:
 
 Run the adapter test:
 ```bash
-cd /home/river/Workspace/OrganizationStation/pickle-negatives
+cd /home/river/Workspace/OrganizationStation/densilume
 python3 -c "
 import sys; sys.path.insert(0, '.')
 from studio.adapters import get_all_adapters
@@ -137,7 +144,7 @@ timeout 5 python3 -m studio
 Test file-manager "Open With" (right-click regression, must stay up
 until the timeout kills it — exit 124 — with no GLib-GIO-CRITICAL):
 ```bash
-timeout 8 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff
+timeout 8 ~/.local/bin/densilume ~/Downloads/Test.tiff
 ```
 
 Test the non-TIFF "Open With" path (issue #14 — window must stay up,
@@ -176,13 +183,13 @@ python3 -m unittest discover -s tests -v
 Note: the venv lacks PyGObject, so GUI-wiring tests (GitHub #3,
 `tests/test_settings.py`) skip under venv pytest and run under system
 `python3`. User settings persist at
-`~/.config/pickle-negatives/settings.json` — delete that file to reset
+`~/.config/densilume/settings.json` — delete that file to reset
 the GUI to defaults.
 
 ## Git conventions
 
 - Git is at `~/.local/bin/git`
-- Commit as: `Boss Pickle <boss-pickle@localhost>`
+- Commit as: `Dmax <dmax@localhost>`
 - Message format: `type: description` (feat, docs, fix, refactor, test)
 - Always commit with `PATH="$HOME/.local/bin:$PATH" git ...`
 - GitHub auth (since #13): the default `gh` token — the fine-grained PAT

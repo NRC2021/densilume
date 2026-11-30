@@ -1,4 +1,4 @@
-"""Scanner acquisition module for Pickle Negatives Studio.
+"""Scanner acquisition module for Densilume Studio.
 
 Wraps `scanimage` / SANE `epkowa` for 8-bit acquisition from the
 Epson Perfection V550. 16-bit acquisition is a verified limitation

@@ -1,22 +1,22 @@
-# PickleScan — Image-Quality Benchmarks and QA Methodology
+# Densilume — Image-Quality Benchmarks and QA Methodology
 
-**Owner:** PickleQA  
+**Owner:** Loupe  
 **Task:** RES-06 (`BLG-007`)  
 **Date:** 2026-11-29  
-**Status:** Submitted for Big Pickle review / Boss Pickle acknowledgment  
+**Status:** Submitted for Bulk Loader review / Dmax acknowledgment  
 
 **Scope.** This document defines measurable benchmarks and a test architecture for
 professional film-scanning validation. It is research/documentation only; it does
 not authorize implementation and does not change `ARCHITECTURE.md`. Crate names
-below follow the proposed Rust workspace in `ARCHITECTURE.md` §3
-(`pickle-qa`, `pickle-acquire`, `pickle-film`, `pickle-color`, `pickle-restore`,
-`pickle-archive`, `pickle-pipeline`, `pickle-types`).
+below follow the proposed Rust workspace in `ARCHITECTURE.md` §3 (the QA,
+acquisition, film, color, restoration, archive, pipeline, and shared types
+crates).
 
 **Claim policy.** Labels follow `research/SOURCES.md`: **Verified**, **Marketing
 claim**, **Unverified**, **Contradicted**. Thresholds are explicitly marked
 either **Standards-derived (Verified)** or **Project proposal**. A threshold
 proposal is not a standard requirement and is not an acceptance criterion until
-Boss Pickle approves it. "Marketing claim" is never ground truth. Where a
+Dmax approves it. "Marketing claim" is never ground truth. Where a
 paywalled ISO text was not available in this session, a public ISO abstract,
 ISO preview, or an independent guideline that quotes the standard is cited and
 the limitation is stated.
@@ -25,8 +25,8 @@ the limitation is stated.
 
 | Label | Meaning in this document |
 |-------|--------------------------|
-| **Standards-derived (Verified)** | A published criterion or definition from a cited standard/guideline. It describes the *measurement setup*, not a claim that PickleScan already conforms. |
-| **Project proposal** | PickleQA's proposed gate, intentionally provisional; calibrate against a real baseline before hardening. |
+| **Standards-derived (Verified)** | A published criterion or definition from a cited standard/guideline. It describes the *measurement setup*, not a claim that Densilume already conforms. |
+| **Project proposal** | Loupe's proposed gate, intentionally provisional; calibrate against a real baseline before hardening. |
 | **Project requirement** | A deterministic engineering invariant (e.g. no silent precision loss, no panic on typed hardware errors). |
 
 ---
@@ -73,8 +73,8 @@ comparisons.
   declared precision: 16-bit mono and 48-bit RGB paths never silently become
   8-bit/24-bit, and a lossless path preserves exact codes.
 - **Procedure.** Feed synthetic 16-bit ramps, step ramps, and random code
-  patterns through `pickle-acquire` with a mocked SANE backend and through the
-  `pickle-types` image constructors. Compare output arrays element-by-element.
+  patterns through the acquisition module with a mocked SANE backend and through
+  the shared types module's image constructors. Compare output arrays element-by-element.
   Assert declared pixel format, bytes-per-sample, endianness, and no clipping
   of codes 0 and 65535 in a lossless configuration. Repeat with a real device
   only where the backend declares high-bit-depth support.
@@ -246,10 +246,10 @@ comparisons.
 
 #### C1. ICC transform conformance and reproducibility
 
-- **Definition.** Per-pixel agreement of PickleScan's ICC transforms with a
+- **Definition.** Per-pixel agreement of Densilume's ICC transforms with a
   pinned reference CMM, and exact preservation of profile bytes in the
   pipeline record.
-- **Procedure.** Through `pickle-color`, transform synthetic patch sets across
+- **Procedure.** Through the color module, transform synthetic patch sets across
   pinned v2/v4 profiles using lcms2 with fixed flags/rendering intents; compare
   against independently generated reference values. Verify profile ID/hash is
   stored in `PipelineDocument` and that processing is deterministic for a
@@ -402,7 +402,7 @@ comparisons.
 - **Procedure.** Parse exported files independently of the writer. Check TIFF
   ICC tag 34675 and DNG `AsShotICCProfile` (50831) / `CurrentICCProfile`
   (50833); verify embedded profile bytes equal the pinned profile blob. Check
-  FADGI "Embedded Metadata in TIFF Images" recommended fields and PickleScan's
+  FADGI "Embedded Metadata in TIFF Images" recommended fields and Densilume's
   own capability snapshot/pipeline hash fields.
 - **Threshold.** **Project requirement:** profile bytes exact; all declared
   required fields present and parseable. **Project proposal:** warn, not fail,
@@ -470,7 +470,7 @@ comparisons.
 
 #### L1. Linux compatibility
 
-- **Definition.** PickleScan builds, discovers devices, and reports capability
+- **Definition.** Densilume builds, discovers devices, and reports capability
   consistently on pinned Linux environments.
 - **Procedure.** CI matrix: Ubuntu 22.04 LTS, 24.04 LTS, and 26.04 LTS (session
   environment) with pinned kernel, `libsane`, SANE backend versions, libusb,
@@ -494,7 +494,7 @@ comparisons.
   jam/no-docs, cancellation, permission denial, and unexpected unplug.
 - **Procedure.** Use a mock SANE backend to inject each status at each API
   boundary (`sane_open`, `sane_start`, `sane_read`); assert typed error
-  propagation into `pickle-pipeline`, no partial file written as "complete",
+  propagation into the pipeline, no partial file written as "complete",
   and successful resume of a partial batch from the last committed frame.
   On HIL, repeat safe cases: unplug/replug, cover open, and operator cancel.
 - **Threshold.** **Project requirement:** no panic, no silent data loss,
@@ -514,7 +514,7 @@ comparisons.
 
 | Fixture class | Use | Legal / provenance status now | Action |
 |---------------|-----|-------------------------------|--------|
-| Synthetic ramps, patches, pipelines, defect overlays with masks (A2, C1, O1–O3, P1–P2, R1–R3, L2 mock) | Unit/integration/regression | Own generation; license to be recorded by PickleDocs (recommend CC0 or GPL-compatible for data) | Generate deterministically from seeded scripts; store script hash + RNG seed. |
+| Synthetic ramps, patches, pipelines, defect overlays with masks (A2, C1, O1–O3, P1–P2, R1–R3, L2 mock) | Unit/integration/regression | Own generation; license to be recorded by Rebate (recommend CC0 or GPL-compatible for data) | Generate deterministically from seeded scripts; store script hash + RNG seed. |
 | FADGI Technical Guidelines 3rd ed. (2023) and OpenDICE criteria | Threshold provenance, target/software methodology | **CC0 1.0 Universal** (Verified — https://www.digitizationguidelines.gov/guidelines/FADGITechnicalGuidelinesforDigitizingCulturalHeritageMaterials_ThirdEdition_05092023.pdf — accessed 2026-11-29) | Safe to quote and mirror; record edition. |
 | IT8 / ISO 12641 targets and certified data | C2, C3, F1 support | Physical target not owned; standards themselves are paywalled, public previews used | Purchase/borrow one transmissive and one reflective target; pin certificate/data-file hash. Do not fabricate target values. |
 | Physical reference negatives (exposure series on known emulsions) | F1–F3, VAL-001/002/003 | **Not available initially** | Produce in-house when hardware/film budget exists; record stock, ISO, lab, date, storage. Until then, F1–F3 are design-only. |
@@ -527,7 +527,7 @@ comparisons.
 license ID, download date, SHA-256, and permitted use (unit / CI / external
 evaluation / distribution). Non-commercial or unclear-license sets are never
 silently copied into the repository. The license register is owned by
-PickleDocs (`docs/licenses/REGISTER.md`); RES-06 only defines what must be
+Rebate (`docs/licenses/REGISTER.md`); RES-06 only defines what must be
 recorded.
 
 ### 2.2 Desk-check tier vs hardware-test tier
@@ -560,7 +560,7 @@ profile/model changes are accepted. Missing hardware is reported as
 
 ### 3.1 Crate and module layout proposal
 
-- `pickle-qa` owns:
+- The QA crate owns:
   - `metrics` — pure functions for ΔE00, SNR/rms, SFR, registration residual,
     mask precision/recall/IoU/EMD, PSNR/SSIM/LPIPS wrapper, NPS/grain metrics,
     checksum helpers. No I/O in metric functions.
@@ -571,7 +571,7 @@ profile/model changes are accepted. Missing hardware is reported as
   - `hardware_tests` — feature-gated (`hardware-in-loop`) tests behind a
     compile feature and an explicit environment flag.
 - Conformance tests are attached to each interface per `ARCHITECTURE.md` §5.6;
-  PickleQA owns them, module owners keep implementations free to change behind
+  Loupe owns them, module owners keep implementations free to change behind
   the versioned contract.
 
 ### 3.2 CI jobs
@@ -609,7 +609,7 @@ runner` and the integration review sees that status.
   metrics, regressions highlighted, `NOT_RUN` entries explicit).
 - The Markdown summary is attached to the integration review / PR checklist;
   release candidates also attach signed-off device reports and visual contact
-  sheets. A red metric blocks merge unless Boss Pickle records a waiver.
+  sheets. A red metric blocks merge unless Dmax records a waiver.
 - Reports distinguish `FAIL` (threshold missed), `NOT_RUN` (missing tier), and
   `WAIVED` (explicit approval), so a green CI run cannot hide absent hardware
   evidence.
@@ -641,7 +641,7 @@ runner` and the integration review sees that status.
    work shows models trained on naïve synthetic damage smooth grain and shift
    colour, and that even expert review is needed to judge realism
    (Verified — https://arxiv.org/html/2302.10004 — accessed 2026-11-29).
-5. **IR honesty.** IR-assisted detection is enabled only when RES-02/PickleCore
+5. **IR honesty.** IR-assisted detection is enabled only when RES-02/Emulsion
    provides verified IR capability for that device/film combination. Silver-based
    B&W must decline IR with a recorded reason; AI/traditional pathways remain
    selectable. IR masks are scored with the same R1/R2 metrics, not assumed
@@ -664,10 +664,10 @@ Protocol:
    same lamp warm-up, same calibration state, same resolution + bit depth +
    colour mode, same crop, same output format/bit depth/profile embedding, same
    host OS/driver/backend versions. Record all settings and version strings.
-2. Run two modes: (a) vendor defaults vs PickleScan defaults; (b) best-effort
+2. Run two modes: (a) vendor defaults vs Densilume defaults; (b) best-effort
    tuned settings for each product with the *same* number of operator attempts
    and a logged tuning log. Never compare vendor defaults to a hand-tuned
-   PickleScan pipeline without saying so.
+   Densilume pipeline without saying so.
 3. Randomize order and blind the evaluator when scoring. Include a no-restoration
    control so each product's restoration effect is isolated.
 4. Score the same objective metrics used above: A1/A3–A6 on targets, F1–F3 on
@@ -684,12 +684,12 @@ Protocol:
 
 ---
 
-## Open questions for Boss Pickle
+## Open questions for Dmax
 
 1. **Threshold authority:** approve, reject, or revise the **Project proposal**
    gates (especially F1 ≤5/≤10 ΔE00, R1 precision/recall/F1, R2 ≤0.05% false
    positives, P2 memory envelope). Which ADR records them?
-2. **Conformance target:** should PickleScan aim at FADGI 3-star / ISO 19264-1
+2. **Conformance target:** should Densilume aim at FADGI 3-star / ISO 19264-1
    Level B as the declared baseline, with 4-star/Level A as stretch, or avoid
    any conformance claim until a certified target+software program exists?
 3. **Budget/fixtures:** authorize purchase of a transmissive IT8/ISO 12641
@@ -701,7 +701,7 @@ Protocol:
    runner and who may operate it; confirm whether any second scanner is
    available for VAL-004/C3 cross-device work.
 5. **Licence audit:** decide whether CC BY-NC-SA and ambiguous-licence datasets
-   may be used only externally or not at all; PickleDocs must rule before any
+   may be used only externally or not at all; Rebate must rule before any
    fixture is bundled.
 6. **Panel review:** appoint the human review panel and define sign-off rules
    for grain/colour acceptance (REST-007, FILM-012).

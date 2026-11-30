@@ -1,1 +1,1 @@
-# Pickle Negatives Studio
+# Densilume Studio

@@ -1,14 +1,14 @@
 # RES-03 — Negative Inversion Architecture (Color Negatives, B&W Negatives, Positives)
 
-**Owner:** PickleFilm  
+**Owner:** Sprocket  
 **Task:** RES-03 (BLG-004 / FILM-001..012 input)  
 **Date:** 2026-11-29  
-**Status:** Submitted for Big Pickle review / Boss Pickle acknowledgment  
+**Status:** Submitted for Bulk Loader review / Dmax acknowledgment  
 
 **Scope:** Research only. No code, no interface specification, no modification of
 `ARCHITECTURE.md`, `TASK_BOARD.md`, or other agents' deliverables. This document
-recommends an architecture for Phase 3 and identifies decisions reserved to Boss
-Pickle. Where PickleColor or PickleRestore are mentioned, only interaction
+recommends an architecture for Phase 3 and identifies decisions reserved to
+Dmax. Where Chroma or Fixer are mentioned, only interaction
 points are named; their internals are deliberately not defined here.
 
 **Claim-label discipline:** All substantive sourced claims carry the labels
@@ -36,9 +36,9 @@ AcquiredFrame (immutable, high-bit, encoded)
   → inverse per-channel characteristic curve → relative log scene exposure
   → 3×3 cross-talk correction (density/log domain) + regularized offsets
   → scene-referred working RGB / XYZ (float, explicit color space)
-  → exposure/contrast/rendering controls (PickleFilm parameters)
-  → hand off to PickleColor for ICC/display output
-  → apply PickleRestore masks in acquired-frame coordinates
+  → exposure/contrast/rendering controls (Sprocket parameters)
+  → hand off to Chroma for ICC/display output
+  → apply Fixer masks in acquired-frame coordinates
 ```
 
 This is closest to documented industrial practice (Agfa's patented scanner
@@ -249,7 +249,7 @@ Notes: Conclusion drawn directly from the cited descriptions of masking,
 | **B. Matrix + tone curves** (recommended default) | Base/mask subtraction → inverse curves → regularized 3×3 matrix in log/density space → tone curves | Strong; matches documented industrial pipelines [S4][S5] | Very good; all coefficients versioned | Very good; smooth curves avoid posterization [S5] | Medium | Default color-negative engine |
 | **C. Density-based color modeling** | Explicit dye absorption/mask/interimage model, possibly fitted from densitometry or multispectral scans | Highest theoretical accuracy; unresolved metamerism for RGB-only scans | Good if model + measurement protocol pinned | Good; math is density-domain | High–very high | Research/long-term advanced path; reference for validating B |
 | **D. Reference-scan 3D LUT** | Fit scanner RGB → scene-referred XYZ/RGB from IT8/step-wedge exposures on the actual film, using the actual scanner | Excellent **for that film/scanner/illuminant/batch combination** | Brittle if any condition changes; must store full conditions | Fine with float LUT + tetrahedral interpolation; LUT size/memory cost | Medium–high | Used for "validated" profiles and lab-grade presets; not a universal stock profile |
-| **E. ICC / IT8-assisted** | IT8.7/1 or /2 scanner characterization, ICC PCS Lab/XYZ, DeviceLink/lcms2 for rendering | Strong color management and interoperability, but an ICC profile alone does **not** invert a negative | Excellent if profile versions pinned | lcms2 supports high-bit transforms; wrong pipeline order can destroy scene-referred data | Medium | PickleColor responsibility; PickleFilm hands off a scene-referred buffer |
+| **E. ICC / IT8-assisted** | IT8.7/1 or /2 scanner characterization, ICC PCS Lab/XYZ, DeviceLink/lcms2 for rendering | Strong color management and interoperability, but an ICC profile alone does **not** invert a negative | Excellent if profile versions pinned | lcms2 supports high-bit transforms; wrong pipeline order can destroy scene-referred data | Medium | Chroma responsibility; Sprocket hands off a scene-referred buffer |
 
 Tradeoff notes (Proposal):
 
@@ -258,7 +258,7 @@ Tradeoff notes (Proposal):
   reference scan exists.
 - Option D should be the **promotion path** from `experimental`/`provisional` to
   `validated`, not the default for every user-supplied profile.
-- Option E must be coordinated with PickleColor: ICC transforms connect color
+- Option E must be coordinated with Chroma: ICC transforms connect color
   encodings [S6]; they are not a substitute for mask removal or the inverse film
   curve. Negative Lab Pro's documentation that RAW DNG profiles let it act on
   linear XYZ data and control mask neutralization is documented software
@@ -281,17 +281,17 @@ Notes: ICC page states the specification defines profiles connecting color
 
 ---
 
-## 4. Concrete pipeline design compatible with PickleScan
+## 4. Concrete pipeline design compatible with Densilume
 
 ### 4.1 Inputs (Proposal)
 
 | Input | Required content | Notes |
 |---|---|---|
-| `AcquiredFrame` | Immutable acquired bytes, bit depth, pixel format, encoding gamma/transfer, illuminant/color-filter metadata if known, capability snapshot | From `pickle-acquire`; no silent 8-bit reduction (ARCHITECTURE §1, backlog ACQ-006/007) |
+| `AcquiredFrame` | Immutable acquired bytes, bit depth, pixel format, encoding gamma/transfer, illuminant/color-filter metadata if known, capability snapshot | From the acquisition module; no silent 8-bit reduction (ARCHITECTURE §1, backlog ACQ-006/007) |
 | Film profile | Versioned `FilmProfile` per §7; selected by user metadata or explicit choice | Never auto-select from brand resemblance alone |
 | Base/rebate analysis | Per-channel D-min/base estimate, sampled region, confidence, exclusion of edge printing/sprocket areas | Feeds `D_min,c`; can be overridden with recorded reason |
 | Calibration/reference data (optional) | Flat/clear-beam field, IT8.7/1 or /2 target scan, step wedge, densitometer readings | Required before a profile is marked `validated` |
-| Restoration masks (optional) | Non-destructive masks in acquired-frame coordinates from PickleRestore | Applied late; see §4.4 |
+| Restoration masks (optional) | Non-destructive masks in acquired-frame coordinates from Fixer | Applied late; see §4.4 |
 
 ### 4.2 Stages and intermediate representation (Proposal)
 
@@ -306,16 +306,16 @@ bytes are never overwritten.
 | S2 Density | `D_c = −log10(clamp(t_c, ε, 1))` | Scanner-channel optical density, float | `epsilon`, `reference_white` |
 | S3 Mask/base removal | `d_c = D_c − D_min,c`; optional low-order illumination field only | Mask-corrected density, float | `base_mode`, `illumination_order`, `mask_model` |
 | S4 Characteristic inversion | Monotone smooth spline per channel, clamped to measured domain | Relative log scene exposure `e_c` (scene-referred, unbounded except physical domain) | `curve_id`, knots, interpolation, `domain`, `batch_shift` |
-| S5 Cross-talk | `ℓ = M · e + b`; optional bounded nonlinear cross-terms for experimental stocks | Scene-referred log exposure → linear working RGB/XYZ (e.g. CIE XYZ or linear Rec.2020; PickleColor to confirm) | 3×3 `M`, offset `b`, regularization, iteration count |
+| S5 Cross-talk | `ℓ = M · e + b`; optional bounded nonlinear cross-terms for experimental stocks | Scene-referred log exposure → linear working RGB/XYZ (e.g. CIE XYZ or linear Rec.2020; Chroma to confirm) | 3×3 `M`, offset `b`, regularization, iteration count |
 | S6 Render controls | Exposure, contrast, shadow/highlight rolloff, optional print-like tone style | Scene-referred linear working space with applied creative tone parameters | versioned named preset + numeric parameters |
 | S7 Detail/grain | Optional grain-aware high-pass/sharpening; defaults conservative | Scene-referred working image, high bit depth | `detail_amount`, grain threshold/PSD basis |
-| S8 Handoff/export | To PickleColor for ICC/display transform; to PickleArchive for TIFF/DNG export | Display-referred output **only** at final export; embedded profile + metadata | `output_encoding`, `rendering_intent`, ICC profile IDs |
+| S8 Handoff/export | To Chroma for ICC/display transform; to Sleeve for TIFF/DNG export | Display-referred output **only** at final export; embedded profile + metadata | `output_encoding`, `rendering_intent`, ICC profile IDs |
 
 **Critical representation rule (Proposal):** scene-referred data exists from S5
 through S7. Display-referred/ICC processing belongs after inversion; applying an
 output ICC transform to the raw negative before mask removal would bake in a
 positive-image assumption. This ordering must be confirmed in the
-`color`/`film-processing` interface specs by Boss Pickle and PickleColor
+`color`/`film-processing` interface specs by Dmax and Chroma
 (ARCHITECTURE §8; backlog COLOR-001, FILM-001).
 
 ### 4.3 Parameter and reproducibility requirements (Proposal)
@@ -334,7 +334,7 @@ Every applied inversion is a `ProcessingNode` containing:
 No hidden per-image auto-correction: any auto-estimate is written into the node
 as an explicit parameter with confidence and can be reproduced from stored data.
 This follows the project rule "no hidden per-image heuristics that break
-reproducibility" (`AGENTS/02-picklefilm.md`).
+reproducibility" (`AGENTS/02-sprocket.md`).
 
 ### 4.4 Outputs (Proposal)
 
@@ -348,15 +348,15 @@ reproducibility" (`AGENTS/02-picklefilm.md`).
 
 ### 4.5 Interaction boundaries (names only; no module definitions)
 
-- **PickleColor:** PickleFilm requests/consumes explicit color-space conversion
+- **Chroma:** Sprocket requests/consumes explicit color-space conversion
   and ICC/IT8 services (S0 transfer-function information, S5 working-space
-  definition, S8 display transform). PickleFilm does not implement ICC engines,
-  generic white balance, or display tone curves owned by PickleColor. Density
-  primitives may be shared if PickleColor exposes them in `spec/`.
-- **PickleRestore:** PickleFilm consumes non-destructive masks keyed to the
+  definition, S8 display transform). Sprocket does not implement ICC engines,
+  generic white balance, or display tone curves owned by Chroma. Density
+  primitives may be shared if Chroma exposes them in `spec/`.
+- **Fixer:** Sprocket consumes non-destructive masks keyed to the
   immutable acquired frame and applies them after S5/S7, with provenance stored
-  in the node. PickleFilm may emit density-domain confidence maps as an input to
-  defect detection, but mask generation remains PickleRestore's responsibility.
+  in the node. Sprocket may emit density-domain confidence maps as an input to
+  defect detection, but mask generation remains Fixer's responsibility.
   IR-assisted pathways must be capability-gated (ARCHITECTURE §7; RES-02/RES-04).
 
 ---
@@ -477,7 +477,7 @@ Accessed: 2026-11-29
 ## 7. Film profile data model (Proposal for FILM-006)
 
 `FilmProfile` should be a versioned, content-addressed document (schema owned via
-Boss Pickle/`pickle-types` process; content curated by PickleFilm/PickleArchive).
+the Dmax/shared types process; content curated by Sprocket/Sleeve).
 Minimum fields:
 
 | Group | Fields |
@@ -559,7 +559,7 @@ Notes: Datasheet resemblance, country-of-origin marks, rebate DX codes and
 2. Record country of manufacture, DX code, rebate edge markings and lot/date
    code from actual rolls.
 3. Run controlled sensitometric reference exposures on both candidate stocks
-   with identical illumination, processing and scanning (PickleQA + PickleFilm).
+   with identical illumination, processing and scanning (Loupe + Sprocket).
 4. Record findings in `identity_evidence[]`; keep `identity_status = unknown` if
    any link is inferential.
 5. Create separate profiles. A shared "family preset" may reuse *structure*,
@@ -652,7 +652,7 @@ Notes: Design caution, not a statement that the settings are wrong.
    intermediate LUTs. Agfa links 8-bit log transformations and histogram gaps to
    posterisation [S5].
 7. **QA reporting:** diagnostics sidecar records granularity ratio, PSD
-   retention, clipping counts and any smoothing applied, so PickleQA can block
+   retention, clipping counts and any smoothing applied, so Loupe can block
    regressions (FILM-012).
 
 ```
@@ -677,15 +677,15 @@ Notes: Patent discussion of tone curves, posterisation and spline fitting.
 
 ---
 
-## Open questions for Boss Pickle
+## Open questions for Dmax
 
 1. Approve Option B (density-domain base removal + inverse curves + 3×3 matrix)
    as the Phase 3 default, with Option D reserved for validated profiles?
 2. Rule on pipeline order: inversion → scene-referred working space →
-   PickleColor ICC/rendering → export. Confirm against PickleColor's RES-05 and
+   Chroma ICC/rendering → export. Confirm against Chroma's RES-05 and
    the eventual `color` interface spec (ARCHITECTURE §8; COLOR-001).
-3. Who owns `FilmProfile` schema fields in `pickle-types`: Boss Pickle approves,
-   PickleFilm proposes, PickleArchive stores? Confirm change-control path.
+3. Who owns `FilmProfile` schema fields in the shared types module: Dmax
+   approves, Sprocket proposes, Sleeve stores? Confirm change-control path.
 4. What evidence threshold promotes a profile from `experimental` →
    `provisional` → `validated`, and who supplies IT8/step-wedge reference scans
    and densitometry?
@@ -695,7 +695,7 @@ Notes: Patent discussion of tone curves, posterisation and spline fitting.
    identity: separate profiles only, or also a clearly-labeled "family preset"?
 7. Is a future spectral/multispectral capture path (Option C) in scope for
    research/innovation backlog, given hardware and cost constraints?
-8. How should PickleRestore masks be keyed and versioned when inversion changes
+8. How should Fixer masks be keyed and versioned when inversion changes
    image geometry/coordinate interpretation? (Interface names only; no module
    definitions here.)
 9. Licensing/attribution policy for community-contributed profiles and reference
@@ -705,7 +705,7 @@ Notes: Patent discussion of tone curves, posterisation and spline fitting.
 
 ## Validation experiments needed
 
-All experiments are proposals to be specified with PickleQA; they are not
+All experiments are proposals to be specified with Loupe; they are not
 authorization to implement.
 
 1. **Reference sensitometry:** expose IT8.7/1 transmission and/or IT8.7/2

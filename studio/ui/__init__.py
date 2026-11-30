@@ -1,1 +1,1 @@
-# Pickle Negatives Studio — UI components
+# Densilume Studio — UI components

@@ -1,6 +1,6 @@
 # Internal Interface Specifications
 
-**Status:** Placeholder — no interface is approved until Boss Pickle signs off.
+**Status:** Placeholder — no interface is approved until Dmax signs off.
 
 This directory will hold versioned interface contracts for:
 
@@ -15,4 +15,4 @@ This directory will hold versioned interface contracts for:
 
 Each approved spec must define: version, owner, input/output types, units,
 color-space expectations, error behavior, side effects, and a conformance test
-owned by PickleQA. No agent may implement against an undocumented interface.
+owned by Loupe. No agent may implement against an undocumented interface.

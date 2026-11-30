@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Pickle Negatives Studio will be documented in this file.
+All notable changes to Densilume Studio will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -90,6 +90,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Renamed to Densilume Studio** (GitHub #44): the project is renamed
+  to Densilume Studio — owner-directed naming decision (2026-11-30) with
+  a full purge of the old naming; all prior naming is superseded. The
+  launcher is now `densilume` and settings live at
+  `~/.config/densilume/settings.json`.
 - **The preview is a separate window again, not an inline panel**
   (owner decision, ADR-0009): the Scan page's inline preview (PR #49)
   is replaced by the preview window above; the Scan page keeps
@@ -253,8 +258,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from README.md; screenshots are marked TODO placeholders.
 - **Installation scripts** (GitHub #6): `install.sh` and `uninstall.sh`
   at the repo root — fully user-local (no sudo), idempotent clean-copy
-  install to `~/.local/share/pickle-negatives/` with a launcher at
-  `~/.local/bin/pickle-negatives-studio`, a `.desktop` entry, and the
+  install to `~/.local/share/densilume/` with a launcher at
+  `~/.local/bin/densilume`, a `.desktop` entry, and the
   hicolor icon. Required dependencies (python3, Pillow, GTK4 +
   libadwaita) abort the install when missing; scanimage and the
   converter adapters are honest warnings only. `uninstall.sh` removes
@@ -275,7 +280,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `studio/icc.py` resolves the profile choice (sRGB, Adobe RGB, ProPhoto,
   custom `.icc`/`.icm` file) to validated bytes — reusing the profiles
   already on this system (`/usr/share/color/icc`), with a user-local
-  override dir (`~/.local/opt/pickle-negatives/share/icc/`) searched
+  override dir (`~/.local/opt/densilume/share/icc/`) searched
   first and a built-in LittleCMS sRGB fallback so the default is always
   available. The selected profile is embedded into the archived positive
   via PIL's `icc_profile` (TIFF and JPEG; the archived original scan
@@ -286,7 +291,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   profiles drop out of the list honestly, like unavailable adapters.
 - **User settings persistence** (GitHub #3): new stdlib-only
   `studio/settings.py` stores GUI state at
-  `~/.config/pickle-negatives/settings.json` — loaded at startup, saved
+  `~/.config/densilume/settings.json` — loaded at startup, saved
   atomically on every change, immune to corrupt files. The Scan
   (resolution, source), Convert/Queue (adapter checkboxes), Export
   (contact-sheet toggle, JPEG quality — new SpinRow, previously
@@ -314,17 +319,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Project roles renamed** (2026-11-29, directed by River): **Boss
-  Pickle** is now the project agent (AI coordinator, reviewer, and
+- **Project roles renamed** (2026-11-29, directed by River): **Dmax**
+  is now the project agent (AI coordinator, reviewer, and
   committer — this repo's agent works under that name), and **River /
-  Luz** is the human account owner with ultimate authority. The Big
-  Pickle coordinator persona is retired and merged into Boss Pickle
-  (`AGENTS/big-pickle.md` retained as history). Living documents
+  Luz** is the human account owner with ultimate authority. The Bulk
+  Loader coordinator persona is retired and merged into Dmax
+  (`AGENTS/bulk-loader.md` retained as history). Living documents
   (AGENTS.md, README.md, ROADMAP.md, TASK_BOARD.md, CLAUDE.md,
   docs/standards.md, agent charters) now reflect this; historical
   records (ADRs, completed task rows, prepared-by lines) keep the names
   that were accurate at the time. Commits are now signed
-  `Boss Pickle <boss-pickle@localhost>`.
+  `Dmax <dmax@localhost>`.
 
 - **FilmScanKit licensing resolved** (GitHub #7): the account owner's
   clean-room FilmScanKit project now carries a canonical GPL-3.0
@@ -404,7 +409,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added — First functional release
 
-**Pickle Negatives Studio** — a GTK4/libadwaita desktop application for
+**Densilume Studio** — a GTK4/libadwaita desktop application for
 scanning, converting, comparing, and archiving photographic film negatives
 on Linux.
 
@@ -434,8 +439,8 @@ on Linux.
 - **Calibration** — measure film base density (Dmin) from unexposed film; generate darktable XMP preset
 
 #### Infrastructure
-- Tools persisted to `~/.local/opt/pickle-negatives/` with SHA-256 manifest
-- Desktop launcher at `~/.local/bin/pickle-negatives-studio`
+- Tools persisted to `~/.local/opt/densilume/` with SHA-256 manifest
+- Desktop launcher at `~/.local/bin/densilume`
 - `.desktop` file registered in GNOME (pin-able to dock)
 - Legal compliance analysis for all dependency licenses (GPL-3.0, MPL-2.0)
 - Five converter trials documented in `research/converter_trials.md`
@@ -458,7 +463,7 @@ on Linux.
 
 No fixed number yet. Open and parked work is tracked in GitHub Issues
 and `backlog/implementation_backlog.md`; the next release will not be
-cut until all open issues are resolved. Parked pending a Boss Pickle
+cut until all open issues are resolved. Parked pending a Dmax
 decision: infrared/hardware ICE (blocked on a driver path that exposes
 the IR channel). Frame-detection sensitivity controls are no longer
 parked — they landed in the preview window (see Unreleased).

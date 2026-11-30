@@ -26,7 +26,7 @@ texture below; bounds sit well above measurement, but far below the
 No test touches the scanner (hard constraint); every synthetic
 image is a real PIL-written TIFF ≥ 1000 bytes.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/34
+Issue: https://github.com/NRC2021/densilume/issues/34
 
 Run from the repo root:
 

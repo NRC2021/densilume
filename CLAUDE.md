@@ -2,12 +2,12 @@
 
 ## Quick reference for Claude Code agents
 
-This file provides the essential context for working on Pickle Negatives.
+This file provides the essential context for working on Densilume.
 For full details, read `AGENTS.md`.
 
 ## What this project is
 
-A GTK4/libadwaita desktop application called **Pickle Negatives Studio** for
+A GTK4/libadwaita desktop application called **Densilume Studio** for
 scanning, converting, comparing, and archiving film negatives on Linux
 (Ubuntu 26.04). It orchestrates five existing open-source converter tools
 (NegPy, darktable, Negative Vibes, minilab, FilmScanKit) and wraps SANE
@@ -35,7 +35,7 @@ for 8-bit scanner acquisition from an Epson Perfection V550.
 python3 -m studio
 
 # Or via launcher
-~/.local/bin/pickle-negatives-studio
+~/.local/bin/densilume
 
 # Test adapters
 python3 -c "
@@ -58,11 +58,11 @@ print(is_scanner_healthy())
 - GPL-3.0 license
 - No sudo, no pip, no VueScan, no reverse engineering
 - Original scans are never modified
-- Git at `~/.local/bin/git`; commit as `Boss Pickle <boss-pickle@localhost>`
+- Git at `~/.local/bin/git`; commit as `Dmax <dmax@localhost>`
 - 16-bit acquisition is a verified hardware limitation — don't try to "fix" it
 - Current release: 1.0.1 (2026-11-29); the next release has no fixed
   number yet — it waits until all open GitHub Issues are resolved
 
 ## Dependencies (external, not bundled)
 
-Tools at `~/.local/opt/pickle-negatives/` — see `AGENTS.md` for full list.
+Tools at `~/.local/opt/densilume/` — see `AGENTS.md` for full list.

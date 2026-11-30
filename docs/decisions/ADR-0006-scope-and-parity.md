@@ -1,13 +1,13 @@
 # ADR-0006 — Product Scope and SilverFast Parity Limits
 
-**Status:** APPROVED by Boss Pickle — 2026-11-29  
+**Status:** APPROVED by Dmax — 2026-11-29  
 **Date:** 2026-11-29  
-**Deciders:** Boss Pickle (authority), Big Pickle (preparer)  
+**Deciders:** Dmax (authority), Bulk Loader (preparer)  
 **Related:** ADR-0005 (implementation authorization)
 
 ## Context
 
-Boss Pickle wants Pickle Negatives Studio to cover "everything I can do in
+Dmax wants Densilume Studio to cover "everything I can do in
 SilverFast." Hardware and software verification on this host has established
 firm limits that the GUI must respect and communicate honestly.
 
@@ -17,7 +17,7 @@ The product targets **workflow parity** with SilverFast, using five existing
 converter tools as selectable adapters. The following gaps are verified
 limitations, not feature omissions:
 
-| SilverFast capability | Pickle Negatives Studio | Reason |
+| SilverFast capability | Densilume Studio | Reason |
 |---|---|---|
 | Scan acquisition, resolution, area, TPU, film type | Yes, via `epkowa`/`scanimage` | Verified working at 8-bit |
 | 16-bit / 48-bit capture | **Not available** | `epkowa` 16-bit transfer fails repeatably; `epsonscan2` has no depth control; `iscan` offers no 48-bit option. Verified limitation, closed as BLK-002. |
@@ -50,7 +50,7 @@ make this clear up-front rather than after a failed scan.
 
 ## Appendix — 2026-11-29 owner feature round outcome
 
-Recorded by Boss Pickle after live verification on the real V550
+Recorded by Dmax after live verification on the real V550
 (film on the flatbed, 2026-11-29). The round itself was authorized
 as ADR-0007 (issues #32–#36, PRs #37–#41; release 1.0.1). This
 appendix records how the decision table above fared.

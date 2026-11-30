@@ -30,7 +30,7 @@ come from the Scan page via ``set_scan_config``; scan completion is
 reported through the ``on_scan_completed`` callback (the Scan page
 routes outputs to Convert/Queue exactly as before).
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/55
 
 Run from the repo root:
 
@@ -63,7 +63,7 @@ from .preview_canvas import (
 )
 
 #: Window geometry and title (issue #55).
-WINDOW_TITLE = "Preview — Pickle Negatives Studio"
+WINDOW_TITLE = "Preview — Densilume Studio"
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 800
 SIDEBAR_WIDTH = 340
@@ -204,7 +204,7 @@ class PreviewWindow(Adw.Window):
             "source": "Flatbed",
             "film_type": None,
             "depth_id": "8",
-            "output_path": "/tmp/pickle_negatives_scan.tiff",
+            "output_path": "/tmp/densilume_scan.tiff",
         }
 
         self._preview_image = None   # PIL image for sampling + crops
@@ -1289,7 +1289,7 @@ class PreviewWindow(Adw.Window):
         self.set_status(f"Test scan ready: {result_path}")
         self._toast("Test scan ready")
 
-        window = Adw.Window(title="Test Scan — Pickle Negatives Studio")
+        window = Adw.Window(title="Test Scan — Densilume Studio")
         window.set_default_size(900, 700)
         window.set_transient_for(self)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -1318,7 +1318,7 @@ class PreviewWindow(Adw.Window):
         note_label = Gtk.Label(
             label=(
                 "Originals are never modified — this test file is a "
-                "disposable copy in ~/.cache/pickle-negatives/."
+                "disposable copy in ~/.cache/densilume/."
             )
         )
         note_label.set_halign(Gtk.Align.START)
@@ -1358,7 +1358,7 @@ class PreviewWindow(Adw.Window):
 
         output = Path(
             self._scan_config.get("output_path")
-            or "/tmp/pickle_negatives_scan.tiff"
+            or "/tmp/densilume_scan.tiff"
         )
         out_dir = str(output.parent)
         stem = output.stem

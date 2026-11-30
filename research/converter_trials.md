@@ -2,7 +2,7 @@
 
 **Scope:** black-box/user-level trials of existing software only. Input is the
 verified full-platen 8-bit TIFF at
-`/tmp/opencode/pickle_negatives_first_real_scan.tiff` (3392 × 4679, 24-bit RGB,
+`/tmp/opencode/densilume_first_real_scan.tiff` (3392 × 4679, 24-bit RGB,
 400 dpi, 47,613,504 bytes). No scanner access, no VueScan, no reverse
 engineering, no application code, no sudo, no pip.
 
@@ -54,7 +54,7 @@ subcommand listed many built-in looks. No GUI was launched.
 8-bit TIFF:
 
 ```
-minilab develop /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+minilab develop /tmp/opencode/densilume_first_real_scan.tiff \
   /tmp/opencode/tools/minilab/output.tif --film colour
 ```
 
@@ -94,11 +94,11 @@ curl -fL -o NegPy-0.71.1-x86_64.AppImage \
 chmod +x NegPy-0.71.1-x86_64.AppImage
 ./NegPy-0.71.1-x86_64.AppImage --appimage-extract
 NEGPY_USER_DIR=/tmp/opencode/tools/negpy/userdir QT_QPA_PLATFORM=offscreen \
-  ./squashfs-root/AppRun --render /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+  ./squashfs-root/AppRun --render /tmp/opencode/densilume_first_real_scan.tiff \
   --format jpeg --quality 92 --color-space srgb --long-edge 1600 \
   --output-dir /tmp/opencode/tools/negpy/out-preview
 NEGPY_USER_DIR=/tmp/opencode/tools/negpy/userdir QT_QPA_PLATFORM=offscreen \
-  ./squashfs-root/AppRun --render /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+  ./squashfs-root/AppRun --render /tmp/opencode/densilume_first_real_scan.tiff \
   --format tiff --bit-depth 16 --color-space srgb --original-size \
   --output-dir /tmp/opencode/tools/negpy/out-full
 ```
@@ -109,9 +109,9 @@ beside the source TIFF.
 
 Outputs:
 
-- `/tmp/opencode/tools/negpy/out-full/pickle_negatives_first_real_scan.tiff` —
+- `/tmp/opencode/tools/negpy/out-full/densilume_first_real_scan.tiff` —
   74 MiB, TIFF `uint16` RGB, 3392 × 4679, Deflate compression.
-- `/tmp/opencode/tools/negpy/out-preview/pickle_negatives_first_real_scan.jpg` —
+- `/tmp/opencode/tools/negpy/out-preview/densilume_first_real_scan.jpg` —
   369 KiB, JPEG RGB, 1159 × 1600.
 - `/tmp/opencode/tools/negpy/negpy-full-preview.jpg` — PIL-downscaled preview.
 - Logs: `render-preview.log`, `render-full.log`, `userdir/negpy.log`.
@@ -123,7 +123,7 @@ its own directory (running from elsewhere gives `ModuleNotFoundError: filmscan`)
 ```
 cd /home/river/Applications/FilmScanKit
 /home/river/.venvs/filmscan/bin/python -m filmscan.cli process \
-  /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+  /tmp/opencode/densilume_first_real_scan.tiff \
   --out /tmp/opencode/tools/negpy/filmscan-out \
   --negative --film color_negative --layout none
 ```
@@ -264,7 +264,7 @@ Exit 0. Binary: `/tmp/opencode/tools/negative-vibes/target/release/nv-cli`
 `nv-cli render` accepted the TIFF directly:
 
 ```
-nv-cli render /tmp/opencode/pickle_negatives_first_real_scan.tiff \
+nv-cli render /tmp/opencode/densilume_first_real_scan.tiff \
   -o /tmp/opencode/tools/negative-vibes/render-default.ppm \
   --dpi 400 --diagnose
 ```

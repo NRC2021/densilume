@@ -381,7 +381,7 @@ class ExportPage(Gtk.Box):
 
         # Create a timestamped subdirectory
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        archive_dir = os.path.join(output_dir, f"pickle_negatives_{timestamp}")
+        archive_dir = os.path.join(output_dir, f"densilume_{timestamp}")
 
         want_contact_sheet = self._contact_sheet_check.get_active()
         jpeg_quality = int(self._quality_spin.get_value_as_int())

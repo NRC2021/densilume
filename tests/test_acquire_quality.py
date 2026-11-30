@@ -22,7 +22,7 @@ Pinned historical bugs these tests guard:
 - Effective per-axis DPI stays computed from requested mm vs delivered
   px — never read from the TIFF tag.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/54
+Issue: https://github.com/NRC2021/densilume/issues/54
 
 Run from the repo root:
 

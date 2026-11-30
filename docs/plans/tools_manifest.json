@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "created": "2026-11-29T14:53:37-05:00",
-  "description": "Pickle Negatives Studio — persisted converter tools",
+  "description": "Densilume Studio — persisted converter tools",
   "tools": {
     "negpy": {
       "path": "bin/NegPy-0.71.1-x86_64.AppImage",

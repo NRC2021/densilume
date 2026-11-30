@@ -1,8 +1,8 @@
 # ADR-0008 — Preview UX Overhaul: Embedded, Backlit, Zoomable, Manually-Boxed Exposures
 
-**Status:** APPROVED — owner-directed (River / Luz), recorded by Boss Pickle — 2026-11-29  
+**Status:** APPROVED — owner-directed (River / Luz), recorded by Dmax — 2026-11-29  
 **Date:** 2026-11-29  
-**Deciders:** River / Luz (owner), Boss Pickle (recorder)  
+**Deciders:** River / Luz (owner), Dmax (recorder)  
 **Related:** ADR-0006 (scope limits), ADR-0007 (owner feature round)
 
 ## Context
@@ -27,7 +27,7 @@ Four issues (#44–#47) are authorized, per
 `~/.opencode/plan/preview-ux-overhaul.md`:
 
 1. **Rename (#44):** the application name becomes something film-related
-   (Big Pickle is no longer the maker). **Issue only** — the owner picks the
+   (Bulk Loader is no longer the maker). **Issue only** — the owner picks the
    name; no rename commits until then. Absorbs the parked NAME-02 check.
 2. **Preview acquisition v2 (#45):** honor the Transparency Unit source
    (backlit film previews), explicit resolution control, **per-axis effective

@@ -8,7 +8,7 @@ is a plain copy, strength 1.0 visibly changes pixels, partial
 strength blends. Inputs are never mutated or closed and a real TIFF
 on disk stays byte-identical (originals are sacred).
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/52
+Issue: https://github.com/NRC2021/densilume/issues/52
 
 Run from the repo root:
 

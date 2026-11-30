@@ -1,13 +1,13 @@
-# PickleScan — Proposed Technical Architecture
+# Densilume — Proposed Technical Architecture
 
-**Owner:** Boss Pickle (final authority)  
-**Prepared by:** Big Pickle  
-**Status:** PROPOSED — pending research findings and Boss Pickle approval  
+**Owner:** Dmax (final authority)  
+**Prepared by:** Bulk Loader  
+**Status:** PROPOSED — pending research findings and Dmax approval  
 **Phase:** 1 of 7
 
 This document is a proposal, not an approved baseline. Research assignments in
 Phase 1 will confirm or challenge the assumptions below. No implementation
-starts until Boss Pickle records an approval decision in
+starts until Dmax records an approval decision in
 `docs/decisions/ADR-0002-architecture.md`.
 
 ## 1. Architecture goals and constraints
@@ -27,7 +27,7 @@ starts until Boss Pickle records an approval decision in
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ Presentation        GTK4 desktop app (Linux) — future Windows/macOS   │
-│ (PickleUI)          Preview, frame selection, workspaces, presets     │
+│ (Platen)          Preview, frame selection, workspaces, presets     │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 │ documented UI/workflow interface
 ┌───────────────────────────────▼──────────────────────────────────────┐
@@ -36,19 +36,19 @@ starts until Boss Pickle records an approval decision in
 └───────┬───────────────────┬──────────────────┬───────────────────────┘
         │                   │                  │
 ┌───────▼────────┐ ┌────────▼───────┐ ┌────────▼─────────┐
-│ PickleFilm     │ │ PickleColor    │ │ PickleRestore    │
+│ Sprocket     │ │ Chroma    │ │ Fixer    │
 │ inversion,     │ │ ICC/IT8,       │ │ IR / AI / classic│
 │ profiles       │ │ tone, density  │ │ defect masks     │
 └───────┬────────┘ └────────┬───────┘ └────────┬─────────┘
         └──────────┬────────┴──────────┬────────┘
                    │ shared image/types│
 ┌──────────────────▼───────────────────▼───────────────────────────────┐
-│ Platform core        pickle-types: ImageBuffer, PixelFormat,         │
+│ Platform core        densilume-types: ImageBuffer, PixelFormat,         │
 │                      Metadata, Profile, PipelineDocument             │
 └───────────────────────────────┬──────────────────────────────────────┘
         ┌──────────────────────┴──────────────────────┐
 ┌───────▼──────────────┐              ┌───────────────▼────────┐
-│ PickleCore           │              │ PickleArchive          │
+│ Emulsion           │              │ Sleeve          │
 │ acquisition adapter  │              │ SQLite projects, TIFF/ │
 │ SANE → capability    │              │ DNG, checksums, search │
 │ model → raw capture  │              │ contact sheets         │
@@ -63,18 +63,18 @@ starts until Boss Pickle records an approval decision in
 
 | Crate | Owner | Responsibility |
 |-------|-------|----------------|
-| `pickle-types` | Boss Pickle + module agents | Shared immutable data types, pixel formats, metadata, errors, versioned schemas |
-| `pickle-acquire` | PickleCore | Scanner discovery, SANE transport, capability detection, calibration, multi-pass/batch acquisition |
-| `pickle-film` | PickleFilm | Negative inversion, B&W processing, positives, film profiles |
-| `pickle-color` | PickleColor | ICC transforms, IT8, white balance, curves, histograms, density |
-| `pickle-restore` | PickleRestore | IR/AI/traditional defect detection, masks, non-destructive edits |
-| `pickle-archive` | PickleArchive | Projects, roll/frame model, checksums, export, search |
-| `pickle-pipeline` | Boss Pickle | Pipeline graph execution, job orchestration, reproducibility |
-| `pickle-ui` | PickleUI | GTK4 application shell and workspaces |
-| `pickle-qa` | PickleQA | Test fixtures, image-quality metrics, regression harness |
+| `densilume-types` | Dmax + module agents | Shared immutable data types, pixel formats, metadata, errors, versioned schemas |
+| `densilume-acquire` | Emulsion | Scanner discovery, SANE transport, capability detection, calibration, multi-pass/batch acquisition |
+| `densilume-film` | Sprocket | Negative inversion, B&W processing, positives, film profiles |
+| `densilume-color` | Chroma | ICC transforms, IT8, white balance, curves, histograms, density |
+| `densilume-restore` | Fixer | IR/AI/traditional defect detection, masks, non-destructive edits |
+| `densilume-archive` | Sleeve | Projects, roll/frame model, checksums, export, search |
+| `densilume-pipeline` | Dmax | Pipeline graph execution, job orchestration, reproducibility |
+| `densilume-ui` | Platen | GTK4 application shell and workspaces |
+| `densilume-qa` | Loupe | Test fixtures, image-quality metrics, regression harness |
 
 Research and documentation are repositories of truth, not crates.
-`pickle-types` and `pickle-pipeline` are shared files: only Boss Pickle may
+`densilume-types` and `densilume-pipeline` are shared files: only Dmax may
 approve changes; changes are proposed by agents via ADR/spec update requests.
 
 ## 4. Core data model (proposed)
@@ -95,14 +95,14 @@ approve changes; changes are proposed by agents via ADR/spec update requests.
 
 1. Modules communicate only through documented, versioned interfaces in
    `spec/`. No module imports another module's private types.
-2. Image data crosses interfaces through `pickle-types` with explicit pixel
+2. Image data crosses interfaces through `densilume-types` with explicit pixel
    format and color space; implicit conversions are forbidden.
 3. Processing functions are pure where practical: input + parameters → output;
    side effects (cache, progress) are explicit.
 4. Errors are typed and propagated; hardware errors are distinguishable from
    processing errors.
 5. UI never performs image math; it edits pipeline parameters.
-6. Each interface has a conformance test maintained by PickleQA.
+6. Each interface has a conformance test maintained by Loupe.
 
 ## 6. Technology foundation
 
@@ -132,24 +132,24 @@ Three distinct, selectable (and auto-recommended) pathways:
 
 All pathways produce non-destructive masks and before/after comparison.
 
-## 8. Open questions for Boss Pickle review / Phase 1 research
+## 8. Open questions for Dmax review / Phase 1 research
 
 - Does the Epson V550 expose a usable infrared channel / Digital ICE for the
-  target film types? (PickleCore, PickleResearch)
+  target film types? (Emulsion, Lab)
 - Can SANE deliver high-bit-depth and RAW scanner data on the V550, or is a
-  device-specific path required? (PickleCore)
+  device-specific path required? (Emulsion)
 - Which inversion model is defensible for orange-mask color negatives and for
-  unusual modern emulsions? (PickleFilm)
+  unusual modern emulsions? (Sprocket)
 - Which color pipeline order (inversion ↔ ICC ↔ density correction) preserves
-  accuracy and reproducibility? (PickleColor, Boss Pickle)
+  accuracy and reproducibility? (Chroma, Dmax)
 - Which QA reference materials and metrics define "professional quality"
-  without relying on proprietary test charts? (PickleQA)
+  without relying on proprietary test charts? (Loupe)
 - Are ONNX runtime licensing and model licensing compatible with GPL-3.0 and
-  cross-platform goals? (Boss Pickle + PickleDocs audit)
+  cross-platform goals? (Dmax + Rebate audit)
 
 ## 9. Approval gate
 
-**Required before Phase 2:** Boss Pickle approval recorded in
+**Required before Phase 2:** Dmax approval recorded in
 `docs/decisions/ADR-0002-architecture.md`, confirming crate boundaries,
 shared-type ownership, color pipeline order, acquisition strategy and the
 interface specifications in `spec/`.

@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-29
-- Deciders: River / Luz (owner), Boss Pickle (agent)
+- Deciders: River / Luz (owner), Dmax (agent)
 - Supersedes: the inline-preview decision in ADR-0008 (partially)
 
 ## Context

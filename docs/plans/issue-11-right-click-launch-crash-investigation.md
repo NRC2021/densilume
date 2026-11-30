@@ -1,7 +1,7 @@
 # Investigation: Issue #11 — right-click "Open With" launch crash
 
-**Issue:** https://github.com/NRC2021/pickle-negatives/issues/11
-**Date:** 2026-11-29 · **Investigator:** Big Pickle (planner session)
+**Issue:** https://github.com/NRC2021/densilume/issues/11
+**Date:** 2026-11-29 · **Investigator:** Bulk Loader (planner session)
 **Status:** COMPLETE — root cause confirmed, fix validated by probe
 **Handoff:** [`issue-11-right-click-launch-crash-fix.md`](issue-11-right-click-launch-crash-fix.md)
 
@@ -9,7 +9,7 @@
 
 ## Goal
 
-Determine why Pickle Negatives Studio "crashes" when the user right-clicks a
+Determine why Densilume Studio "crashes" when the user right-clicks a
 TIFF in the file manager and opens it with the app, and validate a fix
 direction before writing the implementation plan.
 
@@ -31,13 +31,13 @@ that has not been probed on this host:
 
 | # | Step | Result |
 |---|------|--------|
-| 1 | `timeout 10 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff` | `GLib-GIO-CRITICAL **: This application can not open files.` — **exit 1**, no window. Reproduces the reported crash deterministically |
+| 1 | `timeout 10 ~/.local/bin/densilume ~/Downloads/Test.tiff` | `GLib-GIO-CRITICAL **: This application can not open files.` — **exit 1**, no window. Reproduces the reported crash deterministically |
 | 2 | Same with two files (`Test.tiff`, `~/Pictures/film-scans/default.tiff`) | Identical: critical + exit 1 |
-| 3 | `timeout 8 ~/.local/bin/pickle-negatives-studio` (no arguments) | **exit 124** — window stayed up the full 8 s. Baseline is healthy; only the with-file path fails |
+| 3 | `timeout 8 ~/.local/bin/densilume` (no arguments) | **exit 124** — window stayed up the full 8 s. Baseline is healthy; only the with-file path fails |
 | 4 | `timeout 8 python3 -m studio ~/Downloads/Test.tiff` | Same critical but **exit 0** — secondary bug: the module entry point swallows the exit code |
 | 5 | Audit `studio/main.py` | Line 22: `flags=Gio.ApplicationFlags.FLAGS_NONE` — the application declares it cannot open files |
-| 6 | Audit `~/.local/share/applications/pickle-negatives-studio.desktop` | `MimeType=image/tiff;` and `Exec=... %F` — the desktop integration promises the app can open files. Direct contradiction of finding 5 |
-| 7 | Audit launcher `~/.local/bin/pickle-negatives-studio` | Clean: execs `studio_entry.py`, passes `"$@"` through, no stale `GSK_RENDERER` |
+| 6 | Audit `~/.local/share/applications/densilume.desktop` | `MimeType=image/tiff;` and `Exec=... %F` — the desktop integration promises the app can open files. Direct contradiction of finding 5 |
+| 7 | Audit launcher `~/.local/bin/densilume` | Clean: execs `studio_entry.py`, passes `"$@"` through, no stale `GSK_RENDERER` |
 | 8 | `strings /usr/lib/x86_64-linux-gnu/libgio-2.0.so.0 \| grep "can not open"` | Message present in libgio — emitted by GLib's `GApplication` when positional file arguments are given without `HANDLES_OPEN` |
 | 9 | Probe: minimal `Adw.Application` with `HANDLES_OPEN` + `do_open`, launched with a TIFF | Launched cleanly, no critical, `do_open` received the file. First attempt used the common `do_open(self, files, hint)` signature and raised `TypeError: takes 3 positional arguments but 4 were given` — **this PyGObject build passes `(files, n_files, hint)`** |
 | 10 | Check for stale processes / squatted D-Bus name (`pgrep`, `ListNames`, `~/.local/share/dbus-1/services`) | None found |
@@ -75,7 +75,7 @@ that has not been probed on this host:
 - **Stale D-Bus name squatting** — no leftover processes or bus names. A
   one-off `Failed to register … No such interface 'org.gtk.Actions'` error
   appeared only when two instances were launched *simultaneously* (race on
-  the `org.picklenegatives.Studio` name). **Operational note for all future
+  the `org.densilume.Studio` name). **Operational note for all future
   agents: never start two instances at the same time while testing.**
 
 ## Fix direction (validated)

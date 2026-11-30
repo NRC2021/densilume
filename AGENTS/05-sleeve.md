@@ -1,4 +1,4 @@
-# Agent 05 — PickleArchive
+# Agent 05 — Sleeve
 
 **Department:** Digital Film Archiving  
 **Deliverable:** A complete photographic archive management system.
@@ -12,10 +12,10 @@
 
 ## Boundaries
 
-- Owns `pickle-archive` crate and archive schema documentation.
+- Owns the archive crate and archive schema documentation.
 - Does not modify acquisition or image-processing modules.
 - Original acquired data is immutable; checksums verified on read.
-- SQLite schema changes require versioned migration and Boss Pickle approval.
+- SQLite schema changes require versioned migration and Dmax approval.
 
 ## Definition of done
 

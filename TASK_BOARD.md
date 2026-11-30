@@ -1,19 +1,19 @@
-# Pickle Negatives Task Board
+# Densilume Task Board
 
-**Maintainer / reviewer:** Boss Pickle (agent)  
+**Maintainer / reviewer:** Dmax (agent)  
 **Owner:** River / Luz  
 **Columns:** Backlog · Assigned · In progress · Awaiting review · Blocked · Completed
 
 ## Status note (2026-11-29)
 
 [ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md) is
-**approved**: implementation of Pickle Negatives Studio is authorized.
+**approved**: implementation of Densilume Studio is authorized.
 This supersedes the "no application code" restriction in ADR-0003; the
 "reuse existing software" principle remains in force. The canonical name is
-**Pickle Negatives** ([ADR-0004](docs/decisions/ADR-0004-project-name.md)).
+**Densilume** ([ADR-0004](docs/decisions/ADR-0004-project-name.md)).
 
 Current implementation plan:
-[`docs/plans/pickle-negatives-studio.md`](docs/plans/pickle-negatives-studio.md).
+[`docs/plans/densilume.md`](docs/plans/densilume.md).
 
 **Owner feature round (2026-11-29, ADR-0007):** output depth, preview/
 frame scanning, multi-pass align & merge authorized as issues #32–#36;
@@ -32,6 +32,11 @@ sharpen/grain, Smart Heal, color picker) + UI polish. Issues
 #52–#56; plan:
 [`docs/plans/preview-window-v2-and-adjustments.md`](docs/plans/preview-window-v2-and-adjustments.md).
 
+**Renamed to Densilume Studio (2026-11-30, REN-44 / [GitHub
+#44](https://github.com/NRC2021/densilume/issues/44)):** owner-directed
+naming decision; full purge of the old naming across the project.
+Execution plan: `~/.opencode/plan/rename-to-densilume.md`.
+
 ## Blocked
 
 _None currently open._ BLK-001, BLK-002, BLK-004 and BLK-005 are
@@ -48,17 +53,16 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
-| IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
-| NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing — absorbed by the rename issue #44 |
-| REN-44 | Rename to a film-related name ([GitHub #44](https://github.com/NRC2021/pickle-negatives/issues/44)) | River / Luz (owner) | Parked — owner decision, no implementation |
-| MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/pickle-negatives/issues/47)) | — | Parked — future feature per ADR-0008 |
+| IMPL-P9 | Packaging, launcher polish, documentation | Bulk Loader | In progress |
+| NAME-02 | Authenticated GitHub name check | Bulk Loader | Deferred until publishing — absorbed by the rename issue #44 |
+| MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/densilume/issues/47)) | — | Parked — future feature per ADR-0008 |
 
 ## Awaiting review
 
 | ID | Item | Submitted by | Reviewer | Status |
 |----|------|--------------|----------|--------|
-| ARC-01 | Proposed architecture (`ARCHITECTURE.md`) | Big Pickle | Boss Pickle | Parked indefinitely by approved ADR-0003 |
-| RES-01–06 | Phase 1 research deliverables | Specialist agents | Boss Pickle | Retained as learning record; no further review required under ADR-0003 |
+| ARC-01 | Proposed architecture (`ARCHITECTURE.md`) | Bulk Loader | Dmax | Parked indefinitely by approved ADR-0003 |
+| RES-01–06 | Phase 1 research deliverables | Specialist agents | Dmax | Retained as learning record; no further review required under ADR-0003 |
 
 ## Backlog
 
@@ -70,71 +74,72 @@ no implementation is authorized.
 
 | ID | Item | Owner | Notes |
 |----|------|-------|-------|
-| ADR-0003 | Project direction decision | Boss Pickle | Approved option A on 2026-11-29: reuse existing software, park greenfield build |
-| ADR-0004 | Canonical project name | Boss Pickle | Approved **Pickle Negatives** on 2026-11-29; local directory renamed; public repo still deferred |
-| BLK-003 | Name collision with `picklescan` | Big Pickle | Resolved by ADR-0004; authenticated GitHub check remains as NAME-02 |
-| BLK-002 | 16-bit acquisition from the Epson V550 | Big Pickle | Closed 2026-11-29 as a verified limitation: `epkowa` 16-bit transfer fails repeatably, `epsonscan2` has no depth control, `iscan` offers no 48-bit option. Use 8-bit TIFFs |
-| ENV-03 | Ready-light / device state check | Big Pickle | Direct motherboard USB confirmed; blinking light = not ready; solid green = ready; no scan attempted while unresponsive |
-| ENV-04 | Epson `iscan` GUI 16-bit test | User / Big Pickle | Completed 2026-11-29. Saved `~/Downloads/Test.tiff` is 368x584, 400 dpi, `BitsPerSample (8,8,8)`; user confirms no 48-bit option shown. No reverse engineering involved |
-| BLK-004 | Real-strip converter trial | Big Pickle / subagents | Closed 2026-11-29: all requested tools trialled against the verified 8-bit TIFF (TRL-01–04). No scanner, sudo, pip, VueScan or reverse engineering needed |
+| ADR-0003 | Project direction decision | Dmax | Approved option A on 2026-11-29: reuse existing software, park greenfield build |
+| ADR-0004 | Canonical project name | Dmax | Approved **Densilume** on 2026-11-29; local directory renamed; public repo still deferred |
+| BLK-003 | Name collision with an existing package | Bulk Loader | Resolved by ADR-0004; authenticated GitHub check remains as NAME-02 |
+| BLK-002 | 16-bit acquisition from the Epson V550 | Bulk Loader | Closed 2026-11-29 as a verified limitation: `epkowa` 16-bit transfer fails repeatably, `epsonscan2` has no depth control, `iscan` offers no 48-bit option. Use 8-bit TIFFs |
+| ENV-03 | Ready-light / device state check | Bulk Loader | Direct motherboard USB confirmed; blinking light = not ready; solid green = ready; no scan attempted while unresponsive |
+| ENV-04 | Epson `iscan` GUI 16-bit test | User / Bulk Loader | Completed 2026-11-29. Saved `~/Downloads/Test.tiff` is 368x584, 400 dpi, `BitsPerSample (8,8,8)`; user confirms no 48-bit option shown. No reverse engineering involved |
+| BLK-004 | Real-strip converter trial | Bulk Loader / subagents | Closed 2026-11-29: all requested tools trialled against the verified 8-bit TIFF (TRL-01–04). No scanner, sudo, pip, VueScan or reverse engineering needed |
 | TRL-01 | Trial Negative Vibes on the 8-bit TIFF | General subagent | Completed 2026-11-29: official Flatpak installed at user scope; source-built `nv-cli` converted the TIFF headlessly; GUI headless import/export hook also produced a TIFF. No IR plane; 8-bit samples treated as linear. Details in `research/converter_trials.md` |
 | TRL-02 | Trial minilab on the 8-bit TIFF | General subagent | Completed 2026-11-29: official v0.10.2 Linux prebuilt downloaded and ran without sudo/pip; `develop` produced `/tmp/opencode/tools/minilab/output.tif` with warnings about 8-bit/nonlinear input and no frame detection. Details in `research/converter_trials.md` |
 | TRL-03 | Trial NegPy on the 8-bit TIFF | General subagent | Completed 2026-11-29: official 0.71.1 AppImage downloaded, SHA256-verified and run headlessly; produced full-size 16-bit TIFF plus JPEG preview. Local `FilmScanKit` alternative also ran successfully. No sudo/pip, no scanner. Details in `research/converter_trials.md` |
 | TRL-04 | Trial darktable `negadoctor` on the 8-bit TIFF | General subagent | Completed 2026-11-29: darktable 5.4 snap CLI wrapper is broken for exports; in-snap `darktable-cli` with explicit core paths worked. Built-in preset and measured-Dmin XMPs produced full-resolution positives; measured-Dmin version is the better starting point. Details in `research/converter_trials.md` |
-| ACQ-01 | 8-bit flatbed acquisition via `epkowa` | Big Pickle | Verified 2026-11-29: 392x472 at 400 dpi, 24 bits/pixel, 555072 bytes, valid TIFF |
-| ACQ-02 | First full-platen real scan | Big Pickle | 2026-11-29: 3392x4679 at 400 dpi, 24 bits/pixel, 47,613,504 bytes, valid 46 MiB TIFF; device still healthy afterwards |
-| DEC-01 | Approve or reject ADR-0003 | Boss Pickle | Approved |
-| BLK-001 | Git availability / repository scaffold | Big Pickle | Resolved: `git 2.53.0` at `~/.local/bin/git`; local repo initialized on `main` |
-| ENV-01 | Verify ADR-0003 environment claims | Big Pickle | Done 2026-11-29; recorded in `research/feature_parity_matrix.md` |
+| ACQ-01 | 8-bit flatbed acquisition via `epkowa` | Bulk Loader | Verified 2026-11-29: 392x472 at 400 dpi, 24 bits/pixel, 555072 bytes, valid TIFF |
+| ACQ-02 | First full-platen real scan | Bulk Loader | 2026-11-29: 3392x4679 at 400 dpi, 24 bits/pixel, 47,613,504 bytes, valid 46 MiB TIFF; device still healthy afterwards |
+| DEC-01 | Approve or reject ADR-0003 | Dmax | Approved |
+| BLK-001 | Git availability / repository scaffold | Bulk Loader | Resolved: `git 2.53.0` at `~/.local/bin/git`; local repo initialized on `main` |
+| ENV-01 | Verify ADR-0003 environment claims | Bulk Loader | Done 2026-11-29; recorded in `research/feature_parity_matrix.md` |
 | ENV-05 | Local tooling / install-capability audit | Explore subagent | Done 2026-11-29. Found local `FilmScanKit` venv with numpy/scipy/cv2/rawpy/tifffile/onnxruntime, darktable 5.4 snap, flathub remote, cargo, curl/wget, and network access; no sudo, pip, uv, pipx, ImageMagick CLI or VIPS CLI. No installs performed |
-| IMPL-P0 | Governance gate: ADR-0005/0006 | Boss Pickle | Approved 2026-11-29. Implementation authorized, SilverFast gaps documented |
-| IMPL-P1 | Persist tools to `~/.local/opt/pickle-negatives/` | Big Pickle | Done 2026-11-29. NegPy AppImage, nv-cli, minilab, XMPs, build shims all persisted with SHA-256 manifest |
-| IMPL-P2 | GTK4/libadwaita GUI shell | Big Pickle | Done 2026-11-29. Window launches with 7 navigation pages (Scan, Library, Convert, Compare, Export, Queue, Calibration). Placeholder content |
-| IMPL-P3 | Scanner acquisition module | Big Pickle | Done 2026-11-29. `studio/acquire.py` detects V550, runs 8-bit scanimage, enforces 8-bit only, warns on 16-bit requests |
-| IMPL-P4 | Five converter adapters | General subagent + Big Pickle | Done 2026-11-29. All five tested end-to-end against the real TIFF: NegPy (2.6s), darktable (2.1s), Negative Vibes (4.3s), minilab (2.9s), FilmScanKit (510s). Stats match earlier trials |
+| IMPL-P0 | Governance gate: ADR-0005/0006 | Dmax | Approved 2026-11-29. Implementation authorized, SilverFast gaps documented |
+| IMPL-P1 | Persist tools to `~/.local/opt/densilume/` | Bulk Loader | Done 2026-11-29. NegPy AppImage, nv-cli, minilab, XMPs, build shims all persisted with SHA-256 manifest |
+| IMPL-P2 | GTK4/libadwaita GUI shell | Bulk Loader | Done 2026-11-29. Window launches with 7 navigation pages (Scan, Library, Convert, Compare, Export, Queue, Calibration). Placeholder content |
+| IMPL-P3 | Scanner acquisition module | Bulk Loader | Done 2026-11-29. `studio/acquire.py` detects V550, runs 8-bit scanimage, enforces 8-bit only, warns on 16-bit requests |
+| IMPL-P4 | Five converter adapters | General subagent + Bulk Loader | Done 2026-11-29. All five tested end-to-end against the real TIFF: NegPy (2.6s), darktable (2.1s), Negative Vibes (4.3s), minilab (2.9s), FilmScanKit (510s). Stats match earlier trials |
 | IMPL-P5 | Compare / QC pane | General subagent | Done 2026-11-29. `studio/ui/compare_page.py` with thumbnails, stats, click-to-select, empty state |
-| IMPL-P6 | Export / archive | General subagent + Big Pickle | Done 2026-11-29. `studio/export.py` (export_scan, generate_contact_sheet, compute_checksums) + `studio/ui/export_page.py` GUI |
-| IMPL-P7 | Queue / batch mode | Big Pickle | Done 2026-11-29. `studio/ui/queue_page.py` with multi-file batch processing |
-| IMPL-P8 | Calibration | Big Pickle | Done 2026-11-29. `studio/ui/calibration_page.py` with Dmin measurement and XMP preset generation |
-| IMPL-LIB | Library page | Big Pickle | Done 2026-11-29. `studio/ui/library_page.py` with thumbnail grid and file selection |
-| GOV-01 | Governance and agent charters established | Big Pickle | `GOVERNANCE.md`, `AGENTS/` |
-| PLAN-01 | Roadmap and task board established | Big Pickle | `ROADMAP.md`, this board |
-| STD-01 | Development standards and source policy drafted | Big Pickle | `docs/standards.md`, `research/SOURCES.md` |
-| BLG-01 | Detailed implementation backlog drafted | Big Pickle | `backlog/implementation_backlog.md` |
+| IMPL-P6 | Export / archive | General subagent + Bulk Loader | Done 2026-11-29. `studio/export.py` (export_scan, generate_contact_sheet, compute_checksums) + `studio/ui/export_page.py` GUI |
+| IMPL-P7 | Queue / batch mode | Bulk Loader | Done 2026-11-29. `studio/ui/queue_page.py` with multi-file batch processing |
+| IMPL-P8 | Calibration | Bulk Loader | Done 2026-11-29. `studio/ui/calibration_page.py` with Dmin measurement and XMP preset generation |
+| IMPL-LIB | Library page | Bulk Loader | Done 2026-11-29. `studio/ui/library_page.py` with thumbnail grid and file selection |
+| GOV-01 | Governance and agent charters established | Bulk Loader | `GOVERNANCE.md`, `AGENTS/` |
+| PLAN-01 | Roadmap and task board established | Bulk Loader | `ROADMAP.md`, this board |
+| STD-01 | Development standards and source policy drafted | Bulk Loader | `docs/standards.md`, `research/SOURCES.md` |
+| BLG-01 | Detailed implementation backlog drafted | Bulk Loader | `backlog/implementation_backlog.md` |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Six files in `research/`; retained as learning record |
-| REP-01 | Initial documentation commit | Big Pickle | `9a1562c` — documentation only; no application code |
-| ISS-02 | Error recovery and retry logic for adapters ([GitHub #2](https://github.com/NRC2021/pickle-negatives/issues/2)) | Big Pickle | Fixed via `feat/issue-2-adapter-recovery` — run_with_recovery (fatal/retryable classification, exponential backoff) + shared Recovery group; verified V1–V6 (2026-11-29) |
-| BUG-11 | Right-click "Open With" launch crash ([GitHub #11](https://github.com/NRC2021/pickle-negatives/issues/11)) | Big Pickle | Fixed via `fix/issue-11-open-with` — HANDLES_OPEN + do_open routing; verified V1–V5 (2026-11-29) |
-| LIC-07 | Resolve FilmScanKit license ([GitHub #7](https://github.com/NRC2021/pickle-negatives/issues/7)) | Big Pickle | Fixed via `fix/issue-7-filmscankit-license` — GPL-3.0 LICENSE + Apache-2.0 THIRD_PARTY.md added to FilmScanKit; compliance doc updated; `tests/test_filmscankit_license.py` passes (2026-11-29) |
-| TEST-01 | Adapter unit test suite ([GitHub #1](https://github.com/NRC2021/pickle-negatives/issues/1)) | Big Pickle | Done 2026-11-29 via `fix/issue-1-adapter-tests`: 59 stub-based tests in `tests/test_adapters.py` covering availability, validation, conversion packaging, manifests, hashes, stats and missing-tool handling; `python3 -m unittest discover -s tests` and venv pytest both pass (64 total); no scanner or real converter tool invoked |
-| SET-01 | User settings persistence ([GitHub #3](https://github.com/NRC2021/pickle-negatives/issues/3)) | Boss Pickle | Done 2026-11-29 via `feat/issue-3-settings-persistence` (PR #19): `studio/settings.py` + wiring in Scan/Convert/Queue/Export/Library; restart persistence covered by `tests/test_settings.py`; self-review found and fixed a non-local-URI crash in the input chooser |
-| UX-14 | Non-TIFF Open With toast ([GitHub #14](https://github.com/NRC2021/pickle-negatives/issues/14)) | Boss Pickle | Done 2026-11-29 via `fix/issue-14-open-with-toast`: `Adw.ToastOverlay` + skip notification; TIFF routing unchanged; `tests/test_open_with.py` covers all acceptance criteria |
-| ICC-01 | ICC profile management on Export ([GitHub #4](https://github.com/NRC2021/pickle-negatives/issues/4)) | Boss Pickle | Done 2026-11-29 via `feat/issue-4-icc-profiles`: `studio/icc.py` (sRGB/Adobe RGB/ProPhoto/custom, system files + builtin fallback), embedding into archived positives, manifest records the assignment; `tests/test_icc.py` (18 tests incl. hash-consistency and original-untouched checks) |
-| CI-01 | CI pipeline ([GitHub #10](https://github.com/NRC2021/pickle-negatives/issues/10)) | Boss Pickle | Done 2026-11-29 via `feat/issue-10-ci-pipeline`: lint + import check + full suite on every push/PR; license regression now env-guarded; unused imports cleaned |
-| INS-06 | Install/uninstall scripts ([GitHub #6](https://github.com/NRC2021/pickle-negatives/issues/6)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-6-install-script`: user-local clean-copy install + launcher + .desktop + icon; required vs warn-only dependency checks; verified in an isolated fake $HOME incl. launcher smoke and idempotency |
-| DOC-09 | User manual ([GitHub #9](https://github.com/NRC2021/pickle-negatives/issues/9)) | Boss Pickle (worker agent) | Done 2026-11-29 via `docs/issue-9-user-manual`: `docs/USER_MANUAL.md` (461 lines, ten-step walkthrough, 28 UI strings verified against source), linked from README; limitations documented plainly |
-| KBD-08 | Keyboard shortcuts and accessibility ([GitHub #8](https://github.com/NRC2021/pickle-negatives/issues/8)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-8-shortcuts-a11y`: Ctrl+O/S/E, Ctrl+1..7, Escape (stop-between-items), F1 help; sensitivity gates preserved; tooltips + screen-reader labels; 11 tests incl. machine-checked accel uniqueness |
-| FRM-05 | Multi-frame strip auto-detection ([GitHub #5](https://github.com/NRC2021/pickle-negatives/issues/5)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-5-frame-detection`: pure-Pillow two-axis row projection in `studio/framedetect.py` + Frames group on Convert; acceptance automated on synthetic 6-frame strips (±0.5 px); 10 tests; scanner stubbed in all GUI tests |
-| ISS-13 | PAT scope widening ([GitHub #13](https://github.com/NRC2021/pickle-negatives/issues/13)) | River / Luz (owner) + Boss Pickle | Done 2026-11-29. BLK-005 held: the default token was a read-only-mode PAT that no permission edit could fix; the owner issued a **new** fine-grained PAT (Issues/Pull requests/Contents = read & write) which was imported into the `gh` keyring. V1–V6 verified live with the default token alone: comment, label create/delete, assignee retention, fresh-issue assignee+label retention (probe #30, closed), PR create+merge, and de-tokenized push via the gh credential helper. `origin` no longer embeds a classic PAT; fallback pattern retired in AGENTS.md and the issue-11 plan |
-| FRM-32 | Output bit-depth module — 16/48/64-bit upconversion ([GitHub #32](https://github.com/NRC2021/pickle-negatives/issues/32)) | Worker agent (Block A) | Done 2026-11-29 via PR #37: `studio/depth.py` + venv script; 8-bit byte copy, 16-bit gray (PIL `I;16`), 48-bit RGB / 64-bit RGBA (venv tifffile); never-raise contracts; input-untouched verified; 15 tests |
-| FRM-33 | Acquisition core — preview, per-frame, multi-pass ([GitHub #33](https://github.com/NRC2021/pickle-negatives/issues/33)) | Worker agent (Block B) | Done 2026-11-29 via PR #38: `preview_scan` (`--preview yes`, real-DPI readback), `scan_frame` (mm areas, brightness, platen clamping), `scan_frames` (sequential, failure isolation, stop_check, callbacks); 23 stubbed tests |
-| FRM-34 | Align + merge module for multi-pass scans ([GitHub #34](https://github.com/NRC2021/pickle-negatives/issues/34)) | Worker agent (Block C) | Done 2026-11-29 via PR #39: `studio/hdr.py` + venv script — cv2 ECC alignment (translation + rotation) with pure-PIL translation fallback; midrange-weighted merge, `rms_between_passes` reporting; 19 tests |
-| FRM-35 | Preview dialog + Scan page wiring ([GitHub #35](https://github.com/NRC2021/pickle-negatives/issues/35)) | Worker agent (Block D) | Done 2026-11-29 via PR #40: `PreviewDialog` with auto-detected selectable frames (snapshot-based overlay, All/None, honest stop), per-frame files with multi-pass merge + depth; Scan page Output Bit Depth ComboRow + `_capture8` post-scan hook + Preview button; 34 tests; suite 229 OK |
-| FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/pickle-negatives/issues/36)) | Boss Pickle (Block E) | Done 2026-11-29 via PRs #37–#41: features live-verified on the real V550 (preview 18.9 s, frame scans, multi-pass align & merge, 48-bit readback), preview-flag bug fixed (#41); release 1.0.1 |
-| FRM-45 | Preview acquisition v2 — TPU, effective DPI, contrast ([GitHub #45](https://github.com/NRC2021/pickle-negatives/issues/45)) | Worker agent (Block 1) | Done via PR #48 (2026-11-29): `preview_scan` v2 honors the source (TPU film area vs full platen), detailed/fast quality, contrast; per-axis computed DPI fixes the preview DPI mapping bug |
-| FRM-46 | Embedded preview canvas — zoom, manual boxes, per-exposure settings ([GitHub #46](https://github.com/NRC2021/pickle-negatives/issues/46)) | Worker agent (Block 2) | Done via PR #49 (2026-11-29): inline `Preview` (Ctrl+P) canvas with zoom/pan and hand-drawn exposures, per-exposure brightness/contrast/multi-pass, `Scan Selected Exposures…`; separate preview window removed |
-| BUG-46 | Live bug-fix round for the preview overhaul | Boss Pickle | Done 2026-11-29: two live-found bugs fixed — the preview DPI mapping (PR #48) and the epkowa source-change option reset that silently scanned TPU at 300×320 instead of the requested resolution (PR #51, regression test pins command order). Live-verified on real film in the TPU: frames 376×566 px at true 400 dpi with per-exposure settings, multi-pass merge offsets <0.01 px, `rms_between_passes` 50.0, 48-bit readback [16,16,16] with `_capture8` preserved |
-| ADJ-52 | Image adjustment engine — histogram, levels, sharpening, grain, Smart Heal, WB, film profiles ([GitHub #52](https://github.com/NRC2021/pickle-negatives/issues/52)) | Worker agent (Block A) | Done via PR #58 (2026-11-30): `studio/adjust.py` + `studio/filmprofiles.py` (8 stock profiles, honest "not manufacturer data" labeling); 44 new tests; inputs never mutated |
-| DET-53 | Detection v2 — individual photos, sliver rejection, blank-strip exclusion ([GitHub #53](https://github.com/NRC2021/pickle-negatives/issues/53)) | Worker agent (Block B) | Done via PR #59 (2026-11-30): two-level strip→photo segmentation, mm-aware gap/frame floors via `dpi`, sensitivity 0–100 (unparks OFR-002), `count == len(frames)` always; 9 new tests |
-| ULT-54 | Ultra 800 dpi preview quality ([GitHub #54](https://github.com/NRC2021/pickle-negatives/issues/54)) | Worker agent (Block C) | Done via PR #57 (2026-11-30): `preview_scan(quality="ultra")` → normal scan at `--resolution 800`, never `--preview`; PR #51 option-order invariant pinned; 6 new tests |
-| WIN-55 | Preview window v2 — SilverFast-style separate window ([GitHub #55](https://github.com/NRC2021/pickle-negatives/issues/55)) | Worker agent (Block D) | Done via PR #60 (2026-11-30): `PreviewWindow` (ScrolledWindow-contained canvas, MIN_ZOOM fit bug fixed), Draw/Pan/Pick tools, + Add Exposure, always-visible per-exposure settings incl. histogram/levels/profile/sharpen/grain/Smart Heal/WB, Test Scan, sensitivity slider, pipette WB, honest count label; amends ADR-0008 per ADR-0009 |
-| POL-56 | UI polish pass — professional but fun ([GitHub #56](https://github.com/NRC2021/pickle-negatives/issues/56)) | Worker agent (Block E) | Done via PR #62 (2026-11-30): `studio/ui/style.css`, symbolic icons (2 dead icon names fixed), toasts on silent actions, friendly empty states, spacing consistency; zero behavior changes |
+| REP-01 | Initial documentation commit | Bulk Loader | `9a1562c` — documentation only; no application code |
+| ISS-02 | Error recovery and retry logic for adapters ([GitHub #2](https://github.com/NRC2021/densilume/issues/2)) | Bulk Loader | Fixed via `feat/issue-2-adapter-recovery` — run_with_recovery (fatal/retryable classification, exponential backoff) + shared Recovery group; verified V1–V6 (2026-11-29) |
+| BUG-11 | Right-click "Open With" launch crash ([GitHub #11](https://github.com/NRC2021/densilume/issues/11)) | Bulk Loader | Fixed via `fix/issue-11-open-with` — HANDLES_OPEN + do_open routing; verified V1–V5 (2026-11-29) |
+| LIC-07 | Resolve FilmScanKit license ([GitHub #7](https://github.com/NRC2021/densilume/issues/7)) | Bulk Loader | Fixed via `fix/issue-7-filmscankit-license` — GPL-3.0 LICENSE + Apache-2.0 THIRD_PARTY.md added to FilmScanKit; compliance doc updated; `tests/test_filmscankit_license.py` passes (2026-11-29) |
+| TEST-01 | Adapter unit test suite ([GitHub #1](https://github.com/NRC2021/densilume/issues/1)) | Bulk Loader | Done 2026-11-29 via `fix/issue-1-adapter-tests`: 59 stub-based tests in `tests/test_adapters.py` covering availability, validation, conversion packaging, manifests, hashes, stats and missing-tool handling; `python3 -m unittest discover -s tests` and venv pytest both pass (64 total); no scanner or real converter tool invoked |
+| SET-01 | User settings persistence ([GitHub #3](https://github.com/NRC2021/densilume/issues/3)) | Dmax | Done 2026-11-29 via `feat/issue-3-settings-persistence` (PR #19): `studio/settings.py` + wiring in Scan/Convert/Queue/Export/Library; restart persistence covered by `tests/test_settings.py`; self-review found and fixed a non-local-URI crash in the input chooser |
+| UX-14 | Non-TIFF Open With toast ([GitHub #14](https://github.com/NRC2021/densilume/issues/14)) | Dmax | Done 2026-11-29 via `fix/issue-14-open-with-toast`: `Adw.ToastOverlay` + skip notification; TIFF routing unchanged; `tests/test_open_with.py` covers all acceptance criteria |
+| ICC-01 | ICC profile management on Export ([GitHub #4](https://github.com/NRC2021/densilume/issues/4)) | Dmax | Done 2026-11-29 via `feat/issue-4-icc-profiles`: `studio/icc.py` (sRGB/Adobe RGB/ProPhoto/custom, system files + builtin fallback), embedding into archived positives, manifest records the assignment; `tests/test_icc.py` (18 tests incl. hash-consistency and original-untouched checks) |
+| CI-01 | CI pipeline ([GitHub #10](https://github.com/NRC2021/densilume/issues/10)) | Dmax | Done 2026-11-29 via `feat/issue-10-ci-pipeline`: lint + import check + full suite on every push/PR; license regression now env-guarded; unused imports cleaned |
+| INS-06 | Install/uninstall scripts ([GitHub #6](https://github.com/NRC2021/densilume/issues/6)) | Dmax (worker agent) | Done 2026-11-29 via `feat/issue-6-install-script`: user-local clean-copy install + launcher + .desktop + icon; required vs warn-only dependency checks; verified in an isolated fake $HOME incl. launcher smoke and idempotency |
+| DOC-09 | User manual ([GitHub #9](https://github.com/NRC2021/densilume/issues/9)) | Dmax (worker agent) | Done 2026-11-29 via `docs/issue-9-user-manual`: `docs/USER_MANUAL.md` (461 lines, ten-step walkthrough, 28 UI strings verified against source), linked from README; limitations documented plainly |
+| KBD-08 | Keyboard shortcuts and accessibility ([GitHub #8](https://github.com/NRC2021/densilume/issues/8)) | Dmax (worker agent) | Done 2026-11-29 via `feat/issue-8-shortcuts-a11y`: Ctrl+O/S/E, Ctrl+1..7, Escape (stop-between-items), F1 help; sensitivity gates preserved; tooltips + screen-reader labels; 11 tests incl. machine-checked accel uniqueness |
+| FRM-05 | Multi-frame strip auto-detection ([GitHub #5](https://github.com/NRC2021/densilume/issues/5)) | Dmax (worker agent) | Done 2026-11-29 via `feat/issue-5-frame-detection`: pure-Pillow two-axis row projection in `studio/framedetect.py` + Frames group on Convert; acceptance automated on synthetic 6-frame strips (±0.5 px); 10 tests; scanner stubbed in all GUI tests |
+| ISS-13 | PAT scope widening ([GitHub #13](https://github.com/NRC2021/densilume/issues/13)) | River / Luz (owner) + Dmax | Done 2026-11-29. BLK-005 held: the default token was a read-only-mode PAT that no permission edit could fix; the owner issued a **new** fine-grained PAT (Issues/Pull requests/Contents = read & write) which was imported into the `gh` keyring. V1–V6 verified live with the default token alone: comment, label create/delete, assignee retention, fresh-issue assignee+label retention (probe #30, closed), PR create+merge, and de-tokenized push via the gh credential helper. `origin` no longer embeds a classic PAT; fallback pattern retired in AGENTS.md and the issue-11 plan |
+| FRM-32 | Output bit-depth module — 16/48/64-bit upconversion ([GitHub #32](https://github.com/NRC2021/densilume/issues/32)) | Worker agent (Block A) | Done 2026-11-29 via PR #37: `studio/depth.py` + venv script; 8-bit byte copy, 16-bit gray (PIL `I;16`), 48-bit RGB / 64-bit RGBA (venv tifffile); never-raise contracts; input-untouched verified; 15 tests |
+| FRM-33 | Acquisition core — preview, per-frame, multi-pass ([GitHub #33](https://github.com/NRC2021/densilume/issues/33)) | Worker agent (Block B) | Done 2026-11-29 via PR #38: `preview_scan` (`--preview yes`, real-DPI readback), `scan_frame` (mm areas, brightness, platen clamping), `scan_frames` (sequential, failure isolation, stop_check, callbacks); 23 stubbed tests |
+| FRM-34 | Align + merge module for multi-pass scans ([GitHub #34](https://github.com/NRC2021/densilume/issues/34)) | Worker agent (Block C) | Done 2026-11-29 via PR #39: `studio/hdr.py` + venv script — cv2 ECC alignment (translation + rotation) with pure-PIL translation fallback; midrange-weighted merge, `rms_between_passes` reporting; 19 tests |
+| FRM-35 | Preview dialog + Scan page wiring ([GitHub #35](https://github.com/NRC2021/densilume/issues/35)) | Worker agent (Block D) | Done 2026-11-29 via PR #40: `PreviewDialog` with auto-detected selectable frames (snapshot-based overlay, All/None, honest stop), per-frame files with multi-pass merge + depth; Scan page Output Bit Depth ComboRow + `_capture8` post-scan hook + Preview button; 34 tests; suite 229 OK |
+| FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/densilume/issues/36)) | Dmax (Block E) | Done 2026-11-29 via PRs #37–#41: features live-verified on the real V550 (preview 18.9 s, frame scans, multi-pass align & merge, 48-bit readback), preview-flag bug fixed (#41); release 1.0.1 |
+| FRM-45 | Preview acquisition v2 — TPU, effective DPI, contrast ([GitHub #45](https://github.com/NRC2021/densilume/issues/45)) | Worker agent (Block 1) | Done via PR #48 (2026-11-29): `preview_scan` v2 honors the source (TPU film area vs full platen), detailed/fast quality, contrast; per-axis computed DPI fixes the preview DPI mapping bug |
+| FRM-46 | Embedded preview canvas — zoom, manual boxes, per-exposure settings ([GitHub #46](https://github.com/NRC2021/densilume/issues/46)) | Worker agent (Block 2) | Done via PR #49 (2026-11-29): inline `Preview` (Ctrl+P) canvas with zoom/pan and hand-drawn exposures, per-exposure brightness/contrast/multi-pass, `Scan Selected Exposures…`; separate preview window removed |
+| BUG-46 | Live bug-fix round for the preview overhaul | Dmax | Done 2026-11-29: two live-found bugs fixed — the preview DPI mapping (PR #48) and the epkowa source-change option reset that silently scanned TPU at 300×320 instead of the requested resolution (PR #51, regression test pins command order). Live-verified on real film in the TPU: frames 376×566 px at true 400 dpi with per-exposure settings, multi-pass merge offsets <0.01 px, `rms_between_passes` 50.0, 48-bit readback [16,16,16] with `_capture8` preserved |
+| ADJ-52 | Image adjustment engine — histogram, levels, sharpening, grain, Smart Heal, WB, film profiles ([GitHub #52](https://github.com/NRC2021/densilume/issues/52)) | Worker agent (Block A) | Done via PR #58 (2026-11-30): `studio/adjust.py` + `studio/filmprofiles.py` (8 stock profiles, honest "not manufacturer data" labeling); 44 new tests; inputs never mutated |
+| DET-53 | Detection v2 — individual photos, sliver rejection, blank-strip exclusion ([GitHub #53](https://github.com/NRC2021/densilume/issues/53)) | Worker agent (Block B) | Done via PR #59 (2026-11-30): two-level strip→photo segmentation, mm-aware gap/frame floors via `dpi`, sensitivity 0–100 (unparks OFR-002), `count == len(frames)` always; 9 new tests |
+| ULT-54 | Ultra 800 dpi preview quality ([GitHub #54](https://github.com/NRC2021/densilume/issues/54)) | Worker agent (Block C) | Done via PR #57 (2026-11-30): `preview_scan(quality="ultra")` → normal scan at `--resolution 800`, never `--preview`; PR #51 option-order invariant pinned; 6 new tests |
+| WIN-55 | Preview window v2 — SilverFast-style separate window ([GitHub #55](https://github.com/NRC2021/densilume/issues/55)) | Worker agent (Block D) | Done via PR #60 (2026-11-30): `PreviewWindow` (ScrolledWindow-contained canvas, MIN_ZOOM fit bug fixed), Draw/Pan/Pick tools, + Add Exposure, always-visible per-exposure settings incl. histogram/levels/profile/sharpen/grain/Smart Heal/WB, Test Scan, sensitivity slider, pipette WB, honest count label; amends ADR-0008 per ADR-0009 |
+| POL-56 | UI polish pass — professional but fun ([GitHub #56](https://github.com/NRC2021/densilume/issues/56)) | Worker agent (Block E) | Done via PR #62 (2026-11-30): `studio/ui/style.css`, symbolic icons (2 dead icon names fixed), toasts on silent actions, friendly empty states, spacing consistency; zero behavior changes |
 | DOC-G | User manual + changelog for the preview window round | Worker agent (Block G) | Done via PR #61 (2026-11-30): USER_MANUAL preview chapter rewritten against source strings, honesty section ("What this software does NOT do"), CHANGELOG Unreleased; 3 plan-vs-code discrepancies documented (adjusted-file naming, quality label order, test-scan filenames) |
-| DET-63 | Detection v3 — split strips into individual photos ([GitHub #63](https://github.com/NRC2021/pickle-negatives/issues/63)) | Boss Pickle (Block F live round, 2026-11-30) | Done via PR #64: live testing on the owner's 4-photo 35mm TPU strip caught detection returning one giant box + holder-label garbage. Fixed three root causes (mask-rail axis hijack → dual-orientation scoring; edge-marking gap hiding → extreme-trimmed line stats + margin trim; canvas clipping → tone+flatness line classes with run-assignment) plus strip-sized-region rejection. Live-verified: 4 photo boxes, every edge within 1.4 mm of pixel-derived ground truth; 2 new regression tests (realistic strip fixture); 384 tests + CI green |
+| DET-63 | Detection v3 — split strips into individual photos ([GitHub #63](https://github.com/NRC2021/densilume/issues/63)) | Dmax (Block F live round, 2026-11-30) | Done via PR #64: live testing on the owner's 4-photo 35mm TPU strip caught detection returning one giant box + holder-label garbage. Fixed three root causes (mask-rail axis hijack → dual-orientation scoring; edge-marking gap hiding → extreme-trimmed line stats + margin trim; canvas clipping → tone+flatness line classes with run-assignment) plus strip-sized-region rejection. Live-verified: 4 photo boxes, every edge within 1.4 mm of pixel-derived ground truth; 2 new regression tests (realistic strip fixture); 384 tests + CI green |
+| REN-44 | Rename to Densilume Studio ([GitHub #44](https://github.com/NRC2021/densilume/issues/44)) | River / Luz (owner) | Owner-directed naming decision 2026-11-30; full purge |
 
 ## Update rules
 
 - Blockers are added immediately by whichever agent discovers them.
-- Big Pickle maintains this board and escalates blockers to Boss Pickle.
+- Bulk Loader maintains this board and escalates blockers to Dmax.
 - Under approved ADR-0003, no new implementation task may be created without an
-  explicit superseding decision by Boss Pickle.
+  explicit superseding decision by Dmax.

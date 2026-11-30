@@ -38,7 +38,7 @@ that would overwrite the input is refused outright (the project's
 This module never imports GTK so it stays headless-testable
 exactly like ``studio/framedetect.py`` and ``studio/icc.py``.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/32
+Issue: https://github.com/NRC2021/densilume/issues/32
 
 Run from the repo root:
 

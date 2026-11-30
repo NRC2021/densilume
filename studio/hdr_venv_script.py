@@ -50,7 +50,7 @@ unweighted pass mean is written there instead. ``rms_between_passes``
 in the report is the RMS of the grayscale difference between the
 RAW first two passes BEFORE alignment.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/34
+Issue: https://github.com/NRC2021/densilume/issues/34
 """
 
 import json
@@ -398,7 +398,7 @@ def cmd_merge(output_path, ref_index, input_paths):
         merged,
         description=(
             f"Merged from {len(passes)} aligned passes "
-            f"(Pickle Negatives Studio)"
+            f"(Densilume Studio)"
         ),
         metadata=None,
     )

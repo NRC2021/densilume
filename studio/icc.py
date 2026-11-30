@@ -1,4 +1,4 @@
-"""ICC profile handling for Pickle Negatives Studio (issue #4).
+"""ICC profile handling for Densilume Studio (issue #4).
 
 Resolves the export profile choices (sRGB, Adobe RGB, ProPhoto, custom
 file) to validated ICC bytes and embeds them into exported images.
@@ -6,7 +6,7 @@ file) to validated ICC bytes and embeds them into exported images.
 Reuse-first (ADR-0003/0005): named profiles come from ICC files already
 on this system — ``/usr/share/color/icc`` ships Adobe RGB, ProPhoto and
 sRGB profiles — with a user-local override directory searched first:
-``~/.local/opt/pickle-negatives/share/icc/``. When no sRGB file is
+``~/.local/opt/densilume/share/icc/``. When no sRGB file is
 found anywhere, PIL's LittleCMS binding synthesizes a standard sRGB
 profile, so the default choice is always available. Adobe RGB and
 ProPhoto honestly drop out of the list on systems without their files
@@ -58,7 +58,7 @@ CUSTOM_LABEL = "Custom profile file"
 def profile_search_dirs():
     """Directories searched for named profile files, in priority order."""
     return [
-        Path.home() / ".local" / "opt" / "pickle-negatives" / "share" / "icc",
+        Path.home() / ".local" / "opt" / "densilume" / "share" / "icc",
         Path("/usr/share/color/icc"),
         Path("/usr/local/share/color/icc"),
     ]

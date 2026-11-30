@@ -1,4 +1,4 @@
-"""Converter adapters for Pickle Negatives Studio.
+"""Converter adapters for Densilume Studio.
 
 Each adapter is a black-box wrapper around one external converter tool: it
 invokes the tool via subprocess, captures outputs, and returns a

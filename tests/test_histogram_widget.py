@@ -15,7 +15,7 @@ Rendering is GTK4 snapshot (never cairo — see the module docstring);
 the tests exercise ``do_snapshot`` with a real ``Gtk.Snapshot`` when
 the display allows.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/55
 
 Run from the repo root:
 
