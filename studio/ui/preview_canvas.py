@@ -1,12 +1,12 @@
-"""Embedded preview canvas for the Scan page (GitHub issue #46).
+"""Zoomable, hand-boxable preview canvas (issues #46 and #55).
 
-The owner's headline UX request: no separate preview window — the
-preview appears immediately, INLINE on the Scan page, where they draw
-a square around each exposure, zoom into each one, tweak settings per
-exposure, and scan each exposure to its own file. This module is the
-canvas widget plus its pure geometry helpers; the page flow (preview
-scan, detection, per-exposure scan session) lives in
-``studio/ui/scan_page.py``.
+The canvas is where the owner draws a square around each exposure,
+zooms into each one and pans around the preview. Since issue #55
+(ADR-0009 amends ADR-0008) the canvas lives in the separate
+SilverFast-style preview window (``studio/ui/preview_window.py``),
+which also owns the page flow: preview scan landing, detection,
+per-exposure settings and the per-exposure scan session. This module
+is the canvas widget plus its pure geometry helpers only.
 
 Honesty rules (ADR-0006/0007/0008, same as every other pane):
 
@@ -66,8 +66,11 @@ PREVIEW_FILE = PREVIEW_DIR / "preview.tiff"
 #: mm per inch — the px<->mm conversions below.
 MM_PER_INCH = 25.4
 
-#: Interactive zoom limits (wheel, buttons).
-MIN_ZOOM = 0.2
+#: Interactive zoom limits (wheel, buttons). MIN_ZOOM is small enough
+#: that a full-TPU preview (e.g. 1072x3815 px) can actually FIT the
+#: widget — the old 0.2 floor made such previews free-float over the
+#: rest of the UI (issue #55's "free-floating preview" complaint).
+MIN_ZOOM = 0.02
 MAX_ZOOM = 8.0
 
 #: Zoom factor per wheel tick / zoom-button press.
@@ -85,6 +88,11 @@ MIN_EXPOSURE_PX = 8.0
 #: A rubber-band drag must move at least this many WIDGET px on both
 #: axes before it creates an Exposure (smaller = a click).
 BAND_MIN_PX = 3.0
+
+#: Tool modes (issue #55) and the cursor each one shows when the
+#: widget is realized: draw boxes, pan the view, or pick a pixel.
+TOOL_MODES = ("draw", "pan", "pick")
+TOOL_CURSORS = {"draw": "default", "pan": "grab", "pick": "crosshair"}
 
 #: Selection fill/border colors, matching the libadwaita accent.
 SELECTED_FILL = (53 / 255.0, 132 / 255.0, 225 / 255.0, 0.35)
@@ -276,30 +284,38 @@ class PreviewCanvas(Gtk.Widget):
       widget only stores and reports them.
     - the selected index (or None), the active rubber band, and the
       grab mode (``None | "pan" | "move" | "nw" | "ne" | "sw" |
-      "se" | "band"``).
+      "se" | "band" | "pick"``).
 
-    Interaction:
+    Interaction (issue #55 — the active tool selects the left-button
+    behavior; ``set_tool("draw"|"pan"|"pick")``, default ``"draw"``):
 
-    - left-drag on empty space draws a rubber band; released at
-      >= ``BAND_MIN_PX`` widget px on both axes it creates a new
-      Exposure (clamped to the image bounds), selected. Escape
-      cancels the band.
-    - left-drag inside an exposure moves it (clamped to the image);
-    - the selected exposure's corner handles resize from that corner
-      (minimum ``MIN_EXPOSURE_PX``);
-    - left-click selects an exposure (click on empty deselects);
-      double-click zooms to fit that exposure;
-    - the scroll wheel zooms centered on the cursor (clamped
-      ``MIN_ZOOM``..``MAX_ZOOM``); Ctrl+left-drag or middle-drag pans;
-    - the Delete key removes the selected exposure.
+    - draw tool: left-drag on empty space draws a rubber band;
+      released at >= ``BAND_MIN_PX`` widget px on both axes it creates
+      a new Exposure (clamped to the image bounds), selected. Escape
+      cancels the band. Left-drag inside an exposure moves it
+      (clamped to the image); the selected exposure's corner handles
+      resize from that corner (minimum ``MIN_EXPOSURE_PX``); left-click
+      selects an exposure (click on empty deselects); double-click
+      zooms to fit that exposure; the Delete key removes the selected
+      exposure.
+    - pan tool: left-drag pans (no Ctrl or middle button required;
+      Ctrl+left-drag and middle-drag still pan in every tool).
+    - pick tool: left-click fires ``on_pick(x, y)`` with PREVIEW-px
+      coordinates; no box is drawn and no selection changes.
+    - in every tool the scroll wheel zooms centered on the cursor
+      (clamped ``MIN_ZOOM``..``MAX_ZOOM``).
 
     The page hooks ``on_exposures_changed`` and
     ``on_selection_changed`` — plain Python callables called with no
-    arguments whenever the respective state changes.
+    arguments whenever the respective state changes. ``on_pick`` is
+    called with the picked preview-px point and ``on_motion`` with the
+    cursor's preview-px point on every move (or None).
 
     Rendering is GTK4-native ``do_snapshot`` (no cairo — see the
     module docstring): image, then unselected boxes, then the
-    selected box with its handles, then the rubber band.
+    selected box with its handles, then the rubber band, all clipped
+    to the widget's own bounds so the preview NEVER draws outside its
+    container (issue #55's "free-floating preview" complaint).
     """
 
     def __init__(self, **kwargs):
@@ -318,16 +334,22 @@ class PreviewCanvas(Gtk.Widget):
         self.exposures = []
         self._selected = None
         self._band = None            # ((x0, y0), (x1, y1)) preview px
-        self._grab = None            # None|"pan"|"move"|"nw"|"ne"|"sw"|"se"|"band"
+        self._grab = None            # None|"pan"|"move"|"nw"|"ne"|"sw"|"se"|"band"|"pick"
+        self._tool = "draw"          # "draw" | "pan" | "pick" (issue #55)
         self._press = None           # widget-px press point
         self._grab_box = None        # px box captured at grab time
         self._pan_start = None       # pan captured at pan-grab time
 
         #: default multipass offset for NEW exposures (set by the page)
         self.default_multipass = None
+        #: default white-balance gains for NEW exposures (set by the
+        #: window when the pipette is used with no selection)
+        self.default_wb_gains = None
 
         self.on_exposures_changed = None
         self.on_selection_changed = None
+        self.on_pick = None
+        self.on_motion = None
 
         click = Gtk.GestureClick()
         click.set_button(Gdk.BUTTON_PRIMARY)
@@ -362,6 +384,32 @@ class PreviewCanvas(Gtk.Widget):
         keys.connect("key-pressed", self._on_key_pressed)
         self.add_controller(keys)
 
+        self.connect("realize", self._apply_tool_cursor)
+
+    # --- tools (issue #55) ----------------------------------------------
+
+    def set_tool(self, tool):
+        """Select the left-button tool: "draw", "pan" or "pick".
+
+        "draw" (default) keeps the rubber-band/move/resize behavior;
+        "pan" makes left-drag pan the view; "pick" makes a left-click
+        fire ``on_pick`` with preview-px coordinates and nothing else.
+        Raises ValueError on an unknown tool name.
+        """
+        if tool not in TOOL_MODES:
+            raise ValueError(
+                f"tool must be one of {TOOL_MODES}, got {tool!r}"
+            )
+        self._tool = tool
+        self._apply_tool_cursor(self)
+
+    def get_tool(self):
+        return self._tool
+
+    def _apply_tool_cursor(self, _widget=None):
+        """Show the tool's cursor (default/grab/crosshair)."""
+        self.set_cursor_from_name(TOOL_CURSORS[self._tool])
+
     # --- rendering (GTK4 snapshot API; never cairo) ----------------------
 
     def do_snapshot(self, snapshot):
@@ -377,6 +425,11 @@ class PreviewCanvas(Gtk.Widget):
 
         zoom = self._zoom
         pan = self._pan
+
+        # NEVER draw outside the widget's own bounds (issue #55: the
+        # preview must not free-float over neighboring widgets).
+        bounds = Graphene.Rect().init(0.0, 0.0, float(width), float(height))
+        snapshot.push_clip(bounds)
 
         if self._texture is not None and self._preview_px_size:
             px_w, px_h = self._preview_px_size
@@ -408,6 +461,8 @@ class PreviewCanvas(Gtk.Widget):
             (bx0, by0), (bx1, by1) = self._band
             box = rubber_band((bx0, by0), (bx1, by1))
             self._stroke_box(snapshot, box, zoom, pan, BAND_BORDER, 2.0)
+
+        snapshot.pop()
 
     @staticmethod
     def _stroke_box(snapshot, px, zoom, pan, color, thickness):
@@ -452,7 +507,18 @@ class PreviewCanvas(Gtk.Widget):
     # --- exposure lifecycle ---------------------------------------------
 
     def make_exposure(self, px_box, multipass=None):
-        """Build one exposure dict from a preview-px box (clamped)."""
+        """Build one exposure dict from a preview-px box (clamped).
+
+        Geometry keys: ``px`` (preview px) and ``mm``. Runtime
+        per-exposure settings (edited by the window's controls, NEVER
+        persisted): ``checked``, ``brightness``, ``contrast``,
+        ``multipass``, and the issue #55 software-adjustment keys
+        ``levels`` (black, mid gamma, white), ``profile`` (film stock
+        id or None), ``sharpen`` (amount), ``grain`` (strength),
+        ``heal`` (bool), ``heal_sensitivity`` (0..100) and
+        ``wb_gains`` ((r, g, b) floats or None — seeded from
+        ``default_wb_gains`` for new exposures).
+        """
         px = self._clamp_box(px_box)
         mm = px_to_mm_v2(px, self._dpi[0], self._dpi[1])
         return {
@@ -462,6 +528,13 @@ class PreviewCanvas(Gtk.Widget):
             "brightness": 0,
             "contrast": 0,
             "multipass": multipass,
+            "levels": (0, 1.0, 255),
+            "profile": None,
+            "sharpen": 0.0,
+            "grain": 0,
+            "heal": False,
+            "heal_sensitivity": 50,
+            "wb_gains": self.default_wb_gains,
         }
 
     def set_exposures(self, exposures):
@@ -619,13 +692,16 @@ class PreviewCanvas(Gtk.Widget):
     def _fit_now(self, width, height):
         if not self._preview_px_size:
             return
-        width = max(int(width), FALLBACK_WIDTH)
-        height = max(int(height), FALLBACK_HEIGHT)
+        # Fall back only when the size is unknown (pre-allocation).
+        width = int(width) if int(width) > 0 else FALLBACK_WIDTH
+        height = int(height) if int(height) > 0 else FALLBACK_HEIGHT
         px_w, px_h = self._preview_px_size
         if px_w <= 0 or px_h <= 0:
             return
         zoom = min(width / float(px_w), height / float(px_h))
-        self._zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
+        # Fit is only capped at MAX_ZOOM: the whole preview must fit,
+        # even a 3815-px-tall TPU scan in a small widget (issue #55).
+        self._zoom = min(zoom, MAX_ZOOM)
         self._pan = (
             (width - px_w * self._zoom) / 2.0,
             (height - px_h * self._zoom) / 2.0,
@@ -638,8 +714,8 @@ class PreviewCanvas(Gtk.Widget):
         x0, y0, x1, y1 = self.exposures[index]["px"]
         box_w = max(x1 - x0, 1.0)
         box_h = max(y1 - y0, 1.0)
-        width = max(self.get_width(), FALLBACK_WIDTH)
-        height = max(self.get_height(), FALLBACK_HEIGHT)
+        width = self.get_width() or FALLBACK_WIDTH
+        height = self.get_height() or FALLBACK_HEIGHT
         zoom = min(width / (box_w * 1.15), height / (box_h * 1.15))
         self._zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
         center_x, center_y = (x0 + x1) / 2.0, (y0 + y1) / 2.0
@@ -650,14 +726,24 @@ class PreviewCanvas(Gtk.Widget):
         self.queue_draw()
 
     def _widget_center(self):
-        width = max(self.get_width(), FALLBACK_WIDTH)
-        height = max(self.get_height(), FALLBACK_HEIGHT)
+        width = self.get_width() or FALLBACK_WIDTH
+        height = self.get_height() or FALLBACK_HEIGHT
         return (width / 2.0, height / 2.0)
+
+    def view_center_preview(self):
+        """Preview-px point currently at the center of the widget.
+
+        Used by the window's "+ Add Exposure" to center a new 36x24 mm
+        box in the current view (issue #55).
+        """
+        return self._to_preview(*self._widget_center())
 
     # --- gestures --------------------------------------------------------
 
     def _on_motion(self, controller, x, y):
         self._cursor = (x, y)
+        if self.on_motion is not None:
+            self.on_motion(*self._to_preview(x, y))
 
     def _on_scroll(self, controller, dx, dy):
         if not self._preview_px_size:
@@ -671,14 +757,27 @@ class PreviewCanvas(Gtk.Widget):
 
     def _on_pressed(self, gesture, n_press, x, y):
         self.grab_focus()
+        if self._tool == "pick":
+            # Pick tool: a click fires on_pick at release; no boxes.
+            if n_press == 1:
+                self._grab = "pick"
+            return
         if n_press >= 2:
-            px, py = self._to_preview(x, y)
-            index = hit_test_exposures(self.exposures, px, py)
-            self._grab = None
-            if index is not None:
-                self.zoom_to_exposure(index)
+            # Double-click zooms to the clicked exposure (draw tool).
+            if self._tool == "draw":
+                px, py = self._to_preview(x, y)
+                index = hit_test_exposures(self.exposures, px, py)
+                self._grab = None
+                if index is not None:
+                    self.zoom_to_exposure(index)
             return
         self._press = (x, y)
+        if self._tool == "pan":
+            # Pan tool: left-drag pans (issue #55 — no Ctrl/middle
+            # button required).
+            self._grab = "pan"
+            self._pan_start = self._pan
+            return
         state = 0
         if gesture is not None:
             state = gesture.get_current_event_state() or 0
@@ -707,7 +806,13 @@ class PreviewCanvas(Gtk.Widget):
 
     def _on_released(self, gesture, n_press, x, y):
         # A pure click never fires drag-end: close out the grab here.
-        if self._grab == "band":
+        if self._grab == "pick":
+            # A click (no drag) in pick mode fires the hook with the
+            # PREVIEW-px point; a drag never reaches here because
+            # drag-end clears the grab first.
+            if self.on_pick is not None:
+                self.on_pick(*self._to_preview(x, y))
+        elif self._grab == "band":
             self._band = None
             self.queue_draw()
         self._grab = None
