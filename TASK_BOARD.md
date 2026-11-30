@@ -137,6 +137,7 @@ no implementation is authorized.
 | REN-44 | Rename to Densilume Studio ([GitHub #44](https://github.com/NRC2021/densilume/issues/44)) | River / Luz (owner) | Owner-directed naming decision 2026-11-30; full purge. PR #65 merged 2026-11-30 (384 tests + CI green); live cutover complete — repo renamed, tools/settings migrated with backup, launcher/desktop/icon swapped, workspace directory renamed |
 | NAME-02 | Authenticated GitHub name check | Dmax | Done 2026-11-30 as part of REN-44: authenticated GitHub, PyPI and Flathub name checks completed during the rename; the canonical name verified clean everywhere |
 | IMPL-P9 | Packaging, launcher polish, documentation | Dmax (audit) | Closed 2026-11-30 at release-prep audit: packaging surface complete — install.sh/uninstall.sh, launcher + .desktop + icon (INS-06), README + USER_MANUAL (DOC-09/DOC-G), UI polish (POL-56); no remaining work |
+| ISS-66 | Smart Heal detection floods on real content ([GitHub #66](https://github.com/NRC2021/densilume/issues/66)) | Dmax | Fixed 2026-11-30 via PR #67: contrast-threshold floor + speck/scratch shape scope + texture sparsity guard in `studio/adjust.py`; 6 regression tests, suite 390; live-verified on a real scan (500-box saturation → 173 boxes, heal impact 3% → 0.37%); release 1.1.1 |
 
 ## Update rules
 
