@@ -1,4 +1,4 @@
-# Agent 06 — PickleUI
+# Agent 06 — Platen
 
 **Department:** Desktop Interface and User Experience  
 **Deliverable:** A unified professional desktop experience.
@@ -13,9 +13,9 @@
 
 ## Boundaries
 
-- Owns `pickle-ui` crate and UI research/spec material.
+- Owns the UI crate and UI research/spec material.
 - UI edits pipeline parameters only; no image math in the UI layer.
-- Does not redefine processing semantics; proposes interface changes to Boss Pickle.
+- Does not redefine processing semantics; proposes interface changes to Dmax.
 
 ## Definition of done
 

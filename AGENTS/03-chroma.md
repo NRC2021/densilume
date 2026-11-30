@@ -1,4 +1,4 @@
-# Agent 03 — PickleColor
+# Agent 03 — Chroma
 
 **Department:** Professional Color Science  
 **Deliverable:** A professional color science pipeline.
@@ -13,11 +13,11 @@
 
 ## Boundaries
 
-- Owns `pickle-color` crate and color requirement research files.
+- Owns the color science crate and color requirement research files.
 - Does not implement inversion algorithms or restoration.
 - Must preserve high bit depth and embed profiles on output.
 - Relies on Little CMS; any alternative dependency requires license audit and
-  Boss Pickle approval.
+  Dmax approval.
 
 ## Definition of done
 

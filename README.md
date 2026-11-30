@@ -1,10 +1,11 @@
-# Pickle Negatives
+# Densilume
 
-**Canonical project name:** Pickle Negatives (chosen by Boss Pickle, 2026-11-29)  
-**Former project codename:** PickleScan  
+**Canonical project name:** Densilume (chosen by Dmax, 2026-11-29)  
+**Former project codename:** retired after a name collision with an
+existing package (BLK-003)  
 **Project owner:** River / Luz (human)  
-**Chief Engineering Officer & coordinator (agent):** Boss Pickle  
-**Current phase:** **Implementation** — Pickle Negatives Studio (GTK4/libadwaita)  
+**Chief Engineering Officer & coordinator (agent):** Dmax  
+**Current phase:** **Implementation** — Densilume Studio (GTK4/libadwaita)  
 **Direction:** [ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md)
 authorizes implementation; the "reuse existing software" principle from
 [ADR-0003](docs/decisions/ADR-0003-project-direction.md) remains in force.  
@@ -12,7 +13,7 @@ authorizes implementation; the "reuse existing software" principle from
 is private; publishing is deferred.
 
 > Preserve the original image. Respect the film. Respect the photographer.
-> Built by Pickles. For photographers.
+> Built by the agent team. For photographers.
 
 ## Original project principles (retained as research context)
 
@@ -28,14 +29,14 @@ is private; publishing is deferred.
 ## Repository layout
 
 ```
-pickle-negatives/
+densilume/
 ├── AGENTS/            Specialist agent charters (who owns what)
 ├── docs/              Standards, decisions, developer documentation
 │   └── decisions/     Architecture decision records (ADRs)
 ├── research/          Assigned research deliverables with sources
 ├── backlog/           Detailed implementation backlog
 ├── spec/              Documented internal interfaces (proposed)
-├── ARCHITECTURE.md    Proposed architecture — awaiting Boss Pickle review
+├── ARCHITECTURE.md    Proposed architecture — awaiting Dmax review
 ├── GOVERNANCE.md      Authority, coordination rules, definition of done
 ├── ROADMAP.md         Phase plan and exit requirements
 └── TASK_BOARD.md      Central task board
@@ -53,7 +54,7 @@ separate work and is outside this repository.
   through `epkowa` (full-platen TIFF verified), but 16-bit/48-bit capture is
   unavailable here — `epkowa` 16-bit transfer fails, `epsonscan2` has no depth
   control, and `iscan` offers no 48-bit option. Use 8-bit TIFFs for real work.
-- BLK-003 resolved: Boss Pickle approved **Pickle Negatives** in ADR-0004.
+- BLK-003 resolved: Dmax approved **Densilume** in ADR-0004.
   An authenticated GitHub check is deferred until publishing (NAME-02).
 - BLK-004 resolved: Negative Vibes, minilab, NegPy and darktable `negadoctor`
   were all trialled successfully against the verified 8-bit TIFF. Details in
@@ -69,7 +70,7 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 - [ADR-0004 — canonical project name](docs/decisions/ADR-0004-project-name.md)
 - [ADR-0005 — implementation authorization](docs/decisions/ADR-0005-implementation-authorization.md)
 - [ADR-0006 — scope and SilverFast parity limits](docs/decisions/ADR-0006-scope-and-parity.md)
-- [Implementation plan](docs/plans/pickle-negatives-studio.md)
+- [Implementation plan](docs/plans/densilume.md)
 - [Existing converter trials](research/converter_trials.md)
 - [Proposed architecture](ARCHITECTURE.md)
 - [Roadmap](ROADMAP.md)
@@ -78,14 +79,14 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 - [Research source policy](research/SOURCES.md)
 - [Agent directory](AGENTS/README.md)
 
-## Running Pickle Negatives Studio
+## Running Densilume Studio
 
 ```bash
 # From the repo root:
 python3 -m studio
 
 # Or via the user-local launcher:
-~/.local/bin/pickle-negatives-studio
+~/.local/bin/densilume
 ```
 
 ### The 7 panes

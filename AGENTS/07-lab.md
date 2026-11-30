@@ -1,4 +1,4 @@
-# Agent 07 — PickleResearch
+# Agent 07 — Lab
 
 **Department:** Competitive Analysis and Hardware Research  
 **Deliverable:** Continuously updated technical research and competitive analysis.
@@ -23,7 +23,7 @@
 
 Feature matrix complete with source URLs and access dates; verified vs.
 marketing claims separated; gaps and innovation opportunities listed;
-Boss Pickle acknowledgment.
+Dmax acknowledgment.
 
 ## Current assignment
 

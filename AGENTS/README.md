@@ -1,18 +1,18 @@
-# PickleScan Agent Directory
+# Densilume Agent Directory
 
 | File | Agent | Role |
 |------|-------|------|
-| [boss-pickle.md](boss-pickle.md) | Boss Pickle | Chief Engineering Officer & coordinator (agent) — authority, architecture, integration, task board |
-| [big-pickle.md](big-pickle.md) | Big Pickle | Retired 2026-11-29 — coordinator duties merged into Boss Pickle |
-| [01-picklecore.md](01-picklecore.md) | PickleCore | Scanner hardware engineering |
-| [02-picklefilm.md](02-picklefilm.md) | PickleFilm | Film processing and negative inversion |
-| [03-picklecolor.md](03-picklecolor.md) | PickleColor | Professional color science |
-| [04-picklerestore.md](04-picklerestore.md) | PickleRestore | AI and traditional restoration |
-| [05-picklearchive.md](05-picklearchive.md) | PickleArchive | Digital film archiving |
-| [06-pickleui.md](06-pickleui.md) | PickleUI | Desktop interface and UX |
-| [07-pickleresearch.md](07-pickleresearch.md) | PickleResearch | Competitive analysis and hardware research |
-| [08-pickleqa.md](08-pickleqa.md) | PickleQA | Testing and quality assurance |
-| [09-pickledocs.md](09-pickledocs.md) | PickleDocs | Documentation and community |
+| [dmax.md](dmax.md) | Dmax | Chief Engineering Officer & coordinator (agent) — authority, architecture, integration, task board |
+| [bulk-loader.md](bulk-loader.md) | Bulk Loader | Retired 2026-11-29 — coordinator duties merged into Dmax |
+| [01-emulsion.md](01-emulsion.md) | Emulsion | Scanner hardware engineering |
+| [02-sprocket.md](02-sprocket.md) | Sprocket | Film processing and negative inversion |
+| [03-chroma.md](03-chroma.md) | Chroma | Professional color science |
+| [04-fixer.md](04-fixer.md) | Fixer | AI and traditional restoration |
+| [05-sleeve.md](05-sleeve.md) | Sleeve | Digital film archiving |
+| [06-platen.md](06-platen.md) | Platen | Desktop interface and UX |
+| [07-lab.md](07-lab.md) | Lab | Competitive analysis and hardware research |
+| [08-loupe.md](08-loupe.md) | Loupe | Testing and quality assurance |
+| [09-rebate.md](09-rebate.md) | Rebate | Documentation and community |
 
 All agents are bound by [`GOVERNANCE.md`](../GOVERNANCE.md) and the
 [development standards](../docs/standards.md). Charters define boundaries;
