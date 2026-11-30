@@ -106,7 +106,7 @@ class StudioApp(Adw.Application):
             transient_for=self._window,
             application_name="Densilume Studio",
             application_icon="camera-photo",
-            version="1.1.0",
+            version="1.1.1",
             comments="Film scanning, conversion, and archival workflow.\n"
                       "Built on NegPy, darktable, Negative Vibes, minilab,\n"
                       "and FilmScanKit.",
