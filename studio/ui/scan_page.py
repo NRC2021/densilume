@@ -65,6 +65,18 @@ def _set_accessible_label(widget, label):
         pass
 
 
+def _notify(widget, title):
+    """Raise a toast on the main window's overlay (issue #56).
+
+    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
+    through their toplevel. Test roots without the overlay are a
+    silent no-op.
+    """
+    root = widget.get_ancestor(Gtk.Window)
+    if root is not None and hasattr(root, "_show_toast"):
+        root._show_toast(title)
+
+
 class ScanPage(Gtk.Box):
     """Scan pane with device detection and 8-bit scan controls."""
 
@@ -90,13 +102,22 @@ class ScanPage(Gtk.Box):
 
     def _build_ui(self):
         # --- Header ---
-        title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>Scan</span>")
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title_icon = Gtk.Image.new_from_icon_name("scanner-symbolic")
+        title_icon.add_css_class("page-title-icon")
+        title_icon.set_pixel_size(24)
+        header.append(title_icon)
+        title = Gtk.Label(label="Scan")
+        title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
-        self.append(title)
+        header.append(title)
+        self.append(header)
 
         # --- Scanner status ---
-        status_frame = Adw.PreferencesGroup(title="Scanner Status")
+        status_frame = Adw.PreferencesGroup(
+            title="Scanner Status",
+            description="The Epson V550 must be powered on and ready to scan.",
+        )
         self._status_row = Adw.ActionRow(title="Checking…")
         status_frame.add(self._status_row)
         self._refresh_button = Gtk.Button(label="Refresh")
@@ -106,7 +127,13 @@ class ScanPage(Gtk.Box):
         self.append(status_frame)
 
         # --- Scan settings ---
-        settings_frame = Adw.PreferencesGroup(title="Scan Settings")
+        settings_frame = Adw.PreferencesGroup(
+            title="Scan Settings",
+            description=(
+                "Capture is always 8-bit (ADR-0006); the output bit "
+                "depth is upconverted after the scan."
+            ),
+        )
         self.append(settings_frame)
 
         # Resolution
@@ -187,7 +214,10 @@ class ScanPage(Gtk.Box):
         settings_frame.add(self._quality_row)
 
         # --- Output ---
-        output_frame = Adw.PreferencesGroup(title="Output")
+        output_frame = Adw.PreferencesGroup(
+            title="Output",
+            description="Where the scan file is written — originals are never modified.",
+        )
         self.append(output_frame)
 
         self._output_row = Adw.ActionRow(
@@ -385,10 +415,12 @@ class ScanPage(Gtk.Box):
             file = dialog.get_file()
             if file:
                 path = file.get_path()
-                self._output_path_label.set_text(path)
-                self._output_path = path
-                if self._settings is not None:
-                    self._settings.set("last_output_dir", str(Path(path).parent))
+                if path:
+                    self._output_path_label.set_text(path)
+                    self._output_path = path
+                    if self._settings is not None:
+                        self._settings.set("last_output_dir", str(Path(path).parent))
+                    _notify(self, f"Scans will be saved as {Path(path).name}")
         dialog.destroy()
 
     # --- single scan (Start Scan) -----------------------------------------
@@ -408,6 +440,7 @@ class ScanPage(Gtk.Box):
         self._preview_button.set_sensitive(False)
         self._status_label.set_text("Scanning…")
         self._start_progress()
+        _notify(self, "Scan started — follow the progress below")
 
         # Parse settings
         res_map = {0: 400, 1: 800, 2: 1600, 3: 3200}
@@ -472,6 +505,7 @@ class ScanPage(Gtk.Box):
             f"({size_mb:.1f} MiB in {result['duration']:.1f}s)"
         )
         self._scan_result = result
+        _notify(self, "Scan complete")
 
         # Store the path for the Convert pane
         self._last_scan_path = result["output_path"]
@@ -509,6 +543,7 @@ class ScanPage(Gtk.Box):
             )
             self._scan_result = result
             self._last_scan_path = chosen
+            _notify(self, "Scan complete")
 
             root = self.get_ancestor(Gtk.Window)
             if root and hasattr(root, "on_scan_complete"):
@@ -560,6 +595,9 @@ class ScanPage(Gtk.Box):
                 on_scan_completed=self._route_outputs,
             )
             window.set_busy_provider(self.is_busy)
+            # The preview window's toasts reuse the MAIN window's
+            # overlay (issue #14's) — no second overlay (issue #56).
+            window.set_toast_sink(lambda title: _notify(self, title))
             root = self.get_ancestor(Gtk.Window)
             if root is not None:
                 window.set_transient_for(root)
@@ -587,6 +625,7 @@ class ScanPage(Gtk.Box):
         self._preview_button.set_sensitive(False)
         self._status_label.set_text("Scanning a preview of the whole platen…")
         self._start_progress()
+        _notify(self, "Preview scan started")
 
         def do_preview():
             try:

@@ -322,6 +322,9 @@ class PreviewCanvas(Gtk.Widget):
         super().__init__(**kwargs)
         self.set_focusable(True)
         self.set_size_request(FALLBACK_WIDTH, FALLBACK_HEIGHT)
+        # The shared stylesheet (issue #56) gives the canvas its
+        # rounded, framed "card" look; behavior is unchanged.
+        self.add_css_class("preview-canvas")
 
         self._texture = None
         self._preview_px_size = None  # (width, height) preview px

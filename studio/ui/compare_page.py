@@ -26,12 +26,9 @@ from PIL import Image
 THUMB_MAX_WIDTH = 300
 THUMB_MAX_HEIGHT = 400
 
-# Visual state for the card the user selected for export.
-CARD_SELECTED_CSS = b"""
-.compare-card-selected {
-    background-color: alpha(@accent_color, 0.20);
-}
-"""
+# Visual state for the card the user selected for export lives in
+# studio/ui/style.css (`.compare-card-selected`, issue #56's shared
+# stylesheet).
 
 EMPTY_DESCRIPTION = (
     "Run a conversion in the Convert pane, and the outputs "
@@ -56,7 +53,6 @@ class ComparePage(Gtk.Box):
         # from a previous result set are ignored.
         self._results_token = 0
 
-        self._register_css()
         self._build_ui()
 
     # ------------------------------------------------------------------
@@ -121,24 +117,18 @@ class ComparePage(Gtk.Box):
     # UI construction
     # ------------------------------------------------------------------
 
-    def _register_css(self):
-        """Register the selected-card highlight style with the display."""
-        provider = Gtk.CssProvider()
-        provider.load_from_data(CARD_SELECTED_CSS)
-        display = Gdk.Display.get_default()
-        if display is not None:
-            Gtk.StyleContext.add_provider_for_display(
-                display,
-                provider,
-                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
-            )
-
     def _build_ui(self):
         """Construct the page layout: title, empty state, results grid."""
-        title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>Compare</span>")
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title_icon = Gtk.Image.new_from_icon_name("zoom-fit-best-symbolic")
+        title_icon.add_css_class("page-title-icon")
+        title_icon.set_pixel_size(24)
+        header.append(title_icon)
+        title = Gtk.Label(label="Compare")
+        title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
-        self.append(title)
+        header.append(title)
+        self.append(header)
 
         # --- Stack: empty state vs. results grid ---
         self._stack = Gtk.Stack()

@@ -1,16 +1,54 @@
 """Pickle Negatives Studio — GTK4/libadwaita application entry point."""
 
 import sys
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
+gi.require_version("Gdk", "4.0")
 
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .ui.window import StudioWindow
 
 APP_ID = "org.picklenegatives.Studio"
+
+#: The shared stylesheet (issue #56 — one design language for every
+#: pane: rounded cards, accent color, generous spacing, consistent
+#: header typography).
+STYLE_CSS = Path(__file__).resolve().parent / "ui" / "style.css"
+
+
+def load_styles():
+    """Load ``studio/ui/style.css`` for the default display (issue #56).
+
+    Returns True when the provider was attached. Headless runs (no
+    display) and a missing stylesheet degrade gracefully: the app
+    keeps working with the stock libadwaita look.
+    """
+    try:
+        css_bytes = STYLE_CSS.read_bytes()
+    except OSError:
+        return False
+    provider = Gtk.CssProvider()
+    try:
+        # GTK >= 4.12; load_from_data (older GTK4) is deprecated here.
+        provider.load_from_string(css_bytes.decode("utf-8"))
+    except AttributeError:
+        provider.load_from_data(css_bytes)
+    except (GLib.Error, UnicodeDecodeError):
+        return False
+    display = Gdk.Display.get_default()
+    if display is None:
+        return False
+    Gtk.StyleContext.add_provider_for_display(
+        display,
+        provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+    )
+    return True
 
 
 class StudioApp(Adw.Application):
@@ -46,8 +84,9 @@ class StudioApp(Adw.Application):
         window.handle_opened_files(paths)
 
     def do_startup(self):
-        """Set up actions and accelerators on startup."""
+        """Load styles, then set up actions and accelerators on startup."""
         Adw.Application.do_startup(self)
+        load_styles()
         self._setup_actions()
 
     def _setup_actions(self):

@@ -48,17 +48,27 @@ class LibraryPage(Gtk.Box):
         header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.append(header_box)
 
-        title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>Library</span>")
+        title_icon = Gtk.Image.new_from_icon_name("folder-pictures-symbolic")
+        title_icon.add_css_class("page-title-icon")
+        title_icon.set_pixel_size(24)
+        header_box.append(title_icon)
+
+        title = Gtk.Label(label="Library")
+        title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
+        title.set_hexpand(True)
         header_box.append(title)
 
         refresh_button = Gtk.Button(label="Refresh")
+        refresh_button.set_tooltip_text("Rescan the directory for new files")
         refresh_button.connect("clicked", lambda *_: self._refresh_listing())
         header_box.append(refresh_button)
 
         # --- Directory bar ---
-        dir_frame = Adw.PreferencesGroup(title="Scan Directory")
+        dir_frame = Adw.PreferencesGroup(
+            title="Scan Directory",
+            description="Thumbnails are generated read-only — files are never modified.",
+        )
         self.append(dir_frame)
 
         self._dir_row = Adw.ActionRow(
@@ -75,11 +85,25 @@ class LibraryPage(Gtk.Box):
         self._count_label.set_halign(Gtk.Align.START)
         self.append(self._count_label)
 
-        # --- Scrollable file grid ---
+        # --- Scrollable file grid, with a friendly empty state ---
+        self._stack = Gtk.Stack()
+        self._stack.set_vexpand(True)
+        self._stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+
+        self._empty_page = Adw.StatusPage(
+            icon_name="folder-open-symbolic",
+            title="No scans here yet",
+            description=(
+                "Choose a folder above — thumbnails of your scans "
+                "appear here, ready for the Convert pane."
+            ),
+        )
+        self._stack.add_named(self._empty_page, "empty")
+
         scrolled = Gtk.ScrolledWindow()
-        scrolled.set_vexpand(True)
         scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
-        self.append(scrolled)
+        self._stack.add_named(scrolled, "grid")
+        self.append(self._stack)
 
         self._flow_box = Gtk.FlowBox()
         self._flow_box.set_valign(Gtk.Align.START)
@@ -89,6 +113,7 @@ class LibraryPage(Gtk.Box):
         self._flow_box.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self._flow_box.connect("child-activated", self._on_file_activated)
         scrolled.set_child(self._flow_box)
+        self._stack.set_visible_child_name("empty")
 
         # --- Status ---
         self._status_label = Gtk.Label(label="")
@@ -132,6 +157,7 @@ class LibraryPage(Gtk.Box):
 
         if not os.path.isdir(self._current_dir):
             self._count_label.set_text("Directory does not exist")
+            self._stack.set_visible_child_name("empty")
             return
 
         files = []
@@ -145,14 +171,17 @@ class LibraryPage(Gtk.Box):
                     files.append(path)
         except OSError as e:
             self._count_label.set_text(f"Cannot list directory: {e}")
+            self._stack.set_visible_child_name("empty")
             return
 
         if not files:
             self._count_label.set_text(f"No scan files found in {self._current_dir}")
+            self._stack.set_visible_child_name("empty")
             return
 
         self._count_label.set_text(f"{len(files)} file(s) in {self._current_dir}")
         self._visible_files = files
+        self._stack.set_visible_child_name("grid")
 
         for path in files:
             child = self._create_file_item(path)

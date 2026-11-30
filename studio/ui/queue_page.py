@@ -32,6 +32,18 @@ def _set_accessible_label(widget, label):
         pass
 
 
+def _notify(widget, title):
+    """Raise a toast on the main window's overlay (issue #56).
+
+    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
+    through their toplevel. Test roots without the overlay are a
+    silent no-op.
+    """
+    root = widget.get_ancestor(Gtk.Window)
+    if root is not None and hasattr(root, "_show_toast"):
+        root._show_toast(title)
+
+
 class QueuePage(Gtk.Box):
     """Queue pane for batch processing multiple scans."""
 
@@ -57,13 +69,21 @@ class QueuePage(Gtk.Box):
         header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         self.append(header_box)
 
-        title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>Queue</span>")
+        title_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
+        title_icon.add_css_class("page-title-icon")
+        title_icon.set_pixel_size(24)
+        header_box.append(title_icon)
+
+        title = Gtk.Label(label="Queue")
+        title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
         header_box.append(title)
 
         # --- File management ---
-        file_frame = Adw.PreferencesGroup(title="Scan Files")
+        file_frame = Adw.PreferencesGroup(
+            title="Scan Files",
+            description="Every queued file runs through every checked adapter.",
+        )
         self.append(file_frame)
 
         add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -86,19 +106,36 @@ class QueuePage(Gtk.Box):
         add_row.add_suffix(add_box)
         file_frame.add(add_row)
 
-        # --- File list ---
+        # --- File list, with a friendly empty state ---
+        self._list_stack = Gtk.Stack()
+        self._list_stack.set_vexpand(True)
+        self._list_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+
+        self._empty_page = Adw.StatusPage(
+            icon_name="view-list-symbolic",
+            title="Queue is empty",
+            description=(
+                "Add scan files to batch-convert them all in one go."
+            ),
+        )
+        self._list_stack.add_named(self._empty_page, "empty")
+
         scrolled = Gtk.ScrolledWindow()
-        scrolled.set_vexpand(True)
         scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_min_content_height(200)
-        self.append(scrolled)
+        self._list_stack.add_named(scrolled, "list")
+        self.append(self._list_stack)
 
         self._file_list = Gtk.ListBox()
         self._file_list.add_css_class("boxed-list")
         scrolled.set_child(self._file_list)
+        self._list_stack.set_visible_child_name("empty")
 
         # --- Adapter selection ---
-        adapter_frame = Adw.PreferencesGroup(title="Adapters")
+        adapter_frame = Adw.PreferencesGroup(
+            title="Adapters",
+            description="Pick the converters every queued file runs through.",
+        )
         self.append(adapter_frame)
         self._adapter_frame = adapter_frame
         self._adapter_checks = {}
@@ -199,17 +236,22 @@ class QueuePage(Gtk.Box):
 
     def _on_files_chosen(self, dialog, response):
         """Handle file selection."""
+        added = 0
         if response == Gtk.ResponseType.ACCEPT:
             files = dialog.get_files()
             for file in files:
                 path = file.get_path()
                 if path and Path(path).exists():
                     self._add_to_queue(path)
+                    added += 1
                     if self._settings is not None:
                         self._settings.set(
                             "last_input_dir", str(Path(path).parent)
                         )
         dialog.destroy()
+        if added:
+            plural = "s" if added != 1 else ""
+            _notify(self, f"Added {added} file{plural} to the queue")
         self._update_run_state()
 
     def _add_to_queue(self, path):
@@ -229,6 +271,7 @@ class QueuePage(Gtk.Box):
         entry["icon"] = status_icon
 
         self._file_list.append(row)
+        self._list_stack.set_visible_child_name("list")
 
     def _on_clear(self, button):
         """Clear all files from the queue."""
@@ -238,6 +281,7 @@ class QueuePage(Gtk.Box):
             next_child = child.get_next_sibling()
             self._file_list.remove(child)
             child = next_child
+        self._list_stack.set_visible_child_name("empty")
         self._update_run_state()
 
     def _get_selected_adapters(self):
@@ -277,6 +321,7 @@ class QueuePage(Gtk.Box):
         self._run_button.set_sensitive(False)
         self._stop_requested = False
         self._progress_bar.set_visible(True)
+        _notify(self, "Queue started")
 
         total_files = len(self._queue)
         total_jobs = total_files * len(selected)
@@ -391,6 +436,7 @@ class QueuePage(Gtk.Box):
         self._progress_label.set_text(
             f"Queue complete: {successes}/{total_jobs} conversions succeeded"
         )
+        _notify(self, f"Queue complete — {successes}/{total_jobs} conversions succeeded")
         return GLib.SOURCE_REMOVE
 
     def _queue_stopped(self, completed_jobs, total_jobs):
@@ -405,4 +451,5 @@ class QueuePage(Gtk.Box):
         self._progress_label.set_text(
             f"Queue stopped — {completed_jobs}/{total_jobs} conversions ran"
         )
+        _notify(self, "Queue stopped")
         return GLib.SOURCE_REMOVE

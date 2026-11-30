@@ -37,6 +37,18 @@ def _set_accessible_label(widget, label):
         pass
 
 
+def _notify(widget, title):
+    """Raise a toast on the main window's overlay (issue #56).
+
+    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
+    through their toplevel. Test roots without the overlay are a
+    silent no-op.
+    """
+    root = widget.get_ancestor(Gtk.Window)
+    if root is not None and hasattr(root, "_show_toast"):
+        root._show_toast(title)
+
+
 class ExportPage(Gtk.Box):
     """Export pane for archiving conversion results."""
 
@@ -60,25 +72,43 @@ class ExportPage(Gtk.Box):
 
     def _build_ui(self):
         # --- Header ---
-        title = Gtk.Label()
-        title.set_markup("<span size='x-large' weight='bold'>Export</span>")
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        title_icon = Gtk.Image.new_from_icon_name("document-save-symbolic")
+        title_icon.add_css_class("page-title-icon")
+        title_icon.set_pixel_size(24)
+        header.append(title_icon)
+        title = Gtk.Label(label="Export")
+        title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
-        self.append(title)
+        header.append(title)
+        self.append(header)
 
-        # --- Export summary ---
-        summary_frame = Adw.PreferencesGroup(title="Ready for Export")
+        # --- Export summary (with a friendly empty state) ---
+        summary_frame = Adw.PreferencesGroup(
+            title="Ready for Export",
+            description="The chosen positive and its original scan, ready to archive.",
+        )
         self.append(summary_frame)
         self._summary_frame = summary_frame
 
         self._summary_row = Adw.ActionRow(
             title="Nothing to export yet",
-            subtitle="Run a scan and conversion from the Scan and Convert panes first",
+            subtitle=(
+                "Convert a scan, then pick a positive in the Compare "
+                "pane — it shows up here."
+            ),
         )
         self._summary_row.set_activatable(False)
+        self._summary_row.add_prefix(
+            Gtk.Image.new_from_icon_name("document-save-symbolic")
+        )
         summary_frame.add(self._summary_row)
 
         # --- Output directory ---
-        output_frame = Adw.PreferencesGroup(title="Output Directory")
+        output_frame = Adw.PreferencesGroup(
+            title="Output Directory",
+            description="A timestamped archive folder is written inside it.",
+        )
         self.append(output_frame)
 
         self._output_row = Adw.ActionRow(
@@ -95,7 +125,10 @@ class ExportPage(Gtk.Box):
         self._output_row.add_suffix(self._output_label)
 
         # --- Color profile (issue #4) ---
-        profile_frame = Adw.PreferencesGroup(title="Color Profile")
+        profile_frame = Adw.PreferencesGroup(
+            title="Color Profile",
+            description="The ICC profile embedded into the archived positive.",
+        )
         self.append(profile_frame)
 
         # Restored state first, then signal connections (same pattern
@@ -144,7 +177,10 @@ class ExportPage(Gtk.Box):
             self._custom_row.set_subtitle(os.path.basename(self._custom_path))
 
         # --- Options ---
-        options_frame = Adw.PreferencesGroup(title="Options")
+        options_frame = Adw.PreferencesGroup(
+            title="Options",
+            description="Extras written alongside the archived files.",
+        )
         self.append(options_frame)
 
         # Restored state first, then signal connections, so programmatic
@@ -314,11 +350,13 @@ class ExportPage(Gtk.Box):
             file = dialog.get_file()
             if file:
                 path = file.get_path()
-                self._output_dir = path
-                self._output_label.set_text(path)
-                if self._settings is not None:
-                    self._settings.set("last_output_dir", str(path))
-                self._update_export_state()
+                if path:
+                    self._output_dir = path
+                    self._output_label.set_text(path)
+                    if self._settings is not None:
+                        self._settings.set("last_output_dir", str(path))
+                    self._update_export_state()
+                    _notify(self, "Export destination set")
         dialog.destroy()
 
     def _update_export_state(self):
@@ -426,8 +464,10 @@ class ExportPage(Gtk.Box):
             elif result.get("errors"):
                 status += f"\n{'; '.join(result['errors'])}"
             self._status_label.set_text(status)
+            _notify(self, "Export complete")
         else:
             errors = result.get("errors", ["unknown error"])
             self._status_label.set_text(
                 f"Export failed: {'; '.join(errors)}"
             )
+            _notify(self, "Export failed")

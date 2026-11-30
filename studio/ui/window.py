@@ -24,15 +24,16 @@ from .compare_page import ComparePage
 from ..settings import Settings
 
 
-# Page definitions: (id, title, icon_name)
+# Page definitions: (id, title, icon_name). Icons are consistent
+# ``*-symbolic`` names from the Adwaita icon theme (issue #56).
 PAGES = [
-    ("scan", "Scan", "scanner"),
-    ("library", "Library", "folder-pictures"),
+    ("scan", "Scan", "scanner-symbolic"),
+    ("library", "Library", "folder-pictures-symbolic"),
     ("convert", "Convert", "preferences-color-symbolic"),
-    ("compare", "Compare", "zoom-fit-best"),
-    ("export", "Export", "document-save"),
-    ("queue", "Queue", "content-view-list"),
-    ("calibration", "Calibration", "colorimeter"),
+    ("compare", "Compare", "zoom-fit-best-symbolic"),
+    ("export", "Export", "document-save-symbolic"),
+    ("queue", "Queue", "view-list-symbolic"),
+    ("calibration", "Calibration", "color-select-symbolic"),
 ]
 
 
@@ -232,12 +233,19 @@ class StudioWindow(Adw.ApplicationWindow):
         page.set_valign(Gtk.Align.CENTER)
         page.set_halign(Gtk.Align.CENTER)
 
-        title_label = Gtk.Label()
-        title_label.set_markup(f"<span size='xx-large' weight='bold'>{title}</span>")
-        page.append(title_label)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        header.set_halign(Gtk.Align.CENTER)
+        icon = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
+        icon.add_css_class("page-title-icon")
+        icon.set_pixel_size(24)
+        header.append(icon)
+        title_label = Gtk.Label(label=title)
+        title_label.add_css_class("page-title")
+        header.append(title_label)
+        page.append(header)
 
         note = Gtk.Label()
-        note.set_text("This section will be implemented in a subsequent phase.")
+        note.set_text("This section is on its way — nothing to see here yet.")
         note.add_css_class("dim-label")
         page.append(note)
 
@@ -300,12 +308,15 @@ class StudioWindow(Adw.ApplicationWindow):
         """Ctrl+S — start a scan, only when the scanner is ready.
 
         The scan button's sensitivity is the existing readiness gate;
-        it is never bypassed.
+        it is never bypassed. A blocked attempt is not silent (issue
+        #56): a toast explains why nothing happened.
         """
         self._list_box.select_row(self._nav_rows["scan"])
         scan_page = self._pages["scan"]
         if scan_page._scan_button.get_sensitive():
             scan_page._on_scan(None)
+        else:
+            self._show_toast("The scanner isn't ready yet — check the Scan pane")
 
     def _on_action_preview(self, action, param):
         """Ctrl+P — preview the scan, only when the preview is ready.
@@ -317,6 +328,8 @@ class StudioWindow(Adw.ApplicationWindow):
         scan_page = self._pages["scan"]
         if scan_page._preview_button.get_sensitive():
             scan_page._on_preview(None)
+        else:
+            self._show_toast("Preview needs a ready scanner — check the Scan pane")
 
     def _on_action_export(self, action, param):
         """Ctrl+E — export, only when the export button is ready."""
@@ -324,6 +337,8 @@ class StudioWindow(Adw.ApplicationWindow):
         export_page = self._pages["export"]
         if export_page._export_button.get_sensitive():
             export_page._on_export(None)
+        else:
+            self._show_toast("Nothing to export yet — convert a scan first")
 
     def _on_action_page(self, action, param):
         """Ctrl+1..Ctrl+7 — select the numbered sidebar pane."""
@@ -336,10 +351,19 @@ class StudioWindow(Adw.ApplicationWindow):
         """Escape — ask the running conversion/queue to stop.
 
         A harmless no-op when nothing is running: the flags are
-        cleared again at the next batch start.
+        cleared again at the next batch start. When something was
+        running, a toast confirms the stop request (issue #56).
         """
-        self._pages["convert"].request_stop()
-        self._pages["queue"].request_stop()
+        convert_page = self._pages["convert"]
+        queue_page = self._pages["queue"]
+        was_running = bool(
+            getattr(convert_page, "_converting", False)
+            or getattr(queue_page, "_running", False)
+        )
+        convert_page.request_stop()
+        queue_page.request_stop()
+        if was_running:
+            self._show_toast("Stopping after the current conversion…")
 
     def _on_action_help(self, action, param):
         """F1 — show the keyboard shortcut list."""
