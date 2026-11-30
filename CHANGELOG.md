@@ -32,9 +32,90 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Transparency Unit previews cover the TPU film area (68.58 ×
   242.316 mm, live-probed) — and a new `Preview Quality` setting
   chooses `Detailed (400 dpi)` (a true 400-dpi scan, ~20–35 s live)
-  or `Fast (preview mode)`.
+  or `Fast (preview mode)`. Superseded within the same development
+  cycle by the separate preview window (ADR-0009) — see the entries
+  below.
+
+- **SilverFast-style preview window** (GitHub #55, PR #60): `Preview`
+  (Ctrl+P) now opens a separate, non-modal window — the owner's
+  choice, "kinda like SilverFast but more user friendly" (ADR-0009) —
+  containing the preview canvas (always clipped to its container),
+  three left-drag tools (`Draw` for exposure boxes, `Pan` to move the
+  view, `Pick Color` to read a pixel), zoom controls (`Fit`, `100%`,
+  wheel zoom at the cursor), `Detect Frames` with a `Sensitivity`
+  slider (0–100), an exposure list with `+ Add Exposure`, and a live
+  RGB + mm readout with the exposure count.
+- **Per-exposure settings + `Test Scan`** (GitHub #55): an
+  always-visible `Exposure Settings` group for the selected exposure —
+  `Brightness`/`Contrast` (−100..100), `Multi-pass capture
+  (auto-align and merge)` with `Extra-pass brightness offset`, and
+  software adjustments applied at scan time in a fixed order (smart
+  heal → white balance → film profile → levels → grain reduction →
+  sharpen), each on a NEW image and written to a NEW
+  `<stem>_exposureNN_adjusted.tiff` — originals are never modified,
+  and with no adjustments set no adjusted file is produced. `Test
+  Scan` scans only the selected exposure's box at the Scan page's
+  current settings and shows the result with the settings used and
+  the note that originals are never modified.
+- **Histogram & levels** (GitHub #52, PRs #58/#60): a live R/G/B
+  histogram of the selected exposure's preview crop with draggable
+  black / mid (gamma) / white markers, applied as a per-channel
+  levels curve (`studio/adjust.py`).
+- **Film stock profiles** (GitHub #52): eight looks — Portra 400,
+  Portra 800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400,
+  Delta 400 — each honestly labeled "inspired by stock
+  characteristics — not manufacturer data" (the UI subtitle says
+  exactly that).
+- **Sharpening & grain reduction** (GitHub #52): per-exposure
+  unsharp-mask `Sharpen` (0–10) and median-filter `Grain reduction`
+  (0–7).
+- **Smart Heal software dust & scratch repair + color picker
+  pipette** (GitHub #52/#55): morphological defect detection +
+  median-ring repair (`Heal sensitivity` 0–100), and the `Pick Color`
+  tool's `Use as white balance` per-channel gains. Honest boundaries:
+  Smart Heal is SOFTWARE ONLY — the V550 exposes no infrared channel
+  (ADR-0006), so this is NOT Digital ICE and involves no AI — and
+  capture stays 8-bit.
+- **Ultra (800 dpi) preview quality** (GitHub #54, PR #57):
+  `Ultra (800 dpi)` joins `Detailed (400 dpi)` and `Fast (preview
+  mode)` — a true 800-dpi scan (never the `--preview` path, whose
+  TIFF dpi tag lies), sharp enough to pinpoint frames; a full
+  Transparency Unit area takes ~60–120 s.
+- **Frame detection v2 with sensitivity** (GitHub #53, PR #59):
+  `detect_frames` segments strips and then photos on both axes with
+  millimetre-aware gaps and minimum sizes, rejects degenerate
+  slivers, skips blank/unexposed strips, reports the `strips` count,
+  and exposes a `sensitivity` (0–100) control in the preview window
+  (unparks OFR-002).
+
+### Changed
+
+- **The preview is a separate window again, not an inline panel**
+  (owner decision, ADR-0009): the Scan page's inline preview (PR #49)
+  is replaced by the preview window above; the Scan page keeps
+  `Preview` (Ctrl+P), Scanner Status, Scan Settings (including the
+  `Preview Quality` row), Output and `Start Scan`. This amends
+  ADR-0008's inline-embed decision.
+- **Frame detection finds individual photos, not whole strips**
+  (GitHub #53): the old single-axis segmentation resolved whole
+  strips (plus degenerate slivers such as a 0.0 × 2.2 mm box on the
+  owner's 2026-11-29 scan); the two-level strip/photo pass now finds
+  each photo, so `Detect Frames` results are per-photo exposures.
 
 ### Fixed
+
+- **Preview no longer draws over other widgets** (GitHub #55): the
+  fit zoom was floored at `MIN_ZOOM` 0.2, so a tall Transparency Unit
+  preview (~1072×3815 px) rendered larger than its container and
+  spilled over the Output row and buttons. `MIN_ZOOM` is now 0.02,
+  `Fit` can always fit the whole preview, and the canvas is clipped
+  to its container inside a `Gtk.ScrolledWindow`.
+- **Exposure count label** (GitHub #55): the count now always equals
+  the exposure list's length (was "2 exposures detected" over three
+  rows).
+- **Per-exposure settings now always visible** (GitHub #55): the
+  settings group is no longer hidden until a row is clicked — it is
+  always shown and names the exposure being edited.
 
 - **Preview DPI mapping bug** (GitHub #45, part of PR #48): exposure
   boxes landed ~2× off because the pixel-to-mm mapping trusted the
@@ -363,5 +444,5 @@ No fixed number yet. Open and parked work is tracked in GitHub Issues
 and `backlog/implementation_backlog.md`; the next release will not be
 cut until all open issues are resolved. Parked pending a Boss Pickle
 decision: infrared/hardware ICE (blocked on a driver path that exposes
-the IR channel) and frame-detection sensitivity controls in the
-preview window.
+the IR channel). Frame-detection sensitivity controls are no longer
+parked — they landed in the preview window (see Unreleased).

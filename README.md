@@ -92,7 +92,7 @@ python3 -m studio
 
 | Pane | Function |
 |---|---|
-| **Scan** | Detect and scan from the Epson V550 (8-bit via SANE `epkowa`) |
+| **Scan** | Detect and scan from the Epson V550 (8-bit via SANE `epkowa`); preview window for exposure-by-exposure scanning |
 | **Library** | Browse scan files with thumbnails; click to send to Convert |
 | **Convert** | Run selectable adapter(s) on a scan |
 | **Compare** | Side-by-side output previews with stats; click to select for export |
@@ -117,4 +117,6 @@ All five are selectable and swap freely:
 - 16-bit acquisition is a **verified limitation**: `epkowa` 16-bit transfer
   fails repeatably; `iscan` offers no 48-bit option. Use 8-bit scans.
 - No ICE/infrared channel is exposed by SANE on this V550 path.
-  Software dust handling is available via Negative Vibes / FilmScanKit.
+  Software dust handling only: the preview window's `Smart Heal`
+  (software defect detection + repair — not Digital ICE), Negative
+  Vibes and FilmScanKit.
