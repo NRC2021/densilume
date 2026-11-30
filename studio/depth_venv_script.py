@@ -1,0 +1,91 @@
+"""Standalone 48/64-bit TIFF writer, run BY the filmscan venv python.
+
+``studio/depth.py`` executes this file as a subprocess::
+
+    <venv python> depth_venv_script.py INPUT OUTPUT MODE
+
+because system PIL cannot write multi-channel 16-bit TIFFs. The
+filmscan venv has numpy and tifffile, so this script imports them
+freely — but it NEVER imports studio code, keeping the application
+itself pure stdlib + PIL (hard constraint #4).
+
+MODE "48" widens the 8-bit input to 16 bits per channel, RGB
+(H, W, 3). MODE "64" does the same and appends a fully-opaque alpha
+channel (H, W, 4). Every 8-bit value v becomes ``v * 257``, mapping
+0..255 onto the full 0..65535 range — an upconversion, and the
+output TIFF's description tag says so (NOTE must stay in sync with
+``studio.depth.DEPTH_NOTE``).
+
+A single-sample (grayscale) input is widened the same way: mode 48
+writes a 16-bit grayscale TIFF; mode 64 promotes it to (H, W, 1)
+and appends alpha.
+
+Exit status: 0 on success; 2 on bad usage; 3 when the venv lacks
+numpy/tifffile; 1 on any conversion failure (message on stderr).
+
+Issue: https://github.com/NRC2021/pickle-negatives/issues/32
+"""
+
+import sys
+
+#: Embedded in the output TIFF's description tag. Must stay in
+#: sync with studio.depth.DEPTH_NOTE.
+NOTE = (
+    "Capture is 8-bit (verified V550/epkowa limit); output files "
+    "are upconverted after the scan."
+)
+
+#: The two supported output modes.
+MODES = ("48", "64")
+
+#: 8-bit v widened to 16-bit: v * 257 maps 0..255 onto 0..65535.
+WIDEN_FACTOR = 257
+
+#: Alpha channel value in 16-bit output: fully opaque.
+ALPHA_OPAQUE = 65535
+
+
+def main(argv) -> int:
+    """Convert INPUT to a 16-bit-per-channel TIFF at OUTPUT.
+
+    Never panics: every failure prints one clear stderr line and
+    exits nonzero.
+    """
+    if len(argv) != 3:
+        print(
+            "usage: depth_venv_script.py INPUT OUTPUT MODE (48|64)",
+            file=sys.stderr,
+        )
+        return 2
+    input_path, output_path, mode = argv
+    if mode not in MODES:
+        print(f"unknown mode {mode!r}; expected '48' or '64'", file=sys.stderr)
+        return 2
+
+    try:
+        import numpy
+        import tifffile
+    except ImportError as e:
+        print(f"filmscan venv is missing a required module: {e}", file=sys.stderr)
+        return 3
+
+    try:
+        arr = tifffile.imread(input_path)
+        widened = arr.astype(numpy.uint16) * WIDEN_FACTOR
+        if mode == "64":
+            height, width = widened.shape[:2]
+            if widened.ndim == 2:
+                # Grayscale input: promote to (H, W, 1) so the
+                # alpha channel can be appended.
+                widened = widened[:, :, None]
+            alpha = numpy.full((height, width, 1), ALPHA_OPAQUE, dtype=numpy.uint16)
+            widened = numpy.concatenate([widened, alpha], axis=2)
+        tifffile.imwrite(output_path, widened, description=NOTE)
+    except Exception as e:
+        print(f"depth conversion failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
