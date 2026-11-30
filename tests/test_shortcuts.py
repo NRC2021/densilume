@@ -62,7 +62,10 @@ class ShortcutHelpTextTests(unittest.TestCase):
     def test_help_text_mentions_every_shortcut(self):
         """SHORTCUT_HELP_TEXT advertises all of the issue's keys."""
         _accels, help_text = self._shortcut_data()
-        for fragment in ("Ctrl+O", "Ctrl+S", "Ctrl+E", "Ctrl+1", "Ctrl+7", "Escape", "F1"):
+        for fragment in (
+            "Ctrl+O", "Ctrl+S", "Ctrl+P", "Ctrl+E", "Ctrl+1", "Ctrl+7",
+            "Escape", "F1",
+        ):
             self.assertIn(fragment, help_text, f"help text missing {fragment}")
 
     def test_help_text_is_honest_about_cancel(self):
@@ -78,8 +81,8 @@ class ShortcutHelpTextTests(unittest.TestCase):
         self.assertEqual(
             len(tokens), len(set(tokens)), "two actions bind the same key"
         )
-        # Ctrl+O/S/E + seven panes + Escape + F1
-        self.assertEqual(len(tokens), 3 + 7 + 2)
+        # Ctrl+O/S/E/P + seven panes + Escape + F1
+        self.assertEqual(len(tokens), 3 + 7 + 2 + 1)
 
 
 class ShortcutGuiWiringTests(unittest.TestCase):
@@ -202,6 +205,21 @@ class ShortcutGuiWiringTests(unittest.TestCase):
             scan._scan_button.set_sensitive(False)
             window.activate_action("win.scan", None)
             self.assertEqual(do_scan.call_count, 1, "gate was bypassed")
+
+    def test_preview_action_respects_the_readiness_gate(self):
+        """Ctrl+P — previews only while the preview button is enabled."""
+        window = self.make_window()
+        scan = window._pages["scan"]
+        with mock.patch.object(scan, "_on_preview") as do_preview:
+            scan._preview_button.set_sensitive(True)
+            window.activate_action("win.preview", None)
+            self.assertEqual(do_preview.call_count, 1)
+            self.assertEqual(window._stack.get_visible_child_name(), "scan")
+
+            # No scanner → button insensitive → Ctrl+P must not preview.
+            scan._preview_button.set_sensitive(False)
+            window.activate_action("win.preview", None)
+            self.assertEqual(do_preview.call_count, 1, "gate was bypassed")
 
     def test_export_action_respects_the_readiness_gate(self):
         """Ctrl+E — exports only while the export button is enabled."""

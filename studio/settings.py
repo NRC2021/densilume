@@ -31,7 +31,8 @@ DEFAULTS = {
     "resolution_index": 0,    # 0..3 -> 400/800/1600/3200 dpi
     "source_index": 0,       # 0 = Flatbed, 1 = Transparency Unit
     "depth_index": 0,         # index into depth.available_depths() (issue #35)
-    # Preview dialog multi-pass capture (issue #35).
+    "preview_quality": "detailed",  # "detailed" | "fast" (issue #46)
+    # Per-exposure multi-pass defaults (issue #35/46).
     "multiexposure_enabled": False,  # scan a 2nd brightness-shifted pass
     "multiexposure_offset": -40,     # extra-pass brightness offset (-100..100)
     # Export page preferences.
