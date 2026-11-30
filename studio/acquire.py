@@ -10,10 +10,12 @@ frame-level acquisition plumbing for the preview-window feature
 (issue #33) and the preview acquisition v2 contract (issue #45):
 
 - `preview_scan` — source-aware preview acquisition (flatbed or the
-  Transparency Unit) in one of two quality modes: "detailed" (a
-  normal 400 dpi scan, no `--preview` flag) or "fast" (the backend's
-  `--preview=yes` mode). The effective DPI is computed per axis from
-  the requested millimetres and the delivered pixels — the TIFF's own
+  Transparency Unit) in one of three quality modes: "detailed" (a
+  normal 400 dpi scan, no `--preview` flag), "ultra" (a normal
+  800 dpi scan, no `--preview` flag — for pinpointing exposures),
+  or "fast" (the backend's `--preview=yes` mode). The effective DPI
+  is computed per axis from the requested millimetres and the
+  delivered pixels — the TIFF's own
   DPI tag is reported separately and never trusted — so callers can
   map preview pixels to physical millimetres exactly.
 - `scan_frame` — one frame (a sub-area of the platen in mm) with
@@ -271,7 +273,7 @@ def preview_scan(
 
     Geometry follows the source: the full platen for "Flatbed", the
     full Transparency Unit area (TPU_MAX_X_MM x TPU_MAX_Y_MM at the
-    origin) for "Transparency Unit". Two quality modes:
+    origin) for "Transparency Unit". Three quality modes:
 
     - "detailed" (default) — a normal scan (`--mode Color`,
       `--depth 8`, `--resolution 400`, `--format tiff`) with NO
@@ -279,6 +281,11 @@ def preview_scan(
       resolution (live probe 2026-11-29: ~200x320 effective dpi on
       the flatbed, ~300x320 on the TPU, while the TIFF tag claimed
       400x400), so a normal scan is both clearer and honest.
+    - "ultra" — a normal scan (`--mode Color`, `--depth 8`,
+      `--resolution 800`, `--format tiff`) with NO `--preview`
+      flag, for pinpointing exposures in the preview. UI tooltips
+      should warn that a full-TPU scan at 800 dpi takes roughly
+      60-120 seconds on the V550.
     - "fast" — the backend's `--preview=yes` mode at its hidden
       default resolutions (equals form required; the space form is
       rejected — PR #41).
@@ -295,9 +302,10 @@ def preview_scan(
         source: "Flatbed" or "Transparency Unit".
         film_type: "Positive Film", "Negative Film", or None
             (only applied for the Transparency Unit, as in `scan_8bit`).
-        quality: "detailed" (normal 400 dpi scan) or "fast"
-            (`--preview=yes`). Any other value raises
-            `AcquisitionError` before any scanner contact.
+        quality: "detailed" (normal 400 dpi scan), "ultra" (normal
+            800 dpi scan), or "fast" (`--preview=yes`). Any other
+            value raises `AcquisitionError` before any scanner
+            contact.
         timeout: Maximum seconds to wait.
 
     Returns:
@@ -323,6 +331,11 @@ def preview_scan(
     left, top, width_mm, height_mm = _preview_geometry(source)
     if quality == "detailed":
         quality_flags = ["--resolution", "400"]
+    elif quality == "ultra":
+        # Normal scan at 800 dpi — NO --preview flag: epkowa's preview
+        # mode lies about its DPI (see above), so it is never used for
+        # the quality modes.
+        quality_flags = ["--resolution", "800"]
     elif quality == "fast":
         # epkowa's --preview is a `(yes|no)` option: scanimage only
         # accepts the equals form, `--preview yes` is rejected with
@@ -330,8 +343,8 @@ def preview_scan(
         quality_flags = ["--preview=yes"]
     else:
         raise AcquisitionError(
-            f"Unknown preview quality {quality!r}: expected 'detailed' "
-            "or 'fast'"
+            f"Unknown preview quality {quality!r}: expected 'detailed', "
+            "'ultra', or 'fast'"
         )
 
     if device is None:
