@@ -148,7 +148,7 @@ if GTK_AVAILABLE:
     import studio.framedetect as framedetect_module  # noqa: F401 (real use)
     import studio.hdr as hdr_module
     import studio.ui.preview_dialog as preview_module
-    from studio.acquire import AcquisitionError, ScannerNotReady
+    from studio.acquire import ScannerNotReady
     from studio.settings import Settings
     from studio.ui.preview_dialog import (
         PreviewDialog,
