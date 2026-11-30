@@ -53,8 +53,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
-| IMPL-P9 | Packaging, launcher polish, documentation | Bulk Loader | In progress |
-| MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/densilume/issues/47)) | — | Parked — future feature per ADR-0008 |
+| MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/densilume/issues/47)) | — | Deferred to backlog OFR-003 (owner decision 2026-11-30); GitHub #47 closed as parked future feature per ADR-0008 |
 
 ## Awaiting review
 
@@ -137,6 +136,7 @@ no implementation is authorized.
 | DET-63 | Detection v3 — split strips into individual photos ([GitHub #63](https://github.com/NRC2021/densilume/issues/63)) | Dmax (Block F live round, 2026-11-30) | Done via PR #64: live testing on the owner's 4-photo 35mm TPU strip caught detection returning one giant box + holder-label garbage. Fixed three root causes (mask-rail axis hijack → dual-orientation scoring; edge-marking gap hiding → extreme-trimmed line stats + margin trim; canvas clipping → tone+flatness line classes with run-assignment) plus strip-sized-region rejection. Live-verified: 4 photo boxes, every edge within 1.4 mm of pixel-derived ground truth; 2 new regression tests (realistic strip fixture); 384 tests + CI green |
 | REN-44 | Rename to Densilume Studio ([GitHub #44](https://github.com/NRC2021/densilume/issues/44)) | River / Luz (owner) | Owner-directed naming decision 2026-11-30; full purge. PR #65 merged 2026-11-30 (384 tests + CI green); live cutover complete — repo renamed, tools/settings migrated with backup, launcher/desktop/icon swapped, workspace directory renamed |
 | NAME-02 | Authenticated GitHub name check | Dmax | Done 2026-11-30 as part of REN-44: authenticated GitHub, PyPI and Flathub name checks completed during the rename; the canonical name verified clean everywhere |
+| IMPL-P9 | Packaging, launcher polish, documentation | Dmax (audit) | Closed 2026-11-30 at release-prep audit: packaging surface complete — install.sh/uninstall.sh, launcher + .desktop + icon (INS-06), README + USER_MANUAL (DOC-09/DOC-G), UI polish (POL-56); no remaining work |
 
 ## Update rules
 
