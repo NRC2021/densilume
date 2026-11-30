@@ -46,6 +46,26 @@ _MAX_DEFECT_BOXES = 500
 #: How far around a defect box the healing ring is taken from.
 _HEAL_RING = 2
 
+#: Floor for the detection contrast threshold. The sensitivity slider
+#: goes to 100, but the mapped threshold collapsing to ~0 would mark
+#: the whole image as one defect (issue #66).
+_DEFECT_MIN_THRESHOLD = 32
+
+#: Specks and small scratches are in scope; anything thicker than this
+#: is image structure and is never healed (issue #66).
+_DEFECT_MAX_THICKNESS = 8
+
+#: Real dust is sparse. When the thresholded mask covers more of the
+#: image than this, the scene is texture rather than dust and the
+#: threshold escalates until the result is sparse (issue #66). The
+#: budget sits between real-content texture (1.62% measured on a real
+#: scan at the default threshold) and a genuine dust storm (1.44%),
+#: which must keep its 500-box contract.
+_DEFECT_MAX_COVER_FRACTION = 0.015
+
+#: How many threshold doublings the sparsity guard may apply.
+_DEFECT_ESCALATIONS = 4
+
 
 def _number(value, name, lo, hi):
     """Validate a numeric parameter in [lo, hi]; return it as float.
@@ -280,6 +300,14 @@ def detect_defects(image, sensitivity=50) -> list[dict]:
     exposes no infrared channel, ADR-0006). ``sensitivity`` 0..100
     (50 default) maps to the contrast threshold a speck must beat.
 
+    Scope (issue #66): only specks and small scratches are returned —
+    boxes thicker than 8 px are image structures and are excluded, so
+    healing never repaints structures (only speck-sized boxes are ever
+    filled). Two guards keep detection honest on real scans: the contrast threshold never drops below 32
+    whatever the sensitivity, and when the thresholded mask covers
+    more than 1.5% of the image (texture, not dust) the threshold
+    doubles — up to 4 times — until the result is sparse.
+
     Returns ``[{"x", "y", "w", "h"}...]`` in image pixels, largest
     first, at most 500 boxes, never overlapping by more than 50% of
     the smaller box. Raises ValueError on invalid parameters.
@@ -292,9 +320,18 @@ def detect_defects(image, sensitivity=50) -> list[dict]:
     kernel = max(3, min(_DEFECT_BACKGROUND_SIZE, min(w, h)) | 1)
     background = gray.filter(ImageFilter.MedianFilter(size=kernel))
     diff = ImageChops.difference(gray, background)
-    threshold = max(2, int(round(255.0 * (1.0 - sens / 100.0) ** 2)))
-    mask = diff.point([255 if v >= threshold else 0 for v in range(256)])
-    return _mask_boxes(mask)
+    threshold = max(_DEFECT_MIN_THRESHOLD, int(round(255.0 * (1.0 - sens / 100.0) ** 2)))
+    max_cover = max(1, int(w * h * _DEFECT_MAX_COVER_FRACTION))
+    for _ in range(_DEFECT_ESCALATIONS + 1):
+        mask = diff.point([255 if v >= threshold else 0 for v in range(256)])
+        if mask.histogram()[255] <= max_cover:
+            break
+        threshold = min(255, threshold * 2)
+    return [
+        box
+        for box in _mask_boxes(mask)
+        if min(box["w"], box["h"]) <= _DEFECT_MAX_THICKNESS
+    ]
 
 
 def smart_heal(image, sensitivity=50) -> Image:
