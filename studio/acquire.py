@@ -171,25 +171,34 @@ def scan_8bit(
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
 
+    # Source selection (and film-type) MUST come before every scanning
+    # parameter: epkowa resets option values — notably resolution —
+    # whenever the source changes, so a `--resolution` sent before
+    # `--source` is silently discarded (live verification 2026-11-29,
+    # issue #46: a TPU scan requesting 400 dpi arrived at the hidden
+    # 300x320 defaults). Everything else follows in any order.
     cmd = [
         "scanimage",
         "-d", device,
+        "--source", source,
+    ]
+
+    if film_type and source == "Transparency Unit":
+        cmd.extend(["--film-type", film_type])
+
+    cmd.extend([
         "--mode", "Color",
         "--depth", "8",
         "--resolution", str(resolution),
-        "--source", source,
         "--format", "tiff",
         "-o", str(output),
-    ]
+    ])
 
     if area is not None:
         left, top, width, height = area
         cmd.extend(["-l", str(left), "-t", str(top), "-x", str(width), "-y", str(height)])
     else:
         cmd.extend(["-l", "0", "-t", "0", "-x", "215.9", "-y", "297.18"])
-
-    if film_type and source == "Transparency Unit":
-        cmd.extend(["--film-type", film_type])
 
     if brightness:
         cmd.extend(["--brightness", str(brightness)])
@@ -336,19 +345,23 @@ def preview_scan(
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    cmd = ["scanimage", "-d", device, "--mode", "Color", "--depth", "8"]
+    # Same option-order rule as scan_8bit: source (with film-type) first,
+    # quality flags after — epkowa resets resolution/preview options when
+    # the source changes.
+    cmd = ["scanimage", "-d", device, "--source", source]
+
+    if film_type and source == "Transparency Unit":
+        cmd.extend(["--film-type", film_type])
+
+    cmd.extend(["--mode", "Color", "--depth", "8"])
     cmd.extend(quality_flags)
     cmd.extend([
-        "--source", source,
         "--format", "tiff",
         "-o", str(output),
         # Full-source geometry (clamped-to-bounds by construction).
         "-l", str(left), "-t", str(top),
         "-x", str(width_mm), "-y", str(height_mm),
     ])
-
-    if film_type and source == "Transparency Unit":
-        cmd.extend(["--film-type", film_type])
 
     start = time.time()
     try:

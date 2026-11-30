@@ -152,13 +152,19 @@ class AcquireFramesTests(unittest.TestCase):
     # --- scan_8bit brightness -------------------------------------------
 
     def test_scan_8bit_default_command_is_unchanged(self):
-        """Default brightness → byte-identical pre-change command."""
+        """Default brightness/contrast → no such flags; source first.
+
+        The canonical order puts --source before the scanning options
+        (epkowa resets them on source change — see the ordering
+        regression test); this pins the exact command at defaults.
+        """
         backend = self.install_backend()
         out = self._path("plain.tiff")
         result = acquire.scan_8bit(out, device=V550_DEVICE)
         expected = (
-            f"scanimage -d {V550_DEVICE} --mode Color --depth 8 "
-            "--resolution 400 --source Flatbed --format tiff "
+            f"scanimage -d {V550_DEVICE} --source Flatbed "
+            "--mode Color --depth 8 "
+            "--resolution 400 --format tiff "
             f"-o {out} -l 0 -t 0 -x 215.9 -y 297.18"
         )
         self.assertEqual(result["command"], expected)
@@ -356,6 +362,43 @@ class AcquireFramesTests(unittest.TestCase):
             film_type="Negative Film",
         )
         self.assertNotIn("--film-type", backend.calls[1])
+
+    def test_source_and_film_type_set_before_scanning_options(self):
+        """Regression (live 2026-11-29): epkowa resets resolution/preview
+        options when --source changes, so source (and film-type) must be
+        set BEFORE every scanning parameter or the request is silently
+        discarded (a TPU "400 dpi" scan arrived at the hidden 300x320
+        defaults)."""
+        backend = self.install_backend()
+        acquire.scan_frame(
+            self._path("order.tiff"),
+            (0, 0, 36, 24),
+            device=V550_DEVICE,
+            resolution=800,
+            source="Transparency Unit",
+            film_type="Negative Film",
+        )
+        cmd = backend.calls[0]
+        self.assertLess(cmd.index("--source"), cmd.index("--resolution"))
+        self.assertLess(cmd.index("--film-type"), cmd.index("--resolution"))
+
+        acquire.preview_scan(
+            self._path("order_fast.tiff"),
+            device=V550_DEVICE,
+            source="Transparency Unit",
+            quality="fast",
+        )
+        fast = backend.calls[1]
+        self.assertLess(fast.index("--source"), fast.index("--preview=yes"))
+
+        acquire.preview_scan(
+            self._path("order_detail.tiff"),
+            device=V550_DEVICE,
+            source="Transparency Unit",
+            quality="detailed",
+        )
+        detailed = backend.calls[2]
+        self.assertLess(detailed.index("--source"), detailed.index("--resolution"))
 
     def test_scan_frame_timeout_raises_acquisition_error(self):
         backend = self.install_backend(timeout_at={1})
