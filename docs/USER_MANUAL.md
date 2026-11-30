@@ -19,11 +19,14 @@ backticks appear exactly as shown.
   [Output bit depth](#output-bit-depth). See
   `docs/decisions/ADR-0006-scope-and-parity.md`.
 - **No infrared (ICE) dust removal; multi-exposure is software-emulated.**
-  No IR channel is exposed by this scanner path (probed 2026-11-29);
-  dust handling is software-only (Negative Vibes, FilmScanKit —
-  `negative_vibes` has it in its pipeline, `filmscankit` writes a
-  defect-mask PNG alongside the output). Clean the film before
-  scanning — the app cannot recover what was never captured.
+  No IR channel is exposed by this scanner path (probed 2026-11-29) —
+  there is no Digital ICE and no AI anywhere in this app. Dust
+  handling is software-only: `Smart Heal` in the preview window
+  (software defect detection + repair on pixels only), Negative Vibes
+  and FilmScanKit — `negative_vibes` has it in its pipeline,
+  `filmscankit` writes a defect-mask PNG alongside the output. Clean
+  the film before scanning — the app cannot recover what was never
+  captured.
   Multi-exposure is available as multi-pass capture: passes at
   shifted brightness, auto-aligned and merged in software
   (ADR-0007) — not a hardware exposure mode.
@@ -126,9 +129,10 @@ darktable pre-checked on Queue), the contact-sheet toggle and its
 JPEG quality (on, 95), the export color profile and custom profile
 path (sRGB, none), and your last-used folders (scan output, export
 destination, Library, input). The file is plain JSON and safe to
-delete — see Troubleshooting for a reset. Per-exposure
-brightness/contrast/multi-pass values live with the exposures and are
-not persisted.
+delete — see Troubleshooting for a reset. Per-exposure settings
+(brightness, contrast, multi-pass, levels, film profile, sharpening,
+grain, Smart Heal, white balance) live with the exposures and are not
+persisted.
 
 ### Opening scans from the file manager ("Open With")
 
@@ -171,12 +175,15 @@ for several).
   row's subtitle is the honest contract: `Capture is 8-bit (verified
   V550/epkowa limit); output files are upconverted after the scan.`
   See [Output bit depth](#output-bit-depth) below.
+- **`Preview Quality`**: what the `Preview` scan means — `Detailed
+  (400 dpi)` (the default), `Fast (preview mode)` or `Ultra (800
+  dpi)`. See [The preview window](#the-preview-window-preview).
 - **`Save to…`**: click to choose the output TIFF (suggested name
   `pickle_negatives_scan.tiff`; the last folder is remembered). Pick a
   real location — the default under `/tmp` is wiped on reboot.
 
 `Start Scan` always covers the full platen (215.9 × 297.2 mm); for
-individual exposures use the embedded preview (`Preview`, described
+individual exposures use the preview window (`Preview`, described
 below) — it scans just the exposure regions you select.
 
 ### Output bit depth
@@ -218,85 +225,142 @@ scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
 
-### The embedded preview (`Preview`)
+### The preview window (`Preview`)
 
-*Screenshot: embedded preview with hand-drawn exposures — TODO (to be captured on a desktop session)*
+*Screenshot: preview window with hand-drawn exposures — TODO (to be captured on a desktop session)*
 
 For scanning a strip exposure by exposure, click `Preview` (next to
 `Start Scan`, or press Ctrl+P; it is enabled only when the scanner is
-healthy, and disabled while a scan or preview session is running).
-The preview appears **inline, on the Scan page** — there is no
-separate window — and immediately scans the source area: the whole
+healthy). This opens a separate, non-modal window titled `Preview —
+Pickle Negatives Studio` — the owner chose "kinda like SilverFast but
+more user friendly" (ADR-0009) — and scans the source area: the whole
 platen on `Flatbed`, the backlit Transparency Unit film area
 (68.58 × 242.316 mm) on `Transparency Unit`. The preview file is
 disposable, at `~/.cache/pickle-negatives/preview.tiff`, and is
 rewritten on every `Preview` click. While it scans, the status reads
-`Scanning a preview of the whole platen…`.
+`Scanning a preview of the whole platen…`. Closing the window hides
+it — your exposures and their settings survive.
 
-**Preview quality.** The `Preview Quality` row chooses what "preview"
-means: `Detailed (400 dpi)` (the default) is a true 400-dpi scan of
-the source area (~20–35 s); `Fast (preview mode)` uses the scanner's
-own preview mode — quicker to deliver but lower resolution, and its
-TIFF dpi tag is not trustworthy (the app computes the real per-axis
-DPI itself and uses the tag for reporting only).
+**Preview quality.** The `Preview Quality` row on the Scan page
+chooses what "preview" means: `Detailed (400 dpi)` (the default) is a
+true 400-dpi scan of the source area (~20–35 s); `Fast (preview
+mode)` uses the scanner's own preview mode — quicker to deliver but
+lower resolution, and its TIFF dpi tag is not trustworthy (the app
+computes the real per-axis DPI itself and uses the tag for reporting
+only); `Ultra (800 dpi)` is a true 800-dpi scan, sharp enough to
+pinpoint frames — a full Transparency Unit area takes ~60–120 s.
 
-**Drawing exposures by hand.** The preview is a zoomable canvas, and
-the exposures are yours. The canvas tooltip states the full contract:
-`Drag on empty space to draw an exposure box; drag inside a box to
-move it; drag its corner handles to resize; double-click to zoom to
-it; scroll to zoom; Ctrl+drag or middle-drag to pan; Delete removes
-the selected exposure`. Escape cancels a half-drawn box. Zoom
-buttons sit under the canvas: zoom in and zoom out (the magnifier
-icons), `Fit` (the whole preview in view) and `100%` (pixels at
-1:1).
+**The three tools.** The `Tool:` row selects what a left-drag does:
 
-Auto-detection is a helper, not the workflow. `Detect Frames` re-runs
-frame detection on the current preview (no new scan) and turns the
-result into editable exposures — `N exposures detected — untick or
-redraw boxes to adjust`. When nothing is found the status explains
+- `Draw` (default) — drag empty space to draw an exposure box; drag
+  inside a box to move it; drag its corner handles to resize;
+  double-click a box to zoom to it. Escape cancels a half-drawn box
+  and Delete removes the selected exposure.
+- `Pan` — drag to move the view; no Ctrl key or middle button is
+  needed (Ctrl+drag and middle-drag still pan in every tool).
+- `Pick Color` — click to read the pixel under the cursor: the status
+  bar shows `RGB(r, g, b) at (x mm, y mm)`, and `Use as white balance`
+  computes per-channel gains for the selected exposure (with no
+  exposure selected they become the default for new ones); `Reset` in
+  the `White balance` row clears them.
+
+The scroll wheel always zooms at the cursor. The zoom controls are
+zoom out / zoom in (the magnifier icons), `Fit` (the whole preview in
+view) and `100%` (pixels at 1:1).
+
+**Detect Frames and Sensitivity.** `Detect Frames` re-runs detection
+on the current preview (no new scan) and turns the result into
+editable exposures. Detection finds individual photos inside strips
+(strip bands first, then photo regions), with gaps and minimum sizes
+in millimetres, degenerate slivers rejected, and blank/unexposed
+strips contributing zero photos. The `Sensitivity: 50` button opens a
+slider (0–100, default 50): higher finds more, smaller boxes; lower
+is stricter. On success the status reads `N exposures detected —
+refine the boxes or draw your own`. When nothing is found it explains
 why — `No exposures detected (…) — adjust the strip placement so gaps
-between frames are visible — or draw boxes by hand` — and hand-drawn
-boxes are the reliable path.
+between frames are visible, raise the sensitivity, or draw boxes by
+hand` — and hand-drawn boxes remain the reliable path.
+Auto-detection is a helper, not the workflow.
 
 **The exposure list.** Every exposure is listed under "Exposures",
 labeled `Exposure 1 — 36.5 × 24.0 mm` (its measured size at the
 computed per-axis DPI). The group description is the contract:
 `Tick the exposures to scan — each scans to its own file. Click a row
-to select it for per-exposure settings.` Use the `All` / `None` rows
-for bulk changes, the row's checkbox to include or skip one, and the
-row's delete button (or `Remove this exposure`) to remove it. Clicking
-a row selects the exposure — on the canvas and in the per-exposure
-settings below.
+to select it for per-exposure settings.` The row's checkbox includes
+or skips one, the delete button removes it, and `+ Add Exposure`
+places a 36 × 24 mm box centered in the current view. The count at
+the bottom right always equals the list length. Clicking a row (or a
+box) selects the exposure — on the canvas and in the settings below.
 
-**Per-exposure settings.** Selecting an exposure reveals its
-`Exposure N` group: `Brightness` and `Contrast` shifts (-100..100,
-this exposure only), and optional multi-pass capture —
-`Multi-pass capture (auto-align and merge)` scans a second pass at a
-shifted brightness (`Extra-pass brightness offset`, default −40),
-automatically aligns it with the first — translation and rotation —
-and merges the two into ONE file, fixing the misaligned
-multi-exposure layers other software produces. Capture stays 8-bit;
-the align and merge are done in software, and the individual pass
-files are kept on disk (`_p1`/`_p2` suffixes), never deleted.
+**Per-exposure settings (always visible).** The `Exposure Settings`
+group is always shown — with nothing selected it greys out and says
+`Select an exposure (or add one) to adjust its settings.` With a
+selection it names the exposure being edited and notes that
+adjustments are written to NEW files at scan time — originals are
+never modified:
 
-**Scanning.** `Scan Selected Exposures…` scans every ticked exposure
-sequentially (the status narrates `Scanning exposure 2 of 4…`); one
-exposure's failure never aborts the rest. Each exposure lands in the
-same folder as your chosen scan output (`Save to…` on the Scan page),
-one file per exposure — `<stem>_exposure01.tiff`,
-`<stem>_exposure02.tiff`, … — merged into that single file when
-multi-pass is on. With `Output Bit Depth` deeper than 8-bit, the deep
-file takes the exposure's name and the 8-bit capture is preserved as
+- `Brightness` and `Contrast` — capture shifts (−100..100) for this
+  exposure only.
+- `Multi-pass capture (auto-align and merge)` — scans a second pass
+  at a shifted brightness (`Extra-pass brightness offset`, default
+  −40), aligns it with the first — translation and rotation — in
+  software, and merges the two into ONE file. Capture stays 8-bit;
+  the align and merge are software, and the pass files
+  (`_p1`/`_p2`) are kept on disk, never deleted.
+- `Levels — drag the black / mid / white markers` — a live R/G/B
+  histogram of this exposure's preview crop; the three markers set
+  the black point, mid gamma and white point of a per-channel levels
+  curve. It grades pixels — it does not recover clipped detail.
+- `Film profile` — one of eight looks (`None`, Portra 400, Portra
+  800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
+  400). The honest limit is the row's subtitle: `Inspired by stock
+  characteristics — not manufacturer data` — creative looks named
+  after stocks, not measured manufacturer curves.
+- `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
+  sharpening, 0–10. Over-sharpening creates halos.
+- `Grain reduction` (`Median-filter strength (0 = off)`) — median
+  filter, 0–7. It softens fine detail along with the grain.
+- `Smart Heal` — software dust & scratch detection and repair, with
+  `Heal sensitivity` (0–100). Honest limit: it is software defect
+  removal only — the V550 exposes no infrared channel, so this is
+  **not Digital ICE** and involves no AI; specks are found by
+  contrast against their surroundings and filled from the ring of
+  pixels around them.
+- `White balance` — the gains stored by `Use as white balance`;
+  `Reset` removes them.
+
+Adjustments run at scan time in a fixed order — smart heal → white
+balance → film profile → levels → grain reduction → sharpen — each on
+a NEW image; with none set, no adjusted file is produced.
+
+**Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
+selected exposure's box at the Scan page's current resolution, source
+and settings, applies that exposure's software adjustments, and shows
+the result in a small window listing the settings used and the note
+`Originals are never modified — this test file is a disposable copy
+in ~/.cache/pickle-negatives/.` The result (`scan_test.tiff`) and
+its raw capture live in that cache folder and are disposable.
+`Scan Selected Exposures…` scans every ticked exposure to its own
+file (the status narrates `Scanning exposure 2 of 4…`); one
+exposure's failure never aborts the rest. With nothing ticked it
+explains `No exposures selected — tick at least one exposure (or draw
+boxes by hand) before scanning.`
+
+**Output file naming.** Each exposure lands in the folder of your
+chosen scan output (`Save to…` on the Scan page), one file per
+exposure — `<stem>_exposure01.tiff`, `<stem>_exposure02.tiff`, … —
+merged into that single file when multi-pass is on (the pass files
+`<stem>_exposure01_p1.tiff` / `_p2.tiff` are kept). Software
+adjustments are written to a NEW `<stem>_exposureNN_adjusted.tiff`
+which then feeds the rest of the pipeline; the captures are never
+modified. With `Output Bit Depth` deeper than 8-bit, the deep file
+takes the exposure's name and the 8-bit capture is preserved as
 `<stem>_exposure01_capture8.tiff`. The completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, and `multi-pass exposures were
 brightness-shifted, auto-aligned and merged in software (pass files
-kept)` when multi-pass ran); with nothing ticked it explains `No
-exposures selected — tick at least one exposure (or draw boxes by
-hand) before scanning.`
-
-When the session ends, results route by count: **one** result is
-handed to the Convert pane exactly like a completed `Start Scan`;
+kept)` when multi-pass ran). Results route by count: **one** result
+is handed to the Convert pane exactly like a completed `Start Scan`;
 **several** results load onto the Queue pane for batch processing —
 the right home for a batch of exposures.
 
@@ -304,8 +368,19 @@ the right home for a batch of exposures.
 exposure in progress: `Stopping — the scan in progress will finish,
 then the session ends.`, closing with `stopped early — the scan in
 progress was allowed to finish`. While a preview or exposure session
-runs, `Start Scan`, `Preview` and `Scan Selected Exposures…` stay
-disabled — one scanner, one session at a time.
+runs, the scan buttons on both windows stay disabled and each side
+refuses politely (`The preview window is scanning — stop it first.`)
+— one scanner, one session at a time.
+
+**What this software does NOT do.** No Digital ICE: the V550 exposes
+no infrared channel through this driver path (probed 2026-11-29), so
+hardware dust removal is impossible here — `Smart Heal` is software
+defect detection + repair on pixels only, with no AI involved. No
+hardware multi-exposure (multi-pass is software-aligned, software-
+merged), no manufacturer film data (profiles are "inspired by stock
+characteristics"), and no >8-bit capture (deeper outputs are
+upconversions). And nothing here ever modifies your originals: every
+adjustment produces new files.
 
 ### Scanning limitations
 
@@ -318,15 +393,18 @@ The same honesty as everywhere else in the app:
   the UI and the converted files say so.
 - **No infrared / hardware Digital ICE.** The epkowa option list
   exposes no IR/ICE option (probed 2026-11-29). Hardware ICE is
-  unreachable on this path; dust handling stays software-only
-  (Negative Vibes, FilmScanKit). Parked as a future feature.
-- **Auto-detection needs visible gaps.** With the owner's current
-  strip placement the loaded strip reads as one large region at
-  default thresholds (a small sliver at tighter thresholds — two
-  regions); individual 35 mm-style frames did not resolve cleanly at
-  the preview resolution. Adjust the strip placement so the gaps
-  between frames are visible — or skip detection and draw the
-  exposure boxes by hand, which is the reliable path.
+  unreachable on this path; dust handling stays software-only —
+  `Smart Heal` in the preview window (defect detection + repair on
+  pixels only, no AI), Negative Vibes, FilmScanKit. Parked as a
+  future feature.
+- **Auto-detection needs visible gaps.** Detection finds individual
+  photos inside strips (degenerate slivers rejected, blank strips
+  excluded), but it reads the gaps between frames it can see: adjust
+  the strip placement so the gaps are visible, try the `Sensitivity`
+  slider (higher finds more, smaller boxes), and consider a higher
+  `Preview Quality` — `Ultra (800 dpi)` resolves gaps a 400 dpi
+  preview may not. Or skip detection and draw the exposure boxes by
+  hand, which is the reliable path.
 
 ### Finding scans with the Library pane
 
