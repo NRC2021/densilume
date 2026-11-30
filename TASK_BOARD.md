@@ -37,6 +37,17 @@ sharpen/grain, Smart Heal, color picker) + UI polish. Issues
 naming decision; full purge of the old naming across the project.
 Execution plan: `~/.opencode/plan/rename-to-densilume.md`.
 
+**SilverFast editing parity (2026-11-30, ADR-0011 ACCEPTED):** the
+owner approved an in-house editing and inversion engine. The gap analysis
+maps about 40 SilverFast tools to Densilume's state and lays out
+milestones M0–M6. The M0 foundation comes first: edit recipe, live
+preview, edit existing files, 16-bit render path. Each work item
+(PAR-01…PAR-73) is a GitHub Issue (#71–#117) labelled
+`silverfast-parity`, under GitHub milestones M0–M6.
+[Tracking issue #70](https://github.com/NRC2021/densilume/issues/70)
+lists the dependencies and the items that can start now. Plan:
+[`docs/plans/silverfast-parity.md`](docs/plans/silverfast-parity.md).
+
 ## Blocked
 
 _None currently open._ BLK-001, BLK-002, BLK-004 and BLK-005 are
@@ -138,6 +149,7 @@ no implementation is authorized.
 | NAME-02 | Authenticated GitHub name check | Dmax | Done 2026-11-30 as part of REN-44: authenticated GitHub, PyPI and Flathub name checks completed during the rename; the canonical name verified clean everywhere |
 | IMPL-P9 | Packaging, launcher polish, documentation | Dmax (audit) | Closed 2026-11-30 at release-prep audit: packaging surface complete — install.sh/uninstall.sh, launcher + .desktop + icon (INS-06), README + USER_MANUAL (DOC-09/DOC-G), UI polish (POL-56); no remaining work |
 | ISS-66 | Smart Heal detection floods on real content ([GitHub #66](https://github.com/NRC2021/densilume/issues/66)) | Dmax | Fixed 2026-11-30 via PR #67: contrast-threshold floor + speck/scratch shape scope + texture sparsity guard in `studio/adjust.py`; 6 regression tests, suite 390; live-verified on a real scan (500-box saturation → 173 boxes, heal impact 3% → 0.37%); release 1.1.1 |
+| ADR-0011 | SilverFast editing parity: in-house editing engine ([ADR-0011](docs/decisions/ADR-0011-silverfast-editing-parity.md)) | River / Luz (owner) | Accepted 2026-11-30; plan [`docs/plans/silverfast-parity.md`](docs/plans/silverfast-parity.md); 47 work items opened as GitHub #71–#117 under tracking issue #70 |
 | ISS-68 | Smart Heal misses real film defects and paints flat blocks ([GitHub #68](https://github.com/NRC2021/densilume/issues/68)) | Dmax | Fixed 2026-11-30 via PR #69: real-film sensitivity calibration (default now reaches the 32–63 dust band) + pixel-scoped content-aware repair (OpenCV Telea via filmscan venv, `studio/inpaint.py`, PIL fallback); suite 398; verified on the owner's capture (0 pixels changed outside the defect mask; defect contrast 39.5→19.0 at default); release 1.1.2 |
 
 ## Update rules

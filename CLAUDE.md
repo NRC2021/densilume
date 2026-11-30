@@ -1,68 +1,183 @@
 # CLAUDE.md
 
-## Quick reference for Claude Code agents
-
-This file provides the essential context for working on Densilume.
-For full details, read `AGENTS.md`.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## What this project is
 
-A GTK4/libadwaita desktop application called **Densilume Studio** for
-scanning, converting, comparing, and archiving film negatives on Linux
-(Ubuntu 26.04). It orchestrates five existing open-source converter tools
-(NegPy, darktable, Negative Vibes, minilab, FilmScanKit) and wraps SANE
-for 8-bit scanner acquisition from an Epson Perfection V550.
+**Densilume Studio**: a GTK4/libadwaita desktop app (Python 3 + PyGObject) for scanning,
+converting, adjusting, comparing and archiving film on Linux (Ubuntu 26.04). It drives an
+Epson Perfection V550 through SANE (`scanimage`, `epkowa` backend), wraps five external
+negative converters (NegPy, darktable `negadoctor`, Negative Vibes, minilab, FilmScanKit)
+as swappable adapters, and (since ADR-0009) has its own adjustment engine in a
+SilverFast-style preview window.
 
-## Key files
+- Current release **1.1.2** (2026-11-30). The next release has no number yet: it is cut
+  only when every open GitHub Issue is closed. A release means a CHANGELOG entry, a git tag,
+  and the version string bumped in `AGENTS.md`, `CLAUDE.md`, `install.sh` and the About
+  dialog (`studio/main.py`).
+- **Active effort: SilverFast editing parity.** Gap analysis and phased plan:
+  `docs/plans/silverfast-parity.md`. It is governed by `ADR-0011` (accepted 2026-11-30),
+  which authorizes an in-house editing and inversion engine. The work is split into
+  GitHub Issues #71–#117, under tracking issue #70 (label `silverfast-parity`, milestones
+  M0–M6). Pick up an issue only once every issue in its "blocked by" list is closed. M0
+  (#71–#76) is the critical path.
 
-| File | Purpose |
-|---|---|
-| `studio/main.py` | GTK app entry point |
-| `studio/adapters/base.py` | Adapter contract — read this before writing adapters |
-| `studio/adapters/__init__.py` | `get_all_adapters()` — returns all five |
-| `studio/acquire.py` | Scanner acquisition via `scanimage` |
-| `studio/export.py` | Export/archive with manifests |
-| `studio/ui/window.py` | Main window, 7-page navigation |
-| `TASK_BOARD.md` | Current task state |
-| `CHANGELOG.md` | Release notes |
-| `docs/LEGAL_COMPLIANCE.md` | License analysis |
-| `AGENTS.md` | Full agent instructions — read this |
+## Where the truth lives
+
+- `AGENTS.md`: hard constraints, tool locations, roles. Claude Code does not load it on its
+  own, so read it. River / Luz is the human owner; "Dmax" is the coordinating agent persona
+  the docs refer to.
+- `TASK_BOARD.md`, `CHANGELOG.md` (Keep a Changelog; new work goes under `[Unreleased]`).
+- `docs/decisions/ADR-*.md` (numbered; scope changes need one) and `docs/plans/` (one plan
+  per round).
+- `docs/USER_MANUAL.md` quotes UI strings verbatim. Update it when you change a label.
+- `research/*.md` is a cited research record (RES-01…07). `research/combined_feature_baseline.md`
+  (RES-07) holds the per-feature HAVE/PARTIAL/MISSING triage with code references.
+- **Stale, do not follow:** `ARCHITECTURE.md`, `docs/standards.md` and `spec/` describe a
+  Rust workspace that was never built (parked by ADR-0003). The as-built architecture is below.
 
 ## Commands
 
+Run from the repo root with **system `python3`**, which has PIL and PyGObject. The filmscan venv
+(`~/.venvs/filmscan/bin/python`) has numpy/cv2/tifffile/pytest but **no PyGObject**.
+
 ```bash
-# Launch the GUI
-python3 -m studio
-
-# Or via launcher
-~/.local/bin/densilume
-
-# Test adapters
-python3 -c "
-import sys; sys.path.insert(0, '.')
-from studio.adapters import get_all_adapters
-for a in get_all_adapters():
-    print(f'{a.name}: available={a.is_available()}')
-"
-
-# Test scanner
-python3 -c "
-import sys; sys.path.insert(0, '.')
-from studio.acquire import is_scanner_healthy
-print(is_scanner_healthy())
-"
+python3 -m studio                                   # launch (or ~/.local/bin/densilume once installed)
+python3 -m unittest discover -s tests -v            # full suite (~400 tests); GUI tests need a display
+xvfb-run -a python3 -m unittest discover -s tests -v   # headless, exactly as CI runs it
+python3 -m unittest tests.test_adjust -v            # one module
+python3 -m unittest tests.test_adjust.LevelsTests.test_identity_at_defaults -v   # one test
+~/.venvs/filmscan/bin/python -m pytest tests/ -q    # venv run: GTK tests skip by design
+ruff check --select E9,F401,F821,F823 studio/ tests/   # CI's lint rules
+./install.sh / ./uninstall.sh                       # user-local install to ~/.local (no sudo)
 ```
 
-## Constraints
+Smoke checks that count as pass/fail (from AGENTS.md):
+- `timeout 5 python3 -m studio`: exit 124 (the app stayed up) and no `GLib-GIO-CRITICAL`.
+- `timeout 8 ~/.local/bin/densilume ~/Downloads/Test.tiff`: same; this is the "Open With" regression.
+- `python3 tests/integration_recovery.py`: adapter recovery against the shared `~/Downloads/Test.tiff`.
 
-- GPL-3.0 license
-- No sudo, no pip, no VueScan, no reverse engineering
-- Original scans are never modified
-- Git at `~/.local/bin/git`; commit as `Dmax <dmax@localhost>`
-- 16-bit acquisition is a verified hardware limitation — don't try to "fix" it
-- Current release: 1.1.2 (2026-11-30); the next release has no fixed
-  number yet — it waits until all open GitHub Issues are resolved
+CI (`.github/workflows/ci.yml`, ubuntu-latest): apt-installs PIL + GTK4 + Adw, checks imports,
+runs ruff, then runs unittest under `xvfb-run` with `GTK_A11Y=none`.
 
-## Dependencies (external, not bundled)
+On a non-Linux checkout (such as a Windows worktree) GTK, SANE and the converters are absent.
+Only the pure-module tests (`test_adjust`, `test_framedetect`, `test_filmprofiles`, `test_icc`, …)
+can run there, and only once Pillow is importable.
 
-Tools at `~/.local/opt/densilume/` — see `AGENTS.md` for full list.
+## Architecture (as built)
+
+### Process and dependency model: read this before adding any image math
+
+Code runs at three levels, and the boundaries between them are hard rules:
+
+1. **App process** (`studio/`): stdlib + PIL (including `PIL.ImageCms`) + PyGObject only.
+   No numpy, and no pip installs (hard constraint).
+2. **Venv subprocesses** (`studio/*_venv_script.py`): numpy/cv2/tifffile work runs as a
+   *subprocess* under `~/.venvs/filmscan/bin/python`. Each wrapper module (`depth.py`,
+   `hdr.py`, `inpaint.py`) owns its `VENV_PYTHON` path, a cached `available()`/`venv_available()`
+   import probe, a timeout, and either a pure-PIL fallback or a graceful failure result. Venv
+   scripts never import `studio`, and `studio` never imports venv packages. They exchange
+   TIFF files plus argv/stdout. New numeric features should follow this pattern.
+3. **External converters** (`studio/adapters/`): black-box CLI tools under
+   `~/.local/opt/densilume/`, called through `BaseAdapter.convert()` (contract in
+   `adapters/base.py`; do not change it without review). Each returns a `ConversionResult`
+   and writes `<adapter>_manifest.json` (tool version, command, exit code, output hashes,
+   stats). That manifest is required by ADR-0005. `adapters/recovery.py:run_with_recovery`
+   adds fatal/retryable classification and backoff; `get_all_adapters()` lists all five.
+
+### Workflow and panes
+
+The pipeline is Scan → (Preview window) → Convert → Compare → Export. Queue is batch Convert,
+Library browses a folder, and Calibration measures film-base Dmin into a darktable XMP.
+Pages never import each other. `StudioWindow` (`ui/window.py`) passes results between them
+through `on_scan_complete` → Convert, `on_convert_complete` → Compare, and
+`on_compare_selection_changed` → Export. One `Settings` object is shared by every page.
+"Open With" (`handle_opened_files`) routes one TIFF to Convert and several to Queue.
+
+Threading: long work runs in `threading.Thread(daemon=True)`, and every UI update goes back
+through `GLib.idle_add`. Stop is cooperative: it takes effect between items, and the item
+already running always finishes. Keep that "honest stop" wording.
+
+### Key modules
+
+| Module | Role |
+|---|---|
+| `acquire.py` | Builds `scanimage` commands; V550 detection; `preview_scan` (fast/detailed/ultra), `scan_frame` (mm box), `scan_frames` (batch, passes, `stop_check`, per-frame failure isolation) |
+| `framedetect.py` | Pure-PIL strip→photo detection (v3), mm-aware via `dpi`, sensitivity 0–100; `extract_frame` crops from the original into a new TIFF |
+| `hdr.py` | Multi-pass align (cv2 ECC in venv; PIL translation fallback) and exposure-fusion merge |
+| `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
+| `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
+| `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
+| `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
+| `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
+| `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
+| `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
+| `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
+
+### How adjustments work today (the main limitation for parity)
+
+Each exposure is a plain dict held in memory by the preview window. Its keys are `mm`/`px`
+(the box), `checked`, the capture-time `brightness`/`contrast`/`multipass`, and the
+software settings `levels`, `profile`, `sharpen`, `grain`, `heal`, `heal_sensitivity` and
+`wb_gains`. They are applied **once, at scan time**, by
+`apply_exposure_adjustments()` in this fixed order: smart heal → white balance → film
+profile → levels → grain → sharpen. The work is 8-bit PIL, and the result is written to
+`<stem>_exposureNN_adjusted.tiff` beside the untouched capture.
+
+Several things don't exist yet:
+- a persisted recipe;
+- a live preview of adjustments (only Test Scan shows them);
+- re-editing an existing file;
+- per-channel levels (`levels` applies one LUT to R, G and B);
+- curves;
+- in-house inversion (negatives are inverted only by the adapters);
+- 16-bit processing.
+
+`adjustment_steps()` and `apply_exposure_adjustments()` must change together, and tests pin
+the order.
+
+## Invariants (tests and review enforce these)
+
+- **Originals are never modified.** Every function returns a new image or writes a new file.
+  Tests compare bytes before and after. Writers refuse to write over their inputs
+  (`hdr._require_new_output`, the `depth.py` snapshot check).
+- **Honest labelling (ADR-0006/0009).** Software features never claim "AI", "ICE" or
+  "infrared". Film looks say "inspired by stock characteristics — not manufacturer data".
+  16/48/64-bit outputs are labelled upconversions. Capture is 8-bit: 16-bit is a verified
+  hardware limitation, so do not try to "fix" it.
+- **`scanimage` option order.** `--source` (plus `--film-type`) comes before every other
+  option, because epkowa silently resets resolution on a source change (PR #51 regression
+  test). Preview uses only the `--preview=yes` equals form. The "ultra" preview is a normal
+  800 dpi scan, never `--preview`.
+- **Tests never touch the scanner or the installed tools.** Stub `acquire`/`subprocess`.
+  Adapter tests use stub executables. GUI test classes use `@skipUnless(GTK_AVAILABLE)`;
+  venv paths use `@skipUnless(<module>.available())`. Scratch space is `/tmp/opencode`
+  when it exists.
+- **Pure modules raise `ValueError` on bad parameters. Venv wrappers never raise**: they
+  return `None` or an error dict so the caller can fall back.
+- New persisted settings go into `settings.DEFAULTS`. New dependencies or tools get a
+  license audit in `docs/LEGAL_COMPLIANCE.md` (the app is GPL-3.0).
+- Don't use LaserSoft's trademarked tool names (NegaFix, SRDx, GANE, AACO, …) in UI or
+  code. Name features for what they do.
+
+## Environment and hard constraints (full list in AGENTS.md)
+
+- No sudo, no pip, no VueScan, no reverse engineering of proprietary binaries. Everything
+  is user-local.
+- Converter tools are in `~/.local/opt/densilume/` (`tools_manifest.json` records SHA-256).
+  FilmScanKit is in `~/Applications/FilmScanKit/`. darktable is a snap (5.4).
+- Scanner: only one app may use it at a time (close `iscan`). After a failure, power-cycle
+  it and wait for a solid green light. Don't hammer an unresponsive device.
+
+## Process
+
+- Work is issue-driven: a GitHub Issue with acceptance criteria, then a branch
+  `feat/issue-N-slug`, `fix/issue-N-slug` or `docs/<slug>`, then a PR and merge. After the
+  merge, update `TASK_BOARD.md` and `CHANGELOG.md`. Don't close an issue without a passing
+  test.
+- Commit messages use the form `type: description (issue #N)`, where type is feat, fix,
+  docs, refactor, test or chore.
+- On the project host, git is `~/.local/bin/git` and commits are made as
+  `Dmax <dmax@localhost>`.
+- Test files open with a docstring naming the issue and the command to run them. Follow
+  that convention.

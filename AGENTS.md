@@ -46,7 +46,14 @@ the specialist charters `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,
 densilume/
 ├── studio/               # The application (Python + GTK4)
 │   ├── main.py           # GTK app entry point
-│   ├── acquire.py        # Scanner acquisition (SANE epkowa)
+│   ├── acquire.py        # Scanner acquisition (SANE epkowa): preview, frames, passes
+│   ├── framedetect.py    # Strip -> individual photo detection (v3, issue #63)
+│   ├── hdr.py            # Multi-pass align + merge (issue #34)
+│   ├── depth.py          # 16/48/64-bit output upconversion (issue #32)
+│   ├── adjust.py         # Adjustment primitives incl. Smart Heal (issues #52/#66/#68)
+│   ├── filmprofiles.py   # 8 creative film looks — not manufacturer data
+│   ├── inpaint.py        # Content-aware repair via the filmscan venv (issue #68)
+│   ├── *_venv_script.py  # Run BY the filmscan venv as subprocesses; never imported
 │   ├── export.py         # Export/archive module
 │   ├── icc.py            # ICC profile resolution + embedding (issue #4)
 │   ├── settings.py       # User settings (~/.config/densilume/settings.json)
@@ -68,10 +75,15 @@ densilume/
 │       ├── export_page.py
 │       ├── queue_page.py
 │       ├── calibration_page.py
+│       ├── preview_window.py    # SilverFast-style preview window (issue #55)
+│       ├── preview_canvas.py    # mm-space canvas: Draw/Pan/Pick tools
+│       ├── histogram_widget.py  # Histogram + levels markers
+│       ├── style.css            # Shared stylesheet (issue #56)
 │       └── recovery_options.py  # Shared "Recovery" settings group (issue #2)
 ├── docs/
 │   ├── decisions/       # ADRs (numbered, approved)
-│   ├── plans/           # Implementation plans
+│   ├── plans/           # Implementation plans (silverfast-parity.md = active round)
+│   ├── USER_MANUAL.md   # Quotes UI strings verbatim — keep in sync
 │   ├── LEGAL_COMPLIANCE.md
 │   └── icon.png
 ├── research/            # Phase 1 research deliverables (read-only)
@@ -219,6 +231,9 @@ criteria. Do not close an Issue without a passing test.
 2. Read `TASK_BOARD.md` for current state.
 3. Read `docs/decisions/ADR-0005-implementation-authorization.md` and
    `docs/decisions/ADR-0006-scope-and-parity.md`.
-4. Check GitHub Issues for your assigned task.
-5. Run the adapter availability test (above) to confirm the environment.
-6. Never break the hard constraints.
+4. For editing-feature work, read `docs/plans/silverfast-parity.md`
+   (ADR-0011, accepted). Its work items are GitHub Issues labelled
+   `silverfast-parity`.
+5. Check GitHub Issues for your assigned task.
+6. Run the adapter availability test (above) to confirm the environment.
+7. Never break the hard constraints.

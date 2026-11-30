@@ -1,5 +1,14 @@
 # Densilume — Proposed Technical Architecture
 
+> **Historical document (status note 2026-11-30).** This Rust-workspace
+> design was parked by ADR-0003 and never built. Densilume Studio was
+> implemented instead as a Python/GTK4 application under ADR-0005. Its
+> as-built architecture is summarised in `CLAUDE.md` ("Architecture (as
+> built)"). The proposed editing architecture for SilverFast parity is in
+> `docs/plans/silverfast-parity.md` §3. The data-model ideas below
+> (immutable acquisition, versioned processing nodes, project/roll/frame)
+> live on in that plan.
+
 **Owner:** Dmax (final authority)  
 **Prepared by:** Bulk Loader  
 **Status:** PROPOSED — pending research findings and Dmax approval  

@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Governance
+
+- ADR-0011 accepted (2026-11-30): SilverFast editing parity. It
+  authorizes an in-house editing and negative-inversion engine, which
+  amends the "reuse, don't reimplement colour science" principle of
+  ADR-0003/0005. The converter adapters stay as alternative engines.
+  Plan: `docs/plans/silverfast-parity.md`. Work items: GitHub
+  #71–#117, under tracking issue #70 and milestones M0–M6.
+- `CLAUDE.md` rewritten with the as-built architecture, commands and
+  invariants. `ARCHITECTURE.md` and `docs/standards.md` are marked as
+  describing the parked Rust design.
+
 ---
 
 ## [1.1.2] — 2026-11-30
