@@ -44,8 +44,8 @@ and writes it as a TIFF. The source file is only ever read — the
 project rule that original scans are never modified holds by
 construction.
 
-Issues: https://github.com/NRC2021/pickle-negatives/issues/5
-        https://github.com/NRC2021/pickle-negatives/issues/53
+Issues: https://github.com/NRC2021/densilume/issues/5
+        https://github.com/NRC2021/densilume/issues/53
 
 Run from the repo root:
 

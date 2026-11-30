@@ -18,7 +18,7 @@ converter tool runs, and search dirs are patched to throwaway
 locations so nothing depends on this machine's profile inventory —
 except the built-in sRGB fallback, which is the point.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/4
+Issue: https://github.com/NRC2021/densilume/issues/4
 
 Run from the repo root:
 

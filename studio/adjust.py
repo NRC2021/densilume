@@ -22,7 +22,7 @@ Mode policy: "L" and "RGB" images keep their mode (per-channel
 operations act on the single channel for "L"); any other mode is
 converted to "RGB" first. The returned image is always new.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/52
+Issue: https://github.com/NRC2021/densilume/issues/52
 """
 
 import math

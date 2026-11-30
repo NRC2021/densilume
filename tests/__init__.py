@@ -1,1 +1,1 @@
-"""Test package for Pickle Negatives Studio (stdlib unittest)."""
+"""Test package for Densilume Studio (stdlib unittest)."""

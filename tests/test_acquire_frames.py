@@ -11,8 +11,8 @@ the real ``scanimage`` never runs under this module, and no GTK is
 imported, so these run under both the system python3 and the filmscan
 venv's pytest.
 
-Issues: https://github.com/NRC2021/pickle-negatives/issues/33
-        https://github.com/NRC2021/pickle-negatives/issues/45
+Issues: https://github.com/NRC2021/densilume/issues/33
+        https://github.com/NRC2021/densilume/issues/45
 
 Run from the repo root:
 

@@ -1,8 +1,8 @@
-"""User settings persistence for Pickle Negatives Studio.
+"""User settings persistence for Densilume Studio.
 
 A tiny stdlib-only key/value store (issue #3): settings load at startup
 and every change is written back immediately. The file lives at
-``~/.config/pickle-negatives/settings.json`` and is written atomically
+``~/.config/densilume/settings.json`` and is written atomically
 (dump to a sibling temp file, then rename over the target) so a crash
 can never leave a half-written file behind.
 
@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 
 #: Where the settings file lives.
-SETTINGS_PATH = Path.home() / ".config" / "pickle-negatives" / "settings.json"
+SETTINGS_PATH = Path.home() / ".config" / "densilume" / "settings.json"
 
 #: Every persisted setting and its default. UI pages read and write only
 #: keys listed here; unknown keys found in an existing file are preserved.

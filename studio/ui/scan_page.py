@@ -20,7 +20,7 @@ Settings, Output and Start Scan.
 Single-scanner contract: Start Scan, Preview and the preview window's
 Test Scan / Scan Selected Exposures are mutually exclusive.
 
-The preview TIFF (``~/.cache/pickle-negatives/preview.tiff``) is a
+The preview TIFF (``~/.cache/densilume/preview.tiff``) is a
 DISPOSABLE preview, not an original scan; it is rewritten on every
 Preview click. Exposure scans and every pass/merge/adjust/depth
 product are NEW files; nothing captured is ever modified in place.
@@ -229,7 +229,7 @@ class ScanPage(Gtk.Box):
         self._output_row.connect("activated", self._on_choose_output)
         output_frame.add(self._output_row)
 
-        self._output_path_label = Gtk.Label(label="/tmp/pickle_negatives_scan.tiff")
+        self._output_path_label = Gtk.Label(label="/tmp/densilume_scan.tiff")
         self._output_path_label.add_css_class("dim-label")
         self._output_path_label.set_wrap(True)
         self._output_row.add_suffix(self._output_path_label)
@@ -395,7 +395,7 @@ class ScanPage(Gtk.Box):
             title="Choose scan output location",
             action=Gtk.FileChooserAction.SAVE,
         )
-        dialog.set_current_name("pickle_negatives_scan.tiff")
+        dialog.set_current_name("densilume_scan.tiff")
         folder = self._remembered_folder("last_output_dir")
         if folder:
             dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
@@ -451,7 +451,7 @@ class ScanPage(Gtk.Box):
         if source == "Transparency Unit":
             film_type = "Negative Film" if self._film_row.get_selected() == 0 else "Positive Film"
 
-        chosen = getattr(self, "_output_path", "/tmp/pickle_negatives_scan.tiff")
+        chosen = getattr(self, "_output_path", "/tmp/densilume_scan.tiff")
         depth_id = getattr(self, "_depth_id", "8")
 
         if depth_id == "8":
@@ -583,7 +583,7 @@ class ScanPage(Gtk.Box):
             "film_type": film_type,
             "depth_id": getattr(self, "_depth_id", "8"),
             "output_path": getattr(
-                self, "_output_path", "/tmp/pickle_negatives_scan.tiff"
+                self, "_output_path", "/tmp/densilume_scan.tiff"
             ),
         }
 

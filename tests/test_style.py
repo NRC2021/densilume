@@ -10,7 +10,7 @@ Two layers (mirrors tests/test_settings.py):
    and asserts GTK reports zero parsing errors. Skips politely where
    PyGObject is missing (e.g. under the filmscan venv).
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/56
+Issue: https://github.com/NRC2021/densilume/issues/56
 
 Run from the repo root:
 

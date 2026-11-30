@@ -1,4 +1,4 @@
-"""Export/archive module for Pickle Negatives Studio.
+"""Export/archive module for Densilume Studio.
 
 Packages a chosen converted positive together with the original scan
 into an archive directory: both files are copied (the original scan is

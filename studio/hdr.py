@@ -61,7 +61,7 @@ the venv's numpy/cv2 — the venv is only ever a subprocess. Its
 script's stdout is machine-parsed JSON (the last non-empty line);
 human chatter and errors stay on stderr.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/34
+Issue: https://github.com/NRC2021/densilume/issues/34
 
 Run from the repo root:
 
@@ -111,7 +111,7 @@ BLUR_SIGMA = 8
 WEIGHT_FLOOR = 0.02
 
 #: TIFF ImageDescription stamped onto merged output (spec wording).
-MERGE_DESCRIPTION = "Merged from {count} aligned passes (Pickle Negatives Studio)"
+MERGE_DESCRIPTION = "Merged from {count} aligned passes (Densilume Studio)"
 
 #: Module-level cache for :func:`venv_available`.
 _VENV_CACHE = None

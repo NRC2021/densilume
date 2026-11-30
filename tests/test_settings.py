@@ -16,7 +16,7 @@ Two layers:
    scanner is ever touched; the ScanPage scanner probe is queued via
    GLib.idle_add and never fires because no main loop runs.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/3
+Issue: https://github.com/NRC2021/densilume/issues/3
 
 Run from the repo root:
 
@@ -93,7 +93,7 @@ class SettingsStoreTests(unittest.TestCase):
 
     def test_save_creates_missing_parent_dirs(self):
         """The store creates ~/.config-style parents as needed."""
-        deep = self.tmp / "config" / "pickle-negatives" / "settings.json"
+        deep = self.tmp / "config" / "densilume" / "settings.json"
         Settings(path=deep).set("last_input_dir", str(self.tmp))
         self.assertTrue(deep.is_file())
 
@@ -141,9 +141,9 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(settings.get("last_input_dir", "x"), "x")
 
     def test_default_path_is_the_documented_location(self):
-        """The issue's required location: ~/.config/pickle-negatives/."""
+        """The issue's required location: ~/.config/densilume/."""
         self.assertEqual(
-            SETTINGS_PATH, Path.home() / ".config" / "pickle-negatives" / "settings.json"
+            SETTINGS_PATH, Path.home() / ".config" / "densilume" / "settings.json"
         )
 
 

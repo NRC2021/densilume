@@ -13,7 +13,7 @@ Display-gated like tests/test_settings.py: skips politely with no
 display; adapter discovery is stubbed so no real converter tool runs;
 the ScanPage scanner probe is idle-queued and never fires.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/14
+Issue: https://github.com/NRC2021/densilume/issues/14
 
 Run from the repo root:
 

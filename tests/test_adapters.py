@@ -17,7 +17,7 @@ all image fixtures are 8x6 in-memory TIFFs written by PIL. The darktable
 adapter's snap plumbing is exercised through a fake ``snap`` on PATH, so
 the real snap is never called.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/1
+Issue: https://github.com/NRC2021/densilume/issues/1
 
 Run from the repo root:
 
@@ -190,9 +190,9 @@ class SharedHelpersTests(AdapterTestBase):
     def test_sha256_file_known_values(self):
         """sha256_file matches hashlib for real and empty files."""
         blob = self.tmp / "blob.bin"
-        blob.write_bytes(b"pickle")
+        blob.write_bytes(b"densilume")
         self.assertEqual(
-            sha256_file(str(blob)), hashlib.sha256(b"pickle").hexdigest()
+            sha256_file(str(blob)), hashlib.sha256(b"densilume").hexdigest()
         )
         empty = self.tmp / "empty.bin"
         empty.write_bytes(b"")

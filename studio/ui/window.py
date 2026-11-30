@@ -1,4 +1,4 @@
-"""Main window for Pickle Negatives Studio.
+"""Main window for Densilume Studio.
 
 GTK4/libadwaita shell with sidebar navigation and a Gtk.Stack for
 content pages. Scan, Convert, and Export pages are functional;
@@ -90,7 +90,7 @@ class StudioWindow(Adw.ApplicationWindow):
 
     def __init__(self, settings=None, **kwargs):
         super().__init__(**kwargs)
-        self.set_title("Pickle Negatives Studio")
+        self.set_title("Densilume Studio")
         self.set_default_size(1200, 800)
 
         # User settings (issue #3): load once, share with every page.

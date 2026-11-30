@@ -11,7 +11,7 @@ Every image function is asserted to leave its input untouched: pixels
 compared before/after, and a real TIFF on disk compared byte-for-byte
 before/after — originals are sacred (AGENTS.md hard constraint).
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/52
+Issue: https://github.com/NRC2021/densilume/issues/52
 
 Run from the repo root:
 

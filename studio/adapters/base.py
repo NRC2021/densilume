@@ -1,4 +1,4 @@
-"""Adapter contract for Pickle Negatives Studio.
+"""Adapter contract for Densilume Studio.
 
 Every converter adapter implements this uniform interface. Adapters are
 black-box wrappers around existing tools — they invoke the tool via subprocess,

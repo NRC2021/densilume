@@ -23,8 +23,8 @@ Two layers (mirrors tests/test_shortcuts.py):
    the idle-queued scanner probe. No real converter tool and no
    scanner is ever touched by any test here.
 
-Issues: https://github.com/NRC2021/pickle-negatives/issues/5
-        https://github.com/NRC2021/pickle-negatives/issues/53
+Issues: https://github.com/NRC2021/densilume/issues/5
+        https://github.com/NRC2021/densilume/issues/53
 
 Run from the repo root:
 

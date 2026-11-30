@@ -23,7 +23,7 @@ and appends alpha.
 Exit status: 0 on success; 2 on bad usage; 3 when the venv lacks
 numpy/tifffile; 1 on any conversion failure (message on stderr).
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/32
+Issue: https://github.com/NRC2021/densilume/issues/32
 """
 
 import sys

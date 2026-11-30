@@ -37,7 +37,7 @@ test may ever touch the real V550):
    Ultra (800 dpi) sends ``quality="ultra"`` and the preview lands in
    the (created-once) preview window.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/55
 
 Run from the repo root:
 
@@ -392,7 +392,7 @@ class PreviewWindowTests(_DisplayTestCase):
         from gi.repository import Gtk
 
         window = self.make_window()
-        self.assertEqual(window.get_title(), "Preview — Pickle Negatives Studio")
+        self.assertEqual(window.get_title(), "Preview — Densilume Studio")
         self.assertEqual(window.get_default_size(), (1280, 800))
 
         # The canvas lives inside a ScrolledWindow — the preview can

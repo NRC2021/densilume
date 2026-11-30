@@ -1,4 +1,4 @@
-"""Pickle Negatives Studio — GTK4/libadwaita application entry point."""
+"""Densilume Studio — GTK4/libadwaita application entry point."""
 
 import sys
 from pathlib import Path
@@ -13,7 +13,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .ui.window import StudioWindow
 
-APP_ID = "org.picklenegatives.Studio"
+APP_ID = "org.densilume.Studio"
 
 #: The shared stylesheet (issue #56 — one design language for every
 #: pane: rounded cards, accent color, generous spacing, consistent
@@ -52,7 +52,7 @@ def load_styles():
 
 
 class StudioApp(Adw.Application):
-    """Main application class for Pickle Negatives Studio."""
+    """Main application class for Densilume Studio."""
 
     def __init__(self):
         super().__init__(
@@ -104,13 +104,13 @@ class StudioApp(Adw.Application):
         """Show the about dialog."""
         dialog = Adw.AboutWindow(
             transient_for=self._window,
-            application_name="Pickle Negatives Studio",
+            application_name="Densilume Studio",
             application_icon="camera-photo",
             version="1.0.1",
             comments="Film scanning, conversion, and archival workflow.\n"
                       "Built on NegPy, darktable, Negative Vibes, minilab,\n"
                       "and FilmScanKit.",
-            website="https://github.com/pickle-negatives",
+            website="https://github.com/NRC2021/densilume",
             license_type=Gtk.License.GPL_3_0,
         )
         dialog.present()

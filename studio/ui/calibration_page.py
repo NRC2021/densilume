@@ -210,7 +210,7 @@ class CalibrationPage(Gtk.Box):
             im = Image.open(path)
             width, height = im.size
             im.thumbnail((400, 300))
-            temp_path = "/tmp/pickle_negatives_preview.png"
+            temp_path = "/tmp/densilume_preview.png"
             im.save(temp_path, "PNG")
             im.close()
 
@@ -310,7 +310,7 @@ class CalibrationPage(Gtk.Box):
         lin_r, lin_g, lin_b = self._measured_dmin
 
         # Read the base XMP template
-        xmp_dir = Path.home() / ".local" / "opt" / "pickle-negatives" / "share" / "xmp"
+        xmp_dir = Path.home() / ".local" / "opt" / "densilume" / "share" / "xmp"
         template_path = xmp_dir / "negadoctor_color_base.xmp"
 
         if not template_path.exists():
