@@ -55,6 +55,23 @@ def paint_speck(image, x, y, w, h, color):
     ImageDraw.Draw(image).rectangle([x, y, x + w - 1, y + h - 1], fill=color)
 
 
+def texture_l(size=128):
+    """Dense 2x2 mid-contrast speckle — texture that floods naive detection.
+
+    Deterministic (issue #66 regression): every 4x4 cell carries a 2x2
+    block at +100 over the background, so 25% of the pixels beat a
+    contrast threshold of 64 while the median background stays flat.
+    """
+    img = Image.new("L", (size, size), 100)
+    px = img.load()
+    for y in range(0, size, 4):
+        for x in range(0, size, 4):
+            for dy in (0, 1):
+                for dx in (0, 1):
+                    px[x + dx, y + dy] = 200
+    return img
+
+
 class HistogramTests(unittest.TestCase):
     def test_bucket_sums_match_pixel_count(self):
         img = Image.new("RGB", (64, 48), (200, 100, 50))
@@ -263,6 +280,56 @@ class DetectDefectsTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 adjust.detect_defects(img, bad)
 
+    def test_texture_flood_is_contained(self):
+        img = texture_l()
+        for sensitivity in (25, 50, 75, 100):
+            boxes = adjust.detect_defects(img, sensitivity=sensitivity)
+            total = sum(b["w"] * b["h"] for b in boxes)
+            self.assertLessEqual(
+                total, img.size[0] * img.size[1] * 0.05, sensitivity
+            )
+            for box in boxes:
+                self.assertLessEqual(
+                    min(box["w"], box["h"]), adjust._DEFECT_MAX_THICKNESS
+                )
+
+    def test_speck_survives_texture_guard(self):
+        img = texture_l()
+        paint_speck(img, 20, 20, 3, 3, 255)
+        self.assertEqual(
+            adjust.detect_defects(img, sensitivity=75),
+            [{"x": 20, "y": 20, "w": 3, "h": 3}],
+        )
+
+    def test_sensitivity_100_still_finds_specks(self):
+        boxes = adjust.detect_defects(self.speckled(), sensitivity=100)
+        self.assertEqual(len(boxes), 3)
+
+    def test_no_box_is_a_large_structure_at_any_sensitivity(self):
+        img = texture_l()
+        paint_speck(img, 64, 64, 3, 3, 255)
+        for sensitivity in (0, 25, 50, 75, 100):
+            for box in adjust.detect_defects(img, sensitivity=sensitivity):
+                self.assertLessEqual(
+                    min(box["w"], box["h"]),
+                    adjust._DEFECT_MAX_THICKNESS,
+                    sensitivity,
+                )
+                self.assertLess(
+                    box["w"] * box["h"], img.size[0] * img.size[1] * 0.10
+                )
+
+    def test_thick_structures_are_not_defects(self):
+        img = flat_rgb((96, 96), (100, 100, 100))
+        paint_speck(img, 20, 20, 20, 20, (255, 255, 255))   # structure blob
+        paint_speck(img, 60, 30, 2, 40, (255, 255, 255))    # thin scratch
+        boxes = adjust.detect_defects(img)
+        self.assertIn({"x": 60, "y": 30, "w": 2, "h": 40}, boxes)
+        for box in boxes:
+            self.assertLessEqual(
+                min(box["w"], box["h"]), adjust._DEFECT_MAX_THICKNESS
+            )
+
 
 class SmartHealTests(unittest.TestCase):
     def speckled(self):
@@ -299,6 +366,12 @@ class SmartHealTests(unittest.TestCase):
 
     def test_clean_image_is_plain_copy(self):
         img = flat_rgb()
+        out = adjust.smart_heal(img)
+        self.assertIsNot(out, img)
+        self.assertEqual(out.tobytes(), img.tobytes())
+
+    def test_heal_leaves_dense_texture_alone(self):
+        img = texture_l()
         out = adjust.smart_heal(img)
         self.assertIsNot(out, img)
         self.assertEqual(out.tobytes(), img.tobytes())

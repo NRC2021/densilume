@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Smart Heal detection no longer floods on real content** (GitHub
+  #66): the sensitivity mapping could collapse its contrast threshold
+  to 2 at 100 (the whole image was returned as one defect) and
+  saturated at the 500-box cap on textured scans. Detection now floors
+  the contrast threshold, heals only specks and small scratches
+  (structures thicker than 8 px are left alone), and escalates the
+  threshold on dense texture. On a real scan the default now finds 173
+  specks instead of capping at 500, and healing touches 0.37% of
+  pixels instead of 3%; isolated dust is still removed 5/5.
+
 ---
 
 ## [1.1.0] — 2026-11-30

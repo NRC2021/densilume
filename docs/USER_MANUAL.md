@@ -325,7 +325,11 @@ never modified:
   removal only — the V550 exposes no infrared channel, so this is
   **not Digital ICE** and involves no AI; specks are found by
   contrast against their surroundings and filled from the ring of
-  pixels around them.
+  pixels around them. It targets isolated dust specks and small
+  scratches only: structures thicker than about 8 pixels count as
+  image content and are left alone, and dense texture is skipped
+  instead of peppered with edits. Long scratch reconstruction is
+  future work (backlog REST-006).
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
 
