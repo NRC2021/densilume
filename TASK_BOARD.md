@@ -24,6 +24,14 @@ backlit preview with manual exposure boxes, zoom, per-exposure settings
 (issues #45, #46); rename (#44) and multi-scanner (#47) parked as
 owner-decision/future issues. Plan: `~/.opencode/plan/preview-ux-overhaul.md`.
 
+**Preview window v2 + pro round (2026-11-29 night, ADR-0009):**
+owner live-tested and chose a SEPARATE SilverFast-style preview
+window over the inline embed; detection must find individual photos;
+800 dpi preview; pro features (histogram/levels, film profiles,
+sharpen/grain, Smart Heal, color picker) + UI polish. Issues
+#52–#56; plan:
+[`docs/plans/preview-window-v2-and-adjustments.md`](docs/plans/preview-window-v2-and-adjustments.md).
+
 ## Blocked
 
 _None currently open._ BLK-001, BLK-002, BLK-004 and BLK-005 are
