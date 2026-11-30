@@ -19,6 +19,11 @@ Current implementation plan:
 frame scanning, multi-pass align & merge authorized as issues #32–#36;
 plan: [`docs/plans/owner-feature-round-2026-11.md`](docs/plans/owner-feature-round-2026-11.md).
 
+**Preview UX overhaul (2026-11-29 evening, ADR-0008):** embedded
+backlit preview with manual exposure boxes, zoom, per-exposure settings
+(issues #45, #46); rename (#44) and multi-scanner (#47) parked as
+owner-decision/future issues. Plan: `~/.opencode/plan/preview-ux-overhaul.md`.
+
 ## Blocked
 
 _None currently open._ BLK-001, BLK-002, BLK-004 and BLK-005 are
@@ -36,7 +41,11 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
-| NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
+| NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing — absorbed by the rename issue #44 |
+| FRM-45 | Preview acquisition v2 — TPU, effective DPI, contrast ([GitHub #45](https://github.com/NRC2021/pickle-negatives/issues/45)) | Worker agent (Block 1) | Dispatched after probe |
+| FRM-46 | Embedded preview canvas — zoom, manual boxes, per-exposure settings ([GitHub #46](https://github.com/NRC2021/pickle-negatives/issues/46)) | Worker agent (Block 2) | Awaiting #45 |
+| REN-44 | Rename to a film-related name ([GitHub #44](https://github.com/NRC2021/pickle-negatives/issues/44)) | River / Luz (owner) | Parked — owner decision, no implementation |
+| MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/pickle-negatives/issues/47)) | — | Parked — future feature per ADR-0008 |
 
 ## Awaiting review
 
