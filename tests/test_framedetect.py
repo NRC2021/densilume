@@ -1,16 +1,18 @@
-"""Issue #5 — multi-frame strip auto-detection.
+"""Issues #5 and #53 — multi-frame strip auto-detection.
 
 Two layers (mirrors tests/test_shortcuts.py):
 
 1. ``FrameDetectTests`` — headless checks of
    ``studio.framedetect``. The acceptance criterion is automated
-   with a SYNTHETIC six-frame strip built with PIL (deterministic
-   ``random.Random(42)`` noise): detection must split it into
-   exactly six frames on the right axis, and extraction must crop a
-   frame out without touching the original scan's bytes (SHA-256
-   compared before/after — a hard project constraint). No GTK, so
-   these run under both the system python3 and the filmscan venv's
-   pytest.
+   with SYNTHETIC PIL-drawn scans (deterministic
+   ``random.Random(42)`` noise): a six-frame strip must split into
+   exactly six frames on the right axis, and (issue #53, detection
+   v2) two strips of stacked photos must yield one box per PHOTO, a
+   blank strip beside a real one must contribute zero photos, and a
+   degenerate sliver must be rejected. Extraction must crop a frame
+   out without touching the original scan's bytes (SHA-256 compared
+   before/after — a hard project constraint). No GTK, so these run
+   under both the system python3 and the filmscan venv's pytest.
 
 2. ``FramesGuiWiringTests`` — automates the issue's acceptance
    criteria against the real widget tree. The window is built
@@ -21,7 +23,8 @@ Two layers (mirrors tests/test_shortcuts.py):
    the idle-queued scanner probe. No real converter tool and no
    scanner is ever touched by any test here.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/5
+Issues: https://github.com/NRC2021/pickle-negatives/issues/5
+        https://github.com/NRC2021/pickle-negatives/issues/53
 
 Run from the repo root:
 
@@ -109,6 +112,132 @@ def frame_window(index):
     """The expected [start, end) window of frame ``index``."""
     start = MARGIN + index * (FRAME_SPAN + GAP_SPAN)
     return start, start + FRAME_SPAN
+
+
+# --- detection v2 synthetic geometry (issue #53) ------------------------
+GRID_STRIP_W = 150       # photo width = strip width
+GRID_PHOTO_H = 120
+GRID_GAP = 2             # inter-photo and inter-strip gaps (~2 px)
+BLANK_WIDTH, BLANK_HEIGHT = 1000, 320
+BLANK_PHOTO_H, BLANK_PHOTO_GAP = 100, 10
+BLANK_REAL_X = (20, 220)     # the real strip's x extent
+BLANK_BLANK_X = (240, 940)   # the blank strip's x extent
+
+
+def _noise_pixels(rng, size, base):
+    return [
+        tuple(max(0, min(255, base[c] + rng.randrange(64) - 32)) for c in range(3))
+        for _ in range(size[0] * size[1])
+    ]
+
+
+def build_grid_strips(path) -> Path:
+    """Two vertical strips of 3+3 stacked photos with ~2 px gaps.
+
+    Detection v2 must return six photo boxes (not two strip boxes):
+    expected photo centres are (75, 60), (227, 60), (75, 182),
+    (227, 182), (75, 304), (227, 304) — one per photo, and the strip
+    bands on the chosen orientation number two.
+    """
+    width = GRID_STRIP_W * 2 + GRID_GAP
+    height = GRID_PHOTO_H * 3 + GRID_GAP * 2
+    im = Image.new("RGB", (width, height), GAP_COLOUR)
+    rng = random.Random(42)
+    for col in range(2):
+        for row in range(3):
+            base = (40 + 30 * (col * 3 + row), 80, 120)
+            frame = Image.new("RGB", (GRID_STRIP_W, GRID_PHOTO_H))
+            frame.putdata(_noise_pixels(rng, (GRID_STRIP_W, GRID_PHOTO_H), base))
+            im.paste(frame, (col * (GRID_STRIP_W + GRID_GAP), row * (GRID_PHOTO_H + GRID_GAP)))
+    im.save(path, format="TIFF")
+    return Path(path)
+
+
+def build_blank_beside_real(path) -> Path:
+    """A real strip of 3 stacked photos beside a blank strip.
+
+    The blank strip mimics unexposed film: every fourth column
+    carries very faint noise (stddev ~2 against the real strip's
+    ~18) in the photo rows only. It forms a strip band whose mean
+    line stddev stays below ``0.15 x`` the global mean, so detection
+    must return zero photos from it — the owner's "one of them's not
+    even there".
+    """
+    im = Image.new("RGB", (BLANK_WIDTH, BLANK_HEIGHT), GAP_COLOUR)
+    rng = random.Random(42)
+    for row in range(3):
+        y0 = row * (BLANK_PHOTO_H + BLANK_PHOTO_GAP)
+        frame = Image.new("RGB", (BLANK_REAL_X[1] - BLANK_REAL_X[0], BLANK_PHOTO_H))
+        frame.putdata(_noise_pixels(rng, frame.size, (80, 80, 120)))
+        im.paste(frame, (BLANK_REAL_X[0], y0))
+    blank = im.crop((BLANK_BLANK_X[0], 0, BLANK_BLANK_X[1], BLANK_HEIGHT))
+    px = blank.load()
+    for x in range(blank.width):
+        if x % 4 == 0:
+            for row in range(3):
+                y0 = row * (BLANK_PHOTO_H + BLANK_PHOTO_GAP)
+                for y in range(y0, y0 + BLANK_PHOTO_H):
+                    v = 128 + rng.randrange(7) - 3
+                    px[x, y] = (v, v, v)
+    im.paste(blank, (BLANK_BLANK_X[0], 0))
+    im.save(path, format="TIFF")
+    return Path(path)
+
+
+def build_sliver_only(path) -> Path:
+    """A ~0 x 30 px degenerate sliver in an otherwise flat scan.
+
+    Mirrors the 0.0 x 2.2 mm sliver v1 produced on the owner's
+    2026-11-29 preview; detection must return no box at all.
+    """
+    im = Image.new("RGB", (200, 30), GAP_COLOUR)
+    rng = random.Random(42)
+    sliver = Image.new("RGB", (2, 30))
+    sliver.putdata(_noise_pixels(rng, sliver.size, (80, 80, 120)))
+    im.paste(sliver, (50, 0))
+    im.save(path, format="TIFF")
+    return Path(path)
+
+
+def build_marginal_pair(path) -> Path:
+    """Two photos separated by a 2 px gap — marginal for detection.
+
+    At sensitivity 100 the tiny gap splits the scan into two photos;
+    at sensitivity 0 the gap floor swallows it and one box remains.
+    """
+    im = Image.new("RGB", (400, 200), GAP_COLOUR)
+    rng = random.Random(42)
+    for index, x0 in enumerate((0, 152)):
+        frame = Image.new("RGB", (150, 200))
+        frame.putdata(_noise_pixels(rng, frame.size, (40 + 60 * index, 80, 120)))
+        im.paste(frame, (x0, 0))
+    im.save(path, format="TIFF")
+    return Path(path)
+
+
+def build_small_and_large(path) -> Path:
+    """One real photo (30.5 mm at 50 dpi) and one sub-10 mm sliver.
+
+    With ``dpi=(50, 50)`` the 10 mm frame floor rejects the 5.1 mm
+    sliver; without dpi the default ratio floor keeps both.
+    """
+    im = Image.new("RGB", (200, 100), GAP_COLOUR)
+    rng = random.Random(42)
+    for x0, span in ((0, 60), (66, 10)):
+        frame = Image.new("RGB", (span, 100))
+        frame.putdata(_noise_pixels(rng, frame.size, (80, 80, 120)))
+        im.paste(frame, (x0, 0))
+    im.save(path, format="TIFF")
+    return Path(path)
+
+
+def write_truncated_tiff(path) -> Path:
+    """A real TIFF with its pixel data cut in half."""
+    source = Path(path).with_name("complete.tiff")
+    Image.new("RGB", (200, 200), (90, 100, 110)).save(source, format="TIFF")
+    data = source.read_bytes()
+    Path(path).write_bytes(data[: len(data) // 2])
+    return Path(path)
 
 
 def _sha256(path) -> str:
@@ -253,6 +382,176 @@ class FrameDetectTests(unittest.TestCase):
         self.assertIsNone(raised["error"])
         self.assertGreaterEqual(raised["count"], 1)
         self.assertLess(raised["count"], 6)
+
+    # --- detection v2 (issue #53) --------------------------------------
+
+    def test_detects_photos_inside_two_strips(self):
+        """v2: two vertical strips of 3+3 stacked photos -> 6 photo boxes.
+
+        Acceptance for issue #53: v1 returned two whole-strip boxes
+        here; v2 must return one box per PHOTO at the photo centres
+        (within half a photo) and report two strip bands on the
+        chosen orientation, axis "vertical" (strips run up-down).
+        """
+        from studio.framedetect import detect_frames
+
+        grid = build_grid_strips(self.tmp / "grid.tiff")
+        result = detect_frames(str(grid))
+
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["count"], 6)
+        self.assertEqual(len(result["frames"]), 6)
+        self.assertEqual(result["axis"], "vertical")
+        self.assertEqual(result["strips"], 2)
+
+        expected_centers = [
+            (col * (GRID_STRIP_W + GRID_GAP) + GRID_STRIP_W / 2,
+             row * (GRID_PHOTO_H + GRID_GAP) + GRID_PHOTO_H / 2)
+            for row in range(3)
+            for col in range(2)
+        ]
+        for ex, ey in expected_centers:
+            near = [
+                b for b in result["frames"]
+                if abs((b["x0"] + b["x1"]) / 2 - ex) <= GRID_STRIP_W / 2
+                and abs((b["y0"] + b["y1"]) / 2 - ey) <= GRID_PHOTO_H / 2
+            ]
+            self.assertTrue(near, f"no photo box near ({ex}, {ey})")
+        # No box may cover more than roughly one photo.
+        for box in result["frames"]:
+            self.assertLess(box["x1"] - box["x0"], GRID_STRIP_W * 1.5)
+            self.assertLess(box["y1"] - box["y0"], GRID_PHOTO_H * 1.5)
+
+    def test_blank_strip_beside_real_one_yields_only_real_photos(self):
+        """A blank/unexposed strip beside a real one contributes zero photos."""
+        from studio.framedetect import detect_frames
+
+        scan = build_blank_beside_real(self.tmp / "blank.tiff")
+        result = detect_frames(str(scan))
+
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["count"], 3)
+        self.assertEqual(len(result["frames"]), 3)
+        for box in result["frames"]:
+            center_x = (box["x0"] + box["x1"]) / 2
+            self.assertLess(
+                center_x, BLANK_BLANK_X[0],
+                f"box centre {center_x:.0f} landed in the blank strip",
+            )
+
+    def test_sliver_band_yields_no_box(self):
+        """A ~0 x 30 px sliver band is rejected outright (no sliver box)."""
+        from studio.framedetect import detect_frames
+
+        scan = build_sliver_only(self.tmp / "sliver.tiff")
+        result = detect_frames(str(scan))
+
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["frames"], [])
+        self.assertEqual(result["count"], 0)
+        self.assertIn("below", (result.get("note") or "").lower())
+
+    def test_count_always_matches_frames_length(self):
+        """count == len(frames) on every result, including errors."""
+        from studio.framedetect import detect_frames
+
+        strip = build_strip(self.tmp / "strip.tiff", horizontal=True)
+        grid = build_grid_strips(self.tmp / "grid.tiff")
+        uniform = self.tmp / "uniform.tiff"
+        Image.new("RGB", (800, 200), (77, 77, 77)).save(uniform, format="TIFF")
+        marginal = build_marginal_pair(self.tmp / "marginal.tiff")
+        small = build_small_and_large(self.tmp / "small.tiff")
+        truncated = write_truncated_tiff(self.tmp / "truncated.tiff")
+
+        cases = [
+            (strip, None),
+            (grid, None),
+            (uniform, None),
+            (marginal, {"sensitivity": 0}),
+            (marginal, {"sensitivity": 100}),
+            (small, {"dpi": (50.0, 50.0)}),
+            (truncated, None),
+        ]
+        for path, options in cases:
+            result = detect_frames(str(path), options)
+            self.assertEqual(
+                result["count"], len(result["frames"]), f"{path.name} {options}"
+            )
+
+    def test_sensitivity_zero_versus_hundred_differ(self):
+        """Sensitivity 0 vs 100 changes the outcome on a marginal scan."""
+        from studio.framedetect import detect_frames
+
+        marginal = build_marginal_pair(self.tmp / "marginal.tiff")
+        conservative = detect_frames(str(marginal), {"sensitivity": 0})
+        aggressive = detect_frames(str(marginal), {"sensitivity": 100})
+
+        self.assertIsNone(conservative["error"])
+        self.assertIsNone(aggressive["error"])
+        self.assertEqual(aggressive["count"], 2)
+        self.assertEqual(conservative["count"], 1)
+
+    def test_dpi_mm_floors_reject_sub_10mm_boxes(self):
+        """With dpi, the min_frame_mm floor rejects sub-10 mm boxes."""
+        from studio.framedetect import detect_frames
+
+        scan = build_small_and_large(self.tmp / "small.tiff")
+        with_dpi = detect_frames(str(scan), {"dpi": (50.0, 50.0)})
+        without_dpi = detect_frames(str(scan))
+
+        self.assertIsNone(with_dpi["error"])
+        self.assertEqual(with_dpi["count"], 1)
+        floor_px = 10.0 * 50.0 / 25.4
+        for box in with_dpi["frames"]:
+            self.assertGreaterEqual(box["x1"] - box["x0"], floor_px)
+            self.assertGreaterEqual(box["y1"] - box["y0"], floor_px)
+        # Without dpi the ratio floor is laxer and both survive.
+        self.assertEqual(without_dpi["count"], 2)
+
+    def test_legacy_options_still_accepted(self):
+        """The v1 option keys keep working alongside v2."""
+        from studio.framedetect import detect_frames
+
+        strip = build_strip(self.tmp / "strip.tiff", horizontal=True)
+        result = detect_frames(str(strip), {
+            "min_gap_ratio": 0.02,
+            "min_frame_ratio": 0.10,
+            "flat_threshold": 0.30,
+            "max_frames": 3,
+        })
+
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["count"], 3)
+        self.assertEqual(result["count"], len(result["frames"]))
+        xs = [b["x0"] for b in result["frames"]]
+        self.assertEqual(xs, sorted(xs))  # reading order restored
+
+    def test_strips_key_reports_band_count(self):
+        """strips == bands found on the chosen orientation."""
+        from studio.framedetect import detect_frames
+
+        grid = build_grid_strips(self.tmp / "grid.tiff")
+        self.assertEqual(detect_frames(str(grid))["strips"], 2)
+
+        strip = build_strip(self.tmp / "strip.tiff", horizontal=True)
+        self.assertEqual(detect_frames(str(strip))["strips"], 1)
+
+        uniform = self.tmp / "uniform.tiff"
+        Image.new("RGB", (800, 200), (77, 77, 77)).save(uniform, format="TIFF")
+        self.assertEqual(detect_frames(str(uniform))["strips"], 0)
+
+    def test_truncated_file_returns_error_dict(self):
+        """A truncated scan returns an error dict; nothing ever raises."""
+        from studio.framedetect import detect_frames
+
+        truncated = write_truncated_tiff(self.tmp / "truncated.tiff")
+        result = detect_frames(str(truncated))
+
+        self.assertTrue(result["error"])
+        self.assertEqual(result["frames"], [])
+        self.assertEqual(result["count"], 0)
+        self.assertIsNone(result["width"])
+        self.assertIsNone(result["axis"])
 
 
 class FramesGuiWiringTests(unittest.TestCase):
