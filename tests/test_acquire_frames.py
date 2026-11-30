@@ -1,8 +1,8 @@
-"""Issue #33 — acquisition core: preview, per-frame, multi-pass.
+"""Issues #33/#45 — acquisition core: preview, per-frame, multi-pass.
 
 Headless contract tests for the frame-level `studio.acquire` entry
-points (`scan_8bit`'s brightness flag, `preview_scan`, `scan_frame`,
-`scan_frames`). Every test monkeypatches
+points (`scan_8bit`'s brightness/contrast flags, `preview_scan` v2,
+`scan_frame`, `scan_frames`' passes-as-dict). Every test monkeypatches
 ``studio.acquire.subprocess.run`` with a fake backend that (a) answers
 the ``scanimage -L`` probe with a healthy V550 line and (b) writes a
 real ≥1000-byte 8-bit RGB TIFF to each scan command's ``-o`` path, so
@@ -11,7 +11,8 @@ the real ``scanimage`` never runs under this module, and no GTK is
 imported, so these run under both the system python3 and the filmscan
 venv's pytest.
 
-Issue: https://github.com/NRC2021/pickle-negatives/issues/33
+Issues: https://github.com/NRC2021/pickle-negatives/issues/33
+        https://github.com/NRC2021/pickle-negatives/issues/45
 
 Run from the repo root:
 
@@ -57,21 +58,19 @@ def make_scratch_dir() -> Path:
     ).resolve()
 
 
-def write_stub_tiff(path, dpi=None) -> None:
+def write_stub_tiff(path, dpi=None, size=STUB_SIZE) -> None:
     """Write a real 8-bit RGB noise TIFF to ``path``.
 
-    Deterministic noise from one shared ``random.Random(42)`` —
-    identical in spirit to tests/test_framedetect.py's synthetic
-    scans. Passing ``dpi`` bakes real resolution tags into the TIFF.
+    Deterministic noise (one shared ``random.Random(42)``; one noisy
+    row repeated down the image so large stubs stay cheap — pixel
+    content is never inspected by these tests). Passing ``dpi`` bakes
+    real resolution tags into the TIFF; omitting it produces a TIFF
+    with no resolution tags at all.
     """
     rng = random.Random(42)
-    img = Image.new("RGB", STUB_SIZE)
-    img.putdata(
-        [
-            (rng.randrange(256), rng.randrange(256), rng.randrange(256))
-            for _ in range(STUB_SIZE[0] * STUB_SIZE[1])
-        ]
-    )
+    width, height = size
+    row = bytes(rng.randrange(256) for _ in range(width * 3))
+    img = Image.frombytes("RGB", size, row * height)
     if dpi is not None:
         img.save(str(path), format="TIFF", dpi=dpi)
     else:
@@ -92,20 +91,21 @@ class FakeScannerBackend:
 
     - ``scanimage -L`` probes answer with one healthy V550 line,
       unless ``scanner_absent=True`` (then empty output).
-    - Scan commands get a real stub TIFF written to their ``-o``
-      path (carrying ``dpi`` when given) and return rc 0 — unless the
-      output path is in ``fail_outputs`` (rc 1, no file), or the
-      scan-call number is in ``timeout_at`` (raises
+    - Scan commands get a real stub TIFF of ``size`` pixels written to
+      their ``-o`` path (carrying ``dpi`` when given) and return rc 0 —
+      unless the output path is in ``fail_outputs`` (rc 1, no file), or
+      the scan-call number is in ``timeout_at`` (raises
       subprocess.TimeoutExpired).
     """
 
     def __init__(self, dpi=None, fail_outputs=(), timeout_at=(),
-                 scanner_absent=False):
+                 scanner_absent=False, size=STUB_SIZE):
         self.calls = []          # every command, in order
         self.dpi = dpi
         self.fail_outputs = set(fail_outputs)
         self.timeout_at = set(timeout_at)
         self.scanner_absent = scanner_absent
+        self.size = size
 
     def _scan_calls(self):
         return [c for c in self.calls if "-L" not in c]
@@ -121,7 +121,7 @@ class FakeScannerBackend:
             raise subprocess.TimeoutExpired(cmd="scanimage", timeout=timeout)
         rc = 1 if out in self.fail_outputs else 0
         if rc == 0:
-            write_stub_tiff(out, dpi=self.dpi)
+            write_stub_tiff(out, dpi=self.dpi, size=self.size)
         return FakeProc(
             rc,
             "",
@@ -163,6 +163,7 @@ class AcquireFramesTests(unittest.TestCase):
         )
         self.assertEqual(result["command"], expected)
         self.assertNotIn("--brightness", result["command"])
+        self.assertNotIn("--contrast", result["command"])
         self.assertEqual(len(backend.calls), 1)
 
     def test_scan_8bit_brightness_flag_present_when_nonzero(self):
@@ -200,6 +201,43 @@ class AcquireFramesTests(unittest.TestCase):
         )
         self.assertNotIn("--brightness", backend.calls[0])
 
+    def test_scan_8bit_contrast_flag_present_when_nonzero(self):
+        """Nonzero contrast → --contrast <value>, right after brightness."""
+        backend = self.install_backend()
+        acquire.scan_8bit(
+            self._path("c1.tiff"), device=V550_DEVICE, contrast=10
+        )
+        cmd = backend.calls[0]
+        self.assertIn("--contrast", cmd)
+        self.assertEqual(cmd[cmd.index("--contrast") + 1], "10")
+
+        acquire.scan_8bit(
+            self._path("c2.tiff"), device=V550_DEVICE, contrast=-15
+        )
+        cmd = backend.calls[1]
+        self.assertEqual(cmd[cmd.index("--contrast") + 1], "-15")
+
+        # With both flags, --contrast comes right after --brightness.
+        acquire.scan_8bit(
+            self._path("c3.tiff"),
+            device=V550_DEVICE,
+            brightness=-40,
+            contrast=10,
+        )
+        cmd = backend.calls[2]
+        self.assertEqual(cmd[cmd.index("--brightness") + 1], "-40")
+        self.assertEqual(
+            cmd.index("--contrast"), cmd.index("--brightness") + 2
+        )
+
+    def test_scan_8bit_contrast_zero_omits_flag(self):
+        """Explicit contrast=0 behaves exactly like the default."""
+        backend = self.install_backend()
+        acquire.scan_8bit(
+            self._path("c0.tiff"), device=V550_DEVICE, contrast=0
+        )
+        self.assertNotIn("--contrast", backend.calls[0])
+
     def test_scan_8bit_timeout_raises_acquisition_error(self):
         backend = self.install_backend(timeout_at={1})
         with self.assertRaises(acquire.AcquisitionError):
@@ -231,6 +269,25 @@ class AcquireFramesTests(unittest.TestCase):
         )
         cmd = backend.calls[0]
         self.assertEqual(cmd[cmd.index("--brightness") + 1], "30")
+
+    def test_scan_frame_forwards_contrast(self):
+        backend = self.install_backend()
+        acquire.scan_frame(
+            self._path("frame_c.tiff"),
+            (10, 20, 30, 40),
+            contrast=15,
+            device=V550_DEVICE,
+        )
+        cmd = backend.calls[0]
+        self.assertEqual(cmd[cmd.index("--contrast") + 1], "15")
+
+        # Default contrast=0 omits the flag entirely.
+        acquire.scan_frame(
+            self._path("frame_c0.tiff"),
+            (10, 20, 30, 40),
+            device=V550_DEVICE,
+        )
+        self.assertNotIn("--contrast", backend.calls[1])
 
     def test_scan_frame_clamps_out_of_platen(self):
         backend = self.install_backend()
@@ -312,15 +369,17 @@ class AcquireFramesTests(unittest.TestCase):
 
     # --- preview_scan ---------------------------------------------------
 
-    def test_preview_scan_command_and_dpi_readback(self):
-        backend = self.install_backend(dpi=(150, 150))
+    def test_preview_scan_detailed_is_normal_scan(self):
+        """Default quality="detailed": 400 dpi normal scan, no --preview."""
+        backend = self.install_backend()
         out = self._path("preview.tiff")
         result = acquire.preview_scan(out, device=V550_DEVICE)
 
         cmd = backend.calls[0]
-        self.assertIn("--preview=yes", cmd)
-        self.assertNotIn("--resolution", cmd)
-        # Full-platen geometry.
+        self.assertIn("--resolution", cmd)
+        self.assertEqual(cmd[cmd.index("--resolution") + 1], "400")
+        self.assertFalse(any(a.startswith("--preview") for a in cmd))
+        # Full-platen geometry for the Flatbed source.
         self.assertEqual(cmd[cmd.index("-l") + 1], "0")
         self.assertEqual(cmd[cmd.index("-t") + 1], "0")
         self.assertEqual(cmd[cmd.index("-x") + 1], "215.9")
@@ -328,27 +387,147 @@ class AcquireFramesTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--mode") + 1], "Color")
         self.assertEqual(cmd[cmd.index("--depth") + 1], "8")
 
-        # Real DPI read back from the PIL-written TIFF.
-        self.assertEqual(result["dpi"], (150.0, 150.0))
-        self.assertFalse(result["dpi_assumed"])
+        # Geometry actually sent and pixels actually delivered.
+        self.assertEqual(result["requested_mm"], (0, 0, 215.9, 297.18))
         self.assertEqual(result["width"], STUB_SIZE[0])
         self.assertEqual(result["height"], STUB_SIZE[1])
+        self.assertNotIn("dpi_assumed", result)
+        # Effective dpi is computed from those, never read from the tag.
+        self.assertAlmostEqual(
+            result["dpi"][0], STUB_SIZE[0] * 25.4 / 215.9, places=4
+        )
+        self.assertAlmostEqual(
+            result["dpi"][1], STUB_SIZE[1] * 25.4 / 297.18, places=4
+        )
 
-    def test_preview_scan_dpi_assumed_when_tag_missing(self):
+    def test_preview_scan_fast_uses_preview_flag(self):
+        """quality="fast": --preview=yes (equals form), no resolution flag."""
+        backend = self.install_backend()
+        out = self._path("preview_fast.tiff")
+        acquire.preview_scan(out, device=V550_DEVICE, quality="fast")
+
+        cmd = backend.calls[0]
+        self.assertIn("--preview=yes", cmd)
+        self.assertNotIn("--resolution", cmd)
+        self.assertEqual(cmd[cmd.index("-x") + 1], "215.9")
+        self.assertEqual(cmd[cmd.index("-y") + 1], "297.18")
+
+    def test_preview_scan_rejects_unknown_quality(self):
+        """Bad quality → AcquisitionError before any subprocess call."""
+        backend = self.install_backend()
+        with self.assertRaises(acquire.AcquisitionError):
+            acquire.preview_scan(
+                self._path("q.tiff"), device=V550_DEVICE, quality="bogus"
+            )
+        self.assertEqual(backend.calls, [])
+
+    def test_preview_scan_source_geometry(self):
+        """TPU sends the TPU constants; Flatbed the platen; else error."""
+        backend = self.install_backend()
+        acquire.preview_scan(
+            self._path("tpu.tiff"),
+            device=V550_DEVICE,
+            source="Transparency Unit",
+        )
+        cmd = backend.calls[0]
+        self.assertEqual(cmd[cmd.index("-l") + 1], "0")
+        self.assertEqual(cmd[cmd.index("-t") + 1], "0")
+        self.assertEqual(cmd[cmd.index("-x") + 1], "68.58")
+        self.assertEqual(cmd[cmd.index("-y") + 1], "242.316")
+
+        acquire.preview_scan(
+            self._path("flat.tiff"), device=V550_DEVICE, source="Flatbed"
+        )
+        cmd = backend.calls[1]
+        self.assertEqual(cmd[cmd.index("-x") + 1], "215.9")
+        self.assertEqual(cmd[cmd.index("-y") + 1], "297.18")
+
+        # Unknown source → AcquisitionError, no subprocess call at all.
+        with self.assertRaises(acquire.AcquisitionError):
+            acquire.preview_scan(
+                self._path("bad.tiff"), device=V550_DEVICE, source="Film Feeder"
+            )
+        self.assertEqual(len(backend.calls), 2)
+
+    def test_preview_scan_computed_dpi_overrides_the_tag(self):
+        """Live-evidence case (2026-11-29, TPU preview): the TIFF tag
+        claimed 400x400 while 808x3052 px over 68.58x242.316 mm is
+        really ~(299.3, 319.9). The computed value wins; the tag is
+        reported separately and never used."""
+        backend = self.install_backend(dpi=(400, 400), size=(808, 3052))
+        out = self._path("tpu_preview.tiff")
+        result = acquire.preview_scan(
+            out,
+            device=V550_DEVICE,
+            source="Transparency Unit",
+            quality="fast",
+        )
+
+        self.assertEqual(result["requested_mm"], (0, 0, 68.58, 242.316))
+        self.assertEqual((result["width"], result["height"]), (808, 3052))
+        # Computed effective dpi ≈ the live measurement.
+        self.assertAlmostEqual(result["dpi"][0], 299.3, delta=0.05)
+        self.assertAlmostEqual(result["dpi"][1], 319.9, delta=0.05)
+        # The tag is kept for the report only — and NOT used.
+        self.assertEqual(result["dpi_tag"], (400.0, 400.0))
+        self.assertNotEqual(result["dpi"], result["dpi_tag"])
+
+    def test_preview_scan_dpi_tag_reported_separately(self):
+        """dpi_tag is the tag's claim, independent of the computed dpi."""
+        backend = self.install_backend(dpi=(150, 150))
+        out = self._path("preview_tag.tiff")
+        result = acquire.preview_scan(out, device=V550_DEVICE)
+
+        self.assertEqual(result["dpi_tag"], (150.0, 150.0))
+        # Computed over the full platen — nothing like the tag.
+        self.assertAlmostEqual(
+            result["dpi"][0], STUB_SIZE[0] * 25.4 / 215.9, places=4
+        )
+        self.assertNotEqual(result["dpi"], result["dpi_tag"])
+
+    def test_preview_scan_dpi_tag_none_when_missing(self):
+        """Tag-less TIFF → dpi_tag is None, but dpi is still computed."""
         backend = self.install_backend()  # stub TIFF without dpi tags
         out = self._path("preview_nodpi.tiff")
         result = acquire.preview_scan(out, device=V550_DEVICE)
 
         # The stub TIFF really carries no resolution tags. (Pillow's
         # reader still synthesises info["dpi"] == (1, 1) for such
-        # files — preview_scan must recognise that as "no usable
-        # DPI" and fall back.)
+        # files — preview_scan must recognise that as "no claim".)
         with Image.open(out) as im:
             self.assertNotIn(282, im.tag_v2)  # XResolution
             self.assertNotIn(283, im.tag_v2)  # YResolution
 
-        self.assertEqual(result["dpi"], (400.0, 400.0))
-        self.assertTrue(result["dpi_assumed"])
+        self.assertIsNone(result["dpi_tag"])
+        # No fallback, no assumption: the dpi is computed regardless.
+        self.assertNotIn("dpi_assumed", result)
+        self.assertAlmostEqual(
+            result["dpi"][0], STUB_SIZE[0] * 25.4 / 215.9, places=4
+        )
+        self.assertAlmostEqual(
+            result["dpi"][1], STUB_SIZE[1] * 25.4 / 297.18, places=4
+        )
+
+    def test_preview_scan_zero_pixel_output_raises(self):
+        """Zero pixels over the geometry is 'nothing sensible' → error."""
+        backend = self.install_backend()
+        out = self._path("zero_px.tiff")
+
+        class _ZeroImage:
+            size = (0, 10)
+            info = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        with mock.patch(
+            "studio.acquire.Image.open", return_value=_ZeroImage()
+        ):
+            with self.assertRaises(acquire.AcquisitionError):
+                acquire.preview_scan(out, device=V550_DEVICE)
 
     def test_preview_scan_film_type_only_for_transparency_unit(self):
         backend = self.install_backend()
@@ -429,6 +608,94 @@ class AcquireFramesTests(unittest.TestCase):
         self.assertNotIn("--brightness", scan_cmds[0])
         self.assertIn("--brightness", scan_cmds[1])
         self.assertEqual(scan_cmds[1][scan_cmds[1].index("--brightness") + 1], "-40")
+
+    def test_scan_frames_passes_dict_brightness_and_contrast(self):
+        """Dict passes forward both flags; _pN naming is unchanged."""
+        backend = self.install_backend()
+        pattern = self._path("roll_frame{index:02d}.tiff")
+        result = acquire.scan_frames(
+            [(0, 0, 36, 24)],
+            pattern,
+            passes=(
+                {"brightness": -40, "contrast": 10},
+                {"brightness": 5, "contrast": -5},
+            ),
+        )
+
+        f1 = result["frames"][0]
+        self.assertIsNone(f1["error"])
+        self.assertEqual(
+            f1["files"],
+            [
+                self._path("roll_frame01_p1.tiff"),
+                self._path("roll_frame01_p2.tiff"),
+            ],
+        )
+        c1, c2 = backend._scan_calls()
+        self.assertEqual(c1[c1.index("--brightness") + 1], "-40")
+        self.assertEqual(c1[c1.index("--contrast") + 1], "10")
+        self.assertEqual(c2[c2.index("--brightness") + 1], "5")
+        self.assertEqual(c2[c2.index("--contrast") + 1], "-5")
+
+    def test_scan_frames_passes_dict_missing_keys_default_to_zero(self):
+        """Partial dicts: missing keys omit their flag entirely."""
+        backend = self.install_backend()
+        pattern = self._path("part{index:02d}.tiff")
+        result = acquire.scan_frames(
+            [(0, 0, 36, 24)],
+            pattern,
+            passes=(
+                {"brightness": -40},   # no contrast key
+                {"contrast": 10},      # no brightness key
+                {},                    # neither
+            ),
+        )
+
+        for frame in result["frames"]:
+            self.assertIsNone(frame["error"])
+        c1, c2, c3 = backend._scan_calls()
+        self.assertEqual(c1[c1.index("--brightness") + 1], "-40")
+        self.assertNotIn("--contrast", c1)
+        self.assertEqual(c2[c2.index("--contrast") + 1], "10")
+        self.assertNotIn("--brightness", c2)
+        self.assertNotIn("--brightness", c3)
+        self.assertNotIn("--contrast", c3)
+
+    def test_scan_frames_mixed_passes_keep_naming_rules(self):
+        """[0, {...}] mixes legacy ints and dicts; naming rules hold."""
+        backend = self.install_backend()
+        pattern = self._path("mix{index:02d}.tiff")
+        result = acquire.scan_frames(
+            [(0, 0, 36, 24)], pattern, passes=[0, {"brightness": -40}]
+        )
+
+        f1 = result["frames"][0]
+        self.assertIsNone(f1["error"])
+        self.assertEqual(
+            f1["files"],
+            [self._path("mix01_p1.tiff"), self._path("mix01_p2.tiff")],
+        )
+        c1, c2 = backend._scan_calls()
+        self.assertNotIn("--brightness", c1)
+        self.assertNotIn("--contrast", c1)
+        self.assertEqual(c2[c2.index("--brightness") + 1], "-40")
+        self.assertNotIn("--contrast", c2)
+
+    def test_scan_frames_dict_pass_single_names_without_suffix(self):
+        """Exactly one pass → no _pN suffix, even as a dict."""
+        backend = self.install_backend()
+        pattern = self._path("one{index:02d}.tiff")
+        result = acquire.scan_frames(
+            [(0, 0, 36, 24)],
+            pattern,
+            passes=({"brightness": -40, "contrast": 10},),
+        )
+
+        f1 = result["frames"][0]
+        self.assertEqual(f1["files"], [self._path("one01.tiff")])
+        cmd = backend._scan_calls()[0]
+        self.assertEqual(cmd[cmd.index("--brightness") + 1], "-40")
+        self.assertEqual(cmd[cmd.index("--contrast") + 1], "10")
 
     def test_scan_frames_stop_check_cancelled_rest(self):
         backend = self.install_backend()

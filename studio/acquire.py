@@ -7,16 +7,20 @@ attempts higher bit depths.
 
 Beyond the single-shot `scan_8bit`, this module also provides the
 frame-level acquisition plumbing for the preview-window feature
-(issue #33):
+(issue #33) and the preview acquisition v2 contract (issue #45):
 
-- `preview_scan` — fast native preview (`--preview=yes`) of the full
-  platen, reporting the image's real DPI so callers can map preview
-  pixels to platen millimetres.
-- `scan_frame` — one frame (a sub-area of the platen in mm) with a
-  brightness control and platen-bounds clamping.
+- `preview_scan` — source-aware preview acquisition (flatbed or the
+  Transparency Unit) in one of two quality modes: "detailed" (a
+  normal 400 dpi scan, no `--preview` flag) or "fast" (the backend's
+  `--preview=yes` mode). The effective DPI is computed per axis from
+  the requested millimetres and the delivered pixels — the TIFF's own
+  DPI tag is reported separately and never trusted — so callers can
+  map preview pixels to physical millimetres exactly.
+- `scan_frame` — one frame (a sub-area of the platen in mm) with
+  brightness/contrast controls and platen-bounds clamping.
 - `scan_frames` — sequential multi-frame / multi-pass orchestration
-  with per-frame error isolation, cancellation and progress
-  callbacks.
+  (per-pass brightness/contrast) with per-frame error isolation,
+  cancellation and progress callbacks.
 
 No scanner access occurs on import. All operations are explicit.
 """
@@ -99,6 +103,11 @@ def is_scanner_healthy(timeout: int = 30) -> bool:
 PLATEN_MAX_X_MM = 215.9
 PLATEN_MAX_Y_MM = 297.18
 
+#: Transparency Unit scan area (live-probed 2026-11-29, epkowa on V550).
+#: The TPU area origin is (0, 0), like the flatbed.
+TPU_MAX_X_MM = 68.58
+TPU_MAX_Y_MM = 242.316
+
 
 def _detect_v550(timeout: int = 30) -> Optional[str]:
     """Return the SANE device name of a healthy V550, or None.
@@ -123,6 +132,7 @@ def scan_8bit(
     timeout: int = 600,
     *,
     brightness: int = 0,
+    contrast: int = 0,
 ) -> dict:
     """Acquire an 8-bit Color scan from the V550 via `scanimage`.
 
@@ -137,6 +147,9 @@ def scan_8bit(
         brightness: -100..100 exposure shift passed to the backend as
             `--brightness`. 0 (the default) omits the flag entirely, so
             the command stays identical to the pre-brightness format.
+        contrast: -100..100 contrast shift passed to the backend as
+            `--contrast`. 0 (the default) omits the flag entirely, so
+            the command stays identical to the pre-contrast format.
 
     Returns:
         dict with keys: exit_code, bytes_read, duration, output_path, command
@@ -181,6 +194,9 @@ def scan_8bit(
     if brightness:
         cmd.extend(["--brightness", str(brightness)])
 
+    if contrast:
+        cmd.extend(["--contrast", str(contrast)])
+
     start = time.time()
     try:
         proc = subprocess.run(
@@ -216,20 +232,53 @@ def scan_8bit(
     return result
 
 
+def _preview_geometry(source: str) -> tuple:
+    """Return the (left, top, width, height) mm geometry for a preview.
+
+    Flatbed previews cover the full platen; Transparency Unit
+    previews cover the full TPU area (origin (0, 0) for both).
+    Unknown sources raise `AcquisitionError` before any scanner
+    contact.
+    """
+    if source == "Flatbed":
+        return (0, 0, PLATEN_MAX_X_MM, PLATEN_MAX_Y_MM)
+    if source == "Transparency Unit":
+        return (0, 0, TPU_MAX_X_MM, TPU_MAX_Y_MM)
+    raise AcquisitionError(
+        f"Unknown scan source {source!r}: expected 'Flatbed' or "
+        "'Transparency Unit'"
+    )
+
+
 def preview_scan(
     output_path: str,
     device: Optional[str] = None,
     source: str = "Flatbed",
     film_type: Optional[str] = None,
-    timeout: int = 180,
+    quality: str = "detailed",
+    timeout: int = 300,
 ) -> dict:
-    """Run a fast native preview scan of the full platen.
+    """Acquire a source-aware preview image with trustworthy DPI.
 
-    Uses the backend's `--preview=yes` mode at its own fast preview
-    resolution — no `--resolution` flag is passed; the backend's
-    preview default is the quick path. The image's actual DPI is read
-    back from the TIFF so callers can convert preview pixels into
-    platen millimetres.
+    Geometry follows the source: the full platen for "Flatbed", the
+    full Transparency Unit area (TPU_MAX_X_MM x TPU_MAX_Y_MM at the
+    origin) for "Transparency Unit". Two quality modes:
+
+    - "detailed" (default) — a normal scan (`--mode Color`,
+      `--depth 8`, `--resolution 400`, `--format tiff`) with NO
+      `--preview` flag at all. epkowa's preview mode lies about its
+      resolution (live probe 2026-11-29: ~200x320 effective dpi on
+      the flatbed, ~300x320 on the TPU, while the TIFF tag claimed
+      400x400), so a normal scan is both clearer and honest.
+    - "fast" — the backend's `--preview=yes` mode at its hidden
+      default resolutions (equals form required; the space form is
+      rejected — PR #41).
+
+    The effective DPI is computed from the geometry actually sent and
+    the pixels actually delivered — never read from the TIFF tag:
+
+        dpi_x = width_px * 25.4 / requested_mm_width
+        dpi_y = height_px * 25.4 / requested_mm_height
 
     Args:
         output_path: Where to write the preview TIFF.
@@ -237,21 +286,45 @@ def preview_scan(
         source: "Flatbed" or "Transparency Unit".
         film_type: "Positive Film", "Negative Film", or None
             (only applied for the Transparency Unit, as in `scan_8bit`).
+        quality: "detailed" (normal 400 dpi scan) or "fast"
+            (`--preview=yes`). Any other value raises
+            `AcquisitionError` before any scanner contact.
         timeout: Maximum seconds to wait.
 
     Returns:
         dict with the `scan_8bit`-style keys (exit_code, duration,
         output_path, command, stdout, stderr, file_size) plus:
-        "dpi" — (xdpi, ydpi) floats read from the TIFF;
-        "dpi_assumed" — True iff the TIFF carried no usable DPI tags
-        and the (400.0, 400.0) fallback was used, False otherwise;
-        "width" / "height" — the preview image size in pixels.
+        "dpi" — (xdpi, ydpi) computed floats; the ONLY dpi callers
+        may use;
+        "dpi_tag" — (xdpi, ydpi) floats the TIFF header claimed, kept
+        for reporting only (never used for geometry), or None when the
+        file carried no usable resolution tag;
+        "requested_mm" — (left, top, width, height) in mm, the
+        geometry actually sent in the command;
+        "width" / "height" — the delivered image size in pixels.
 
     Raises:
         ScannerNotReady: If no V550 is detected.
-        AcquisitionError: If the scan fails, produces no valid output,
-        or the output is not a readable TIFF.
+        AcquisitionError: For unknown source/quality values, if the
+        scan fails, produces no valid output, produces nothing
+        sensible (zero pixels or degenerate requested geometry), or
+        the output is not a readable TIFF.
     """
+    # Validate everything cheap before the scanner is ever contacted.
+    left, top, width_mm, height_mm = _preview_geometry(source)
+    if quality == "detailed":
+        quality_flags = ["--resolution", "400"]
+    elif quality == "fast":
+        # epkowa's --preview is a `(yes|no)` option: scanimage only
+        # accepts the equals form, `--preview yes` is rejected with
+        # "argument without option" (found in live verification #36).
+        quality_flags = ["--preview=yes"]
+    else:
+        raise AcquisitionError(
+            f"Unknown preview quality {quality!r}: expected 'detailed' "
+            "or 'fast'"
+        )
+
     if device is None:
         device = _detect_v550()
         if device is None:
@@ -263,21 +336,16 @@ def preview_scan(
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
-        "scanimage",
-        "-d", device,
-        "--mode", "Color",
-        "--depth", "8",
-        # epkowa's --preview is a `(yes|no)` option: scanimage only
-        # accepts the equals form, `--preview yes` is rejected with
-        # "argument without option" (found in live verification #36).
-        "--preview=yes",
+    cmd = ["scanimage", "-d", device, "--mode", "Color", "--depth", "8"]
+    cmd.extend(quality_flags)
+    cmd.extend([
         "--source", source,
         "--format", "tiff",
         "-o", str(output),
-        # Full-platen geometry.
-        "-l", "0", "-t", "0", "-x", "215.9", "-y", "297.18",
-    ]
+        # Full-source geometry (clamped-to-bounds by construction).
+        "-l", str(left), "-t", str(top),
+        "-x", str(width_mm), "-y", str(height_mm),
+    ])
 
     if film_type and source == "Transparency Unit":
         cmd.extend(["--film-type", film_type])
@@ -317,33 +385,47 @@ def preview_scan(
 
     try:
         with Image.open(str(output)) as im:
-            width, height = im.size
-            dpi = im.info.get("dpi")
+            width_px, height_px = im.size
+            raw_dpi = im.info.get("dpi")
     except Exception as exc:
         raise AcquisitionError(f"Preview scan output is not a readable TIFF: {exc}")
 
-    # "The tag is missing" is not simply `dpi is None`: Pillow's TIFF
-    # reader synthesises (1, 1) when a TIFF carries no XResolution /
-    # YResolution tags, and a RESOLUTION_UNIT that is neither inch nor
-    # centimetre leaves "dpi" absent entirely. Both mean the file has
-    # no usable DPI — fall back to the assumed 400 dpi and say so via
-    # "dpi_assumed". (Tag values decode as Pillow IFDRational, a
-    # Fraction subclass, so the check is float()-based rather than
-    # isinstance-based.)
-    xdpi = ydpi = 0.0
-    if isinstance(dpi, (tuple, list)) and len(dpi) == 2:
+    # The scan produced nothing sensible: zero pixels over zero-or-
+    # negative millimetres cannot yield a usable effective DPI.
+    if width_px <= 0 or height_px <= 0 or width_mm <= 0 or height_mm <= 0:
+        raise AcquisitionError(
+            "Preview scan produced nothing sensible: "
+            f"{width_px}x{height_px} px over {width_mm}x{height_mm} mm"
+        )
+
+    # Effective DPI is computed from the requested (clamped) geometry
+    # and the delivered pixels — the TIFF tag is never trusted: in
+    # preview mode epkowa tags 400x400 while delivering its hidden
+    # default resolutions (200x320 flatbed, 300x320 TPU).
+    dpi_x = width_px * 25.4 / width_mm
+    dpi_y = height_px * 25.4 / height_mm
+
+    # "dpi_tag" is what the TIFF header claimed, kept for the report
+    # only. Pillow's TIFF reader synthesises (1, 1) when a TIFF carries
+    # no XResolution / YResolution tags, and a RESOLUTION_UNIT that is
+    # neither inch nor centimetre leaves "dpi" absent entirely — both
+    # mean "no claim", reported as None. (Tag values decode as Pillow
+    # IFDRational, a Fraction subclass, so the check is float()-based.)
+    dpi_tag = None
+    if isinstance(raw_dpi, (tuple, list)) and len(raw_dpi) == 2:
         try:
-            xdpi, ydpi = float(dpi[0]), float(dpi[1])
+            tag_x, tag_y = float(raw_dpi[0]), float(raw_dpi[1])
         except (TypeError, ValueError):
-            xdpi = ydpi = 0.0
-    if xdpi > 1 and ydpi > 1:
-        result["dpi"] = (xdpi, ydpi)
-        result["dpi_assumed"] = False
-    else:
-        result["dpi"] = (400.0, 400.0)
-        result["dpi_assumed"] = True
-    result["width"] = width
-    result["height"] = height
+            pass
+        else:
+            if tag_x > 1 and tag_y > 1:
+                dpi_tag = (tag_x, tag_y)
+
+    result["dpi"] = (dpi_x, dpi_y)
+    result["dpi_tag"] = dpi_tag
+    result["requested_mm"] = (left, top, width_mm, height_mm)
+    result["width"] = width_px
+    result["height"] = height_px
     return result
 
 
@@ -356,6 +438,8 @@ def scan_frame(
     source: str = "Flatbed",
     film_type: Optional[str] = None,
     timeout: int = 600,
+    *,
+    contrast: int = 0,
 ) -> dict:
     """Scan one frame — a sub-area of the platen — to its own TIFF.
 
@@ -375,6 +459,7 @@ def scan_frame(
         source: "Flatbed" or "Transparency Unit".
         film_type: "Positive Film", "Negative Film", or None.
         timeout: Maximum seconds to wait.
+        contrast: -100..100 contrast shift (0 omits the flag).
 
     Returns:
         `scan_8bit`'s result dict, plus "clamped": True iff the
@@ -429,6 +514,7 @@ def scan_frame(
         film_type=film_type,
         timeout=timeout,
         brightness=brightness,
+        contrast=contrast,
     )
     result["clamped"] = clamped
     return result
@@ -452,6 +538,25 @@ def _frame_output_path(
     return f"{base}_p{pass_no}"
 
 
+def _normalize_passes(passes) -> List[dict]:
+    """Normalize pass specs to {"brightness": int, "contrast": int}.
+
+    Legacy int entries mean a brightness offset with contrast 0. Dict
+    entries fill missing keys with 0. New dicts are built — the
+    caller's list and dicts are never mutated.
+    """
+    normalized = []
+    for pass_spec in passes:
+        if isinstance(pass_spec, dict):
+            normalized.append({
+                "brightness": pass_spec.get("brightness", 0),
+                "contrast": pass_spec.get("contrast", 0),
+            })
+        else:
+            normalized.append({"brightness": pass_spec, "contrast": 0})
+    return normalized
+
+
 def scan_frames(
     frames_mm: List[tuple],
     output_pattern: str,
@@ -473,13 +578,15 @@ def scan_frames(
             MUST contain "{index}" (the 1-based frame number), e.g.
             "/outdir/roll_frame{index:02d}.tiff". ValueError is
             raised otherwise, before any scanner interaction.
-        passes: brightness offsets applied per pass. With exactly one
-            pass, frame i's file is output_pattern.format(index=i).
-            With several, pass p (1-based) writes that same path with
-            "_p<p>" inserted before the extension (e.g.
-            roll_frame01_p2.tiff). The passes are merged into a
-            single file later by the caller via studio/hdr.py — not
-            by this module.
+        passes: per-pass exposure adjustments. Each entry is either an
+            int (legacy: a brightness offset, contrast 0) or a dict
+            {"brightness": int, "contrast": int} with missing keys
+            defaulting to 0. With exactly one pass, frame i's file is
+            output_pattern.format(index=i). With several, pass p
+            (1-based) writes that same path with "_p<p>" inserted
+            before the extension (e.g. roll_frame01_p2.tiff). The
+            passes are merged into a single file later by the caller
+            via studio/hdr.py — not by this module.
         resolution: DPI for every frame scan.
         source: "Flatbed" or "Transparency Unit".
         film_type: "Positive Film", "Negative Film", or None.
@@ -517,6 +624,8 @@ def scan_frames(
             f"frame number, got {output_pattern!r}"
         )
 
+    # Normalize once at entry: int passes become brightness-only dicts.
+    passes = _normalize_passes(passes)
     multi_pass = len(passes) != 1
     total = len(frames_mm)
     results = []
@@ -548,18 +657,19 @@ def scan_frames(
         error = None
         start = time.time()
         try:
-            for pass_no, offset in enumerate(passes, start=1):
+            for pass_no, pass_spec in enumerate(passes, start=1):
                 out_path = _frame_output_path(
                     output_pattern, i, pass_no, multi_pass
                 )
                 scan_frame(
                     out_path,
                     area_mm,
-                    brightness=offset,
+                    brightness=pass_spec["brightness"],
                     resolution=resolution,
                     source=source,
                     film_type=film_type,
                     timeout=frame_timeout,
+                    contrast=pass_spec["contrast"],
                 )
                 files.append(out_path)
         except (AcquisitionError, ScannerNotReady) as exc:
