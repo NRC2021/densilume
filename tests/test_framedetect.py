@@ -231,6 +231,87 @@ def build_small_and_large(path) -> Path:
     return Path(path)
 
 
+# --- detection v3 synthetic geometry (issue #63) ------------------------
+V3_WIDTH, V3_HEIGHT = 600, 1400
+V3_PLATEN = (250, 250, 250)
+V3_RAIL = (8, 8, 8)
+V3_CANVAS = (185, 185, 165)
+V3_MATTE = (70, 66, 58)
+V3_TEXT = (30, 30, 30)
+V3_ROPE = (150, 60, 60)
+V3_FILM_X = (140, 420)
+V3_FILM_Y = (150, 1330)
+V3_RAIL_X = ((100, 140), (420, 460))
+V3_LABEL_X = (20, 90)
+# Four photos: real base gap between 1-2, cut-adjacent 2-3 and 3-4.
+V3_PHOTO_SPANS = ((200, 470), (490, 760), (760, 1030), (1030, 1300))
+V3_CANVAS_H = 60
+V3_MATTE_H = 30
+
+
+def build_v3_realistic_strip(path) -> Path:
+    """One 35mm strip on a TPU platen — the owner's 2026-11-30 scan shape.
+
+    White platen with black holder-mask rails and printed holder
+    labels in the left slot; a film strip carrying four photos, each
+    a flat light canvas top crossed by one thin diagonal rope line, a
+    noisy subject, and a flat dark matte bottom; film edge markings
+    (dark speckles) at the strip's margins. Photos 1-2 are separated
+    by a real base gap; photos 2-3 and 3-4 are cut-adjacent (no gap).
+    Detection v3 must return exactly one box per photo — canvases
+    included — and nothing for the holder labels.
+    """
+    im = Image.new("RGB", (V3_WIDTH, V3_HEIGHT), V3_PLATEN)
+    rng = random.Random(42)
+
+    # Holder-mask rails.
+    for x0, x1 in V3_RAIL_X:
+        im.paste(Image.new("RGB", (x1 - x0, V3_HEIGHT), V3_RAIL), (x0, 0))
+
+    # Printed holder labels: dark textured bars in the left slot.
+    label = Image.new(
+        "RGB", (V3_LABEL_X[1] - V3_LABEL_X[0], V3_HEIGHT), V3_PLATEN
+    )
+    lp = label.load()
+    for y in range(150, 1300):
+        for x in range(label.width):
+            if rng.randrange(4) == 0:
+                lp[x, y] = V3_TEXT
+    im.paste(label, (V3_LABEL_X[0], 0))
+
+    # Film base plus edge-marking speckles at the strip margins. The
+    # film stops at its physical extent; above and below is platen.
+    film_h = V3_FILM_Y[1] - V3_FILM_Y[0]
+    film = Image.new("RGB", (V3_FILM_X[1] - V3_FILM_X[0], film_h), V3_CANVAS)
+    fp = film.load()
+    for y in range(film_h):
+        for x in list(range(0, 26)) + list(range(film.width - 26, film.width)):
+            if rng.randrange(6) == 0:
+                fp[x, y] = V3_TEXT
+    im.paste(film, (V3_FILM_X[0], V3_FILM_Y[0]))
+
+    for index, (y0, y1) in enumerate(V3_PHOTO_SPANS):
+        subject_size = (260, y1 - V3_MATTE_H - (y0 + V3_CANVAS_H))
+        subject = Image.new("RGB", subject_size)
+        subject.putdata(
+            _noise_pixels(rng, subject_size, (60 + 40 * index, 80, 120))
+        )
+        im.paste(subject, (150, y0 + V3_CANVAS_H))
+        im.paste(
+            Image.new("RGB", (260, V3_MATTE_H), V3_MATTE), (150, y1 - V3_MATTE_H)
+        )
+        # One thin diagonal rope line across the canvas: flatness
+        # analysis must not be fooled into calling the canvas busy.
+        for y in range(y0, y0 + V3_CANVAS_H):
+            rx = 180 + (y - y0) * 2
+            if 150 <= rx < 410:
+                im.putpixel((rx, y), V3_ROPE)
+                im.putpixel((rx + 1, y), V3_ROPE)
+
+    im.save(path, format="TIFF")
+    return Path(path)
+
+
 def write_truncated_tiff(path) -> Path:
     """A real TIFF with its pixel data cut in half."""
     source = Path(path).with_name("complete.tiff")
@@ -507,6 +588,65 @@ class FrameDetectTests(unittest.TestCase):
             self.assertGreaterEqual(box["y1"] - box["y0"], floor_px)
         # Without dpi the ratio floor is laxer and both survive.
         self.assertEqual(without_dpi["count"], 2)
+
+    # --- detection v3 (issue #63) --------------------------------------
+
+    def test_realistic_strip_yields_one_box_per_photo(self):
+        """v3 acceptance: the owner's strip shape -> four photo boxes.
+
+        A 35mm strip of four photos on a TPU platen (holder-mask rails,
+        printed holder labels, film edge markings) must split into
+        exactly four boxes hugging the photos — canvases included, so
+        no clipping — with one real base gap and two cut-adjacent
+        boundaries handled. Nothing may land on the holder labels and
+        no box may span a whole strip.
+        """
+        from studio.framedetect import detect_frames
+
+        scan = build_v3_realistic_strip(self.tmp / "v3.tiff")
+        result = detect_frames(str(scan), {"dpi": (400.0, 400.0)})
+
+        self.assertIsNone(result["error"])
+        self.assertEqual(result["count"], 4)
+        self.assertEqual(len(result["frames"]), 4)
+        self.assertEqual(result["axis"], "vertical")
+
+        expected = [(200, 470), (490, 760), (760, 1030), (1030, 1300)]
+        for box, (y0, y1) in zip(result["frames"], expected):
+            center = (box["y0"] + box["y1"]) / 2
+            self.assertGreaterEqual(center, (y0 + y1) / 2 - 35)
+            self.assertLessEqual(center, (y0 + y1) / 2 + 35)
+            # The box covers its photo (canvas top included — the v2
+            # bug clipped it) without reaching into the next photo.
+            self.assertLessEqual(box["y0"], y0 + 15, "canvas top clipped")
+            self.assertGreaterEqual(box["y1"], y1 - 10, "matte clipped")
+            self.assertLessEqual(box["y1"], y1 + 45, "box crossed into next")
+            # Nothing lands on the holder labels or the mask rails.
+            self.assertGreaterEqual(box["x0"], 100)
+            self.assertLessEqual(box["x1"], 470)
+
+    def test_strip_sized_region_is_not_a_frame(self):
+        """v3: a region larger than one frame is honestly rejected.
+
+        Holder printing and whole unsplit strips come out as
+        strip-sized regions; with dpi the maximum frame size rejects
+        them (with a note) instead of handing over a giant box.
+        """
+        from studio.framedetect import detect_frames
+
+        scan = self.tmp / "big.tiff"
+        im = Image.new("RGB", (200, 600), (250, 250, 250))
+        rng = random.Random(42)
+        strip = Image.new("RGB", (80, 600))
+        strip.putdata(_noise_pixels(rng, strip.size, (80, 80, 120)))
+        im.paste(strip, (60, 0))
+        im.save(scan, format="TIFF")
+
+        # 80x600 px at 50 dpi = 20.3 x 76.2 mm: taller than the 67.5 mm
+        # oversize ceiling, so it cannot be one photo.
+        result = detect_frames(str(scan), {"dpi": (50.0, 50.0)})
+        self.assertEqual(result["count"], 0)
+        self.assertIn("maximum", (result.get("note") or "").lower())
 
     def test_legacy_options_still_accepted(self):
         """The v1 option keys keep working alongside v2."""
