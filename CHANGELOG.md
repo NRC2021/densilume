@@ -104,6 +104,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Auto-detection now splits strips into individual photos**
+  (GitHub #63, PR #64): on the owner's real 4-photo 35mm TPU strip,
+  detection previously returned one giant box spanning the whole
+  strip (plus a garbage box on the empty holder slot). Detection v3
+  fixes three root causes: the holder-mask rails that texture every
+  scan row can no longer force the wrong analysis orientation (both
+  orientations are tried and the one with more frame-sized boxes
+  wins); film edge markings no longer hide the inter-frame gaps (line
+  statistics are extreme-trimmed and the band margins trimmed); and
+  a photo's flat canvas top is no longer clipped away or mistaken for
+  base (lines are classified by tone and flatness — out-of-film /
+  light-flat / content — uniform dark mattes never split, and canvas
+  and base parts land on the photo they belong to). Strip-sized
+  regions (holder printing, unsplit strips) are rejected with an
+  honest note. Live-verified on the owner's V550: exactly four photo
+  boxes, every edge within 1.4 mm of ground truth.
 - **Preview no longer draws over other widgets** (GitHub #55): the
   fit zoom was floored at `MIN_ZOOM` 0.2, so a tall Transparency Unit
   preview (~1072×3815 px) rendered larger than its container and
