@@ -42,6 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dpi while the tag claims 400×400. The DPI is now computed per axis
   from requested-mm vs delivered-px (flatbed and Transparency Unit
   alike), and the tag is report-only.
+- **Scan resolution silently ignored on Transparency Unit scans**
+  (found in the live bug-fix round, PR #51): epkowa resets option
+  values whenever `--source` changes, so any command sending
+  `--resolution` before `--source` was silently scanned at the
+  source's hidden defaults (300×320 dpi on the TPU; the flatbed
+  escaped only because its default is 400). Every scan command now
+  sets `--source`/`--film-type` before the scanning options, with a
+  regression test pinning the order.
 
 ## [1.0.1] — 2026-11-29
 
