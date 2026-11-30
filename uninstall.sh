@@ -1,34 +1,34 @@
 #!/bin/bash
-# Pickle Negatives Studio — user-local uninstaller (GitHub issue #6).
+# Densilume Studio — user-local uninstaller (GitHub issue #6).
 #
 # Removes exactly what install.sh created — nothing else:
-#   - ~/.local/share/pickle-negatives/           (installed application)
-#   - ~/.local/bin/pickle-negatives-studio       (launcher)
-#   - ~/.local/share/applications/pickle-negatives-studio.desktop
-#   - ~/.local/share/icons/hicolor/128x128/apps/pickle-negatives-studio.png
+#   - ~/.local/share/densilume/           (installed application)
+#   - ~/.local/bin/densilume       (launcher)
+#   - ~/.local/share/applications/densilume.desktop
+#   - ~/.local/share/icons/hicolor/256x256/apps/densilume.png
 #
 # Deliberately NOT touched:
 #   - the repository checkout (this script never writes outside $HOME
 #     user-local paths, and never touches the source tree)
-#   - ~/.config/pickle-negatives/ (user settings — preserved on purpose,
+#   - ~/.config/densilume/ (user settings — preserved on purpose,
 #     see the note printed at the end)
 #
 # Safe to re-run: already-removed items are reported and skipped.
 #
-# Part of the Pickle Negatives project (GPL-3.0).
+# Part of the Densilume project (GPL-3.0).
 
 set -euo pipefail
 
 PREFIX="$HOME/.local"
-INSTALL_ROOT="$PREFIX/share/pickle-negatives"
-LAUNCHER="$PREFIX/bin/pickle-negatives-studio"
-DESKTOP_ENTRY="$PREFIX/share/applications/pickle-negatives-studio.desktop"
-ICON_FILE="$PREFIX/share/icons/hicolor/128x128/apps/pickle-negatives-studio.png"
-SETTINGS_DIR="$HOME/.config/pickle-negatives"
+INSTALL_ROOT="$PREFIX/share/densilume"
+LAUNCHER="$PREFIX/bin/densilume"
+DESKTOP_ENTRY="$PREFIX/share/applications/densilume.desktop"
+ICON_FILE="$PREFIX/share/icons/hicolor/256x256/apps/densilume.png"
+SETTINGS_DIR="$HOME/.config/densilume"
 
 say() { printf '%s\n' "$*"; }
 
-say "Pickle Negatives Studio — uninstall"
+say "Densilume Studio — uninstall"
 say ""
 
 # Installed application files.
