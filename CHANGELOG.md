@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Smart Heal: real-film calibration and pixel-scoped, content-aware
+  repair** (GitHub #68): the sensitivity curve is recalibrated for
+  real scanned film (t = 20 + 235·((100−s)/100)⁴ — the default now
+  reaches the 32–63 contrast band where film dust actually lives,
+  instead of sitting above it and finding nothing), and repair is now
+  **pixel-scoped**: only detected defect pixels are ever replaced, so
+  the flat color blocks of previous builds are impossible. Substantial
+  damage is rebuilt content-aware via OpenCV Telea inpainting in the
+  sanctioned filmscan venv (`studio/inpaint.py`, subprocess-only like
+  `studio/depth.py`), with a pure-PIL ring-median fallback. Verified
+  on the owner's real capture: 0 pixels changed outside the defect
+  mask at every sensitivity, defect contrast reduced 39.5 → 19.0 at
+  the default.
+
 ---
 
 ## [1.1.1] — 2026-11-30

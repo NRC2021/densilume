@@ -46,25 +46,41 @@ _MAX_DEFECT_BOXES = 500
 #: How far around a defect box the healing ring is taken from.
 _HEAL_RING = 2
 
-#: Floor for the detection contrast threshold. The sensitivity slider
-#: goes to 100, but the mapped threshold collapsing to ~0 would mark
-#: the whole image as one defect (issue #66).
-_DEFECT_MIN_THRESHOLD = 32
+#: Floor for the detection contrast threshold. Real scanned-film
+#: defects live in a low-contrast band (32..63 levels measured on the
+#: owner's scans, issue #68) and the slider must reach that band at
+#: the default; the floor keeps sensitivity 100 from flooding.
+_DEFECT_MIN_THRESHOLD = 20
 
-#: Specks and small scratches are in scope; anything thicker than this
-#: is image structure and is never healed (issue #66).
-_DEFECT_MAX_THICKNESS = 8
+#: Sensitivity maps to the contrast threshold as
+#: ``20 + 235 * ((100 - sens) / 100) ** _DEFECT_CURVE_EXP`` — t(0)=255
+#: (off), t(25)=94, t(50)=35, t(75)=21, t(100)=20 (issue #68
+#: recalibration of the curve for real film).
+_DEFECT_CURVE_EXP = 4
 
 #: Real dust is sparse. When the thresholded mask covers more of the
 #: image than this, the scene is texture rather than dust and the
 #: threshold escalates until the result is sparse (issue #66). The
-#: budget sits between real-content texture (1.62% measured on a real
-#: scan at the default threshold) and a genuine dust storm (1.44%),
-#: which must keep its 500-box contract.
+#: budget sits just above a genuine dust storm (1.44% measured), which
+#: must keep its 500-box contract.
 _DEFECT_MAX_COVER_FRACTION = 0.015
 
-#: How many threshold doublings the sparsity guard may apply.
-_DEFECT_ESCALATIONS = 4
+#: Threshold multiplier per sparsity escalation. Gentle, so the
+#: escalation steps through real defect bands instead of over them.
+_DEFECT_ESCALATION_STEP = 1.5
+
+#: How many sparsity escalations may be applied.
+_DEFECT_ESCALATIONS = 5
+
+#: A defect is never a tenth of the image — anything that big is a
+#: detection-flood artifact and is dropped (issues #66/#68).
+_DEFECT_MAX_BOX_FRACTION = 0.10
+
+#: Substantial repair masks get content-aware inpainting via the
+#: filmscan venv (``studio/inpaint.py``); tiny speck sets are repaired
+#: in-process instead — faster, and identical quality for specks.
+_INPAINT_MIN_MASK_PIXELS = 48
+_INPAINT_MIN_BOXES = 12
 
 
 def _number(value, name, lo, hi):
@@ -292,62 +308,112 @@ def reduce_grain(image, strength=3) -> Image:
     return work.filter(ImageFilter.MedianFilter(size=kernel))
 
 
+def _detect_defects_mask(image, sensitivity):
+    """Internal: ``(kept_boxes, repair_mask)`` for detection + repair.
+
+    ``repair_mask`` is an "L" image, 255 exactly on the pixels that
+    belong to a kept box AND beat the contrast threshold — the only
+    pixels :func:`smart_heal` may repaint. Everything else in the
+    image stays untouched (issue #68: repairs are pixel-scoped, never
+    flat blocks).
+    """
+    sens = _number(sensitivity, "sensitivity", 0.0, 100.0)
+    gray = image if image.mode == "L" else image.convert("L")
+    w, h = gray.size
+    if w == 0 or h == 0:
+        return [], None
+    kernel = max(3, min(_DEFECT_BACKGROUND_SIZE, min(w, h)) | 1)
+    background = gray.filter(ImageFilter.MedianFilter(size=kernel))
+    diff = ImageChops.difference(gray, background)
+    threshold = min(
+        255,
+        _DEFECT_MIN_THRESHOLD
+        + int(round((255.0 - _DEFECT_MIN_THRESHOLD) * ((100.0 - sens) / 100.0) ** _DEFECT_CURVE_EXP)),
+    )
+    max_cover = max(1, int(w * h * _DEFECT_MAX_COVER_FRACTION))
+    for _ in range(_DEFECT_ESCALATIONS + 1):
+        mask = diff.point([255 if v >= threshold else 0 for v in range(256)])
+        if mask.histogram()[255] <= max_cover:
+            break
+        threshold = min(255, int(threshold * _DEFECT_ESCALATION_STEP))
+    max_box_area = max(1, int(w * h * _DEFECT_MAX_BOX_FRACTION))
+    boxes = [
+        box
+        for box in _mask_boxes(mask)
+        if box["w"] * box["h"] <= max_box_area
+    ]
+    if not boxes:
+        return [], None
+    repair = Image.new("L", (w, h), 0)
+    rp = repair.load()
+    mp = mask.load()
+    for box in boxes:
+        for y in range(box["y"], box["y"] + box["h"]):
+            for x in range(box["x"], box["x"] + box["w"]):
+                if mp[x, y]:
+                    rp[x, y] = 255
+    return boxes, repair
+
+
 def detect_defects(image, sensitivity=50) -> list[dict]:
     """Find bright/dark specks (dust, small scratches) as pixel boxes.
 
     Software top-hat detection: defects survive a median background
     subtraction of the luma channel (no hardware assist — the V550
     exposes no infrared channel, ADR-0006). ``sensitivity`` 0..100
-    (50 default) maps to the contrast threshold a speck must beat.
+    (50 default) maps to the contrast threshold a speck must beat;
+    0 finds nothing and higher finds more. The curve is calibrated
+    for real scanned film (issue #68): the default reaches the
+    low-contrast band (32..63 levels) where film dust actually lives.
 
-    Scope (issue #66): only specks and small scratches are returned —
-    boxes thicker than 8 px are image structures and are excluded, so
-    healing never repaints structures (only speck-sized boxes are ever
-    filled). Two guards keep detection honest on real scans: the contrast threshold never drops below 32
-    whatever the sensitivity, and when the thresholded mask covers
-    more than 1.5% of the image (texture, not dust) the threshold
-    doubles — up to 4 times — until the result is sparse.
+    Two guards keep detection honest on real scans (issue #66): when
+    the thresholded mask covers more than 1.5% of the image (texture,
+    not dust) the threshold escalates gently until the result is
+    sparse, and no single box may exceed 10% of the image.
 
     Returns ``[{"x", "y", "w", "h"}...]`` in image pixels, largest
     first, at most 500 boxes, never overlapping by more than 50% of
     the smaller box. Raises ValueError on invalid parameters.
     """
-    sens = _number(sensitivity, "sensitivity", 0.0, 100.0)
-    gray = image if image.mode == "L" else image.convert("L")
-    w, h = gray.size
-    if w == 0 or h == 0:
-        return []
-    kernel = max(3, min(_DEFECT_BACKGROUND_SIZE, min(w, h)) | 1)
-    background = gray.filter(ImageFilter.MedianFilter(size=kernel))
-    diff = ImageChops.difference(gray, background)
-    threshold = max(_DEFECT_MIN_THRESHOLD, int(round(255.0 * (1.0 - sens / 100.0) ** 2)))
-    max_cover = max(1, int(w * h * _DEFECT_MAX_COVER_FRACTION))
-    for _ in range(_DEFECT_ESCALATIONS + 1):
-        mask = diff.point([255 if v >= threshold else 0 for v in range(256)])
-        if mask.histogram()[255] <= max_cover:
-            break
-        threshold = min(255, threshold * 2)
-    return [
-        box
-        for box in _mask_boxes(mask)
-        if min(box["w"], box["h"]) <= _DEFECT_MAX_THICKNESS
-    ]
+    boxes, _mask = _detect_defects_mask(image, sensitivity)
+    return boxes
 
 
 def smart_heal(image, sensitivity=50) -> Image:
-    """Detect defects and fill each one from its surrounding ring.
+    """Detect defects and repair exactly those pixels.
 
-    For every :func:`detect_defects` box the per-channel median of the
-    ring of pixels just outside the box replaces the box, so specks
-    vanish into their neighborhood. This is SOFTWARE defect detection
-    + repair only (ADR-0006: no infrared channel on the V550).
-    Returns a new image; the input is never mutated or closed.
+    Pixel-scoped repair (issue #68): only the detected outlier pixels
+    are ever replaced — surrounding texture is never repainted, so no
+    flat blocks can appear. Substantial damage (scratches, streaks,
+    stains) is repaired content-aware via OpenCV Telea inpainting in
+    the sanctioned filmscan venv (``studio/inpaint.py``, subprocess
+    only); tiny speck sets, and any environment without that venv,
+    get the in-process fallback: each defect pixel is replaced by the
+    per-channel median of the ring of pixels just outside its box.
+
+    This is SOFTWARE defect detection + repair only (ADR-0006: no
+    infrared channel on the V550). Returns a new image; the input is
+    never mutated or closed. Never raises on repair failure.
     """
-    boxes = detect_defects(image, sensitivity)
+    boxes, repair_mask = _detect_defects_mask(image, sensitivity)
     work = _work_copy(image)
-    if not boxes:
+    if not boxes or repair_mask is None:
         return work
+    if (
+        repair_mask.histogram()[255] >= _INPAINT_MIN_MASK_PIXELS
+        or len(boxes) >= _INPAINT_MIN_BOXES
+    ):
+        healed = None
+        try:
+            from studio import inpaint
+
+            healed = inpaint.heal(work, repair_mask)
+        except Exception:
+            healed = None
+        if healed is not None:
+            return healed
     px = work.load()
+    rp = repair_mask.load()
     w, h = work.size
     rgb_mode = work.mode == "RGB"
     for box in boxes:
@@ -382,7 +448,10 @@ def smart_heal(image, sensitivity=50) -> Image:
             if not values:
                 continue
             fill = _median(values)
-        work.paste(fill, (x0, y0, x1, y1))
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                if rp[x, y]:
+                    px[x, y] = fill
     return work
 
 
