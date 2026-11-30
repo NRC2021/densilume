@@ -30,6 +30,10 @@ DEFAULTS = {
     # Scan page preferences.
     "resolution_index": 0,    # 0..3 -> 400/800/1600/3200 dpi
     "source_index": 0,       # 0 = Flatbed, 1 = Transparency Unit
+    "depth_index": 0,         # index into depth.available_depths() (issue #35)
+    # Preview dialog multi-pass capture (issue #35).
+    "multiexposure_enabled": False,  # scan a 2nd brightness-shifted pass
+    "multiexposure_offset": -40,     # extra-pass brightness offset (-100..100)
     # Export page preferences.
     "jpeg_quality": 95,       # contact sheet JPEG quality (1..100)
     "contact_sheet": True,    # generate a contact sheet on export
