@@ -1,6 +1,6 @@
-# Pickle Negatives Studio — User Manual
+# Densilume Studio — User Manual
 
-Pickle Negatives Studio is a Linux desktop application for scanning
+Densilume Studio is a Linux desktop application for scanning
 film on an Epson Perfection V550, converting the negative to a
 positive with existing converter tools, comparing the results side by
 side, and archiving the best one with a verifiable manifest. It
@@ -38,8 +38,8 @@ backticks appear exactly as shown.
 ## Your first scan to archived positive in ten steps
 
 1. **Launch the app.** Run `python3 -m studio` from the repository
-   root, or the launcher `~/.local/bin/pickle-negatives-studio` created
-   by `./install.sh`. The window "Pickle Negatives Studio" opens with
+   root, or the launcher `~/.local/bin/densilume` created
+   by `./install.sh`. The window "Densilume Studio" opens with
    seven panes in the sidebar: **Scan**, **Library**, **Convert**,
    **Compare**, **Export**, **Queue**, **Calibration**.
 2. **Verify the scanner is ready.** On the Scan pane, "Scanner Status"
@@ -71,7 +71,7 @@ backticks appear exactly as shown.
    `Embedded profile` on sRGB (always available) and
    `Generate contact sheet` checked, then click `Export Archive`.
 10. **Done — the archive.** Everything lands in
-    `<destination>/pickle_negatives_<YYYYMMDD_HHMMSS>/`: a copy of the
+    `<destination>/densilume_<YYYYMMDD_HHMMSS>/`: a copy of the
     original scan, the chosen positive (ICC profile embedded),
     `export_manifest.json` (checksums, adapter provenance, settings),
     and `contact_sheet.jpg` when the run produced more than one
@@ -100,8 +100,8 @@ adapter](#choosing-the-right-converter-adapter)).
 
 From the repository root, `./install.sh` is the standard install path:
 entirely user-local — **no sudo** — installing to
-`~/.local/share/pickle-negatives`, with a launcher at
-`~/.local/bin/pickle-negatives-studio` and a `.desktop` entry so the
+`~/.local/share/densilume`, with a launcher at
+`~/.local/bin/densilume` and a `.desktop` entry so the
 app appears in your applications menu. Make sure `~/.local/bin` is on
 your `PATH` to use the launcher from a terminal. `./uninstall.sh`
 removes everything.
@@ -119,7 +119,7 @@ sidebar; Scan is selected. The header-bar menu (top right) has
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit). Scan checks for
 the scanner immediately; Convert and Queue detect available adapters.
 
-Choices are remembered in `~/.config/pickle-negatives/settings.json`,
+Choices are remembered in `~/.config/densilume/settings.json`,
 written on every change: scan resolution and source (defaults 400 dpi,
 Flatbed), the output bit depth (8-bit), the preview quality
 (`Detailed (400 dpi)`), the multi-pass defaults new exposures start
@@ -136,7 +136,7 @@ persisted.
 
 ### Opening scans from the file manager ("Open With")
 
-Right-click a scan and choose **Open With → Pickle Negatives
+Right-click a scan and choose **Open With → Densilume
 Studio**: a single TIFF (`.tif`/`.tiff`) opens on the Convert pane as
 the input — and as the "original" Export will archive alongside the
 positive; multiple TIFFs load onto the Queue pane for batch
@@ -179,7 +179,7 @@ for several).
   (400 dpi)` (the default), `Fast (preview mode)` or `Ultra (800
   dpi)`. See [The preview window](#the-preview-window-preview).
 - **`Save to…`**: click to choose the output TIFF (suggested name
-  `pickle_negatives_scan.tiff`; the last folder is remembered). Pick a
+  `densilume_scan.tiff`; the last folder is remembered). Pick a
   real location — the default under `/tmp` is wiped on reboot.
 
 `Start Scan` always covers the full platen (215.9 × 297.2 mm); for
@@ -207,7 +207,7 @@ after the scan.`
 
 With a depth other than 8-bit selected, the scan itself is captured
 to `<your choice>_capture8.tiff` (for example
-`pickle_negatives_scan_capture8.tiff`) and the converted deep file
+`densilume_scan_capture8.tiff`) and the converted deep file
 takes the name you chose. The 8-bit capture is preserved on disk,
 never modified, and the completion status names both files — `Scan
 complete: <path> (16 × 16 × 16-bit, upconverted) — 8-bit capture
@@ -232,11 +232,11 @@ one app uses the scanner at a time; close `iscan` first.
 For scanning a strip exposure by exposure, click `Preview` (next to
 `Start Scan`, or press Ctrl+P; it is enabled only when the scanner is
 healthy). This opens a separate, non-modal window titled `Preview —
-Pickle Negatives Studio` — the owner chose "kinda like SilverFast but
+Densilume Studio` — the owner chose "kinda like SilverFast but
 more user friendly" (ADR-0009) — and scans the source area: the whole
 platen on `Flatbed`, the backlit Transparency Unit film area
 (68.58 × 242.316 mm) on `Transparency Unit`. The preview file is
-disposable, at `~/.cache/pickle-negatives/preview.tiff`, and is
+disposable, at `~/.cache/densilume/preview.tiff`, and is
 rewritten on every `Preview` click. While it scans, the status reads
 `Scanning a preview of the whole platen…`. Closing the window hides
 it — your exposures and their settings survive.
@@ -338,7 +338,7 @@ selected exposure's box at the Scan page's current resolution, source
 and settings, applies that exposure's software adjustments, and shows
 the result in a small window listing the settings used and the note
 `Originals are never modified — this test file is a disposable copy
-in ~/.cache/pickle-negatives/.` The result (`scan_test.tiff`) and
+in ~/.cache/densilume/.` The result (`scan_test.tiff`) and
 its raw capture live in that cache folder and are disposable.
 `Scan Selected Exposures…` scans every ticked exposure to its own
 file (the status narrates `Scanning exposure 2 of 4…`); one
@@ -518,7 +518,7 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
 (<size> MiB) from <original>`.
 
 1. **`Choose destination…`** — the archive is a new subfolder
-   `pickle_negatives_<YYYYMMDD_HHMMSS>` inside the destination you
+   `densilume_<YYYYMMDD_HHMMSS>` inside the destination you
    pick (remembered), so repeated exports never overwrite each other.
 2. **`Embedded profile`** — the ICC profile assigned to the archived
    positive:
@@ -526,7 +526,7 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
      system, the app synthesizes a built-in sRGB profile.
    - **Adobe RGB (1998)** / **ProPhoto (ROMM RGB)** — listed only when
      their ICC files are present (searched first in
-     `~/.local/opt/pickle-negatives/share/icc/`, then
+     `~/.local/opt/densilume/share/icc/`, then
      `/usr/share/color/icc` and `/usr/local/share/color/icc`).
    - **Custom profile file** — click the row to pick any `.icc`/
      `.icm` file; remembered.
@@ -545,7 +545,7 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
 ### What the archive contains
 
 ```
-pickle_negatives_<timestamp>/
+densilume_<timestamp>/
 ├── <original scan>.tiff     # byte-identical copy, checksum-verified
 ├── <positive>              # chosen conversion, ICC profile embedded
 │                            # (named <stem>_positive<ext> on a name clash)
@@ -604,7 +604,7 @@ leader or the gap between frames.
    count beneath. Larger, uniform regions give stabler numbers.
 5. Click **`Save darktable XMP preset`**. The app copies its
    measured-Dmin base template (`negadoctor_color_base.xmp`, expected
-   at `~/.local/opt/pickle-negatives/share/xmp/`) to
+   at `~/.local/opt/densilume/share/xmp/`) to
    `negadoctor_measured_<timestamp>.xmp` in the same folder, and
    shows the saved path plus the measured values.
 
@@ -638,7 +638,7 @@ gives you a precise record of your film stock's base density.
 ### An adapter fails, or shows "(unavailable)"
 
 - **`(unavailable)`** means the tool was not found where expected:
-  bundled tools live under `~/.local/opt/pickle-negatives/` (NegPy
+  bundled tools live under `~/.local/opt/densilume/` (NegPy
   AppImage, `nv-cli`, `minilab`); darktable must be installed as a
   snap; FilmScanKit is expected at `~/Applications/FilmScanKit` with
   its venv at `~/.venvs/filmscan`. Restore the tool, or just uncheck
@@ -691,7 +691,7 @@ reselect the output in Compare.
 Close the app and delete the settings file:
 
 ```bash
-rm ~/.config/pickle-negatives/settings.json
+rm ~/.config/densilume/settings.json
 ```
 
 The next start comes up with defaults (400 dpi, Flatbed, available

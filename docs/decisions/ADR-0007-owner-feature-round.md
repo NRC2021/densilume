@@ -1,8 +1,8 @@
 # ADR-0007 — Owner Feature Round: Output Depth, Preview/Frame Scanning, Multi-Pass Merge
 
-**Status:** APPROVED — owner-directed (River / Luz), recorded by Boss Pickle — 2026-11-29  
+**Status:** APPROVED — owner-directed (River / Luz), recorded by Dmax — 2026-11-29  
 **Date:** 2026-11-29  
-**Deciders:** River / Luz (owner), Boss Pickle (recorder)  
+**Deciders:** River / Luz (owner), Dmax (recorder)  
 **Related:** ADR-0005 (implementation authorization), ADR-0006 (scope and parity limits)
 
 ## Context

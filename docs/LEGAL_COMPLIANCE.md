@@ -1,7 +1,7 @@
-# Legal Compliance Analysis — Pickle Negatives Studio
+# Legal Compliance Analysis — Densilume Studio
 
 **Date:** 2026-11-29  
-**Prepared by:** Big Pickle  
+**Prepared by:** Bulk Loader  
 **Reviewed by:** Luz (account owner)  
 **Status:** Compliant — see analysis below
 
@@ -9,7 +9,7 @@
 
 ## Summary
 
-Pickle Negatives Studio is a **subprocess orchestrator**. It invokes
+Densilume Studio is a **subprocess orchestrator**. It invokes
 external converter tools via their command-line interfaces, captures
 output, and manages files. It does not link against, embed, modify,
 or redistribute any third-party tool's source code or binaries.
@@ -67,7 +67,7 @@ clearly separate programs.
 
 ### Our license
 
-We license Pickle Negatives Studio under **GPL-3.0** as a
+We license Densilume Studio under **GPL-3.0** as a
 conservative choice. This is not legally required (subprocess
 orchestration does not make us a derivative work), but it:
 1. Eliminates any argument about "integration" with GPL tools.
@@ -93,7 +93,7 @@ model (`models/inpainting_lama.onnx`, from OpenCV Zoo's
 `opencv/inpainting_lama`), stays under its upstream **Apache-2.0**
 license, recorded in FilmScanKit's `THIRD_PARTY.md`. Apache-2.0 is
 one-way compatible with GPL-3.0; attribution and license text are
-preserved. No dependency of Pickle Negatives Studio remains
+preserved. No dependency of Densilume Studio remains
 unlicensed.
 
 ---
@@ -120,7 +120,7 @@ backend.
 
 ## Conclusion
 
-Pickle Negatives Studio is **legally compliant**. It is a thin
+Densilume Studio is **legally compliant**. It is a thin
 orchestration layer over freely-available open-source tools,
 invoked via standard CLI subprocess calls. Our GPL-3.0 license is
 a conservative choice that simplifies compliance.

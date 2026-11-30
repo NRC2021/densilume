@@ -48,7 +48,7 @@ still complete successfully.
 
 Currently, GUI settings (last scan directory, adapter selection,
 preferred resolution, etc.) are lost on restart. Implement:
-- A settings file at `~/.config/pickle-negatives/settings.json`
+- A settings file at `~/.config/densilume/settings.json`
 - Load on startup, save on change
 - Store: last input/output directories, adapter checkbox states,
   resolution preference, source preference, JPEG quality, contact sheet toggle
@@ -94,7 +94,7 @@ automatically split into 6 individual frame outputs.
 
 Currently, the app runs from the repo checkout. Create an install script
 that:
-- Copies the `studio/` directory to `~/.local/share/pickle-negatives/`
+- Copies the `studio/` directory to `~/.local/share/densilume/`
 - Installs the launcher to `~/.local/bin/`
 - Installs the `.desktop` file and icon
 - Verifies all tool dependencies are present

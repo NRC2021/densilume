@@ -1,7 +1,7 @@
 # Investigation: Issue #2 — adapter error recovery and retry logic
 
-**Issue:** https://github.com/NRC2021/pickle-negatives/issues/2
-**Date:** 2026-11-29 · **Investigator:** Big Pickle (planner session)
+**Issue:** https://github.com/NRC2021/densilume/issues/2
+**Date:** 2026-11-29 · **Investigator:** Bulk Loader (planner session)
 **Status:** COMPLETE — current failure behavior mapped by code audit + probes; recovery design validated against real warning strings
 **Handoff:** [`issue-2-adapter-recovery-fix.md`](issue-2-adapter-recovery-fix.md)
 

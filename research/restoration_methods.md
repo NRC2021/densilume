@@ -1,9 +1,9 @@
-# PickleScan — Restoration Methods Research (RES-04)
+# Densilume — Restoration Methods Research (RES-04)
 
-**Owner:** PickleRestore  
+**Owner:** Fixer  
 **Task:** RES-04  
 **Date:** 2026-11-29  
-**Status:** Submitted for Big Pickle review / Boss Pickle acknowledgment  
+**Status:** Submitted for Bulk Loader review / Dmax acknowledgment  
 **Scope:** Desk research only. No code was written, no scanner was available, and no repository file other than this deliverable was created or modified. Nothing here authorizes implementation or changes `ARCHITECTURE.md`.
 
 **Claim policy.** All external capability claims follow `research/SOURCES.md` and carry one of **Verified**, **Marketing claim**, **Unverified**, or **Contradicted**, with source URL and access date `2026-11-29`. “Project proposal” and “Design consequence” text below are recommendations derived from the claim register, not independent evidence and not approved gates.
@@ -12,7 +12,7 @@
 
 ## 1. Executive findings
 
-This document evaluates three restoration pathways for `pickle-restore`: infrared-assisted, AI-only, and traditional deterministic. The claim register in the following sections is the evidence base; the executive points below are maps to that register, not standalone claims.
+This document evaluates three restoration pathways for the restoration module: infrared-assisted, AI-only, and traditional deterministic. The claim register in the following sections is the evidence base; the executive points below are maps to that register, not standalone claims.
 
 | Area | Evidence | Design consequence |
 |------|----------|--------------------|
@@ -23,7 +23,7 @@ This document evaluates three restoration pathways for `pickle-restore`: infrare
 | QA | C13, C15, C21 show metrics can be misleading if grain is treated as noise | Score masks, reconstruction, grain preservation, colour stability, and human review separately |
 | Licensing/portability | C22–C31 | Prefer audited permissive components; isolate optional/runtime-specific pieces; record model provenance |
 
-No architecture decision is made here. Boss Pickle approval remains required before implementation.
+No architecture decision is made here. Dmax approval remains required before implementation.
 
 ---
 
@@ -130,7 +130,7 @@ Claim: Research on infrared dark-field scanning reports that silver grains are n
 Label: Verified  
 Source: Ruefenacht et al., ICIP 2013, http://ivmp.unsw.edu.au/~dominicr/Publications/ruefenacht_icip_2013.pdf  
 Accessed: 2026-11-29  
-Notes: Research lead only. It does not authorize a PickleRestore acquisition design; any hardware change belongs to PickleCore/Boss Pickle review.
+Notes: Research lead only. It does not authorize a Fixer acquisition design; any hardware change belongs to Emulsion/Dmax review.
 
 ### 3.2 Design consequence — B&W gate
 
@@ -151,7 +151,7 @@ Claim: A published 2023 study used paired 4K scans and expert restorations, buil
 Label: Verified  
 Source: Ivanova, Williamson, and Henderson, *Simulating analogue film damage to analyse and improve artefact restoration on high-resolution scans*, https://arxiv.org/html/2302.10004v1  
 Accessed: 2026-11-29  
-Notes: Literature result, not independently reproduced here. Metrics depend on that paper’s data and protocol; do not treat them as PickleScan acceptance thresholds.
+Notes: Literature result, not independently reproduced here. Metrics depend on that paper’s data and protocol; do not treat them as Densilume acceptance thresholds.
 
 C14.  
 Claim: The same study reports RePaint taking more than 12 minutes per `256×256` patch on a Tesla P100, approximately 40 hours for one 4K image.  
@@ -289,7 +289,7 @@ Notes: Supports separating reconstruction error from grain preservation; do not 
 
 ### 7.2 Proposed scorecard
 
-The following are **project proposals**, not approved thresholds and not evidence claims. They should be calibrated against real baselines by PickleQA.
+The following are **project proposals**, not approved thresholds and not evidence claims. They should be calibrated against real baselines by Loupe.
 
 | Area | Metric | Proposed use |
 |------|--------|--------------|
@@ -347,7 +347,7 @@ Claim: GNU’s licence list states Apache-2.0 is compatible with GPLv3 but not G
 Label: Verified  
 Source: GNU, *Various Licenses and Comments about Them*, https://www.gnu.org/licenses/license-list.html  
 Accessed: 2026-11-29  
-Notes: Supports preferring Apache-2.0/MIT-compatible components for a GPLv3 project; final compatibility decision belongs to Boss Pickle/licence audit.
+Notes: Supports preferring Apache-2.0/MIT-compatible components for a GPLv3 project; final compatibility decision belongs to Dmax/licence audit.
 
 C26.  
 Claim: The LaMa repository is licensed Apache-2.0 and attributes Samsung Research.  
@@ -397,7 +397,7 @@ Notes: Do not infer model/dataset permission from repository code licence alone.
 2. **Avoid by default.** Restormer-class non-commercial academic licences for professional distribution.
 3. **Pin everything.** Runtime version, execution provider, model revision, weights hash, OpenCV version, and licence ID go into the pipeline record.
 4. **Audit models separately.** Code licence, weights licence, training-data terms, and dataset terms are four different questions.
-5. **Portability boundary.** Keep ONNX inference behind a `pickle-restore` adapter with CPU fallback; OS/GPU-specific providers are optional capabilities, not core requirements.
+5. **Portability boundary.** Keep ONNX inference behind a restoration adapter with CPU fallback; OS/GPU-specific providers are optional capabilities, not core requirements.
 6. **No licence gating.** Do not introduce license-gated processing quality; if a model cannot be redistributed, use it only for external evaluation or replace it.
 
 ---
@@ -413,18 +413,18 @@ Notes: Do not infer model/dataset permission from repository code licence alone.
 | Vendor claims mistaken for ground truth | C1, C6, C11 | Blind, same-settings comparisons; no-restoration control |
 | Licence contamination | C26–C31 | Separate code/weights/data audit; avoid non-commercial models |
 
-Boss Pickle decision gates: approve the three-pathway structure, B&W default-deny rule, QA proposal, model/runtime licence posture, and any change to shared types or acquisition interfaces before implementation.
+Dmax decision gates: approve the three-pathway structure, B&W default-deny rule, QA proposal, model/runtime licence posture, and any change to shared types or acquisition interfaces before implementation.
 
 ---
 
-## Open questions for Boss Pickle
+## Open questions for Dmax
 
-1. Approve the three selectable pathways — IR-assisted, AI-only, traditional deterministic — as the `pickle-restore` baseline?
+1. Approve the three selectable pathways — IR-assisted, AI-only, traditional deterministic — as the restoration module's baseline?
 2. Approve default-deny IR for conventional silver-based B&W, with chromogenic monochrome negative treated as a separate candidate class?
 3. Approve the rule that IR/ICE controls remain hidden until a device/backend/film combination passes a recorded physical test?
 4. Choose the initial AI default: no model, deterministic-only; an audited LaMa-class ONNX model; or a staged rollout with external evaluation only?
 5. Approve mask-limited editing as a hard invariant, including bit-identical pixels outside the final mask?
-6. Approve the proposed QA scorecard as provisional, and assign PickleQA to calibrate thresholds against real scans?
+6. Approve the proposed QA scorecard as provisional, and assign Loupe to calibrate thresholds against real scans?
 7. Decide whether Restormer-class non-commercial models may be used only for external research or not at all?
 8. Decide who owns the model/dataset provenance register and which ADR records the licence posture?
 9. Approve a human review panel and sign-off rules for grain, colour, and hallucinated detail?

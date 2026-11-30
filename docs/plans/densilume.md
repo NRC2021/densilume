@@ -1,15 +1,15 @@
-# Pickle Negatives Studio — Implementation Plan
+# Densilume Studio — Implementation Plan
 
 **Status:** Plan approved for drafting; not yet authorized for implementation.
-**Plan owner:** Big Pickle (on behalf of Boss Pickle)
+**Plan owner:** Bulk Loader (on behalf of Dmax)
 **Date drafted:** 2026-11-29
-**Plan mode note:** No implementation may begin until Boss Pickle approves ADR-0005 and ADR-0006 outside plan mode.
+**Plan mode note:** No implementation may begin until Dmax approves ADR-0005 and ADR-0006 outside plan mode.
 
 ---
 
 ## 1. Product definition
 
-**Pickle Negatives Studio** is a GTK4/libadwaita desktop application for scanning, converting, comparing, and archiving photographic film negatives on this host. It is a **workflow orchestrator**, not a reimplementation of image-processing algorithms. All colour science, inversion, and dust handling are delegated to five existing, already-trialled open-source tools. The application provides:
+**Densilume Studio** is a GTK4/libadwaita desktop application for scanning, converting, comparing, and archiving photographic film negatives on this host. It is a **workflow orchestrator**, not a reimplementation of image-processing algorithms. All colour science, inversion, and dust handling are delegated to five existing, already-trialled open-source tools. The application provides:
 
 1. Scanner acquisition (8-bit only on this V550 path).
 2. Negative-to-positive conversion through selectable adapters.
@@ -22,7 +22,7 @@
 
 **Approved:** workflow parity with documented hardware gaps.
 
-| SilverFast capability | Pickle Negatives Studio | Status |
+| SilverFast capability | Densilume Studio | Status |
 |---|---|---|
 | Scan acquisition, resolution, area, TPU, film type | `epkowa` / `scanimage` wrapper | Feasible |
 | 16-bit / 48-bit capture | — | **Verified unavailable on this host** |
@@ -103,10 +103,10 @@ No adapter may modify the original TIFF. Every adapter must be replaceable witho
 ### P0 — Governance gate (must happen first, outside plan mode)
 - Draft **ADR-0005**: authorise GUI implementation; supersede the no-code portion of ADR-0003 while keeping "reuse existing software" as the core principle.
 - Draft **ADR-0006**: define scope, explicitly document the SilverFast gaps (no ICE/IR, no true 16-bit).
-- Boss Pickle approves both. **No code before this.**
+- Dmax approves both. **No code before this.**
 
 ### P1 — Tool persistence
-- Move all converter artifacts out of `/tmp` into `~/.local/opt/pickle-negatives/`.
+- Move all converter artifacts out of `/tmp` into `~/.local/opt/densilume/`.
 - Record SHA-256, versions, and provenance for every tool/AppImage/binary/XMP.
 - Define the manifest schema.
 
@@ -152,7 +152,7 @@ No adapter may modify the original TIFF. Every adapter must be replaceable witho
 
 ## 7. Open items to resolve after plan approval
 
-1. Exact set of must-have SilverFast features Boss Pickle uses daily.
+1. Exact set of must-have SilverFast features Dmax uses daily.
 2. Whether colour calibration should stay manual (user-guided Dmin) or grow into ICC profile management.
 3. Whether a known reference negative is available for visual calibration.
 4. Whether the GUI should default to NegPy + darktable with others as opt-in, despite all five being selectable.
@@ -162,5 +162,5 @@ No adapter may modify the original TIFF. Every adapter must be replaceable witho
 ## 8. Immediate next actions once out of plan mode
 
 1. Draft ADR-0005 and ADR-0006.
-2. Get Boss Pickle approval.
+2. Get Dmax approval.
 3. Begin P1 tool persistence before `/tmp` is lost.

@@ -1,14 +1,14 @@
 # Plan: Owner feature round — output depth, preview/frame scanning, multi-pass align & merge
 
 **Date:** 2026-11-29
-**Author:** Boss Pickle (Planner session, GLM-5.3)
+**Author:** Dmax (Planner session, GLM-5.3)
 **Authorized by:** River / Luz (owner), recorded as ADR-0007
 **Issues:** GitHub #32 (depth), #33 (acquisition core), #34 (align & merge),
 #35 (preview dialog), #36 (live verification + release 1.0.1)
 
 ## Goal
 
-Make Pickle Negatives Studio usable as a real film-scanning workflow, per the
+Make Densilume Studio usable as a real film-scanning workflow, per the
 owner's request: output bit-depth options (16/48/64-bit files), a preview
 window where each frame ("exposure") of a strip can be selected and scanned
 as **separate files**, and multi-pass capture with **automatic alignment and
@@ -61,7 +61,7 @@ These were probed live on 2026-11-29 and are the plan's factual ground:
   capture aligned and merged in software; no infrared-based ICE exists on
   this path. Never claim capabilities the hardware cannot deliver.
 - Git: use `PATH="$HOME/.local/bin:$PATH" git ...`; commit as
-  `Boss Pickle <boss-pickle@localhost>`; message format `feat: ...`,
+  `Dmax <dmax@localhost>`; message format `feat: ...`,
   `test: ...`, `docs: ...`.
 - Each block works **only** in its assigned worktree under
   `.worktrees/`, on its assigned branch. Workers commit, push, and open a
@@ -396,7 +396,7 @@ These were probed live on 2026-11-29 and are the plan's factual ground:
        pass is scanned at a shifted brightness, aligned, and merged —
        no more misaligned multi-exposure layers. Then a status label and
        a pulsing `Gtk.ProgressBar` (visible only while busy).
-     - Preview file: `~/.cache/pickle-negatives/preview.tiff`
+     - Preview file: `~/.cache/densilume/preview.tiff`
        (disposable; create the dir). "Refresh Preview" runs
        `acquire.preview_scan` in a thread; on completion stores the
        preview's pixel size and DPI, loads the pixbuf, and
@@ -454,7 +454,7 @@ These were probed live on 2026-11-29 and are the plan's factual ground:
      gets the deep file, capture file preserved); depth "8" flow
      byte-identical to the old behavior.
 - **Verify:** new tests + the standard trio; also
-  `timeout 8 ~/.local/bin/pickle-negatives-studio` still shows no
+  `timeout 8 ~/.local/bin/densilume` still shows no
   GLib-GIO-CRITICAL (regression guard for the installed launcher).
 - **Done:** all tests pass; a stubbed end-to-end preview→select→scan→
   merge→depth flow works headlessly; GUI smoke clean.

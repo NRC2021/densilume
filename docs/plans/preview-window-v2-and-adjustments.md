@@ -29,7 +29,7 @@ Constraints + conventions (from AGENTS.md — violations void the work):
   FIRST, then scanning parameters** (PR #51 — epkowa resets options on
   source change). Regression tests pin the command order.
 - Git: `PATH="$HOME/.local/bin:$PATH" git ...`, commit as
-  `Boss Pickle <boss-pickle@localhost>`, `type: description`.
+  `Dmax <dmax@localhost>`, `type: description`.
 - Tests must pass: `python3 -m unittest discover -s tests` (system
   python) and `/home/river/.venvs/filmscan/bin/python -m pytest tests/ -q`.
   Ruff is NOT available locally (CI enforces it) — check for unused
@@ -290,7 +290,7 @@ counts/wiring force it — call such edits out in the PR). Nothing else.
 
 ### D3 — `studio/ui/preview_window.py` (new) `PreviewWindow(Adw.Window)`
 Transient for the main window, non-modal, default 1280×800, title
-"Preview — Pickle Negatives Studio".
+"Preview — Densilume Studio".
 - **Left:** `Gtk.ScrolledWindow` (h+v scrollbars) wrapping the
   `PreviewCanvas` — the canvas gets `set_size_request` = preview px
   size × zoom via its own measure override OR simply fills the
@@ -420,7 +420,7 @@ Verify:
 ```
 python3 -m unittest discover -s tests
 dbus-run-session -- timeout 5 python3 -m studio
-dbus-run-session -- timeout 8 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff
+dbus-run-session -- timeout 8 ~/.local/bin/densilume ~/Downloads/Test.tiff
 ```
 Done: suites green, smokes exit 124 with zero GLib-GIO-CRITICAL.
 

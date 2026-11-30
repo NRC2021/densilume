@@ -1,23 +1,23 @@
 # Color Management Requirements (RES-05)
 
-**Owner:** PickleColor  
+**Owner:** Chroma  
 **Task:** RES-05  
 **Date:** 2026-11-29  
-**Status:** Submitted for Big Pickle review / Boss Pickle acknowledgment
+**Status:** Submitted for Bulk Loader review / Dmax acknowledgment
 
-This document is research and requirements only. It does not authorize implementation, dependency changes, or a final architecture decision. Normative language below is a PickleColor recommendation derived from the labelled claims in §3; Boss Pickle approval is required before Phase 2.
+This document is research and requirements only. It does not authorize implementation, dependency changes, or a final architecture decision. Normative language below is a Chroma recommendation derived from the labelled claims in §3; Dmax approval is required before Phase 2.
 
 ---
 
 ## 1. Executive recommendation
 
-PickleColor recommends a **scene-referred, high-precision internal pipeline** with display-referred conversions deferred until final preview/output. The starting pipeline order for Boss Pickle review is:
+Chroma recommends a **scene-referred, high-precision internal pipeline** with display-referred conversions deferred until final preview/output. The starting pipeline order for Dmax review is:
 
 ```text
 immutable acquire
   -> linearize / dark-frame and flat-field correction
   -> restoration masks generated from raw or linearized data
-  -> PickleFilm inversion
+  -> Sprocket inversion
   -> white balance / channel corrections / tone curves / density corrections
      in scene-linear or density domain
   -> ICC transform into the selected working/rendered space
@@ -30,13 +30,13 @@ Critical constraints:
 - Never convert to 8-bit before final delivery.
 - Never clip scene-referred data for workflow convenience; clip only when encoding a bounded output format.
 - Do not apply a positive-transparency IT8 profile directly to color-negative scanner codes.
-- Treat the internal working space, inversion/ICC composition, and default rendering intent as decisions requiring validation and Boss Pickle approval.
+- Treat the internal working space, inversion/ICC composition, and default rendering intent as decisions requiring validation and Dmax approval.
 
 ---
 
 ## 2. Claim labels used
 
-Labels follow `pickle-negatives/research/SOURCES.md`:
+Labels follow `densilume/research/SOURCES.md`:
 
 | Label | Meaning |
 |---|---|
@@ -55,7 +55,7 @@ Claim: ICC.1:2022 defines ICC profile version 4.4.0.0 and the profile classes `s
 Label: Verified  
 Source: ICC, *ICC.1:2022 — Image technology colour management: Architecture, profile format, and data structure*, https://archive.color.org/specification/ICC.1-2022-05.pdf  
 Accessed: 2026-11-29  
-Notes: Applies to profile version 4.4.0.0. PickleColor must distinguish input-device profiles from abstract transforms and must not treat an abstract profile as an image-encoding profile.
+Notes: Applies to profile version 4.4.0.0. Chroma must distinguish input-device profiles from abstract transforms and must not treat an abstract profile as an image-encoding profile.
 
 ### C2 — PCS, intents, and image-state ambiguity
 
@@ -95,7 +95,7 @@ Claim: PNG 3 supports sample depths from 1 to 16 bits per channel, defines `iCCP
 Label: Verified  
 Source: W3C, *Portable Network Graphics (PNG) Specification, Version 3*, https://www.w3.org/TR/png-3/  
 Accessed: 2026-11-29  
-Notes: PNG cannot represent more than 16 bits per component; it is therefore an output/preview format for PickleScan, not the internal precision format.
+Notes: PNG cannot represent more than 16 bits per component; it is therefore an output/preview format for Densilume, not the internal precision format.
 
 ### C7 — Simultaneous PNG `sRGB` and `iCCP`
 
@@ -103,7 +103,7 @@ Claim: PNG files should contain both `sRGB` and `iCCP` chunks as equivalent alte
 Label: Contradicted  
 Source: W3C, *PNG 3*, https://www.w3.org/TR/png-3/  
 Accessed: 2026-11-29  
-Notes: PNG 3 warns against simultaneous use because conflicts and precedence ambiguity can result. PickleColor shall emit one authoritative color declaration.
+Notes: PNG 3 warns against simultaneous use because conflicts and precedence ambiguity can result. Chroma shall emit one authoritative color declaration.
 
 ### C8 — DNG color metadata and scene/output-referred semantics
 
@@ -127,7 +127,7 @@ Claim: FADGI defines color accuracy as ΔE2000 measured against the reference va
 Label: Verified  
 Source: FADGI, *Technical Guidelines for Digitizing Cultural Heritage Materials: Third Edition*, https://www.digitizationguidelines.gov/guidelines/FADGITechnicalGuidelinesforDigitizingCulturalHeritageMaterials_ThirdEdition_05092023.pdf  
 Accessed: 2026-11-29  
-Notes: These are FADGI example thresholds for the cited edition, not PickleScan product acceptance criteria until Boss Pickle adopts a tier.
+Notes: These are FADGI example thresholds for the cited edition, not Densilume product acceptance criteria until Dmax adopts a tier.
 
 ### C11 — FADGI bit depth and profiling guidance
 
@@ -175,7 +175,7 @@ Claim: ISO 5-3:2009 specifies spectral conditions and computational procedures f
 Label: Verified  
 Source: ISO, *ISO 5-3:2009*, https://www.iso.org/standard/52915.html; ISO/CIE, *ISO/CIE 11664-6:2022*, https://www.iso.org/standard/82662.html  
 Accessed: 2026-11-29  
-Notes: PickleColor density readouts and ΔE00 QA reports must record the governing standard and calculation conditions.
+Notes: Chroma density readouts and ΔE00 QA reports must record the governing standard and calculation conditions.
 
 ### C17 — Little CMS community license
 
@@ -235,11 +235,11 @@ Notes: The cited standards/guidance define positive-transparency or paper target
 
 ### C24 — Recommended pipeline order
 
-Claim: The defensible starting pipeline is immutable acquisition, linearization and dark/flat-field correction, restoration-mask generation from raw/linearized data, PickleFilm inversion, scene-linear/density-domain color corrections, ICC conversion to the selected working/rendered space, display/output/soft-proof conversion, and export.  
+Claim: The defensible starting pipeline is immutable acquisition, linearization and dark/flat-field correction, restoration-mask generation from raw/linearized data, Sprocket inversion, scene-linear/density-domain color corrections, ICC conversion to the selected working/rendered space, display/output/soft-proof conversion, and export.  
 Label: Unverified  
-Source: PickleScan RES-05 synthesis derived from ICC, *ICC.1:2022*, https://archive.color.org/specification/ICC.1-2022-05.pdf; FADGI, *Technical Guidelines*, https://www.digitizationguidelines.gov/guidelines/FADGITechnicalGuidelinesforDigitizingCulturalHeritageMaterials_ThirdEdition_05092023.pdf; Argyll CMS, *colprof documentation*, https://www.argyllcms.com/doc/colprof.html; Little CMS, *LittleCMS2.20 tutorial*, https://raw.githubusercontent.com/mm2/Little-CMS/master/doc/LittleCMS2.20%20tutorial.pdf  
+Source: Densilume RES-05 synthesis derived from ICC, *ICC.1:2022*, https://archive.color.org/specification/ICC.1-2022-05.pdf; FADGI, *Technical Guidelines*, https://www.digitizationguidelines.gov/guidelines/FADGITechnicalGuidelinesforDigitizingCulturalHeritageMaterials_ThirdEdition_05092023.pdf; Argyll CMS, *colprof documentation*, https://www.argyllcms.com/doc/colprof.html; Little CMS, *LittleCMS2.20 tutorial*, https://raw.githubusercontent.com/mm2/Little-CMS/master/doc/LittleCMS2.20%20tutorial.pdf  
 Accessed: 2026-11-29  
-Notes: Engineering recommendation only. The exact composition of inversion, film-specific transforms, and ICC conversion is unresolved and requires Boss Pickle approval.
+Notes: Engineering recommendation only. The exact composition of inversion, film-specific transforms, and ICC conversion is unresolved and requires Dmax approval.
 
 ---
 
@@ -247,7 +247,7 @@ Notes: Engineering recommendation only. The exact composition of inversion, film
 
 ### 4.1 Profile classes and versions
 
-PickleColor shall:
+Chroma shall:
 
 1. Read and apply ICC profiles conforming to ICC v2, v4, and v4.4, with explicit behavior recorded for each profile version and CMM version.
 2. Treat `scnr` as the normal profile class for scanner/input-device profiles and `mntr`/`prtr` as display/output profiles.
@@ -260,7 +260,7 @@ Basis: C1, C2.
 
 ### 4.2 Working spaces
 
-PickleColor shall:
+Chroma shall:
 
 1. Use a float32 scene-referred internal working representation.
 2. Treat ACES2065-1/AP0 as a candidate internal interchange space, not an approved default.
@@ -272,10 +272,10 @@ Basis: C2, C9, C21, C24.
 
 ### 4.3 Rendering intents
 
-PickleColor shall:
+Chroma shall:
 
 1. Support all four ICC intents: perceptual, media-relative colorimetric, saturation, and ICC-absolute colorimetric.
-2. Use **media-relative colorimetric with black-point compensation** as the default output transform unless Boss Pickle approves another default.
+2. Use **media-relative colorimetric with black-point compensation** as the default output transform unless Dmax approves another default.
 3. Use perceptual transforms for controlled out-of-gamut rendering, with before/after comparison available.
 4. Use absolute colorimetric transforms for proofing and side-by-side comparison, not as the normal archival export transform.
 5. Make saturation intent available but not default for film scanning.
@@ -285,7 +285,7 @@ Basis: C2, C10, C20.
 
 ### 4.4 Soft-proofing
 
-PickleColor shall:
+Chroma shall:
 
 1. Implement soft proofing as a non-destructive transform using an output profile plus optional simulation profile.
 2. Provide gamut-check overlay driven by the CMM, with no changes to archived pixels.
@@ -297,7 +297,7 @@ Basis: C2, C10, C20.
 
 ### 4.5 16/48-bit interaction
 
-PickleColor shall:
+Chroma shall:
 
 1. Preserve 16 bits per channel from acquisition through inversion and correction; 48-bit RGB is the minimum external high-bit-depth interchange path.
 2. Use float32 internally for any operation that can exceed the encoded range, including inversion, channel gains, curves, and ICC transforms.
@@ -311,14 +311,14 @@ Basis: C3, C11, C21.
 
 ## 5. IT8 and custom scanner profiling requirements
 
-PickleColor shall:
+Chroma shall:
 
 1. Support IT8.7/1 transmissive and IT8.7/2 reflective targets under ISO 12641-1, using the reference file that matches the physical target serial/batch.
 2. Acquire target scans at 48-bit RGB with no tone curve, sharpening, white balance, or color edits applied before profile measurement.
 3. Use the same scanner settings, lamp warm-up state, resolution, focus, and holder for target and production scans within a session.
 4. Inspect chart-recognition diagnostics before accepting a profile; failed recognition invalidates the profile.
 5. Record Argyll-style profile diagnostics: mean and maximum patch error, target ID, `.ti3` hash, profile hash, CMM, and generation parameters.
-6. Use Argyll's documented `avg <= 5`, `max <= 15` guidance as an initial profile sanity gate, while adopting stricter FADGI metrics only if Boss Pickle selects a FADGI tier.
+6. Use Argyll's documented `avg <= 5`, `max <= 15` guidance as an initial profile sanity gate, while adopting stricter FADGI metrics only if Dmax selects a FADGI tier.
 7. Prefer absolute-intent input profile generation or equivalent handling that avoids clipping above chart white; document any use of clipping options.
 8. Evaluate Lab cLUT, XYZ cLUT, and shaper/matrix profile variants per scanner/film/session combination; record the chosen algorithm and rationale.
 9. Store session-level profiles and re-profile when control patches drift beyond the approved threshold.
@@ -339,8 +339,8 @@ The order in §1 is recommended. Stage responsibilities:
 |---|---|---|
 | Immutable acquire | Store original bytes, checksum, device/capability snapshot, timestamp, and bit depth. Never overwrite. | Preserves evidence and enables reproducibility. |
 | Linearize / dark / flat-field | Convert scanner codes toward linear light in float32; apply dark-frame and flat-field corrections before creative color work. | Avoids baking in device response and illumination nonuniformity. |
-| Restoration masks | Generate masks from raw or linearized data; store as non-destructive versioned masks. PickleRestore owns algorithms; PickleColor owns the interface. | Dust/scratch detection should not be confused with color correction. |
-| PickleFilm inversion | Convert negative film to scene-linear data using film/emulsion-specific models. | Positive-target profiles do not describe orange-masked negative scanner codes. |
+| Restoration masks | Generate masks from raw or linearized data; store as non-destructive versioned masks. Fixer owns algorithms; Chroma owns the interface. | Dust/scratch detection should not be confused with color correction. |
+| Sprocket inversion | Convert negative film to scene-linear data using film/emulsion-specific models. | Positive-target profiles do not describe orange-masked negative scanner codes. |
 | Color corrections | White balance, channel corrections, tone curves, and density corrections operate in scene-linear or density domain. | Keeps corrections physically meaningful and avoids early gamut clipping. |
 | ICC transform | Convert from the characterized scan/film space into the selected working or output-referred space. | Makes colorimetry explicit; must not be assumed scene-referred. |
 | Display/output/soft-proof transform | Apply final display, print, or proof profile and selected rendering intent. | Final bounded encoding belongs at the end. |
@@ -368,7 +368,7 @@ Basis: C3, C15, C20, C21.
 
 ### 7.1 High-bit-depth requirements
 
-PickleColor shall:
+Chroma shall:
 
 1. Require 16-bit-per-channel input where the hardware and SANE path provide it.
 2. Use float32 as the internal computation format for inversion, color correction, ICC transforms, and density calculations.
@@ -379,7 +379,7 @@ PickleColor shall:
 
 ### 7.2 White balance and channel corrections
 
-PickleColor shall:
+Chroma shall:
 
 1. Estimate white balance from neutral patches or a documented scanner/film reference, not from an arbitrary auto-white-balance heuristic.
 2. Apply white-balance and per-channel gains in scene-linear space before ICC output conversion.
@@ -389,7 +389,7 @@ PickleColor shall:
 
 ### 7.3 Histograms
 
-PickleColor shall:
+Chroma shall:
 
 1. Compute histograms from the float/scene-linear working data, not only from the 8-bit display preview.
 2. Provide separate views for raw scanner codes, scene-linear data, density, and final output-referred data.
@@ -398,7 +398,7 @@ PickleColor shall:
 
 ### 7.4 Tone curves
 
-PickleColor shall:
+Chroma shall:
 
 1. Apply curves in scene-linear or density domain unless a specifically approved output-referred creative curve is selected.
 2. Store control points, interpolation method, numeric domain, and curve version in the pipeline document.
@@ -407,7 +407,7 @@ PickleColor shall:
 
 ### 7.5 Density
 
-PickleColor shall:
+Chroma shall:
 
 1. Provide density readouts tied to a documented spectral condition and calculation method under ISO 5-3.
 2. Store the measurement condition with any density-based correction or QA report.
@@ -420,7 +420,7 @@ Basis for §7: C3, C6, C10, C11, C16, C20, C21.
 
 ## 8. Cross-session consistency
 
-PickleColor shall:
+Chroma shall:
 
 1. Create or validate a scanner/input profile at the start of each scanning session.
 2. Run a control target or control patches at session start and end.
@@ -438,7 +438,7 @@ Basis: C10, C11, C12, C14, C15.
 
 ### 9.1 TIFF
 
-PickleColor shall:
+Chroma shall:
 
 1. Embed the ICC profile in TIFF tag 34675 as `UNDEFINED`, one profile per IFD.
 2. Preserve the original acquisition IFD and processing metadata where the chosen TIFF writer supports it.
@@ -448,7 +448,7 @@ PickleColor shall:
 
 ### 9.2 DNG
 
-PickleColor shall:
+Chroma shall:
 
 1. Include `ColorMatrix1` for non-monochrome DNG output.
 2. Use `AsShotICCProfile`/`CurrentICCProfile` only with the required pre-profile matrices and documented `ColorimetricReference` semantics.
@@ -458,7 +458,7 @@ PickleColor shall:
 
 ### 9.3 PNG
 
-PickleColor shall:
+Chroma shall:
 
 1. Use `iCCP` with a profile name, null separator, compression method 0, and zlib-compressed profile.
 2. Use the `sRGB` chunk only when the data are truly sRGB-encoded and record its rendering intent.
@@ -468,7 +468,7 @@ PickleColor shall:
 
 ### 9.4 JPEG
 
-PickleColor shall:
+Chroma shall:
 
 1. Embed ICC profiles using APP2 `ICC_PROFILE` chunks with correct sequence numbering.
 2. Use JPEG only as a final 8-bit delivery format.
@@ -481,25 +481,25 @@ Basis for §9: C4, C5, C6, C7, C8.
 
 ## 10. Library and license audit
 
-PickleColor shall:
+Chroma shall:
 
 1. Use the Little CMS community edition under the audited MIT license as the baseline CMM.
 2. Use the Rust `lcms2` wrapper only at an audited pinned version; the inspected 6.3.0 manifest is MIT.
-3. Not use LittleCMS CMM Pro, private-repository code, or any license-gated feature without Boss Pickle approval and a new audit.
+3. Not use LittleCMS CMM Pro, private-repository code, or any license-gated feature without Dmax approval and a new audit.
 4. Treat vendor reliability comparisons as marketing claims, not evidence.
 5. Audit exact pinned versions and transitive dependencies for `lcms2`, `image`, `image-tiff`, and `image-png`, including license texts and attribution requirements.
 6. Maintain an SBOM and machine-readable license policy check before release.
 7. Preserve the architecture constraint that all core color features are free and not quality-gated.
-8. Require Boss Pickle approval for any alternative CMM or dependency.
+8. Require Dmax approval for any alternative CMM or dependency.
 
 Basis: C17, C18, C19, C22.
 
 ---
 
-## Open questions for Boss Pickle
+## Open questions for Dmax
 
 1. Approve or reject the internal scene-referred wide-gamut working-space policy; if approved, choose ACES2065-1/AP0 versus a custom scanner/film space.
-2. Approve the pipeline order in §1, especially restoration-mask generation before inversion and the location of the ICC transform relative to PickleFilm inversion.
+2. Approve the pipeline order in §1, especially restoration-mask generation before inversion and the location of the ICC transform relative to Sprocket inversion.
 3. Approve relative colorimetric with BPC as the default output intent and define when perceptual or absolute intent may be used.
 4. Approve target procurement: IT8.7/1 transmissive, IT8.7/2 reflective, ISO 12641-2 advanced targets, and whether multiple film/emulsion-specific targets are in scope.
 5. Choose the FADGI-like acceptance tier and whether formal FADGI conformance is a project goal.
@@ -533,9 +533,9 @@ Basis: C17, C18, C19, C22.
 
 ## Sources
 
-- PickleScan, *Research Source Policy*, `pickle-negatives/research/SOURCES.md` (claim-label format used throughout).
-- PickleScan, *Proposed Technical Architecture*, `pickle-negatives/ARCHITECTURE.md`.
-- PickleScan, *Agent 03 — PickleColor*, `pickle-negatives/AGENTS/03-picklecolor.md`.
+- Densilume, *Research Source Policy*, `densilume/research/SOURCES.md` (claim-label format used throughout).
+- Densilume, *Proposed Technical Architecture*, `densilume/ARCHITECTURE.md`.
+- Densilume, *Agent 03 — Chroma*, `densilume/AGENTS/03-chroma.md`.
 - ICC, *ICC.1:2022 — Image technology colour management: Architecture, profile format, and data structure*, https://archive.color.org/specification/ICC.1-2022-05.pdf (accessed 2026-11-29).
 - ICC, *Embedding ICC profiles*, https://www.color.org/technotes/ICC-Technote-ProfileEmbedding.pdf (accessed 2026-11-29).
 - W3C, *Portable Network Graphics (PNG) Specification, Version 3*, https://www.w3.org/TR/png-3/ (accessed 2026-11-29).

@@ -1,9 +1,9 @@
 # Epson Perfection V550 — SANE / Acquisition Compatibility Research (RES-02)
 
-- **Owner:** PickleCore
+- **Owner:** Emulsion
 - **Task:** RES-02
 - **Date:** 2026-11-29
-- **Status:** Submitted for Big Pickle review / Boss Pickle acknowledgment
+- **Status:** Submitted for Bulk Loader review / Dmax acknowledgment
 - **Scope:** Desk research only. No physical V550, no scanner host, and no SANE runtime were available in this environment. Nothing here authorizes implementation.
 
 ---
@@ -98,7 +98,7 @@ Source: Epson V550 User's Guide, "DIGITAL ICE Technology Specifications", pp. 78
 
 The Epson bulletin adds a physical explanation and hard limit: "DIGITAL ICE for Film does not support conventional black and white negative film because the silver retained in the film scatters the IR light which causes an inaccurate record of defects found during the scanning process", and "Kodachrome color transparency film is not recommended ... film dyes attenuate the IR light in ways that are substantially different than all other film" (same bulletin URL, accessed 2026-11-29). Chromogenic (dye-based) B&W is supported there too.
 
-**Film-type conclusion:** IR-based cleanup is physically plausible and vendor-supported for colour negative, colour slide (with Kodachrome caution), and chromogenic B&W. It is explicitly **not** suitable for conventional silver-based B&W. Any PickleRestore "IR-assisted" pathway must be gated by film type and must not silently run on silver B&W.
+**Film-type conclusion:** IR-based cleanup is physically plausible and vendor-supported for colour negative, colour slide (with Kodachrome caution), and chromogenic B&W. It is explicitly **not** suitable for conventional silver-based B&W. Any Fixer "IR-assisted" pathway must be gated by film type and must not silently run on silver B&W.
 
 ### 3.3 Does SANE expose an IR channel or ICE control?
 
@@ -128,7 +128,7 @@ Epson says Kodachrome is excluded/not recommended for DIGITAL ICE (above). VueSc
 | `genesys` | V550 is **not** in the backend's documented known-working list; do not assume GL-chip support from sibling models | `sane-genesys(5)`, http://www.sane-project.org/man/sane-genesys.5.html, accessed 2026-11-29. **Verified** as absence from documented list |
 | Epson Scan 2 / TWAIN on Linux | Modern reports are inconsistent; one 2025 Mint user got film scanning only after installing an old `iscan-perfection-v550` bundle plus new drivers, while XSane still offered flatbed only | Linux Mint forum, https://forums.linuxmint.com/viewtopic.php?t=456289, accessed 2026-11-29. **Unverified** community report |
 
-A practical Linux stack today is therefore `sane-backends` + `iscan`/`epkowa` + the non-free V550 plugin. The plugin/interpreter is explicitly not DFSG-free; this has GPL-3.0 distribution consequences that must go to Boss Pickle / license audit (PickleCore boundary: record the constraint, do not decide licensing policy).
+A practical Linux stack today is therefore `sane-backends` + `iscan`/`epkowa` + the non-free V550 plugin. The plugin/interpreter is explicitly not DFSG-free; this has GPL-3.0 distribution consequences that must go to Dmax / license audit (Emulsion boundary: record the constraint, do not decide licensing policy).
 
 ### 4.2 Options plausibly available via `epkowa`
 
@@ -190,7 +190,7 @@ Runtime rule: expose a UI/processing feature only when its evidence level is `De
 
 **Primary risk: everything above is desk research.** No V550 was available; no `scanimage -A` output, no IR capture, no 16-bit TIFF, and no calibration run were produced in this environment. Statements about V550 SANE options are inferences from documentation and sibling devices unless explicitly labelled Verified for the V550.
 
-Physical test plan (to be executed by PickleCore on real hardware and recorded with exact versions):
+Physical test plan (to be executed by Emulsion on real hardware and recorded with exact versions):
 
 1. **Environment baseline:** Ubuntu LTS version, kernel, `sane-backends` version, `iscan`/`iscan-data` versions, exact `iscan-plugin-perfection-v550` package/version and license, USB IDs from `lsusb`, firmware if readable. Run `sane-find-scanner`, `scanimage -L`, `scanimage --help -d <dev>`, `scanimage -A -d <dev>` for `epkowa` and, separately, `epson2`/`genesys`; capture full logs.
 2. **Preview and geometry:** flatbed preview; TPU preview with 35 mm strip, mounted slide, and medium-format holder; verify frame alignment, source values, max `-l/-t/-x/-y`, `--film-type`, `--focus-position`, and whether preview shows ICE effects (manual says it will not).
@@ -216,14 +216,14 @@ Evidence that would change conclusions: a real V550 option dump exposing IR/ICE;
 
 ---
 
-## Open questions for Boss Pickle
+## Open questions for Dmax
 
 1. Accept `epkowa` + non-free Epson plugin as the initial Linux path despite GPL-3.0 distribution concerns, or require a free backend/device-specific reverse-engineered path?
 2. Approve the capability evidence levels (`Unknown / Advertised / Detected / Tested / Rejected`) and the rule that IR/ICE features stay hidden until `Tested`?
 3. Approve gating all IR-assisted restoration by film type, with silver-based B&W explicitly rejected by default?
 4. Fund/assign physical verification: acquire or borrow a V550 plus colour neg, slide, chromogenic B&W, Kodachrome (if obtainable), and silver B&W samples; define who records versioned test reports?
 5. Decide whether high-bit-depth acquisition is a Phase-2 requirement even if only reachable via patched `iscan` or proprietary VueScan, and whether that conflicts with "all core features free".
-6. Confirm that capability snapshots are an approved extension to `pickle-types`/`AcquiredFrame` (PickleCore can only propose changes to shared types).
+6. Confirm that capability snapshots are an approved extension to the shared types module's `AcquiredFrame` (Emulsion can only propose changes to shared types).
 
 ## Required physical verification tests
 
@@ -351,7 +351,7 @@ real scan.
 `epkowa:interpreter:001:041` completed a full-platen 8-bit Color scan at 400 dpi
 over 215.9 × 297.18 mm. Result: `3392x4679 pixels at 24 bits/pixel`, `read
 47613504 bytes in total`, exit 0, valid 46 MiB TIFF at
-`/tmp/opencode/pickle_negatives_first_real_scan.tiff`. Luma statistics
+`/tmp/opencode/densilume_first_real_scan.tiff`. Luma statistics
 (mean 74.29, stddev 50.08, range 5–255) confirm non-blank content. `scanimage
 -L` still identified the V550 correctly after the scan, unlike after every
 16-bit attempt. This confirms reliable 8-bit acquisition and isolates the

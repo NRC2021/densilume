@@ -1,14 +1,14 @@
 # Plan: Fix Issue #11 — right-click "Open With" launch crash
 
-**Issue:** https://github.com/NRC2021/pickle-negatives/issues/11
+**Issue:** https://github.com/NRC2021/densilume/issues/11
 **Investigation:** [`issue-11-right-click-launch-crash-investigation.md`](issue-11-right-click-launch-crash-investigation.md)
-**Planner:** Big Pickle (planner session), 2026-11-29 · **Scale:** small — one lane, two blocks
+**Planner:** Bulk Loader (planner session), 2026-11-29 · **Scale:** small — one lane, two blocks
 
 ---
 
 ## Goal
 
-Make Pickle Negatives Studio launch successfully when a TIFF is opened from
+Make Densilume Studio launch successfully when a TIFF is opened from
 the file manager (right-click → Open With), by declaring
 `Gio.ApplicationFlags.HANDLES_OPEN` and routing opened TIFFs into the
 existing Convert/Queue workflow. Also fix the swallowed exit code in the
@@ -25,13 +25,13 @@ existing Convert/Queue workflow. Also fix the swallowed exit code in the
 - **Hard constraints (project AGENTS.md):** no sudo, no pip, no VueScan, no
   reverse engineering, originals never modified. Nothing in this plan needs
   any of them.
-- **Commits:** author as `Big Pickle <big-pickle@localhost>`, message format
+- **Commits:** author as `Bulk Loader <bulk-loader@localhost>`, message format
   `fix: …` / `docs: …`. Always invoke git as
   `PATH="$HOME/.local/bin:$PATH" git …`.
 - **Environment:** Ubuntu 26.04.1, Python 3.14.4, GTK 4.22.4, Wayland
   display available (`WAYLAND_DISPLAY=wayland-0`) — GUI verify commands work
   on this host as written. **Never launch two instances simultaneously**
-  (they race to register the `org.picklenegatives.Studio` D-Bus name; see
+  (they race to register the `org.densilume.Studio` D-Bus name; see
   investigation doc, "Hypotheses ruled out").
 - **Host-specific vfunc signature (empirically verified):**
   `do_open(self, files, n_files, hint)`. Do **not** write
@@ -148,8 +148,8 @@ existing Convert/Queue workflow. Also fix the swallowed exit code in the
 
   | # | Command | Expected |
   |---|---------|----------|
-  | V1 | `timeout 8 /home/river/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff; echo $?` | exit **124** (window stayed up); **no** `GLib-GIO-CRITICAL`; debug line shows the TIFF routed to Convert |
-  | V2 | `timeout 8 /home/river/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff /home/river/Pictures/film-scans/default.tiff; echo $?` | exit **124**; debug line shows both TIFFs routed to Queue |
+  | V1 | `timeout 8 /home/river/.local/bin/densilume ~/Downloads/Test.tiff; echo $?` | exit **124** (window stayed up); **no** `GLib-GIO-CRITICAL`; debug line shows the TIFF routed to Convert |
+  | V2 | `timeout 8 /home/river/.local/bin/densilume ~/Downloads/Test.tiff /home/river/Pictures/film-scans/default.tiff; echo $?` | exit **124**; debug line shows both TIFFs routed to Queue |
   | V3 | `timeout 5 python3 -m studio; echo $?` | exit **124**; window opens on Scan page (no regression) |
   | V4 | `timeout 8 python3 -m studio ~/Downloads/Test.tiff; echo $?` | exit **124** (pre-fix this was 0 with a critical) |
   | V5 | `PATH="$HOME/.local/bin:$PATH" git diff` | contains no `print(` debug lines (see step 7) |
@@ -157,7 +157,7 @@ existing Convert/Queue workflow. Also fix the swallowed exit code in the
   Step 7: remove the debug `print`, re-run V1 (expect the same result minus
   the debug line), then commit:
   `PATH="$HOME/.local/bin:$PATH" git add studio/main.py studio/ui/window.py studio/__main__.py`
-  and commit as `Big Pickle <big-pickle@localhost>` with message
+  and commit as `Bulk Loader <bulk-loader@localhost>` with message
   `fix: handle files opened via file manager right-click Open With (#11)`.
   Push the branch (the remote embeds credentials):
   `PATH="$HOME/.local/bin:$PATH" git push -u origin fix/issue-11-open-with`.
@@ -205,7 +205,7 @@ existing Convert/Queue workflow. Also fix the swallowed exit code in the
      Test file-manager "Open With" (right-click regression, must stay up
      until the timeout kills it — exit 124 — with no GLib-GIO-CRITICAL):
      ```bash
-     timeout 8 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff
+     timeout 8 ~/.local/bin/densilume ~/Downloads/Test.tiff
      ```
      ````
 
@@ -214,11 +214,11 @@ existing Convert/Queue workflow. Also fix the swallowed exit code in the
      then push.
   5. Open the PR (fall back to `GH_TOKEN="$TOKEN"` if the default token
      403s):
-     `gh pr create --repo NRC2021/pickle-negatives --base main --head fix/issue-11-open-with --title 'fix: resolve right-click Open With launch crash (#11)' --body 'Closes #11. Root cause, evidence and verify matrix: docs/plans/issue-11-right-click-launch-crash-investigation.md and docs/plans/issue-11-right-click-launch-crash-fix.md. All verify commands V1–V5 pass.'`
+     `gh pr create --repo NRC2021/densilume --base main --head fix/issue-11-open-with --title 'fix: resolve right-click Open With launch crash (#11)' --body 'Closes #11. Root cause, evidence and verify matrix: docs/plans/issue-11-right-click-launch-crash-investigation.md and docs/plans/issue-11-right-click-launch-crash-fix.md. All verify commands V1–V5 pass.'`
   6. Merge the PR (`gh pr merge … --merge`), delete the branch if offered.
   7. Close the loop on the issue — post the verification transcript as a
      comment and close:
-     `gh issue close 11 --repo NRC2021/pickle-negatives --comment "Fixed and merged via PR to main. V1–V5 all pass: single-TIFF open routes to Convert, multi-TIFF routes to Queue, plain launch unchanged, no GLib-GIO-CRITICAL, module path propagates exit codes."`
+     `gh issue close 11 --repo NRC2021/densilume --comment "Fixed and merged via PR to main. V1–V5 all pass: single-TIFF open routes to Convert, multi-TIFF routes to Queue, plain launch unchanged, no GLib-GIO-CRITICAL, module path propagates exit codes."`
      (The issue may auto-close from the PR's `Closes #11`; the explicit
      close with comment is idempotent — check the state first with
      `gh issue view 11`.)
@@ -226,8 +226,8 @@ existing Convert/Queue workflow. Also fix the swallowed exit code in the
 
   | # | Command | Expected |
   |---|---------|----------|
-  | V6 | `gh pr view fix/issue-11-open-with --repo NRC2021/pickle-negatives --json state,merged --jq '.state + " " + (.merged|tostring)'` | `MERGED true` |
-  | V7 | `gh issue view 11 --repo NRC2021/pickle-negatives --json state --jq .state` | `CLOSED` |
+  | V6 | `gh pr view fix/issue-11-open-with --repo NRC2021/densilume --json state,merged --jq '.state + " " + (.merged|tostring)'` | `MERGED true` |
+  | V7 | `gh issue view 11 --repo NRC2021/densilume --json state --jq .state` | `CLOSED` |
   | V8 | `PATH="$HOME/.local/bin:$PATH" git status --short` on `main` after pulling | clean |
 - **Done:** V6–V8 pass; CHANGELOG/TASK_BOARD/AGENTS updated on `main`.
 - **Depends on:** A.
@@ -252,7 +252,7 @@ escalate back to a planner session with the failing transcript.
 
 ## Acceptance criteria
 
-1. Right-click a `.tiff` → Open With Pickle Negatives Studio: window
+1. Right-click a `.tiff` → Open With Densilume Studio: window
    appears, no `GLib-GIO-CRITICAL`, the TIFF is the Convert page input.
 2. Multiple TIFFs: window appears on the Queue page with all files queued.
 3. Plain launch (no arguments) unchanged: window opens on the Scan page.
@@ -273,7 +273,7 @@ from gi.repository import Adw, Gio
 
 class ProbeApp(Adw.Application):
     def __init__(self):
-        super().__init__(application_id="org.picklenegatives.HandlesOpenProbe",
+        super().__init__(application_id="org.densilume.HandlesOpenProbe",
                          flags=Gio.ApplicationFlags.HANDLES_OPEN)
     def do_open(self, *args):
         print(f"do_open called with {len(args)} args: "

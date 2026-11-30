@@ -1,8 +1,8 @@
 # ADR-0001 — Governance and Authority Model
 
-**Status:** Proposed (Big Pickle) — pending Boss Pickle acknowledgment  
+**Status:** Proposed (Bulk Loader) — pending Dmax acknowledgment  
 **Date:** 2026-11-29  
-**Deciders:** Boss Pickle (authority), Big Pickle (preparer)
+**Deciders:** Dmax (authority), Bulk Loader (preparer)
 
 ## Context
 
@@ -13,13 +13,13 @@ and portability.
 
 ## Decision
 
-- Boss Pickle is Chief Engineering Officer and final approver of architecture,
+- Dmax is Chief Engineering Officer and final approver of architecture,
   interfaces and integration.
-- Big Pickle is Project Coordinator, maintains the task board and routes work;
-  Big Pickle has no architectural approval authority.
+- Bulk Loader is Project Coordinator, maintains the task board and routes work;
+  Bulk Loader has no architectural approval authority.
 - Specialist agents own named modules and research files; shared files
-  (`pickle-types`, `pickle-pipeline`, `spec/`, `docs/decisions/`) change only
-  through Boss Pickle-approved proposals.
+  (the shared types module, the pipeline module, `spec/`, `docs/decisions/`)
+  change only through Dmax-approved proposals.
 - Work uses agent branches; integration branches feed reviewed `main`.
 - Definition of done includes tests, documentation and license audit.
 
@@ -27,7 +27,7 @@ and portability.
 
 Positive: clear ownership, no silent architecture changes, duplicate work
 detectable on the task board. Negative: approval gate adds latency; delegated
-agents wait on Boss Pickle for cross-module decisions.
+agents wait on Dmax for cross-module decisions.
 
 ## Alternatives considered
 

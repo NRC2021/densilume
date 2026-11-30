@@ -1,8 +1,8 @@
-# ADR-0005 — Implementation Authorization for Pickle Negatives Studio
+# ADR-0005 — Implementation Authorization for Densilume Studio
 
-**Status:** APPROVED by Boss Pickle — 2026-11-29  
+**Status:** APPROVED by Dmax — 2026-11-29  
 **Date:** 2026-11-29  
-**Deciders:** Boss Pickle (authority), Big Pickle (preparer)  
+**Deciders:** Dmax (authority), Bulk Loader (preparer)  
 **Supersedes:** the "no application code" restriction in ADR-0003  
 **Related:** ADR-0003 (project direction), ADR-0006 (scope)
 
@@ -13,12 +13,12 @@ greenfield build. Since then, all five candidate converters (NegPy, darktable
 `negadoctor`, Negative Vibes, minilab, FilmScanKit) have been trialled
 successfully against a verified 8-bit V550 scan with no sudo, pip, or
 proprietary software. The environment supports GTK4/libadwaita via PyGObject.
-Boss Pickle has reviewed the implementation plan
-(`~/.opencode/plan/pickle-negatives-studio.md`) and directed work to begin.
+Dmax has reviewed the implementation plan
+(`~/.opencode/plan/densilume.md`) and directed work to begin.
 
 ## Decision
 
-Boss Pickle authorizes implementation of **Pickle Negatives Studio**, a
+Dmax authorizes implementation of **Densilume Studio**, a
 GTK4/libadwaita desktop application that orchestrates the five existing
 converter tools. This supersedes only the "no application code" restriction in
 ADR-0003. The core principle of ADR-0003 — reuse existing software rather than

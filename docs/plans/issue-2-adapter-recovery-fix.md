@@ -1,15 +1,15 @@
 # Plan: Fix Issue #2 — adapter error recovery and retry logic
 
-**Issue:** https://github.com/NRC2021/pickle-negatives/issues/2
+**Issue:** https://github.com/NRC2021/densilume/issues/2
 **Investigation:** [`issue-2-adapter-recovery-investigation.md`](issue-2-adapter-recovery-investigation.md)
-**Planner:** Big Pickle (planner session), 2026-11-29 · **Scale:** small — one lane, two blocks
+**Planner:** Bulk Loader (planner session), 2026-11-29 · **Scale:** small — one lane, two blocks
 
 ---
 
 ## Goal
 
 When a converter adapter fails (timeout, missing tool, partial output),
-Pickle Negatives Studio must recover or at least fail usefully: retryable
+Densilume Studio must recover or at least fail usefully: retryable
 failures retry with configurable exponential backoff; fatal failures
 (tool missing, input missing) fail fast with an actionable suggestion;
 each adapter honours a configurable timeout; and one adapter's failure
@@ -23,12 +23,12 @@ tests that need no scanner and never touch a real tool.
   needs any of them. The one "mutation" is the acceptance test's
   temporary rename of our own `nv-cli`, which the pinned verify command
   restores via a bash `trap` — guaranteed even on failure.
-- **Commits:** author as `Big Pickle <big-pickle@localhost>`, message
+- **Commits:** author as `Bulk Loader <bulk-loader@localhost>`, message
   format `feat: …` / `docs: …`. Always invoke git as
   `PATH="$HOME/.local/bin:$PATH" git …`.
 - **Environment:** Ubuntu 26.04.1, Python 3.14.4, GTK 4.22.4, Wayland
   display live. **Never launch two GUI instances simultaneously** (they
-  race to register the `org.picklenegatives.Studio` D-Bus name). Run
+  race to register the `org.densilume.Studio` D-Bus name). Run
   V4 and V5 sequentially.
 - **No pytest on this host.** Tests use stdlib `unittest` and are run
   as `python3 -m unittest tests.test_recovery -v` from the repo root.
@@ -96,7 +96,7 @@ tests that need no scanner and never touch a real tool.
   1. Confirm the environment (AGENTS.md "what to do first"):
 
      ```bash
-     cd /home/river/Workspace/OrganizationStation/pickle-negatives
+     cd /home/river/Workspace/OrganizationStation/densilume
      python3 -c "
      import sys; sys.path.insert(0, '.')
      from studio.adapters import get_all_adapters
@@ -544,7 +544,7 @@ tests that need no scanner and never touch a real tool.
   6. Create `tests/__init__.py` with exactly:
 
      ```python
-     """Test package for Pickle Negatives Studio (stdlib unittest)."""
+     """Test package for Densilume Studio (stdlib unittest)."""
      ```
 
   7. Create `tests/test_recovery.py` with exactly:
@@ -854,7 +854,7 @@ tests that need no scanner and never touch a real tool.
      | V2 | `python3 tests/integration_recovery.py` | `[PASS]` × 3, then `INTEGRATION PASS`, exit 0; real adapters produce outputs under `/tmp/opencode/issue2-verify/` |
      | V3 | rename round-trip (below) | `RENAME-CHECK PASS`, then `ls` shows `nv-cli` restored and **no** `nv-cli.hidden` |
      | V4 | `timeout 5 python3 -m studio; echo $?` | exit **124**; no traceback — proves both pages (and the new Recovery group) construct cleanly |
-     | V5 | `timeout 8 ~/.local/bin/pickle-negatives-studio ~/Downloads/Test.tiff; echo $?` | exit **124**; **no** `GLib-GIO-CRITICAL` (issue #11 regression intact) |
+     | V5 | `timeout 8 ~/.local/bin/densilume ~/Downloads/Test.tiff; echo $?` | exit **124**; **no** `GLib-GIO-CRITICAL` (issue #11 regression intact) |
      | V6 | `PATH="$HOME/.local/bin:$PATH" git diff` | contains no debug `print(` beyond the two committed test scripts' own output |
 
      V3 exactly (single-quoted `bash -c`; the trap restores the binary
@@ -863,12 +863,12 @@ tests that need no scanner and never touch a real tool.
      ```bash
      bash -c '
      set -u
-     NV="$HOME/.local/opt/pickle-negatives/bin/nv-cli"
+     NV="$HOME/.local/opt/densilume/bin/nv-cli"
      [ -f "$NV" ] || { echo "nv-cli not present, skipping rename check"; exit 0; }
      mv "$NV" "$NV.hidden"
      restore() { mv -f "$NV.hidden" "$NV"; }
      trap restore EXIT
-     cd /home/river/Workspace/OrganizationStation/pickle-negatives
+     cd /home/river/Workspace/OrganizationStation/densilume
      python3 - <<PYEOF
      import sys
      sys.path.insert(0, ".")
@@ -887,7 +887,7 @@ tests that need no scanner and never touch a real tool.
      assert any("Tool unavailable" in w for w in r.warnings)
      print("RENAME-CHECK PASS: fail fast, no retries, clear suggestion")
      PYEOF
-     ' && ls -la "$HOME/.local/opt/pickle-negatives/bin/" | grep nv-cli
+     ' && ls -la "$HOME/.local/opt/densilume/bin/" | grep nv-cli
      ```
 
      Expected: warnings show `nv-cli not found or not executable: …`,
@@ -908,7 +908,7 @@ tests that need no scanner and never touch a real tool.
         tests/test_recovery.py \
         tests/integration_recovery.py
       PATH="$HOME/.local/bin:$PATH" git commit \
-        --author="Big Pickle <big-pickle@localhost>" \
+        --author="Bulk Loader <bulk-loader@localhost>" \
         -m "feat: add adapter error recovery, retries and clear failure suggestions (#2)"
       PATH="$HOME/.local/bin:$PATH" git push -u origin feat/issue-2-adapter-recovery
       ```
@@ -950,7 +950,7 @@ tests that need no scanner and never touch a real tool.
      table and add to "Completed" (above the `BUG-11` row):
 
      ```markdown
-     | ISS-02 | Error recovery and retry logic for adapters ([GitHub #2](https://github.com/NRC2021/pickle-negatives/issues/2)) | Big Pickle | Fixed via `feat/issue-2-adapter-recovery` — run_with_recovery (fatal/retryable classification, exponential backoff) + shared Recovery group; verified V1–V6 (2026-11-29) |
+     | ISS-02 | Error recovery and retry logic for adapters ([GitHub #2](https://github.com/NRC2021/densilume/issues/2)) | Bulk Loader | Fixed via `feat/issue-2-adapter-recovery` — run_with_recovery (fatal/retryable classification, exponential backoff) + shared Recovery group; verified V1–V6 (2026-11-29) |
      ```
 
   3. `AGENTS.md` — three edits.
@@ -1007,7 +1007,7 @@ tests that need no scanner and never touch a real tool.
      ```bash
      PATH="$HOME/.local/bin:$PATH" git add CHANGELOG.md TASK_BOARD.md AGENTS.md
      PATH="$HOME/.local/bin:$PATH" git commit \
-       --author="Big Pickle <big-pickle@localhost>" \
+       --author="Bulk Loader <bulk-loader@localhost>" \
        -m "docs: changelog, task board and testing notes for issue #2"
      PATH="$HOME/.local/bin:$PATH" git push
      ```
@@ -1015,14 +1015,14 @@ tests that need no scanner and never touch a real tool.
   5. Open the PR (use the `GH_TOKEN` fallback if creation 403s):
 
      ```bash
-     gh pr create --repo NRC2021/pickle-negatives \
+     gh pr create --repo NRC2021/densilume \
        --base main --head feat/issue-2-adapter-recovery \
        --title 'feat: error recovery and retry logic for adapters (#2)' \
        --body 'Closes #2. Design, evidence and verify matrix: docs/plans/issue-2-adapter-recovery-investigation.md and docs/plans/issue-2-adapter-recovery-fix.md. All verify commands V0-V6 pass.'
      ```
 
   6. Merge the PR and delete the branch:
-     `gh pr merge feat/issue-2-adapter-recovery --repo NRC2021/pickle-negatives --merge --delete-branch`
+     `gh pr merge feat/issue-2-adapter-recovery --repo NRC2021/densilume --merge --delete-branch`
      (fall back to `GH_TOKEN="$TOKEN"` if needed), then on `main`:
      `PATH="$HOME/.local/bin:$PATH" git pull`.
   7. Close the loop on the issue — post the verification evidence and
@@ -1030,15 +1030,15 @@ tests that need no scanner and never touch a real tool.
      check with `gh issue view 2 --json state --jq .state` first):
 
      ```bash
-     gh issue close 2 --repo NRC2021/pickle-negatives --comment "Fixed and merged via PR to main. V0-V6 all pass: simulated missing tool fails fast (1 attempt, no pointless retries) with a clear suggestion; transient failures retry with exponential backoff and report recovery; persistent failures give up after max_retries+1 attempts; darktable and minilab completed while negpy was broken; retries/backoff/timeout configurable via the Recovery group on Convert and Queue pages; issue #11 Open With regression still green. Evidence: docs/plans/issue-2-adapter-recovery-investigation.md, tests/test_recovery.py, tests/integration_recovery.py."
+     gh issue close 2 --repo NRC2021/densilume --comment "Fixed and merged via PR to main. V0-V6 all pass: simulated missing tool fails fast (1 attempt, no pointless retries) with a clear suggestion; transient failures retry with exponential backoff and report recovery; persistent failures give up after max_retries+1 attempts; darktable and minilab completed while negpy was broken; retries/backoff/timeout configurable via the Recovery group on Convert and Queue pages; issue #11 Open With regression still green. Evidence: docs/plans/issue-2-adapter-recovery-investigation.md, tests/test_recovery.py, tests/integration_recovery.py."
      ```
 
 - **Verify:**
 
   | # | Command | Expected |
   |---|---------|----------|
-  | V7 | `gh pr view feat/issue-2-adapter-recovery --repo NRC2021/pickle-negatives --json state,merged --jq '.state + " " + (.merged\|tostring)'` | `MERGED true` (escape the pipe for your shell, or use `--jq '.state'` + `--jq '.merged'` separately) |
-  | V8 | `gh issue view 2 --repo NRC2021/pickle-negatives --json state --jq .state` | `CLOSED` |
+  | V7 | `gh pr view feat/issue-2-adapter-recovery --repo NRC2021/densilume --json state,merged --jq '.state + " " + (.merged\|tostring)'` | `MERGED true` (escape the pipe for your shell, or use `--jq '.state'` + `--jq '.merged'` separately) |
+  | V8 | `gh issue view 2 --repo NRC2021/densilume --json state --jq .state` | `CLOSED` |
   | V9 | `PATH="$HOME/.local/bin:$PATH" git status --short` on `main` after pull | no modified **source** files; only pre-existing tracked `__pycache__` noise, which must never be committed |
 
 - **Done:** V7–V9 pass; CHANGELOG/TASK_BOARD/AGENTS updated on `main`.
