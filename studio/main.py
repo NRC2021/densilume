@@ -67,7 +67,7 @@ class StudioApp(Adw.Application):
             transient_for=self._window,
             application_name="Pickle Negatives Studio",
             application_icon="camera-photo",
-            version="0.1.0",
+            version="1.0.1",
             comments="Film scanning, conversion, and archival workflow.\n"
                       "Built on NegPy, darktable, Negative Vibes, minilab,\n"
                       "and FilmScanKit.",

@@ -178,7 +178,7 @@ StartupWMClass=pickle-negatives-studio
 Categories=Graphics;Photography;Scanner;
 Keywords=film;negative;scan;scanner;tiff;negpy;darktable;minilab;photography;analog;
 MimeType=image/tiff;
-X-PickleNegatives-Version=0.0.1
+X-PickleNegatives-Version=1.0.1
 DESKTOP_EOF
 say "  desktop entry installed"
 
