@@ -15,6 +15,10 @@ This supersedes the "no application code" restriction in ADR-0003; the
 Current implementation plan:
 [`docs/plans/pickle-negatives-studio.md`](docs/plans/pickle-negatives-studio.md).
 
+**Owner feature round (2026-11-29, ADR-0007):** output depth, preview/
+frame scanning, multi-pass align & merge authorized as issues #31–#35;
+plan: [`docs/plans/owner-feature-round-2026-11.md`](docs/plans/owner-feature-round-2026-11.md).
+
 ## Blocked
 
 _None currently open._ BLK-001, BLK-002, BLK-004 and BLK-005 are
@@ -33,6 +37,11 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
+| FRM-32 | Output bit-depth module — 16/48/64-bit upconversion ([GitHub #32](https://github.com/NRC2021/pickle-negatives/issues/32)) | Worker agent (Block A) | Dispatched |
+| FRM-33 | Acquisition core — preview, per-frame, multi-pass ([GitHub #33](https://github.com/NRC2021/pickle-negatives/issues/33)) | Worker agent (Block B) | Dispatched |
+| FRM-34 | Align + merge module for multi-pass scans ([GitHub #34](https://github.com/NRC2021/pickle-negatives/issues/34)) | Worker agent (Block C) | Dispatched |
+| FRM-35 | Preview dialog + Scan page wiring ([GitHub #35](https://github.com/NRC2021/pickle-negatives/issues/35)) | Worker agent (Block D) | Awaiting A+B+C |
+| FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/pickle-negatives/issues/36)) | Boss Pickle (Block E) | Awaiting D |
 
 ## Awaiting review
 
