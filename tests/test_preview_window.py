@@ -37,7 +37,21 @@ test may ever touch the real V550):
    Ultra (800 dpi) sends ``quality="ultra"`` and the preview lands in
    the (created-once) preview window.
 
+7. ``BatchNamingTests`` (headless, pure) — issue #105 named batches:
+   ``sanitize_batch_name`` (traversal/separators/unicode/cap/empty),
+   the single ``reserve_batch_index`` counter and the shared
+   ``<name>_<index:03d>`` base.
+
+8. ``BatchSessionTests`` / ``ScanAndArchiveTests`` — batch folder +
+   numbering that continues across runs, auxiliary files sharing the
+   index, and Scan & Archive (stubbed scanner AND stubbed converter:
+   no test may ever touch the real V550 or an installed tool).
+
+9. ``ScanPageBatchTests`` — the Scan page's batch-name field:
+   persistence and single-scan ``<name>_001.tiff`` naming.
+
 Issue: https://github.com/NRC2021/densilume/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/105
 
 Run from the repo root:
 
@@ -62,6 +76,14 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+# Pure batch-naming helpers (issue #105) are headless-testable: no
+# GTK, no display, no scanner — they run in every environment.
+from studio.export import (  # noqa: E402
+    batch_base_name,
+    reserve_batch_index,
+    sanitize_batch_name,
+)
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -147,6 +169,7 @@ if GTK_AVAILABLE:
     import studio.ui.preview_window as preview_window_module
     import studio.ui.scan_page as scan_module
     from studio.acquire import AcquisitionError
+    from studio.adapters.base import ConversionResult
     from studio.settings import Settings
     from studio.ui.preview_window import (
         PreviewWindow,
@@ -1468,6 +1491,692 @@ class ScanPageQualityTests(_DisplayTestCase):
         self.assertIn(
             "preview window is scanning", page._status_label.get_text()
         )
+
+
+class BatchNamingTests(unittest.TestCase):
+    """Pure batch-naming helpers (issue #105) — headless, no GTK."""
+
+    def test_traversal_names_never_survive(self):
+        """`..`, separators and absolute paths can never escape."""
+        self.assertEqual(sanitize_batch_name(".."), "")
+        self.assertEqual(sanitize_batch_name("../x"), "x")
+        self.assertEqual(sanitize_batch_name("..\\x"), "x")
+        self.assertEqual(sanitize_batch_name("/etc/passwd"), "etc-passwd")
+        for raw in ("..", "../x", "/etc/passwd", "a\\..\\b", "C:/evil"):
+            name = sanitize_batch_name(raw)
+            self.assertNotIn("/", name, raw)
+            self.assertNotIn("\\", name, raw)
+            self.assertNotIn(os.sep, name, raw)
+            self.assertNotIn(name, ("..", "."), raw)
+
+    def test_separators_and_odd_characters_become_single_dashes(self):
+        self.assertEqual(sanitize_batch_name("a/b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a////b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a\\b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a - b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a--b"), "a-b")
+
+    def test_unicode_and_spaces_become_dashes(self):
+        self.assertEqual(sanitize_batch_name("Björk Gígja"), "Bj-rk-G-gja")
+        self.assertEqual(sanitize_batch_name("café 2026"), "caf-2026")
+        self.assertEqual(sanitize_batch_name("  spaced  "), "spaced")
+
+    def test_empty_results_disable_the_batch(self):
+        for raw in ("", "   ", "-", "--", "..", "...", ".-.-.", "\t\n"):
+            self.assertEqual(sanitize_batch_name(raw), "", repr(raw))
+        # Not a string? Sanitises to "disabled" rather than raising.
+        self.assertEqual(sanitize_batch_name(None), "")
+
+    def test_hidden_and_edge_junk_never_survive(self):
+        self.assertEqual(sanitize_batch_name(".hidden"), "hidden")
+        self.assertEqual(sanitize_batch_name("-leading"), "leading")
+        self.assertEqual(sanitize_batch_name("trailing."), "trailing")
+        self.assertEqual(sanitize_batch_name("trailing-"), "trailing")
+
+    def test_length_cap(self):
+        self.assertEqual(sanitize_batch_name("x" * 100), "x" * 64)
+        # The cap never leaves a trailing '.' or '-' behind.
+        self.assertEqual(sanitize_batch_name("x" * 63 + ".y"), "x" * 63)
+
+    def test_realistic_batch_name(self):
+        """The issue's example: band name + date."""
+        self.assertEqual(
+            sanitize_batch_name("Band 2026-04-12"), "Band-2026-04-12"
+        )
+
+    def test_reserve_batch_index_is_one_small_helper(self):
+        counters = {}
+        self.assertEqual(reserve_batch_index(counters, "Band"), 1)
+        self.assertEqual(reserve_batch_index(counters, "Band"), 2)
+        self.assertEqual(reserve_batch_index(counters, "Other"), 1)
+        self.assertEqual(counters, {"Band": 2, "Other": 1})
+        self.assertEqual(reserve_batch_index({"Band": 5}, "Band"), 6)
+
+    def test_reserve_batch_index_rejects_bad_parameters(self):
+        with self.assertRaises(ValueError):
+            reserve_batch_index({}, "")
+        with self.assertRaises(ValueError):
+            reserve_batch_index("not a dict", "Band")
+        with self.assertRaises(ValueError):
+            reserve_batch_index({}, None)
+
+    def test_batch_base_name_format(self):
+        self.assertEqual(batch_base_name("Band", 3), "Band_003")
+        self.assertEqual(batch_base_name("Band", 999), "Band_999")
+        self.assertEqual(batch_base_name("Band", 1000), "Band_1000")
+        with self.assertRaises(ValueError):
+            batch_base_name("", 1)
+        for bad in (0, -1, "1", 1.5, True):
+            with self.assertRaises(ValueError):
+                batch_base_name("Band", bad)
+
+
+class StubAdapter:
+    """A converter stub for Scan & Archive tests (issue #105).
+
+    Stands in for a real engine: copies the scan into the output dir
+    as ``<stem>_positive.tiff``, or fails like a missing tool. No
+    installed tool is ever touched by these tests.
+    """
+
+    def __init__(self, name="stubconv", fail=False):
+        self.name = name
+        self.description = "stub converter"
+        self.tool_path = "/stub/bin/stubconv"
+        self.fail = fail
+        self.calls = []
+
+    def is_available(self):
+        return True
+
+    def convert(self, input_path, output_dir, options=None):
+        self.calls.append((str(input_path), str(output_dir)))
+        if self.fail:
+            return ConversionResult(
+                adapter_name=self.name,
+                tool_version="0",
+                command="stubconv (stubbed)",
+                exit_code=1,
+                duration_seconds=0.01,
+                warnings=["tool not found: stubconv (stubbed)"],
+            )
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        positive = out / f"{Path(input_path).stem}_positive.tiff"
+        shutil.copyfile(input_path, positive)
+        return ConversionResult(
+            adapter_name=self.name,
+            tool_version="0",
+            command="stubconv (stubbed)",
+            exit_code=0,
+            duration_seconds=0.01,
+            outputs=[str(positive)],
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class BatchSessionTests(_DisplayTestCase):
+    """Named batches (issue #105): folder, numbering, aux suffixes."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.merge_calls = []
+        self.convert_calls = []
+        self.routed = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -- stubs ------------------------------------------------------------
+
+    def install_scan_stub(self):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append({"path": str(output_path)})
+            write_frame_tiff(output_path)
+            self.scan_calls[-1]["md5"] = hashlib.md5(
+                Path(output_path).read_bytes()
+            ).hexdigest()
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_merge_stub(self):
+        def fake_merge_passes(input_paths, output_path):
+            self.merge_calls.append((list(input_paths), str(output_path)))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {"rms_between_passes": 0.0},
+            }
+
+        patcher = mock.patch.object(hdr_module, "merge_passes", fake_merge_passes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # -- helpers ----------------------------------------------------------
+
+    def make_window(self, output_name="roll.tiff", batch_name=""):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / output_name),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def add_exposure(self, window, px, **values):
+        index = window._canvas.add_exposure_px(px)
+        window._canvas.exposures[index].update(values)
+        return index
+
+    def run_session(self, window):
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed exposure session never completed")
+
+    # -- the tests --------------------------------------------------------
+
+    def test_batch_folder_and_numbering_continue_across_two_runs(self):
+        """The issue's acceptance: name a batch, files land numbered
+        in a matching folder, and the counter continues across runs."""
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Band 2026")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_session(window)
+
+        folder = self.tmp / "Band-2026"   # sanitised folder name
+        first = folder / "Band-2026_001.tiff"
+        second = folder / "Band-2026_002.tiff"
+        self.assertTrue(folder.is_dir(), "the batch folder must be created")
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+        self.assertEqual(self.scan_calls[0]["path"], str(first))
+        self.assertEqual(self.scan_calls[1]["path"], str(second))
+        self.assertEqual(self.routed, [[str(first), str(second)]])
+
+        # Originals are never modified — on the new batch paths too.
+        for path, call in (
+            (first, self.scan_calls[0]),
+            (second, self.scan_calls[1]),
+        ):
+            self.assertEqual(
+                hashlib.md5(path.read_bytes()).hexdigest(), call["md5"]
+            )
+
+        # Run two (a fresh window over the same settings) continues.
+        second_window = self.make_window(batch_name="Band 2026")
+        self.add_exposure(second_window, (0, 0, 100, 100))
+        self.run_session(second_window)
+
+        third = folder / "Band-2026_003.tiff"
+        self.assertTrue(third.is_file())
+        self.assertEqual(self.scan_calls[2]["path"], str(third))
+        self.assertEqual(self.routed[1], [str(third)])
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"Band-2026": 3})
+
+    def test_auxiliary_files_share_the_batch_index(self):
+        """Passes, capture8 and adjusted keep the SAME index (issue #105)."""
+        self.install_scan_stub()
+        self.install_merge_stub()
+        self.install_convert_stub()
+        window = self.make_window(batch_name="Gig")
+        window.set_scan_config({"depth_id": "16-gray"})
+        self.add_exposure(window, (0, 0, 100, 100), levels=(0, 0.5, 255))
+        window._canvas.exposures[0]["multipass"] = -40
+
+        self.run_session(window)
+
+        folder = self.tmp / "Gig"
+        for suffix in (
+            "_p1.tiff",
+            "_p2.tiff",
+            "_capture8.tiff",
+            "_adjusted.tiff",
+            ".tiff",
+        ):
+            self.assertTrue(
+                (folder / f"Gig_001{suffix}").is_file(), suffix
+            )
+        self.assertEqual(self.routed, [[str(folder / "Gig_001.tiff")]])
+
+    def test_no_batch_name_keeps_todays_naming(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_session(window)
+
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertTrue((out / "roll_exposure02.tiff").is_file())
+        self.assertEqual(
+            self.scan_calls[0]["path"], str(out / "roll_exposure01.tiff")
+        )
+        self.assertFalse((out / "roll").exists())
+        disk = self.tmp / "settings.json"
+        counters = (
+            json.loads(disk.read_text()).get("batch_counters", {})
+            if disk.exists()
+            else {}
+        )
+        self.assertEqual(counters, {})
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ScanAndArchiveTests(_DisplayTestCase):
+    """Scan & Archive (issue #105): scanner AND converter stubbed."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.routed = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+        # Stub the engine discovery exactly as the contract says —
+        # no real adapter and no installed tool is ever touched.
+        self.engine = StubAdapter()
+        patcher = mock.patch.object(
+            preview_window_module, "get_all_adapters", lambda: [self.engine]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def install_scan_stub(self):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append({"path": str(output_path)})
+            write_frame_tiff(output_path)
+            self.scan_calls[-1]["md5"] = hashlib.md5(
+                Path(output_path).read_bytes()
+            ).hexdigest()
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_window(self, batch_name="Gig 2026"):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / "roll.tiff"),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def add_exposure(self, window, px, **values):
+        index = window._canvas.add_exposure_px(px)
+        window._canvas.exposures[index].update(values)
+        return index
+
+    def run_archive(self, window):
+        window._scan_archive_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed scan-and-archive never completed")
+
+    def read_manifest(self, folder, base):
+        path = folder / "archive" / base / "export_manifest.json"
+        self.assertTrue(path.is_file(), f"manifest missing: {path}")
+        return json.loads(path.read_text())
+
+    def test_without_engine_archives_the_original_only(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        first = folder / "Gig-2026_001.tiff"
+        second = folder / "Gig-2026_002.tiff"
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+
+        # Every scan got its own archive folder with a manifest; with
+        # no engine the manifest records NO positive (issue #105) and
+        # no positive copy was fabricated.
+        for base in ("Gig-2026_001", "Gig-2026_002"):
+            manifest = self.read_manifest(folder, base)
+            self.assertIsNone(manifest["selected_positive"]["positive_path"])
+            self.assertIsNone(manifest["selected_positive"]["path"])
+            self.assertIsNone(manifest["selected_positive"]["sha256"])
+            self.assertEqual(
+                sorted(
+                    p.name for p in (folder / "archive" / base).iterdir()
+                ),
+                [f"{base}.tiff", "export_manifest.json"],
+            )
+        # No engine -> no converted/ folder.
+        self.assertFalse((folder / "converted").exists())
+
+        # Originals are never modified (issue #105's new paths too).
+        self.assertEqual(
+            hashlib.md5(first.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+        self.assertEqual(
+            hashlib.md5(second.read_bytes()).hexdigest(),
+            self.scan_calls[1]["md5"],
+        )
+        self.assertIn(
+            "archived 2 scan(s)", window._status_label.get_text()
+        )
+
+    def test_with_engine_converts_and_records_provenance(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        window._engine_dropdown.set_selected(1)   # the stub engine
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        scan = folder / "Gig-2026_001.tiff"
+        positive = folder / "converted" / "Gig-2026_001_positive.tiff"
+        self.assertTrue(scan.is_file())
+        self.assertTrue(positive.is_file(), "conversion lands in converted/")
+
+        manifest = self.read_manifest(folder, "Gig-2026_001")
+        self.assertEqual(
+            manifest["selected_positive"]["adapter"]["name"], "stubconv"
+        )
+        archive = folder / "archive" / "Gig-2026_001"
+        self.assertTrue((archive / "Gig-2026_001.tiff").is_file())
+        self.assertTrue((archive / "Gig-2026_001_positive.tiff").is_file())
+
+        status = window._status_label.get_text()
+        self.assertIn("converted with stubconv", status)
+        self.assertIn("archived 1 scan(s)", status)
+
+    def test_convert_failure_keeps_the_scans_and_reports(self):
+        self.install_scan_stub()
+        self.engine.fail = True
+        window = self.make_window(batch_name="Gig 2026")
+        window._engine_dropdown.set_selected(1)
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        scan = folder / "Gig-2026_001.tiff"
+        # The scan survives untouched — a convert failure never loses it.
+        self.assertTrue(scan.is_file())
+        self.assertEqual(
+            hashlib.md5(scan.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+        status = window._status_label.get_text()
+        self.assertIn("conversion with stubconv failed", status)
+        self.assertIn("tool not found", status)
+
+        # The archive step still ran — original only, honest manifest.
+        manifest = self.read_manifest(folder, "Gig-2026_001")
+        self.assertIsNone(manifest["selected_positive"]["positive_path"])
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ScanPageBatchTests(_DisplayTestCase):
+    """The Scan page's batch-name field (issue #105)."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.convert_calls = []
+        self._windows = []
+        self._pages = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        for page in self._pages:
+            if page._preview_window is not None:
+                page._preview_window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def install_scan_stub(self):
+        def fake_scan_8bit(output_path, **kwargs):
+            self.scan_calls.append(dict(kwargs, output_path=output_path))
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (40, 30), (110, 120, 130)).save(path, format="TIFF")
+            return {
+                "exit_code": 0,
+                "duration": 0.1,
+                "output_path": str(path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": path.stat().st_size,
+            }
+
+        patcher = mock.patch.object(scan_module, "scan_8bit", fake_scan_8bit)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_page(self):
+        class FakeRoot(self.Gtk.Window):
+            def __init__(self):
+                super().__init__()
+                self.scan_completes = []
+
+            def on_scan_complete(self, scan_path):
+                self.scan_completes.append(scan_path)
+
+        root = FakeRoot()
+        self._windows.append(root)
+        page = ScanPage(settings=Settings(path=self.tmp / "settings.json"))
+        self._pages.append(page)
+        root.set_child(page)
+        page._check_scanner()
+        return page, root
+
+    def test_single_scan_with_batch_names_numbers_the_output(self):
+        self.install_scan_stub()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "roll.tiff")
+        page._batch_row.set_text("Band 2026")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        first = self.tmp / "Band-2026" / "Band-2026_001.tiff"
+        self.assertTrue(first.is_file())
+        self.assertEqual(self.scan_calls[0]["output_path"], str(first))
+        self.assertEqual(root.scan_completes, [str(first)])
+
+        # A second scan continues the numbering (issue #105).
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: len(root.scan_completes) >= 2)
+        self.assertTrue(ok, "the second stubbed scan never completed")
+        second = self.tmp / "Band-2026" / "Band-2026_002.tiff"
+        self.assertTrue(second.is_file())
+        self.assertEqual(self.scan_calls[1]["output_path"], str(second))
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"Band-2026": 2})
+
+    def test_single_scan_depth_keeps_the_batch_capture8_name(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "roll.tiff")
+        page._batch_row.set_text("Band 2026")
+        page._depth_row.set_selected(1)   # 16-bit grayscale
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        folder = self.tmp / "Band-2026"
+        capture = folder / "Band-2026_001_capture8.tiff"
+        final = folder / "Band-2026_001.tiff"
+        self.assertTrue(capture.is_file())
+        self.assertTrue(final.is_file())
+        self.assertEqual(
+            self.convert_calls, [(str(capture), str(final), "16-gray")]
+        )
+        self.assertEqual(root.scan_completes, [str(final)])
+
+    def test_single_scan_without_batch_keeps_todays_naming(self):
+        self.install_scan_stub()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "scan.tiff")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        self.assertEqual(
+            self.scan_calls[0]["output_path"], str(self.tmp / "scan.tiff")
+        )
+        self.assertTrue((self.tmp / "scan.tiff").is_file())
+        self.assertEqual(root.scan_completes, [str(self.tmp / "scan.tiff")])
+
+    def test_batch_name_field_persists_and_restores(self):
+        self.install_scan_stub()
+        page, _root = self.make_page()
+        page._batch_row.set_text("Band 2026")
+        self.assertEqual(
+            json.loads((self.tmp / "settings.json").read_text())["batch_name"],
+            "Band 2026",
+        )
+
+        second, _ = self.make_page()   # fresh page, same settings file
+        self.assertEqual(second._batch_row.get_text(), "Band 2026")
+        self.assertEqual(second._scan_config()["batch_name"], "Band 2026")
 
 
 if __name__ == "__main__":

@@ -9,8 +9,8 @@ and frame detection with a sensitivity scale. Right: the exposure
 list with "+ Add Exposure" and the ALWAYS-VISIBLE per-exposure
 settings (brightness/contrast/multi-pass, histogram + levels, film
 profile, sharpen, grain reduction, Smart Heal, white balance), then
-Test Scan / Scan Selected Exposures… / Stop. Bottom: a live RGB + mm
-readout and the exposure count.
+Test Scan / Scan Selected Exposures… / Scan & Archive (issue #105) /
+Stop. Bottom: a live RGB + mm readout and the exposure count.
 
 Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
 
@@ -25,10 +25,10 @@ Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
 - The preview TIFF and the ``_test.tiff`` products are DISPOSABLE
   cache files, not original scans.
 
-The scan settings (resolution/source/film-type/depth/output path)
-come from the Scan page via ``set_scan_config``; scan completion is
-reported through the ``on_scan_completed`` callback (the Scan page
-routes outputs to Convert/Queue exactly as before).
+The scan settings (resolution/source/film-type/depth/output path/
+batch name) come from the Scan page via ``set_scan_config``; scan
+completion is reported through the ``on_scan_completed`` callback
+(the Scan page routes outputs to Convert/Queue exactly as before).
 
 Issue: https://github.com/NRC2021/densilume/issues/55
 
@@ -53,6 +53,14 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 from PIL import Image
 
 from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr
+from ..adapters import get_all_adapters
+from ..adapters.recovery import run_with_recovery
+from ..export import (
+    batch_base_name,
+    export_scan,
+    reserve_batch_index,
+    sanitize_batch_name,
+)
 from .histogram_widget import HistogramWidget, clamp_levels
 from .preview_canvas import (
     MM_PER_INCH,
@@ -205,6 +213,7 @@ class PreviewWindow(Adw.Window):
             "film_type": None,
             "depth_id": "8",
             "output_path": "/tmp/densilume_scan.tiff",
+            "batch_name": "",
         }
 
         self._preview_image = None   # PIL image for sampling + crops
@@ -218,6 +227,8 @@ class PreviewWindow(Adw.Window):
         self._picked = None          # last picked (r, g, b) sample
         self._default_wb_gains = None  # pipette default for new exposures
         self._test_window = None     # keep the Test Scan result alive
+        # Batch counter fallback when no Settings is wired (issue #105).
+        self._batch_counters = {}
 
         self._offset_default = DEFAULT_OFFSET
         if self._settings is not None:
@@ -653,6 +664,50 @@ class PreviewWindow(Adw.Window):
         self._stop_button.connect("clicked", self._on_stop_clicked)
         actions.append(self._stop_button)
 
+        # --- Scan & Archive (issue #105) --------------------------------
+        archive_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sidebar.append(archive_box)
+
+        engine_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        engine_label = Gtk.Label(label="Convert with:")
+        engine_label.add_css_class("dim-label")
+        engine_box.append(engine_label)
+
+        engine_names = ["None"]
+        self._engine_adapters = []
+        try:
+            for adapter in get_all_adapters():
+                self._engine_adapters.append(adapter)
+                engine_names.append(adapter.name)
+        except Exception:
+            # Discovery must never keep the window from opening.
+            self._engine_adapters = []
+            engine_names = ["None"]
+        self._engine_dropdown = Gtk.DropDown.new_from_strings(engine_names)
+        self._engine_dropdown.set_hexpand(True)
+        self._engine_dropdown.set_tooltip_text(
+            "Engine for Scan & Archive: \"None\" archives the scans as "
+            "captured; a chosen converter runs on each finished scan "
+            "(results in converted/) and its positive is archived "
+            "alongside the scan"
+        )
+        _set_accessible_label(
+            self._engine_dropdown, "Convert engine for Scan and Archive"
+        )
+        engine_box.append(self._engine_dropdown)
+        archive_box.append(engine_box)
+
+        self._scan_archive_button = Gtk.Button(label="Scan & Archive")
+        self._scan_archive_button.set_tooltip_text(
+            "Scan every ticked exposure to its own file, optionally "
+            "convert each finished scan with the chosen engine, and "
+            "archive the results into archive/ (originals are never "
+            "modified)"
+        )
+        _set_accessible_label(self._scan_archive_button, "Scan and archive")
+        self._scan_archive_button.connect("clicked", self._on_scan_archive)
+        archive_box.append(self._scan_archive_button)
+
     def _build_status_bar(self, outer):
         bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         bottom.add_css_class("status-bar")
@@ -703,9 +758,10 @@ class PreviewWindow(Adw.Window):
     def set_scan_config(self, config):
         """Install the Scan page's current settings (issue #55).
 
-        Keys: ``resolution``, ``source``, ``film_type``, ``depth_id``
-        and ``output_path`` — everything Test Scan and the per-exposure
-        session need besides the exposure's own settings.
+        Keys: ``resolution``, ``source``, ``film_type``, ``depth_id``,
+        ``output_path`` and ``batch_name`` (issue #105) — everything
+        Test Scan and the per-exposure session need besides the
+        exposure's own settings.
         """
         if config:
             self._scan_config.update(config)
@@ -1339,11 +1395,37 @@ class PreviewWindow(Adw.Window):
 
     def _on_scan_exposures(self, button):
         """Scan every ticked exposure to its own file."""
+        selected = self._checked_exposures()
+        if selected is None:
+            return
+        self._begin_exposure_session(selected, post=None)
+
+    def _on_scan_archive(self, button):
+        """Scan & Archive (issue #105): scan, optionally convert, archive.
+
+        Runs the same per-exposure scan flow, then — per finished scan
+        — optionally converts with the engine chosen in "Convert with:"
+        (results into ``converted/``) and archives the scan plus its
+        converted positive (when one exists) into ``archive/``. A
+        convert or archive failure never loses the scans: it lands in
+        the session's errors and the rest continues.
+        """
+        selected = self._checked_exposures()
+        if selected is None:
+            return
+        index = int(self._engine_dropdown.get_selected())
+        adapter = None
+        if 1 <= index <= len(self._engine_adapters):
+            adapter = self._engine_adapters[index - 1]
+        self._begin_exposure_session(selected, post={"adapter": adapter})
+
+    def _checked_exposures(self):
+        """The ticked (index, exposure) pairs, or None + honest status."""
         if self.is_busy():
             self.set_status(
                 "The scanner is busy — stop the running scan first."
             )
-            return
+            return None
         selected = [
             (index, exposure)
             for index, exposure in enumerate(self._canvas.exposures)
@@ -1354,13 +1436,24 @@ class PreviewWindow(Adw.Window):
                 "No exposures selected — tick at least one exposure (or "
                 "draw boxes by hand) before scanning."
             )
-            return
+            return None
+        return selected
 
+    def _begin_exposure_session(self, selected, post=None):
+        """Start the exposure worker for ``selected`` (post optional)."""
         output = Path(
             self._scan_config.get("output_path")
             or "/tmp/densilume_scan.tiff"
         )
-        out_dir = str(output.parent)
+        batch_name = sanitize_batch_name(
+            self._scan_config.get("batch_name") or ""
+        )
+        if batch_name:
+            # Named batch (issue #105): everything lands in a folder
+            # named after the batch, next to the chosen output path.
+            out_dir = str(output.parent / batch_name)
+        else:
+            out_dir = str(output.parent)
         stem = output.stem
         depth_id = self._scan_config.get("depth_id") or "8"
         resolution = int(self._scan_config.get("resolution") or 400)
@@ -1371,19 +1464,26 @@ class PreviewWindow(Adw.Window):
         self._stop_requested = False
         self._set_session_ui(True)
         self._start_progress()
-        self._toast(f"Scanning {len(selected)} exposures — one file each")
+        if post is None:
+            self._toast(f"Scanning {len(selected)} exposures — one file each")
+        else:
+            self._toast(
+                f"Scanning and archiving {len(selected)} exposures"
+            )
 
         threading.Thread(
             target=self._exposure_worker,
             args=(
                 selected, out_dir, stem, depth_id,
                 resolution, source, film_type, _source_bounds(source),
+                batch_name, post,
             ),
             daemon=True,
         ).start()
 
     def _exposure_worker(
-        self, selected, out_dir, stem, depth_id, resolution, source, film_type, bounds
+        self, selected, out_dir, stem, depth_id, resolution, source,
+        film_type, bounds, batch_name="", post=None,
     ):
         """Background thread: one ``acquire.scan_frame`` call per pass.
 
@@ -1400,8 +1500,16 @@ class PreviewWindow(Adw.Window):
         run in the fixed order and are written to a NEW
         ``{stem}_exposureNN_adjusted.tiff`` — the captures stay
         untouched and the adjusted file feeds the depth conversion.
+
+        Issue #105 adds named batches: with ``batch_name`` set the
+        files are ``<name>_NNN.tiff`` plus the same suffixes in
+        ``out_dir`` (the batch folder), one persistent counter index
+        per exposure reserved at write time. ``post`` (Scan & Archive)
+        optionally converts and archives the finished scans after the
+        loop — its failures land in ``errors`` and never lose a scan.
         """
         outputs = []
+        output_nns = []
         errors = []
         settings_used = []
         stopped = False
@@ -1409,6 +1517,8 @@ class PreviewWindow(Adw.Window):
         total = len(selected)
 
         try:
+            if batch_name:
+                Path(out_dir).mkdir(parents=True, exist_ok=True)
             for nn, (_index, exposure) in enumerate(selected, start=1):
                 if self._stop_requested:
                     stopped = True
@@ -1418,15 +1528,21 @@ class PreviewWindow(Adw.Window):
                 contrast = int(exposure.get("contrast") or 0)
                 multipass = exposure.get("multipass")
 
-                final_path = os.path.join(
-                    out_dir, f"{stem}_exposure{nn:02d}.tiff"
-                )
+                if batch_name:
+                    # Named batch (issue #105): one persistent index
+                    # per exposure, reserved at write time.
+                    base = batch_base_name(
+                        batch_name, self._reserve_batch_index(batch_name)
+                    )
+                else:
+                    base = f"{stem}_exposure{nn:02d}"
+                final_path = os.path.join(out_dir, f"{base}.tiff")
                 if depth_id != "8":
                     # Same convention as the single-scan flow: the
                     # 8-bit product keeps a _capture8 name and the
                     # deep file takes the exposure's final name.
                     target_path = os.path.join(
-                        out_dir, f"{stem}_exposure{nn:02d}_capture8.tiff"
+                        out_dir, f"{base}_capture8.tiff"
                     )
                 else:
                     target_path = final_path
@@ -1434,8 +1550,8 @@ class PreviewWindow(Adw.Window):
                 try:
                     if multipass is not None:
                         pass_paths = (
-                            os.path.join(out_dir, f"{stem}_exposure{nn:02d}_p1.tiff"),
-                            os.path.join(out_dir, f"{stem}_exposure{nn:02d}_p2.tiff"),
+                            os.path.join(out_dir, f"{base}_p1.tiff"),
+                            os.path.join(out_dir, f"{base}_p2.tiff"),
                         )
                         pass_settings = (
                             (brightness, contrast),
@@ -1487,7 +1603,7 @@ class PreviewWindow(Adw.Window):
                         )
                     if steps:
                         adjusted_path = os.path.join(
-                            out_dir, f"{stem}_exposure{nn:02d}_adjusted.tiff"
+                            out_dir, f"{base}_adjusted.tiff"
                         )
                         adjusted_image.save(adjusted_path, format="TIFF")
                     pipeline_input = adjusted_path or target_path
@@ -1511,6 +1627,7 @@ class PreviewWindow(Adw.Window):
                         outputs.append(final_path)
                     else:
                         outputs.append(pipeline_input)
+                    output_nns.append(nn)
                     summary = (
                         f"exposure {nn}: brightness {brightness:+d}, "
                         f"contrast {contrast:+d}"
@@ -1534,9 +1651,19 @@ class PreviewWindow(Adw.Window):
                     "multipass_used": multipass_used,
                     "settings_used": settings_used,
                     "session_error": str(exc),
+                    "post": None,
                 },
             )
             return
+
+        # Scan & Archive (issue #105): convert (optional) + archive
+        # each finished scan. Failures never lose the scans — they are
+        # recorded in errors and the rest continues.
+        post_info = None
+        if post is not None and outputs:
+            post_info = self._archive_scans(
+                output_nns, outputs, post, out_dir, errors
+            )
 
         GLib.idle_add(
             self._exposure_session_done,
@@ -1549,8 +1676,96 @@ class PreviewWindow(Adw.Window):
                 "multipass_used": multipass_used,
                 "settings_used": settings_used,
                 "session_error": None,
+                "post": post_info,
             },
         )
+
+    def _reserve_batch_index(self, batch) -> int:
+        """One index per exposure for a named batch (issue #105).
+
+        Persisted through the settings store so numbering continues
+        across scans and app sessions; without settings it falls back
+        to the same single counter implementation in memory.
+        """
+        if self._settings is not None:
+            return self._settings.reserve_batch_index(batch)
+        return reserve_batch_index(self._batch_counters, batch)
+
+    def _archive_scans(self, output_nns, outputs, post, out_dir, errors):
+        """Scan & Archive post-step (issue #105) — worker thread only.
+
+        Per finished scan: optionally convert with the engine chosen
+        in "Convert with:" (``run_with_recovery``; results into
+        ``converted/``), then ``export_scan`` into a fresh
+        ``archive/<scan base>/`` folder — one archive folder per scan
+        so repeated runs never overwrite each other (the Export pane's
+        promise). With no engine (or a failed conversion) only the
+        original is archived and the manifest records no positive.
+        Every failure is appended to ``errors``; the scans themselves
+        stay untouched on disk.
+        """
+        adapter = (post or {}).get("adapter")
+        converted_dir = os.path.join(out_dir, "converted")
+        archive_root = os.path.join(out_dir, "archive")
+        archived = 0
+        converted = 0
+        for nn, scan_path in zip(output_nns, outputs):
+            positive = None
+            adapter_results = {}
+            if adapter is not None:
+                try:
+                    result = run_with_recovery(
+                        adapter, scan_path, converted_dir
+                    )
+                    adapter_results[adapter.name] = result
+                    if result.exit_code == 0 and result.outputs:
+                        positive = result.outputs[0]
+                        converted += 1
+                    else:
+                        errors.append(
+                            (
+                                nn,
+                                f"conversion with {adapter.name} failed: "
+                                + (
+                                    "; ".join(result.warnings)
+                                    or f"exit code {result.exit_code}"
+                                ),
+                            )
+                        )
+                except Exception as exc:
+                    errors.append(
+                        (nn, f"conversion with {adapter.name} failed: {exc}")
+                    )
+            try:
+                result = export_scan(
+                    original_path=scan_path,
+                    selected_output_path=positive,
+                    output_dir=os.path.join(
+                        archive_root, Path(scan_path).stem
+                    ),
+                    adapter_results=adapter_results,
+                )
+                if result.get("success"):
+                    archived += 1
+                else:
+                    errors.append(
+                        (
+                            nn,
+                            "archive failed: "
+                            + "; ".join(
+                                result.get("errors") or ["unknown error"]
+                            ),
+                        )
+                    )
+            except Exception as exc:
+                errors.append((nn, f"archive failed: {exc}"))
+        return {
+            "engine": adapter.name if adapter is not None else None,
+            "converted": converted,
+            "archived": archived,
+            "converted_dir": converted_dir,
+            "archive_root": archive_root,
+        }
 
     def _exposure_session_done(self, outputs, errors, info):
         """Idle callback: the session ended — honest summary + routing."""
@@ -1584,6 +1799,17 @@ class PreviewWindow(Adw.Window):
                 )
         else:
             parts.append("No exposures were scanned")
+        post = info.get("post")
+        if post:
+            if post.get("engine"):
+                parts.append(
+                    f"converted with {post['engine']} into "
+                    f"{post['converted_dir']}"
+                )
+            parts.append(
+                f"archived {post['archived']} scan(s) to "
+                f"{post['archive_root']}"
+            )
         if stopped:
             parts.append(
                 "stopped early — the scan in progress was allowed to finish"
@@ -1639,6 +1865,8 @@ class PreviewWindow(Adw.Window):
         """Busy state: at most one scanner user at a time."""
         self._test_scan_button.set_sensitive(not running)
         self._scan_exposures_button.set_sensitive(not running)
+        self._scan_archive_button.set_sensitive(not running)
+        self._engine_dropdown.set_sensitive(not running)
         self._stop_button.set_sensitive(running)
         self._add_button.set_sensitive(not running)
         if running:
