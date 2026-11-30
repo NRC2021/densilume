@@ -37,11 +37,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
-| FRM-32 | Output bit-depth module — 16/48/64-bit upconversion ([GitHub #32](https://github.com/NRC2021/pickle-negatives/issues/32)) | Worker agent (Block A) | Dispatched |
-| FRM-33 | Acquisition core — preview, per-frame, multi-pass ([GitHub #33](https://github.com/NRC2021/pickle-negatives/issues/33)) | Worker agent (Block B) | Dispatched |
-| FRM-34 | Align + merge module for multi-pass scans ([GitHub #34](https://github.com/NRC2021/pickle-negatives/issues/34)) | Worker agent (Block C) | Dispatched |
-| FRM-35 | Preview dialog + Scan page wiring ([GitHub #35](https://github.com/NRC2021/pickle-negatives/issues/35)) | Worker agent (Block D) | Awaiting A+B+C |
-| FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/pickle-negatives/issues/36)) | Boss Pickle (Block E) | Awaiting D |
+| FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/pickle-negatives/issues/36)) | Boss Pickle (Block E) | In progress |
 
 ## Awaiting review
 
@@ -106,6 +102,10 @@ no implementation is authorized.
 | KBD-08 | Keyboard shortcuts and accessibility ([GitHub #8](https://github.com/NRC2021/pickle-negatives/issues/8)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-8-shortcuts-a11y`: Ctrl+O/S/E, Ctrl+1..7, Escape (stop-between-items), F1 help; sensitivity gates preserved; tooltips + screen-reader labels; 11 tests incl. machine-checked accel uniqueness |
 | FRM-05 | Multi-frame strip auto-detection ([GitHub #5](https://github.com/NRC2021/pickle-negatives/issues/5)) | Boss Pickle (worker agent) | Done 2026-11-29 via `feat/issue-5-frame-detection`: pure-Pillow two-axis row projection in `studio/framedetect.py` + Frames group on Convert; acceptance automated on synthetic 6-frame strips (±0.5 px); 10 tests; scanner stubbed in all GUI tests |
 | ISS-13 | PAT scope widening ([GitHub #13](https://github.com/NRC2021/pickle-negatives/issues/13)) | River / Luz (owner) + Boss Pickle | Done 2026-11-29. BLK-005 held: the default token was a read-only-mode PAT that no permission edit could fix; the owner issued a **new** fine-grained PAT (Issues/Pull requests/Contents = read & write) which was imported into the `gh` keyring. V1–V6 verified live with the default token alone: comment, label create/delete, assignee retention, fresh-issue assignee+label retention (probe #30, closed), PR create+merge, and de-tokenized push via the gh credential helper. `origin` no longer embeds a classic PAT; fallback pattern retired in AGENTS.md and the issue-11 plan |
+| FRM-32 | Output bit-depth module — 16/48/64-bit upconversion ([GitHub #32](https://github.com/NRC2021/pickle-negatives/issues/32)) | Worker agent (Block A) | Done 2026-11-29 via PR #37: `studio/depth.py` + venv script; 8-bit byte copy, 16-bit gray (PIL `I;16`), 48-bit RGB / 64-bit RGBA (venv tifffile); never-raise contracts; input-untouched verified; 15 tests |
+| FRM-33 | Acquisition core — preview, per-frame, multi-pass ([GitHub #33](https://github.com/NRC2021/pickle-negatives/issues/33)) | Worker agent (Block B) | Done 2026-11-29 via PR #38: `preview_scan` (`--preview yes`, real-DPI readback), `scan_frame` (mm areas, brightness, platen clamping), `scan_frames` (sequential, failure isolation, stop_check, callbacks); 23 stubbed tests |
+| FRM-34 | Align + merge module for multi-pass scans ([GitHub #34](https://github.com/NRC2021/pickle-negatives/issues/34)) | Worker agent (Block C) | Done 2026-11-29 via PR #39: `studio/hdr.py` + venv script — cv2 ECC alignment (translation + rotation) with pure-PIL translation fallback; midrange-weighted merge, `rms_between_passes` reporting; 19 tests |
+| FRM-35 | Preview dialog + Scan page wiring ([GitHub #35](https://github.com/NRC2021/pickle-negatives/issues/35)) | Worker agent (Block D) | Done 2026-11-29 via PR #40: `PreviewDialog` with auto-detected selectable frames (snapshot-based overlay, All/None, honest stop), per-frame files with multi-pass merge + depth; Scan page Output Bit Depth ComboRow + `_capture8` post-scan hook + Preview button; 34 tests; suite 229 OK |
 
 ## Update rules
 
