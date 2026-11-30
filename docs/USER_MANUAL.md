@@ -10,16 +10,23 @@ backticks appear exactly as shown.
 
 ## What the app can and cannot do (read this first)
 
-- **Scanning is 8-bit.** 16-bit/48-bit acquisition fails repeatably on
-  this scanner path and is locked out; the converters upconvert bit
-  depth themselves (NegPy writes 16-bit output from an 8-bit scan). See
+- **Capture is 8-bit.** 16-bit/48-bit acquisition fails repeatably on
+  this scanner path and is locked out — the owner declined the
+  2026-11-29 re-test, so ADR-0006's verdict stands. The converters
+  upconvert bit depth themselves (NegPy writes 16-bit output from an
+  8-bit scan), and since release 1.0.1 the Scan pane can also write
+  16/48/64-bit output files as honestly-labeled upconversions — see
+  [Output bit depth](#output-bit-depth). See
   `docs/decisions/ADR-0006-scope-and-parity.md`.
-- **No infrared (ICE) dust removal, no multi-exposure/HDR.** No IR
-  channel is exposed by this scanner path; dust handling is
-  software-only (Negative Vibes, FilmScanKit — `negative_vibes` has it
-  in its pipeline, `filmscankit` writes a defect-mask PNG alongside
-  the output). Clean the film before scanning — the app cannot recover
-  what was never captured.
+- **No infrared (ICE) dust removal; multi-exposure is software-emulated.**
+  No IR channel is exposed by this scanner path (probed 2026-11-29);
+  dust handling is software-only (Negative Vibes, FilmScanKit —
+  `negative_vibes` has it in its pipeline, `filmscankit` writes a
+  defect-mask PNG alongside the output). Clean the film before
+  scanning — the app cannot recover what was never captured.
+  Multi-exposure is available as multi-pass capture: passes at
+  shifted brightness, auto-aligned and merged in software
+  (ADR-0007) — not a hardware exposure mode.
 - **Only one application may use the scanner at a time.** Close any
   other scanning app (such as `iscan`) before scanning here. **After
   a failed scan, power-cycle the scanner and wait for a solid green
@@ -38,8 +45,9 @@ backticks appear exactly as shown.
 3. **Set resolution and source.** Under "Scan Settings", pick a
    `Resolution` (400 dpi to start) and a `Source`: `Flatbed` for
    prints, `Transparency Unit` for film, which reveals a `Film Type`
-   row (`Negative Film` for color negatives). Bit depth is locked at
-   8-bit.
+   row (`Negative Film` for color negatives). Leave `Output Bit
+   Depth` on `8-bit RGB (no conversion)` for now — capture is 8-bit
+   either way (see [Output bit depth](#output-bit-depth)).
 4. **Choose the destination and scan.** Click `Save to…`, pick where
    the TIFF goes (the last folder is remembered), then `Start Scan`;
    the status ends at `Scan complete: <path> (<size> MiB in
@@ -110,7 +118,9 @@ the scanner immediately; Convert and Queue detect available adapters.
 
 Choices are remembered in `~/.config/pickle-negatives/settings.json`,
 written on every change: scan resolution and source (defaults 400 dpi,
-Flatbed), the adapter checkboxes on Convert and Queue (NegPy and
+Flatbed), the output bit depth (8-bit), the multi-pass capture switch
+(off) and its extra-pass brightness offset (−40), the adapter
+checkboxes on Convert and Queue (NegPy and
 darktable pre-checked on Queue), the contact-sheet toggle and its
 JPEG quality (on, 95), the export color profile and custom profile
 path (sRGB, none), and your last-used folders (scan output, export
@@ -151,15 +161,49 @@ for several).
 - **`Source`**: `Flatbed` (prints, documents) or `Transparency Unit`
   (film). The Transparency Unit reveals a **`Film Type`** row —
   `Negative Film` or `Positive Film` — passed to the scanner backend.
-- **`Bit Depth: 8-bit (locked)`**: 16-bit is a verified limitation on
-  this path; the converters handle bit-depth upconversion.
+- **`Output Bit Depth`**: what the OUTPUT file contains — `8-bit RGB
+  (no conversion)`, `16-bit grayscale`, `48-bit RGB (16-bit per
+  channel)` or `64-bit RGBA (16-bit per channel)` (the 48/64-bit
+  options appear only when the FilmScanKit venv is present). The
+  row's subtitle is the honest contract: `Capture is 8-bit (verified
+  V550/epkowa limit); output files are upconverted after the scan.`
+  See [Output bit depth](#output-bit-depth) below.
 - **`Save to…`**: click to choose the output TIFF (suggested name
   `pickle_negatives_scan.tiff`; the last folder is remembered). Pick a
   real location — the default under `/tmp` is wiped on reboot.
 
-Scans always cover the full platen (215.9 × 297.2 mm); there is no
-crop control in this version. Place the film deliberately and crop the
-positive afterwards.
+`Start Scan` always covers the full platen (215.9 × 297.2 mm); for
+per-frame areas use the preview window (`Preview & Select Frames…`,
+described below) — it scans just the selected frame regions.
+
+### Output bit depth
+
+The `Output Bit Depth` row controls what the OUTPUT file contains —
+not what the scanner captures. Capture is always 8-bit (a verified
+V550/epkowa limitation; the owner declined the 2026-11-29 re-test, so
+ADR-0006's verdict stands); deeper files are upconversions performed
+after the scan, and the row's subtitle says exactly that: `Capture is
+8-bit (verified V550/epkowa limit); output files are upconverted
+after the scan.`
+
+- **`8-bit RGB (no conversion)`** — the scan writes straight to your
+  chosen file, byte-for-byte.
+- **`16-bit grayscale`** — each 8-bit value is widened (×257) onto
+  the full 0–65535 range and saved as a 16-bit TIFF.
+- **`48-bit RGB (16-bit per channel)`** / **`64-bit RGBA (16-bit per
+  channel)`** — 16 bits per channel, written via the FilmScanKit
+  venv's tifffile backend; these options appear only when that venv
+  is present.
+
+With a depth other than 8-bit selected, the scan itself is captured
+to `<your choice>_capture8.tiff` (for example
+`pickle_negatives_scan_capture8.tiff`) and the converted deep file
+takes the name you chose. The 8-bit capture is preserved on disk,
+never modified, and the completion status names both files — `Scan
+complete: <path> (16 × 16 × 16-bit, upconverted) — 8-bit capture
+preserved at <capture path> (<size> MiB in <seconds>s)` for a
+48-bit RGB output. Every converted file also carries the
+upconversion note in its TIFF description tag.
 
 ### Running a scan
 
@@ -170,6 +214,86 @@ success: `Scan complete: <path> (<size> MiB in <seconds>s)`, and the
 scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
+
+### The preview window (`Preview & Select Frames…`)
+
+*Screenshot: Preview window with frames selected — TODO (to be captured on a desktop session)*
+
+For scanning a strip frame by frame, click `Preview & Select Frames…`
+(next to `Start Scan`; it is enabled only when the scanner is
+healthy, and disabled while a scan or preview session is running).
+A modal window opens — `Preview — Select Frames` — and immediately
+scans a fast preview of the whole platen (~19 s at 400 dpi in the
+live verification; the preview file is disposable, at
+`~/.cache/pickle-negatives/preview.tiff`). The window's own
+buttons: `Refresh Preview` (scan a fresh preview and re-detect),
+`Detect Frames` (re-run detection on the current preview, no new
+scan), `Stop`, and `Scan Selected Frames…`.
+
+When the preview loads, the exposures of the strip are
+auto-detected and every frame starts selected, drawn as rectangles
+over the preview image and listed under "Frames" (`Each selected
+exposure scans to its own file.`). Toggle selection either way:
+click a frame's rectangle in the preview, tick or untick its
+checklist row (labels read `Frame 1 — 36.5 × 24.0 mm`), or use the
+`All` / `None` rows — the overlay and the checklist stay in sync.
+If no frames are detected, the status explains why and suggests
+adjusting the strip placement so the gaps between exposures are
+visible; re-place the film, then `Refresh Preview` or `Detect
+Frames`.
+
+**Optional multi-pass capture.** In the "Multi-pass Capture" group,
+enable `Multi-pass capture (auto-align and merge)` to scan a second
+pass at a shifted brightness, and set `Extra-pass brightness
+offset` (default −40). The second pass is automatically aligned
+with the first — translation and rotation — and the two are merged
+into ONE file per frame, fixing the misaligned multi-exposure
+layers other software produces. Capture stays 8-bit; the align and
+merge are done in software, and the individual pass files are kept
+on disk (`_p1`/`_p2` suffixes), never deleted.
+
+**Scanning.** `Scan Selected Frames…` scans the selected frames
+sequentially (the status narrates `Scanning frame 2 of 4…`); one
+frame's failure never aborts the rest. Each frame lands in the
+same folder as your chosen scan output (`Save to…` on the Scan
+page), one file per frame — `<stem>_frame01.tiff`,
+`<stem>_frame02.tiff`, … — merged into that single file when
+multi-pass is on. With `Output Bit Depth` deeper than 8-bit, the
+deep file takes the frame's name and the 8-bit product is
+preserved as `<stem>_frame01_capture8.tiff`.
+
+When the session ends, results route by count: **one** frame is
+handed to the Convert pane exactly like a completed `Start Scan`;
+**several** frames load onto the Queue pane for batch processing —
+the right home for a batch of frames.
+
+**Stop is honest.** `Stop` (or `Escape`) lets the frame in progress
+finish and stops between frames; the status confirms `stopped
+early — the frame in progress was allowed to finish`. While the
+preview window is open, the Scan page's `Start Scan` and `Preview
+& Select Frames…` stay disabled — one scanner, one session at a
+time.
+
+### Scanning limitations
+
+The same honesty as everywhere else in the app:
+
+- **Capture is 8-bit.** 16-bit transfer is a verified limitation of
+  this scanner path, not a setting; the owner declined the
+  2026-11-29 re-test, so ADR-0006's verdict stands as final. The
+  16/48/64-bit `Output Bit Depth` options are upconversions, and
+  the UI and the converted files say so.
+- **No infrared / hardware Digital ICE.** The epkowa option list
+  exposes no IR/ICE option (probed 2026-11-29). Hardware ICE is
+  unreachable on this path; dust handling stays software-only
+  (Negative Vibes, FilmScanKit). Parked as a future feature.
+- **Frame detection needs visible gaps.** With the owner's current
+  strip placement the loaded strip reads as one large region at
+  default thresholds (a small sliver at tighter thresholds — two
+  regions); individual 35 mm-style frames did not resolve cleanly
+  at the 400 dpi preview. Adjust the strip placement so the gaps
+  between frames are visible — the preview window can still scan
+  any detected region.
 
 ### Finding scans with the Library pane
 
@@ -420,9 +544,12 @@ gives you a precise record of your film stock's base density.
 ### I expected a 16-bit scan
 
 The app acquires 8-bit only — 16-bit transfer is a verified limitation
-of this scanner path, not a setting. The `Bit Depth: 8-bit (locked)`
-row says the same, and every export manifest records the limitation.
-Converters such as NegPy produce 16-bit positives from the 8-bit scan.
+of this scanner path, not a setting (the owner declined the 2026-11-29
+re-test). The `Output Bit Depth` row's subtitle says the same, and
+every export manifest records the limitation. Converters such as NegPy
+produce 16-bit positives from the 8-bit scan, and the `Output Bit
+Depth` row writes 16/48/64-bit output files — honestly labeled as
+upconversions, with the 8-bit capture preserved as `*_capture8.tiff`.
 
 ### A file was ignored when I used "Open With"
 

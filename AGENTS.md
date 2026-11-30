@@ -8,8 +8,9 @@
 - **Product:** Pickle Negatives Studio (GTK4/libadwaita film scanning application)
 - **License:** GPL-3.0 (conservative; see `docs/LEGAL_COMPLIANCE.md`)
 - **Repository:** `/home/river/Workspace/OrganizationStation/pickle-negatives/`
-- **Current release:** 0.0.1 (2026-11-29)
-- **Next release:** 1.0.1 — must not be cut until all open GitHub Issues are resolved
+- **Current release:** 1.0.1 (2026-11-29)
+- **Next release:** no fixed number yet — must not be cut until all
+  open GitHub Issues are resolved
 
 ## Roles
 
@@ -104,9 +105,16 @@ darktable is installed as a snap (`snap:darktable 5.4.0`).
 These are **not bugs** — they are documented in ADR-0006:
 
 - **16-bit acquisition fails** on the V550 via `epkowa` (bulk-write timeout,
-  `Epson (unknown model)`). Use 8-bit only.
-- **No ICE/IR channel** is exposed by SANE. Software dust only.
-- **Multi-exposure/HDR** is not available.
+  `Epson (unknown model)`). Use 8-bit only. The owner declined the
+  2026-11-29 re-test; ADR-0006's verdict is final. 16/48/64-bit OUTPUT
+  files are upconversions (`studio/depth.py`).
+- **No ICE/IR channel** is exposed by SANE (probed 2026-11-29; no IR
+  option in the epkowa list). Software dust only. Hardware ICE is
+  parked as a future feature (see `backlog/implementation_backlog.md`).
+- **Multi-exposure/HDR** has no hardware mode. Release 1.0.1 ships
+  software-emulated multi-pass: brightness-shifted passes, ECC-aligned
+  and merged (`studio/hdr.py`, ADR-0007 supersedes ADR-0006's
+  "not available" row).
 
 ## Testing
 
@@ -187,9 +195,9 @@ the GUI to defaults.
 
 ## Release policy
 
-- **0.0.1** is the current release (2026-11-29)
-- **1.0.1** is the next release — it must not be cut until ALL open GitHub
-  Issues are resolved
+- **1.0.1** is the current release (2026-11-29)
+- The next release has no fixed number yet — it must not be cut until
+  ALL open GitHub Issues are resolved
 - Every release gets a CHANGELOG.md entry and a git tag
 
 ## GitHub Issues (for future agents)

@@ -37,7 +37,6 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|-------|--------|
 | IMPL-P9 | Packaging, launcher polish, documentation | Big Pickle | In progress |
 | NAME-02 | Authenticated GitHub name check | Big Pickle | Deferred until publishing |
-| FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/pickle-negatives/issues/36)) | Boss Pickle (Block E) | In progress |
 
 ## Awaiting review
 
@@ -106,6 +105,7 @@ no implementation is authorized.
 | FRM-33 | Acquisition core — preview, per-frame, multi-pass ([GitHub #33](https://github.com/NRC2021/pickle-negatives/issues/33)) | Worker agent (Block B) | Done 2026-11-29 via PR #38: `preview_scan` (`--preview yes`, real-DPI readback), `scan_frame` (mm areas, brightness, platen clamping), `scan_frames` (sequential, failure isolation, stop_check, callbacks); 23 stubbed tests |
 | FRM-34 | Align + merge module for multi-pass scans ([GitHub #34](https://github.com/NRC2021/pickle-negatives/issues/34)) | Worker agent (Block C) | Done 2026-11-29 via PR #39: `studio/hdr.py` + venv script — cv2 ECC alignment (translation + rotation) with pure-PIL translation fallback; midrange-weighted merge, `rms_between_passes` reporting; 19 tests |
 | FRM-35 | Preview dialog + Scan page wiring ([GitHub #35](https://github.com/NRC2021/pickle-negatives/issues/35)) | Worker agent (Block D) | Done 2026-11-29 via PR #40: `PreviewDialog` with auto-detected selectable frames (snapshot-based overlay, All/None, honest stop), per-frame files with multi-pass merge + depth; Scan page Output Bit Depth ComboRow + `_capture8` post-scan hook + Preview button; 34 tests; suite 229 OK |
+| FRM-36 | Live verification, bug-fix round, release 1.0.1 ([GitHub #36](https://github.com/NRC2021/pickle-negatives/issues/36)) | Boss Pickle (Block E) | Done 2026-11-29 via PRs #37–#41: features live-verified on the real V550 (preview 18.9 s, frame scans, multi-pass align & merge, 48-bit readback), preview-flag bug fixed (#41); release 1.0.1 |
 
 ## Update rules
 
