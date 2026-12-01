@@ -40,6 +40,11 @@ DEFAULTS = {
     "contact_sheet": True,    # generate a contact sheet on export
     "export_profile": "srgb",  # ICC profile choice (issue #4)
     "custom_profile_path": None,  # ICC file for the "custom" choice
+    # Named batches (issue #105): the batch-name field and the
+    # per-batch output counter (name -> last reserved index). The
+    # counter is persisted so numbering continues across app sessions.
+    "batch_name": "",         # batch-name field (sanitised at use time)
+    "batch_counters": {},     # batch name -> last reserved index
 }
 
 
@@ -100,6 +105,23 @@ class Settings:
         """Store several settings at once with a single disk write."""
         self._data.update(mapping)
         self.save()
+
+    def reserve_batch_index(self, name) -> int:
+        """Reserve the next output index for the named batch (issue #105).
+
+        Thin persistence wrapper around the single counter-advance
+        implementation (``studio.export.reserve_batch_index``): the
+        counter advances by one, is stored under ``batch_counters``
+        and saved immediately, so numbering continues across scans and
+        across app sessions within the same batch name. Raises
+        ``ValueError`` on genuinely bad parameters.
+        """
+        from .export import reserve_batch_index as advance
+
+        counters = dict(self.get("batch_counters") or {})
+        index = advance(counters, name)
+        self.set("batch_counters", counters)
+        return index
 
     def as_dict(self):
         """A plain copy of everything currently stored."""

@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Named batches and one-click scan-and-archive** (GitHub #105,
+  OFR-004): a `Batch name (optional)` field on the Scan page
+  (sanitised into a safe folder name — traversal, separators and
+  unicode can never survive) routes every output into a matching
+  `<name>/` folder, numbered `<name>_001.tiff`, `_002`, … — one
+  persistent index per scan/exposure that continues across runs and
+  app restarts, with auxiliary files keeping the index (`_capture8`,
+  `_p1`/`_p2`, `_adjusted`). The preview window gains `Scan & Archive`
+  with a `Convert with:` engine picker: scan the ticked exposures,
+  optionally convert each finished scan with the chosen converter
+  (results into `converted/`), and archive each scan plus its
+  converted positive into its own `archive/<name>/` folder with the
+  checksum-verified manifest — with no engine the archive holds the
+  original only and the manifest records `"positive_path": null`.
+  Convert or archive failures never lose the scans. With no batch
+  name set, naming and behavior are byte-identical to before.
+
 ### Governance
 
 - ADR-0011 accepted (2026-11-30): SilverFast editing parity. It

@@ -181,6 +181,12 @@ for several).
 - **`Save to…`**: click to choose the output TIFF (suggested name
   `densilume_scan.tiff`; the last folder is remembered). Pick a
   real location — the default under `/tmp` is wiped on reboot.
+- **`Batch name (optional)`**: a name for this batch of scans (e.g.
+  band name + date). When set, every output lands in a matching
+  folder, numbered (see [Named batches](#named-batches)); when empty,
+  today's naming is kept. The name is sanitised into a safe folder
+  name — characters outside letters, digits, `.`, `_` and `-` become
+  `-`.
 
 `Start Scan` always covers the full platen (215.9 × 297.2 mm); for
 individual exposures use the preview window (`Preview`, described
@@ -224,6 +230,34 @@ success: `Scan complete: <path> (<size> MiB in <seconds>s)`, and the
 scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
+
+### Named batches
+
+Naming a batch (the `Batch name (optional)` field in Output) is for
+the "one folder per roll/session" workflow — a matching folder, every
+output numbered inside it:
+
+- The name is sanitised into a safe folder name: surrounding
+  whitespace is trimmed, runs of characters outside letters, digits,
+  `.`, `_` and `-` (spaces, accents, `/`, …) become a single `-`,
+  leading/trailing `.` and `-` are dropped, and the name is capped at
+  64 characters. `..` or `.hidden` never survive — the name can never
+  escape its folder — and if nothing valid is left the field counts
+  as empty.
+- The folder `<name>/` is created next to your chosen scan output
+  (`Save to…`), and the outputs are `<name>_001.tiff`,
+  `<name>_002.tiff`, … — one index per scan (per exposure in the
+  preview window), continuing across scans. The counter is remembered
+  across app restarts for the same batch name.
+- A failed scan never reuses or overwrites: its number is simply
+  skipped, so a gap in the numbering means a scan failed (the status
+  bar says why) — it does not mean a file went missing.
+- Auxiliary files keep the same index and their usual suffixes:
+  `<name>_001_capture8.tiff`, `<name>_001_p1.tiff` / `_p2.tiff`,
+  `<name>_001_adjusted.tiff`.
+- With the field empty (or sanitising to nothing), everything behaves
+  exactly as before: `<stem>_exposureNN.tiff` in the folder of your
+  chosen output.
 
 ### The preview window (`Preview`)
 
@@ -351,6 +385,24 @@ exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
 boxes by hand) before scanning.`
 
+**Scan & Archive.** `Scan & Archive` does three things in one action,
+in order: it scans every ticked exposure exactly like `Scan Selected
+Exposures…`; if `Convert with:` names a converter (anything but
+`None` — the list is the converter adapters the app knows) it then
+runs that converter on each finished scan, results into a
+`converted/` folder inside the batch folder; and it archives each
+scan — together with its converted positive when one exists — into
+its own `archive/<name>/` folder, with the usual checksum-verified
+copy and `export_manifest.json` (one folder per scan, so repeated
+runs never overwrite each other). Without a chosen engine the archive
+holds the original scan only, and the manifest honestly records no
+positive (`"positive_path": null`) — no positive copy is fabricated.
+A converter or archive failure never loses the scans: they stay on
+disk and the failure is reported in the status like any other
+per-exposure error. Like every other archive, the originals are only
+ever copied, never modified. `Scan & Archive` converts and archives;
+it does not tag, rename, or clean up your scans.
+
 **Output file naming.** Each exposure lands in the folder of your
 chosen scan output (`Save to…` on the Scan page), one file per
 exposure — `<stem>_exposure01.tiff`, `<stem>_exposure02.tiff`, … —
@@ -360,7 +412,11 @@ adjustments are written to a NEW `<stem>_exposureNN_adjusted.tiff`
 which then feeds the rest of the pipeline; the captures are never
 modified. With `Output Bit Depth` deeper than 8-bit, the deep file
 takes the exposure's name and the 8-bit capture is preserved as
-`<stem>_exposure01_capture8.tiff`. The completion status summarizes
+`<stem>_exposure01_capture8.tiff`. With a `Batch name` set, naming
+switches to the batch scheme (see [Named batches](#named-batches)):
+everything lands in the `<name>/` folder as `<name>_001.tiff`,
+`<name>_002.tiff`, … with the same suffixes on the same index. The
+completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, and `multi-pass exposures were
 brightness-shifted, auto-aligned and merged in software (pass files
