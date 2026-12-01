@@ -50,8 +50,22 @@ test may ever touch the real V550):
 9. ``ScanPageBatchTests`` — the Scan page's batch-name field:
    persistence and single-scan ``<name>_001.tiff`` naming.
 
+10. ``MmBoxToPxTests`` (headless, pure) — issue #107's mm -> px
+    mapping helper: the capture-geometry formula and its
+    ``ValueError`` contract on bad parameters.
+
+11. ``SplitScanSessionTests`` — issue #107 "Scan once, split into
+    exposures": exactly ONE scanner call over the union of the ticked
+    exposures' mm boxes, each crop matching its box within 1 px
+    (coordinate-marker captures), the kept ``_splitsource`` capture
+    never modified, batch AND legacy naming seams (``_capture8`` /
+    ``_adjusted`` included), stale per-exposure capture settings and
+    multi-pass hard-ignored, the disabled capture controls, honest
+    Stop before/during the capture, and Scan & Archive on the crops.
+
 Issue: https://github.com/NRC2021/densilume/issues/55
 Issue: https://github.com/NRC2021/densilume/issues/105
+Issue: https://github.com/NRC2021/densilume/issues/107
 
 Run from the repo root:
 
@@ -84,6 +98,9 @@ from studio.export import (  # noqa: E402
     reserve_batch_index,
     sanitize_batch_name,
 )
+
+# The pure mm -> px mapping (issue #107) is headless the same way.
+from studio.framedetect import mm_box_to_px  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -228,6 +245,43 @@ def default_exposure(**overrides):
     }
     exposure.update(overrides)
     return exposure
+
+
+def write_marker_tiff(path, size) -> Path:
+    """A synthetic capture whose every pixel encodes its own (x, y).
+
+    RGBA: R/G hold x big-endian 16-bit, B/A hold y likewise. The
+    split-crop tests decode a crop's ``(0, 0)`` pixel to prove which
+    region of the capture it was actually cut from (issue #107).
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    width, height = size
+    im = Image.new("RGBA", (width, height))
+    im.putdata(
+        [
+            (x >> 8, x & 0xFF, y >> 8, y & 0xFF)
+            for y in range(height)
+            for x in range(width)
+        ]
+    )
+    im.save(path, format="TIFF")
+    return path
+
+
+def read_marker_crop(path):
+    """(x0, y0, x1, y1) capture coordinates a marker crop came from.
+
+    The crop's ``(0, 0)`` pixel gives its origin inside the capture
+    and its size gives the extent — the ground truth the crop-accuracy
+    assertions compare against (issue #107).
+    """
+    with Image.open(path) as im:
+        width, height = im.size
+        r, g, b, a = im.getpixel((0, 0))
+    x0 = (r << 8) | g
+    y0 = (b << 8) | a
+    return (x0, y0, x0 + width, y0 + height)
 
 
 class _DisplayTestCase(unittest.TestCase):
@@ -2177,6 +2231,533 @@ class ScanPageBatchTests(_DisplayTestCase):
         second, _ = self.make_page()   # fresh page, same settings file
         self.assertEqual(second._batch_row.get_text(), "Band 2026")
         self.assertEqual(second._scan_config()["batch_name"], "Band 2026")
+
+
+class MmBoxToPxTests(unittest.TestCase):
+    """The pure mm -> px mapping behind split mode (issue #107)."""
+
+    def test_maps_mm_to_px_at_the_capture_resolution(self):
+        # 25.4 dpi is exactly 1 px per mm.
+        self.assertEqual(
+            mm_box_to_px((0, 0, 25.4, 50.8), (0, 0), 25.4), (0, 0, 25, 51)
+        )
+        self.assertEqual(
+            mm_box_to_px((10, 20, 5, 5), (0, 0), 254), (100, 200, 150, 250)
+        )
+
+    def test_offsets_by_the_capture_origin(self):
+        # The crop lives INSIDE a capture whose origin is (10, 10) mm.
+        self.assertEqual(
+            mm_box_to_px((40.5, 10, 15.5, 15), (10, 10), 254), (305, 0, 460, 150)
+        )
+
+    def test_bad_parameters_raise_value_error(self):
+        for mm_box, origin, dpi in (
+            ((0, 0, 10, "x"), (0, 0), 400),    # non-numeric mm
+            ((0, 0, 10, 10), (0, "y"), 400),   # non-numeric origin
+            ((0, 0, 10, 10), (0, 0), "400"),   # non-numeric dpi
+            ((0, 0, 10, 10), (0, 0), 0),       # zero dpi
+            ((0, 0, 10, 10), (0, 0), -400),    # negative dpi
+            ((0, 0, -1, 10), (0, 0), 400),     # inverted width
+            ((0, 0, 10, 0), (0, 0), 400),      # degenerate height
+            ((0, 0, 10), (0, 0), 400),         # malformed box
+            ((0, 0, 10, 10), (0,), 400),       # malformed origin
+        ):
+            with self.assertRaises(ValueError, msg=(mm_box, origin, dpi)):
+                mm_box_to_px(mm_box, origin, dpi)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SplitScanSessionTests(_DisplayTestCase):
+    """Issue #107: "Scan once, split into exposures".
+
+    Exactly ONE ``acquire.scan_frame`` call covers the union of the
+    ticked exposures' mm boxes; every exposure is then cropped out of
+    the kept capture with ``framedetect.extract_frame``. The scanner
+    is always stubbed — no test may ever touch the real V550.
+    """
+
+    #: Three mm boxes (left, top, width, height) whose union is
+    #: (10, 10, 46, 50) mm. At 254 dpi (10 px/mm) the union capture is
+    #: 460x500 px with origin (10, 10) mm.
+    THREE_BOXES = (
+        (10.0, 10.0, 20.0, 15.0),
+        (40.5, 10.0, 15.5, 15.0),
+        (10.0, 40.25, 30.0, 19.75),
+    )
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.merge_calls = []
+        self.convert_calls = []
+        self.routed = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -- stubs ------------------------------------------------------------
+
+    def install_scan_stub(self, window=None, stop_during_capture=False):
+        """A recording fake whose capture encodes pixel coordinates."""
+
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append(
+                {
+                    "path": str(output_path),
+                    "area_mm": tuple(area_mm),
+                    "brightness": brightness,
+                    "contrast": contrast,
+                    "resolution": resolution,
+                    "source": source,
+                    "film_type": film_type,
+                }
+            )
+            _left, _top, width, height = area_mm
+            size = (
+                int(round(float(width) * resolution / 25.4)),
+                int(round(float(height) * resolution / 25.4)),
+            )
+            write_marker_tiff(output_path, size)
+            self.scan_calls[-1]["md5"] = hashlib.md5(
+                Path(output_path).read_bytes()
+            ).hexdigest()
+            if stop_during_capture and window is not None:
+                window.request_stop()  # the user pressed Stop mid-capture
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_merge_stub(self):
+        def fake_merge_passes(input_paths, output_path):
+            self.merge_calls.append((list(input_paths), str(output_path)))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {"rms_between_passes": 0.0},
+            }
+
+        patcher = mock.patch.object(hdr_module, "merge_passes", fake_merge_passes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # -- helpers ----------------------------------------------------------
+
+    def make_window(self, output_name="roll.tiff", batch_name=""):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 254,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / output_name),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def set_exposures(self, window, *mm_boxes):
+        window._canvas.set_exposures(
+            [default_exposure(mm=tuple(mm)) for mm in mm_boxes]
+        )
+
+    def run_session(self, window):
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed split session never completed")
+
+    # -- the tests --------------------------------------------------------
+
+    def test_three_exposures_make_one_scan_over_the_union_box(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+
+        self.run_session(window)
+
+        # Exactly ONE scanner call, over the union of the three mm
+        # boxes, at the session's settings, with capture 0/0.
+        self.assertEqual(len(self.scan_calls), 1)
+        call = self.scan_calls[0]
+        self.assertAlmostEqual(call["area_mm"][0], 10.0)
+        self.assertAlmostEqual(call["area_mm"][1], 10.0)
+        self.assertAlmostEqual(call["area_mm"][2], 46.0)
+        self.assertAlmostEqual(call["area_mm"][3], 50.0)
+        self.assertEqual(call["brightness"], 0)
+        self.assertEqual(call["contrast"], 0)
+        self.assertEqual(call["resolution"], 254)
+
+        # The union capture is KEPT next to the crops, named after the
+        # first exposure's base — and never modified (originals rule).
+        out = self.tmp
+        splitsource = out / "roll_exposure01_splitsource.tiff"
+        self.assertTrue(splitsource.is_file())
+        self.assertEqual(
+            hashlib.md5(splitsource.read_bytes()).hexdigest(), call["md5"]
+        )
+        for name in (
+            "roll_exposure01.tiff",
+            "roll_exposure02.tiff",
+            "roll_exposure03.tiff",
+        ):
+            self.assertTrue((out / name).is_file(), name)
+        self.assertEqual(
+            self.routed,
+            [
+                [
+                    str(out / "roll_exposure01.tiff"),
+                    str(out / "roll_exposure02.tiff"),
+                    str(out / "roll_exposure03.tiff"),
+                ]
+            ],
+        )
+        status = window._status_label.get_text()
+        self.assertIn("one capture was split into 3 files", status)
+        self.assertIn("multi-pass were not applied", status)
+
+    def test_crops_match_their_mm_boxes_within_one_pixel(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+
+        self.run_session(window)
+
+        origin = (10.0, 10.0)   # the union capture's mm origin
+        for nn, (left, top, width, height) in enumerate(
+            self.THREE_BOXES, start=1
+        ):
+            expected = (
+                (left - origin[0]) * 254 / 25.4,
+                (top - origin[1]) * 254 / 25.4,
+                (left + width - origin[0]) * 254 / 25.4,
+                (top + height - origin[1]) * 254 / 25.4,
+            )
+            actual = read_marker_crop(self.tmp / f"roll_exposure{nn:02d}.tiff")
+            for got, want in zip(actual, expected):
+                self.assertLessEqual(
+                    abs(got - want),
+                    1.0,
+                    f"exposure {nn}: crop {actual} vs expected {expected}",
+                )
+
+    def test_split_uses_the_legacy_naming_seam(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="")
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        self.run_session(window)
+
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertTrue((out / "roll_exposure02.tiff").is_file())
+        self.assertTrue((out / "roll_exposure01_splitsource.tiff").is_file())
+        self.assertFalse((out / "roll").exists())
+
+    def test_split_uses_the_batch_naming_seam(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        self.run_session(window)
+
+        folder = self.tmp / "Gig-2026"   # sanitised folder name
+        self.assertTrue((folder / "Gig-2026_001.tiff").is_file())
+        self.assertTrue((folder / "Gig-2026_002.tiff").is_file())
+        self.assertTrue((folder / "Gig-2026_001_splitsource.tiff").is_file())
+        self.assertEqual(
+            self.scan_calls[0]["path"],
+            str(folder / "Gig-2026_001_splitsource.tiff"),
+        )
+
+        # The persistent batch counter continues across sessions.
+        second = self.make_window(batch_name="Gig 2026")
+        second._split_check.set_active(True)
+        self.set_exposures(second, self.THREE_BOXES[0])
+        self.run_session(second)
+        self.assertTrue((folder / "Gig-2026_003.tiff").is_file())
+        self.assertTrue((folder / "Gig-2026_003_splitsource.tiff").is_file())
+
+    def test_split_capture8_and_adjusted_follow_the_seam(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        window._canvas.exposures[0]["levels"] = (0, 0.5, 255)
+
+        self.run_session(window)
+
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01_capture8.tiff").is_file())
+        self.assertTrue((out / "roll_exposure01_adjusted.tiff").is_file())
+        self.assertTrue((out / "roll_exposure02_capture8.tiff").is_file())
+        self.assertFalse((out / "roll_exposure02_adjusted.tiff").exists())
+        self.assertEqual(
+            self.convert_calls,
+            [
+                (
+                    str(out / "roll_exposure01_adjusted.tiff"),
+                    str(out / "roll_exposure01.tiff"),
+                    "16-gray",
+                ),
+                (
+                    str(out / "roll_exposure02_capture8.tiff"),
+                    str(out / "roll_exposure02.tiff"),
+                    "16-gray",
+                ),
+            ],
+        )
+        self.assertEqual(
+            self.routed,
+            [
+                [
+                    str(out / "roll_exposure01.tiff"),
+                    str(out / "roll_exposure02.tiff"),
+                ]
+            ],
+        )
+
+    def test_split_ignores_stale_capture_settings_and_multipass(self):
+        self.install_scan_stub()
+        self.install_merge_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        for exposure in window._canvas.exposures:
+            exposure["brightness"] = 25
+            exposure["contrast"] = -10
+            exposure["multipass"] = -40
+
+        self.run_session(window)
+
+        # Stale per-exposure values are hard-ignored: the ONE capture
+        # is 0/0 and multi-pass never runs (no pass files, no merge).
+        self.assertEqual(len(self.scan_calls), 1)
+        self.assertEqual(self.scan_calls[0]["brightness"], 0)
+        self.assertEqual(self.scan_calls[0]["contrast"], 0)
+        self.assertEqual(self.merge_calls, [])
+        out = self.tmp
+        for name in (
+            "roll_exposure01_p1.tiff",
+            "roll_exposure01_p2.tiff",
+            "roll_exposure02_p1.tiff",
+            "roll_exposure02_p2.tiff",
+        ):
+            self.assertFalse((out / name).exists(), name)
+        self.assertEqual(len(self.routed[0]), 2)
+
+    def test_split_disables_capture_controls_and_restores_them(self):
+        window = self.make_window()
+        controls = (
+            window._brightness_row,
+            window._contrast_row,
+            window._multi_switch,
+        )
+        # The option ships OFF: the controls are exactly as before.
+        for widget in controls:
+            self.assertTrue(widget.get_sensitive())
+
+        window._split_check.set_active(True)
+        self.assertIn(
+            "cropped per exposure", window._split_check.get_tooltip_text()
+        )
+        self.assertIn("multi-pass", window._split_check.get_tooltip_text())
+        for widget in controls:
+            self.assertFalse(widget.get_sensitive(), widget)
+        self.assertIn(
+            "scanner capture settings",
+            window._brightness_row.get_tooltip_text(),
+        )
+        self.assertIn(
+            "scanner capture settings", window._contrast_row.get_tooltip_text()
+        )
+        self.assertIn(
+            "several captures", window._multi_switch.get_tooltip_text()
+        )
+
+        # Turning the option off restores controls and tooltips.
+        window._split_check.set_active(False)
+        for widget in controls:
+            self.assertTrue(widget.get_sensitive())
+        self.assertEqual(
+            window._brightness_row.get_tooltip_text(),
+            "Brightness shift for this exposure, -100 to 100",
+        )
+        self.assertEqual(
+            window._contrast_row.get_tooltip_text(),
+            "Contrast shift for this exposure, -100 to 100",
+        )
+        self.assertIsNone(window._multi_switch.get_tooltip_text())
+
+    def test_stop_before_the_capture_makes_no_scanner_call(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        # The user presses Stop while the session computes the scan
+        # area — i.e. strictly before the capture starts.
+        real = preview_window_module.mm_to_scan_area_v2
+
+        def stop_then_real(mm_box, bounds):
+            window._stop_requested = True
+            return real(mm_box, bounds)
+
+        patcher = mock.patch.object(
+            preview_window_module, "mm_to_scan_area_v2", stop_then_real
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.run_session(window)
+
+        self.assertEqual(self.scan_calls, [])   # not one scanner call
+        self.assertEqual(self.routed, [])
+        self.assertFalse((self.tmp / "roll_exposure01_splitsource.tiff").exists())
+        status = window._status_label.get_text()
+        self.assertIn("No exposures were scanned", status)
+        self.assertIn("stopped before the capture started", status)
+
+    def test_stop_during_the_capture_still_splits_it(self):
+        window = self.make_window()
+        self.install_scan_stub(window=window, stop_during_capture=True)
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+
+        self.run_session(window)
+
+        # The capture finished (hardware honesty) and every crop was
+        # produced from it — crops are free.
+        self.assertEqual(len(self.scan_calls), 1)
+        out = self.tmp
+        for name in (
+            "roll_exposure01.tiff",
+            "roll_exposure02.tiff",
+            "roll_exposure03.tiff",
+        ):
+            self.assertTrue((out / name).is_file(), name)
+        self.assertEqual(len(self.routed[0]), 3)
+        status = window._status_label.get_text()
+        self.assertIn("the capture completed and was split into 3 files", status)
+        self.assertNotIn("stopped early", status)
+
+    def test_the_splitsource_capture_is_never_modified_by_cropping(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+        window._canvas.exposures[0]["levels"] = (10, 1.5, 250)
+        window._canvas.exposures[0]["grain"] = 3
+
+        self.run_session(window)
+
+        # Crops + adjustments + depth conversion ran — the kept union
+        # capture is byte-identical to what the scanner wrote.
+        splitsource = self.tmp / "roll_exposure01_splitsource.tiff"
+        self.assertTrue(splitsource.is_file())
+        self.assertEqual(
+            hashlib.md5(splitsource.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+
+    def test_scan_and_archive_splits_once_and_archives_the_crops(self):
+        engine = StubAdapter()
+        patcher = mock.patch.object(
+            preview_window_module, "get_all_adapters", lambda: [engine]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        window._split_check.set_active(True)
+        window._engine_dropdown.set_selected(1)   # the stub engine
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        window._scan_archive_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed split archive never completed")
+
+        self.assertEqual(len(self.scan_calls), 1)   # still ONE capture
+        folder = self.tmp / "Gig-2026"
+        for base in ("Gig-2026_001", "Gig-2026_002"):
+            self.assertTrue((folder / f"{base}.tiff").is_file())
+            archive = folder / "archive" / base
+            self.assertTrue((archive / f"{base}.tiff").is_file())
+            self.assertTrue((archive / f"{base}_positive.tiff").is_file())
+        # The kept capture is not a scan output: never converted,
+        # never archived.
+        self.assertTrue((folder / "Gig-2026_001_splitsource.tiff").is_file())
+        self.assertFalse((folder / "archive" / "Gig-2026_001_splitsource").exists())
+        self.assertFalse(
+            (folder / "converted" / "Gig-2026_001_splitsource_positive.tiff").exists()
+        )
+        self.assertIn("archived 2 scan(s)", window._status_label.get_text())
 
 
 if __name__ == "__main__":
