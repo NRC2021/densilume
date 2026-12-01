@@ -70,6 +70,7 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 - [ADR-0004 — canonical project name](docs/decisions/ADR-0004-project-name.md)
 - [ADR-0005 — implementation authorization](docs/decisions/ADR-0005-implementation-authorization.md)
 - [ADR-0006 — scope and SilverFast parity limits](docs/decisions/ADR-0006-scope-and-parity.md)
+- [SilverFast editing parity — gap analysis and plan](docs/plans/silverfast-parity.md) (proposed; [ADR-0011](docs/decisions/ADR-0011-silverfast-editing-parity.md))
 - [Implementation plan](docs/plans/densilume.md)
 - [Existing converter trials](research/converter_trials.md)
 - [Proposed architecture](ARCHITECTURE.md)
