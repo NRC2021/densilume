@@ -7,6 +7,16 @@ and fuses them into ONE aligned file per frame. Capture is 8-bit
 (verified V550/epkowa limit, ADR-0006), so merged output stays 8-bit —
 deeper output files are ``studio/depth.py``'s job, not this one's.
 
+Issue #106 adds MULTI-SAMPLING: ``average_passes`` aligns N passes
+captured at IDENTICAL settings to pass 0 with the SAME registration
+(``align_passes``, or its venv-script equivalent ``align_to_reference``)
+and merges them per pixel by MEAN or MEDIAN — noise reduction by
+averaging N passes, the noise falling by about √N. Its report records
+per-pass alignment (``dx``/``dy``/``method``/``converged``) and a noise
+estimate: ``noise_single_pass`` is the mean per-channel stddev of
+``(pass_i − pass_j)`` over the aligned pass pairs divided by √2, and
+``noise_expected_merged`` is that divided by √N.
+
 Two backends behind one never-raise contract (error dicts, exactly
 like ``studio/framedetect.py``):
 
@@ -38,6 +48,10 @@ mean of the passes instead.
 
 Conventions shared with ``hdr_venv_script.py`` and asserted by
 ``tests/test_hdr.py``:
+
+- Every entry point is never-raise (error dicts) EXCEPT the pure
+  parameter contract: ``average_passes(..., mode=...)`` raises
+  ``ValueError`` for an unknown mode before anything else happens.
 
 - ``dx``/``dy`` are the CONTENT displacement of the moving image
   relative to the reference, in full-resolution pixels:
@@ -71,7 +85,9 @@ Run from the repo root:
 import json
 import math
 import os
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageStat
@@ -112,6 +128,14 @@ WEIGHT_FLOOR = 0.02
 
 #: TIFF ImageDescription stamped onto merged output (spec wording).
 MERGE_DESCRIPTION = "Merged from {count} aligned passes (Densilume Studio)"
+
+#: TIFF ImageDescription stamped onto averaged output (issue #106).
+AVERAGED_DESCRIPTION = (
+    "Averaged from {count} aligned passes ({mode}, Densilume Studio)"
+)
+
+#: Averaging modes ``average_passes`` accepts (issue #106).
+AVERAGE_MODES = ("mean", "median")
 
 #: Module-level cache for :func:`venv_available`.
 _VENV_CACHE = None
@@ -195,6 +219,74 @@ def merge_passes(input_paths, output_path):
                 "(cv2/numpy backend); the PIL fallback handles two passes only"
             )
         return _merge_pil(paths[0], paths[1], output_path)
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e),
+            "method": "venv" if venv_available() else "pil",
+            "report": {},
+        }
+
+
+def average_passes(input_paths, output_path, mode="mean"):
+    """Align every pass to pass 0 and average them into one 8-bit RGB TIFF.
+
+    Noise reduction by averaging N passes (issue #106): the passes are
+    captured at IDENTICAL settings, aligned to pass 0 with the EXISTING
+    registration (:func:`align_passes` on the PIL path, the venv
+    script's shared ``align_to_reference`` on the venv path — never a
+    new registration implementation), then merged per pixel by ``mean``
+    or ``median`` per ``mode``.
+
+    Returns ``{"success": bool, "error": None|str, "method":
+    "venv"|"pil", "report": dict}`` — the same shape as
+    :func:`merge_passes`. ``report`` records ``mode``, ``pass_count``,
+    ``alignments`` (one record per pass: ``index``/``dx``/``dy``/
+    ``method``/``converged`` from the alignment; pass 0 is the
+    reference and records ``method: "reference"`` with zero shift),
+    ``noise_single_pass`` (mean per-channel stddev of ``pass_i −
+    pass_j`` over the aligned pass pairs, divided by √2 — the estimated
+    noise σ of one pass) and ``noise_expected_merged``
+    (``noise_single_pass / sqrt(pass_count)``).
+
+    Backend contract: the venv path handles mean and median for any N;
+    the pure-PIL fallback handles mean for ANY N (an exact running
+    mean) and median for exactly two passes (median of two == mean);
+    median of more than two passes without the venv is an honest
+    failure result whose ``error`` says so. Apart from the pure
+    parameter contract — an unknown ``mode`` raises ``ValueError``
+    before anything else — this function never raises: too few inputs
+    and mismatched sizes are failure results, mirroring
+    :func:`merge_passes`'s conventions. Inputs are only ever read; the
+    averaged image is a NEW file at ``output_path`` and no sidecar
+    files are left behind.
+    """
+    if mode not in AVERAGE_MODES:
+        raise ValueError(
+            f"average_passes mode must be one of {AVERAGE_MODES}, got {mode!r}"
+        )
+    try:
+        paths = [str(p) for p in input_paths]
+        if len(paths) < 2:
+            raise ValueError(
+                "average_passes needs at least two input passes, got "
+                f"{len(paths)}"
+            )
+        for index, path in enumerate(paths):
+            _require_readable(path, f"input pass {index}")
+        _require_new_output(output_path, paths)
+        _ensure_parent(output_path)
+        _require_matching_sizes(paths)
+        if venv_available():
+            return _average_venv(paths, output_path, mode)
+        if mode == "median" and len(paths) > 2:
+            raise ValueError(
+                "median of more than two passes requires the filmscan venv "
+                "(numpy backend); the PIL fallback averages any number of "
+                "passes and covers the median of exactly two (median of two "
+                "== mean)"
+            )
+        return _average_pil(paths, output_path, mode)
     except Exception as e:
         return {
             "success": False,
@@ -298,6 +390,28 @@ def _merge_venv(paths, output_path):
             "report": outcome["report"]}
 
 
+def _average_venv(paths, output_path, mode):
+    """Average via the venv worker: align all passes to pass 0 (ECC),
+    merge by mean or median (numpy), report per-pass alignment + noise.
+
+    The worker's ``average`` entry reuses the SAME ``align_to_reference``
+    registration its ``merge`` entry uses — never a new implementation.
+    """
+    script_args = [
+        "average", str(output_path), "--ref", "0", "--mode", mode,
+    ] + paths
+    outcome = _run_venv(script_args)
+    if outcome["error"] is not None:
+        return {"success": False, "error": outcome["error"],
+                "method": "venv", "report": {}}
+    if not os.path.isfile(str(output_path)):
+        return {"success": False,
+                "error": "venv backend reported success but wrote no output",
+                "method": "venv", "report": {}}
+    return {"success": True, "error": None, "method": "venv",
+            "report": outcome["report"]}
+
+
 def _align_failure(message):
     """A full align contract dict for a failed venv run."""
     return {
@@ -367,6 +481,71 @@ def _merge_pil(reference_path, moving_path, output_path):
         "rms_between_passes": _pil_rms_between(reference, moving),
         "converged": True,
         "reference_index": 0,
+    }
+    return {"success": True, "error": None, "method": "pil", "report": report}
+
+
+def _average_pil(paths, output_path, mode):
+    """Align every pass to pass 0 with :func:`align_passes`, then average.
+
+    Pure stdlib+PIL. The alignment reuses the existing
+    :func:`align_passes` per pass (its aligned products go to a private
+    temp directory that is removed again — no sidecar files survive).
+    The merge is an exact running mean, ``acc = Image.blend(acc,
+    pass_i, 1 / (i + 1))``, valid for ANY pass count; ``mode`` may only
+    reach here as ``"median"`` with exactly two passes, whose median IS
+    the mean, so one code path covers both honestly.
+
+    ``alignments`` records come straight from :func:`align_passes`
+    (``method`` is ``"pil-translation"`` on this path); pass 0 is the
+    reference and records zero shift with ``method: "reference"``.
+    """
+    with Image.open(str(paths[0])) as im:
+        reference = im.convert("RGB")
+    aligned = [reference]
+    alignments = [_reference_alignment_record(0)]
+    scratch = tempfile.mkdtemp(prefix="hdr-average-")
+    try:
+        for index, path in enumerate(paths[1:], start=1):
+            scratch_path = os.path.join(scratch, f"aligned_{index}.tiff")
+            result = align_passes(paths[0], path, scratch_path)
+            if not result.get("success"):
+                return {
+                    "success": False,
+                    "error": (
+                        f"pass {index} alignment failed: {result.get('error')}"
+                    ),
+                    "method": "pil",
+                    "report": {},
+                }
+            with Image.open(result["output_path"]) as im:
+                im.load()
+                aligned.append(im.convert("RGB"))
+            alignments.append({
+                "index": index,
+                "dx": float(result["dx"]),
+                "dy": float(result["dy"]),
+                "method": result["method"],
+                "converged": bool(result["converged"]),
+            })
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+    merged = aligned[0]
+    for count, image in enumerate(aligned[1:], start=2):
+        merged = Image.blend(merged, image, 1.0 / count)
+    _save_tiff(
+        merged,
+        output_path,
+        description=AVERAGED_DESCRIPTION.format(count=len(paths), mode=mode),
+    )
+    noise_single = _noise_single_pass(aligned)
+    report = {
+        "mode": mode,
+        "pass_count": len(paths),
+        "alignments": alignments,
+        "noise_single_pass": noise_single,
+        "noise_expected_merged": noise_single / math.sqrt(len(paths)),
     }
     return {"success": True, "error": None, "method": "pil", "report": report}
 
@@ -551,7 +730,63 @@ def _pil_rms_between(reference_rgb, moving_rgb):
     return float(ImageStat.Stat(diff).rms[0])
 
 
+def _reference_alignment_record(index):
+    """The ``alignments`` record of a run's reference pass (never moved)."""
+    return {
+        "index": index,
+        "dx": 0.0,
+        "dy": 0.0,
+        "method": "reference",
+        "converged": True,
+    }
+
+
+def _noise_single_pass(aligned_images):
+    """Estimated noise σ of one pass from the aligned passes.
+
+    Mean over aligned pass pairs ``(i, j)`` and channels of the stddev
+    of the SIGNED difference ``pass_i − pass_j``, divided by √2 (two
+    independent passes each carrying noise σ differ with stddev σ·√2).
+
+    The signed-difference stddev uses the exact identity
+    ``std(D)² = rms(|D|)² − mean(D)²`` with ``mean(D) = mean(pass_i) −
+    mean(pass_j)`` — pure PIL ``ImageStat``, no pixel loops, and no
+    clamping bias from an abs-difference shortcut.
+    """
+    total = 0.0
+    samples = 0
+    for first in range(len(aligned_images)):
+        for second in range(first + 1, len(aligned_images)):
+            for channel in range(3):
+                left = aligned_images[first].getchannel(channel)
+                right = aligned_images[second].getchannel(channel)
+                rms = ImageStat.Stat(ImageChops.difference(left, right)).rms[0]
+                delta = (
+                    ImageStat.Stat(left).mean[0] - ImageStat.Stat(right).mean[0]
+                )
+                total += math.sqrt(max(0.0, rms * rms - delta * delta))
+                samples += 1
+    if not samples:
+        return 0.0
+    return (total / samples) / math.sqrt(2.0)
+
+
 # --- shared helpers -----------------------------------------------------
+
+
+def _require_matching_sizes(paths):
+    """Raise ValueError when passes differ in size (merge conventions)."""
+    reference_size = None
+    for path in paths:
+        with Image.open(str(path)) as im:
+            size = im.size
+        if reference_size is None:
+            reference_size = size
+        elif size != reference_size:
+            raise ValueError(
+                f"pass sizes differ: {reference_size} vs {size}"
+            )
+    return reference_size
 
 
 def _require_readable(path, label):

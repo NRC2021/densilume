@@ -30,6 +30,11 @@ Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
   Per-exposure scanner brightness/contrast and multi-pass cannot
   apply in that mode (one capture / several captures needed) and the
   UI says so; the kept ``_splitsource`` capture is never modified.
+- Multi-sampling (issue #106) is exactly what its label says: noise
+  reduction by averaging N identical passes, aligned and averaged in
+  software (the noise falls by about √N at N passes of scan time).
+  It supersedes multi-pass per exposure and cannot apply in split
+  mode (one capture cannot be multi-sampled).
 
 The scan settings (resolution/source/film-type/depth/output path/
 batch name) come from the Scan page via ``set_scan_config``; scan
@@ -117,6 +122,49 @@ SPLIT_MULTIPASS_TOOLTIP = (
     "Not available in \"Scan once, split into exposures\" mode — "
     "multi-pass needs several captures of the same exposure."
 )
+
+#: Multi-sampling (issue #106): noise reduction by averaging N passes.
+#: Honest label + trade-off. NO "AI", "ICE", "infrared" or trademark
+#: wording anywhere.
+MULTISAMPLE_TITLE = "Noise reduction by averaging"
+#: Combo items ↔ the exposure dict's ``"multisample"`` value.
+MULTISAMPLE_VALUES = (None, 2, 4, 8)
+MULTISAMPLE_LABELS = ["Off", "2 passes", "4 passes", "8 passes"]
+MULTISAMPLE_TOOLTIP = (
+    "Noise reduction by averaging N passes: identical passes are "
+    "aligned and averaged, the noise falls by about \u221aN (about half "
+    "at 4 passes), and it costs N scanner passes of scan time. "
+    "Capture stays 8-bit; the align and average are software."
+)
+#: Why the multi-pass controls grey out while multi-sampling is on.
+MULTIPASS_SUPERSEDED_TOOLTIP = (
+    "Multi-sampling supersedes multi-pass here: N identical passes are "
+    "aligned and averaged instead of brightness-shifted passes."
+)
+#: Why the multi-sampling row greys out in split mode.
+SPLIT_MULTISAMPLE_TOOLTIP = (
+    "Not available in \"Scan once, split into exposures\" mode — "
+    "multi-sampling needs several captures, and one capture cannot be "
+    "multi-sampled."
+)
+
+
+def single_frame_output_pattern(directory, base):
+    """One-frame ``acquire.scan_frames`` output pattern for a base name.
+
+    ``scan_frames`` validates that its ``output_pattern`` contains an
+    ``{index}`` field — ``acquire._frame_output_path`` formats the frame
+    number into it and inserts the ``_pN`` pass suffix before the
+    extension. One exposure per call means the frame number is always
+    1, while the naming seam (issues #105/#106) fixes the files at
+    ``<base>.tiff`` / ``<base>_pN.tiff`` — so the ``{index}`` field must
+    render to NOTHING. ``{index!s:.0s}`` does exactly that: ``str(1)``
+    truncated to zero characters (a format spec's precision is a
+    string's maximum length). The pattern therefore passes
+    ``scan_frames``' validation and the pass files land precisely on
+    the naming seam, with no renaming step.
+    """
+    return os.path.join(str(directory), "{index!s:.0s}" + f"{base}.tiff")
 
 
 def adjustment_steps(exposure):
@@ -535,6 +583,21 @@ class PreviewWindow(Adw.Window):
         self._offset_row.connect("notify::value", self._on_offset_changed)
         self._settings_group.add(self._offset_row)
 
+        # Noise reduction by averaging N passes (issue #106). Honest
+        # label: what it does, the √N law, and the N-passes cost.
+        self._multisample_row = Adw.ComboRow(title=MULTISAMPLE_TITLE)
+        multisample_model = Gtk.StringList()
+        for label in MULTISAMPLE_LABELS:
+            multisample_model.append(label)
+        self._multisample_row.set_model(multisample_model)
+        self._multisample_row.set_selected(0)
+        self._multisample_row.set_tooltip_text(MULTISAMPLE_TOOLTIP)
+        _set_accessible_label(self._multisample_row, MULTISAMPLE_TITLE)
+        self._multisample_row.connect(
+            "notify::selected", self._on_multisample_changed
+        )
+        self._settings_group.add(self._multisample_row)
+
         # Histogram + levels (markers are the levels sliders).
         levels_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6
@@ -657,7 +720,8 @@ class PreviewWindow(Adw.Window):
         # --- scan once, split (issue #107) -------------------------------
         # The scanner-capture controls swap their tooltips and grey out
         # while the option is on (one capture cannot carry per-exposure
-        # brightness/contrast; multi-pass needs several captures).
+        # brightness/contrast; multi-pass and multi-sampling need
+        # several captures).
         self._capture_control_tooltips = {
             self._brightness_row: (
                 self._brightness_row.get_tooltip_text(),
@@ -667,14 +731,16 @@ class PreviewWindow(Adw.Window):
                 self._contrast_row.get_tooltip_text(),
                 SPLIT_CAPTURE_TOOLTIP,
             ),
-            self._multi_switch: (
-                self._multi_switch.get_tooltip_text(),
-                SPLIT_MULTIPASS_TOOLTIP,
+            self._multisample_row: (
+                self._multisample_row.get_tooltip_text(),
+                SPLIT_MULTISAMPLE_TOOLTIP,
             ),
         }
-        # The extra-pass brightness offset is a multi-pass control
-        # too, but its sensitivity is multipass-conditional, so it is
-        # handled separately in _on_split_toggled (issue #107).
+        # The multi-pass controls (switch + extra-pass offset) answer to
+        # TWO greying conditions — split mode and multi-sampling
+        # superseding them (issues #107/#106) — so they are composed in
+        # _update_multipass_controls instead of the loop above.
+        self._multi_switch_original_tooltip = self._multi_switch.get_tooltip_text()
         self._offset_row_original_tooltip = self._offset_row.get_tooltip_text()
         self._split_check = Gtk.CheckButton(label=SPLIT_SCAN_LABEL)
         self._split_check.set_tooltip_text(SPLIT_SCAN_TOOLTIP)
@@ -1117,6 +1183,12 @@ class PreviewWindow(Adw.Window):
         try:
             self._brightness_row.set_value(int(exposure.get("brightness") or 0))
             self._contrast_row.set_value(int(exposure.get("contrast") or 0))
+            multisample = exposure.get("multisample")
+            self._multisample_row.set_selected(
+                MULTISAMPLE_VALUES.index(multisample)
+                if multisample in MULTISAMPLE_VALUES
+                else 0
+            )
             multipass = exposure.get("multipass")
             self._multi_switch.set_active(multipass is not None)
             self._offset_row.set_value(
@@ -1136,9 +1208,7 @@ class PreviewWindow(Adw.Window):
             )
         finally:
             self._loading = False
-        self._offset_row.set_sensitive(
-            multipass is not None and not self._split_check.get_active()
-        )
+        self._update_multipass_controls()
         self._heal_sensitivity_row.set_sensitive(bool(exposure.get("heal")))
         self._refresh_histogram(exposure)
         self._update_wb_row(exposure)
@@ -1177,7 +1247,59 @@ class PreviewWindow(Adw.Window):
             exposure["multipass"] = int(self._offset_row.get_value())
         else:
             exposure["multipass"] = None
-        self._offset_row.set_sensitive(row.get_active())
+        self._update_multipass_controls()
+
+    def _on_multisample_changed(self, row, param):
+        """Store the per-exposure multi-sampling choice (issue #106).
+
+        ``Off``/``2 passes``/``4 passes``/``8 passes`` map to
+        ``None``/``2``/``4``/``8`` on the exposure dict. Setting a pass
+        count supersedes multi-pass (the worker hard-ignores stale
+        multipass values) and greys the multi-pass controls out.
+        """
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is None:
+            return
+        index = int(row.get_selected())
+        exposure["multisample"] = (
+            MULTISAMPLE_VALUES[index]
+            if 0 <= index < len(MULTISAMPLE_VALUES)
+            else None
+        )
+        self._update_multipass_controls()
+
+    def _update_multipass_controls(self):
+        """Multi-pass controls answer to TWO greying conditions.
+
+        They grey out in split mode (issue #107 — multi-pass needs
+        several captures) AND while the exposure multi-samples (issue
+        #106 — multi-sampling supersedes multi-pass); the tooltips say
+        which applies. The extra-pass offset additionally stays grey
+        until multi-pass is actually switched on.
+        """
+        exposure = self._selected_exposure()
+        multisample = (exposure or {}).get("multisample")
+        split = self._split_check.get_active()
+        superseded = multisample is not None
+        if split:
+            note = SPLIT_MULTIPASS_TOOLTIP
+        elif superseded:
+            note = MULTIPASS_SUPERSEDED_TOOLTIP
+        else:
+            note = None
+        self._multi_switch.set_sensitive(not split and not superseded)
+        self._multi_switch.set_tooltip_text(
+            note if note is not None else self._multi_switch_original_tooltip
+        )
+        multipass = exposure.get("multipass") if exposure is not None else None
+        self._offset_row.set_sensitive(
+            (multipass is not None) and not split and not superseded
+        )
+        self._offset_row.set_tooltip_text(
+            note if note is not None else self._offset_row_original_tooltip
+        )
 
     def _on_offset_changed(self, row, param):
         if self._loading:
@@ -1451,30 +1573,22 @@ class PreviewWindow(Adw.Window):
     def _on_split_toggled(self, check):
         """Toggle "Scan once, split into exposures" (issue #107).
 
-        While the option is on, the per-exposure brightness, contrast
-        and multi-pass controls are insensitive and explain why: they
-        are scanner capture settings (or need several captures) and
-        cannot apply to one shared capture. Turning the option off
-        restores the controls and their tooltips exactly. The worker
-        path additionally hard-ignores stale values in split mode
-        (capture 0/0, single pass).
+        While the option is on, the per-exposure brightness, contrast,
+        multi-pass and multi-sampling controls are insensitive and
+        explain why: they are scanner capture settings (or need several
+        captures) and cannot apply to one shared capture. Turning the
+        option off restores the controls and their tooltips exactly.
+        The worker path additionally hard-ignores stale values in split
+        mode (capture 0/0, single pass).
         """
         split = bool(check.get_active())
         for widget, (original, note) in self._capture_control_tooltips.items():
             widget.set_sensitive(not split)
             widget.set_tooltip_text(note if split else original)
-        # The extra-pass brightness offset only matters when
-        # multi-pass runs, so it greys out too — and comes back with
-        # the multipass-conditional state of the selected exposure.
-        exposure = self._selected_exposure()
-        multipass = (
-            exposure.get("multipass") if exposure is not None else None
-        )
-        self._offset_row.set_sensitive((multipass is not None) and not split)
-        self._offset_row.set_tooltip_text(
-            SPLIT_MULTIPASS_TOOLTIP if split
-            else self._offset_row_original_tooltip
-        )
+        # The multi-pass controls answer to split mode AND to
+        # multi-sampling superseding them (issues #107/#106) — composed
+        # here so a stale multipass value can never re-enable them.
+        self._update_multipass_controls()
 
     def _on_scan_exposures(self, button):
         """Scan every ticked exposure to its own file."""
@@ -1598,11 +1712,24 @@ class PreviewWindow(Adw.Window):
         per exposure reserved at write time. ``post`` (Scan & Archive)
         optionally converts and archives the finished scans after the
         loop — its failures land in ``errors`` and never lose a scan.
+
+        Issue #106 adds multi-sampling: when the exposure sets
+        ``multisample`` (2/4/8) it SUPERSEDES multi-pass (stale
+        multipass values are hard-ignored and their controls greyed
+        out) — one ``acquire.scan_frames`` call captures N passes at
+        IDENTICAL settings into ``<base>_p1.._pN.tiff`` and
+        ``hdr.average_passes`` merges them into the session's
+        ``target_path`` (the same seam multi-pass merges into). The
+        merge report (per-pass alignment + noise estimate) lands in
+        the session info as ``"multisample"`` entries; no sidecar
+        files are written. With ``multisample`` unset every behavior
+        is byte-identical to before.
         """
         outputs = []
         output_nns = []
         errors = []
         settings_used = []
+        multisample_reports = []
         stopped = False
         multipass_used = False
         total = len(selected)
@@ -1617,7 +1744,13 @@ class PreviewWindow(Adw.Window):
                 mm = mm_to_scan_area_v2(exposure.get("mm"), bounds)
                 brightness = int(exposure.get("brightness") or 0)
                 contrast = int(exposure.get("contrast") or 0)
-                multipass = exposure.get("multipass")
+                multisample = exposure.get("multisample")
+                if multisample is not None:
+                    # Multi-sampling supersedes multi-pass (issue #106)
+                    # — stale multipass values are hard-ignored.
+                    multipass = None
+                else:
+                    multipass = exposure.get("multipass")
 
                 if batch_name:
                     # Named batch (issue #105): one persistent index
@@ -1639,42 +1772,103 @@ class PreviewWindow(Adw.Window):
                     target_path = final_path
 
                 try:
-                    if multipass is not None:
-                        pass_paths = (
-                            os.path.join(out_dir, f"{base}_p1.tiff"),
-                            os.path.join(out_dir, f"{base}_p2.tiff"),
+                    if multisample is not None:
+                        # Noise reduction by averaging N identical
+                        # passes (issue #106): ONE scan_frames call
+                        # captures all N passes at identical settings
+                        # (the compact int form when contrast is 0),
+                        # and the naming seam keeps <base>_p1.._pN.tiff.
+                        pass_count = int(multisample)
+                        pass_spec = (
+                            brightness
+                            if contrast == 0
+                            else {"brightness": brightness, "contrast": contrast}
                         )
-                        pass_settings = (
-                            (brightness, contrast),
-                            (brightness + int(multipass), contrast),
-                        )
-                    else:
-                        pass_paths = (target_path,)
-                        pass_settings = ((brightness, contrast),)
-
-                    scanned = []
-                    for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
-                        if self._stop_requested:
-                            stopped = True
-                            break
                         GLib.idle_add(
                             self.set_status,
-                            f"Scanning exposure {nn} of {total}…",
+                            f"Scanning exposure {nn} of {total} — "
+                            f"{pass_count} passes for noise reduction…",
                         )
-                        acquire.scan_frame(
-                            pass_path,
-                            mm,
-                            pass_b,
-                            contrast=pass_c,
+                        outcome = acquire.scan_frames(
+                            [mm],
+                            single_frame_output_pattern(out_dir, base),
+                            passes=tuple(pass_spec for _ in range(pass_count)),
                             resolution=resolution,
                             source=source,
                             film_type=film_type,
+                            stop_check=lambda: self._stop_requested,
                         )
-                        scanned.append(pass_path)
+                        frame = (outcome.get("frames") or [{}])[0]
+                        if frame.get("error"):
+                            if (
+                                frame["error"] == "cancelled"
+                                or outcome.get("stopped")
+                            ):
+                                stopped = True
+                                break
+                            errors.append(
+                                (nn, f"scan failed: {frame.get('error')}")
+                            )
+                            continue
+                        scanned = list(frame.get("files") or [])
+                        if len(scanned) != pass_count:
+                            errors.append(
+                                (
+                                    nn,
+                                    f"scan wrote {len(scanned)} of "
+                                    f"{pass_count} passes",
+                                )
+                            )
+                            continue
+                    else:
+                        if multipass is not None:
+                            pass_paths = (
+                                os.path.join(out_dir, f"{base}_p1.tiff"),
+                                os.path.join(out_dir, f"{base}_p2.tiff"),
+                            )
+                            pass_settings = (
+                                (brightness, contrast),
+                                (brightness + int(multipass), contrast),
+                            )
+                        else:
+                            pass_paths = (target_path,)
+                            pass_settings = ((brightness, contrast),)
+
+                        scanned = []
+                        for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
+                            if self._stop_requested:
+                                stopped = True
+                                break
+                            GLib.idle_add(
+                                self.set_status,
+                                f"Scanning exposure {nn} of {total}…",
+                            )
+                            acquire.scan_frame(
+                                pass_path,
+                                mm,
+                                pass_b,
+                                contrast=pass_c,
+                                resolution=resolution,
+                                source=source,
+                                film_type=film_type,
+                            )
+                            scanned.append(pass_path)
                     if stopped:
                         break
 
-                    if multipass is not None:
+                    if multisample is not None:
+                        average = hdr.average_passes(
+                            scanned, target_path, mode="mean"
+                        )
+                        if not average.get("success"):
+                            errors.append(
+                                (nn, f"merge failed: {average.get('error')}")
+                            )
+                            continue
+                        multisample_reports.append(
+                            {"exposure": nn, **(average.get("report") or {})}
+                        )
+                    elif multipass is not None:
                         merge = hdr.merge_passes(scanned, target_path)
                         if not merge.get("success"):
                             errors.append(
@@ -1723,7 +1917,11 @@ class PreviewWindow(Adw.Window):
                         f"exposure {nn}: brightness {brightness:+d}, "
                         f"contrast {contrast:+d}"
                     )
-                    if multipass is not None:
+                    if multisample is not None:
+                        summary += (
+                            f", noise reduction: averaged {pass_count} passes"
+                        )
+                    elif multipass is not None:
                         summary += f", multi-pass offset {int(multipass):+d}"
                     if steps:
                         summary += ", adjustments: " + ", ".join(steps)
@@ -1740,6 +1938,7 @@ class PreviewWindow(Adw.Window):
                     "total": total,
                     "depth_id": depth_id,
                     "multipass_used": multipass_used,
+                    "multisample": multisample_reports,
                     "settings_used": settings_used,
                     "session_error": str(exc),
                     "post": None,
@@ -1765,6 +1964,7 @@ class PreviewWindow(Adw.Window):
                 "total": total,
                 "depth_id": depth_id,
                 "multipass_used": multipass_used,
+                "multisample": multisample_reports,
                 "settings_used": settings_used,
                 "session_error": None,
                 "post": post_info,
@@ -1783,8 +1983,9 @@ class PreviewWindow(Adw.Window):
         bounds exactly like the per-exposure path) at the session's
         resolution/source/film type, with brightness 0 and contrast 0
         — per-exposure scanner settings cannot vary within one
-        capture, and multi-pass needs several captures, so neither
-        applies here (stale values are hard-ignored). The capture is
+        capture, and multi-pass and multi-sampling (issue #106) need
+        several captures, so neither applies here (stale values are
+        hard-ignored). The capture is
         KEPT as ``<first base>_splitsource.tiff`` next to the outputs
         (originals are sacred) and cropped READ-ONLY via
         ``framedetect.extract_frame`` into each exposure's normal
@@ -2126,6 +2327,18 @@ class PreviewWindow(Adw.Window):
                 parts.append(
                     "multi-pass exposures were brightness-shifted, "
                     "auto-aligned and merged in software (pass files kept)"
+                )
+            multisample = info.get("multisample") or []
+            if multisample:
+                distinct = sorted(
+                    {int(entry.get("pass_count") or 0) for entry in multisample}
+                )
+                parts.append(
+                    "multi-sampled exposures: identical passes aligned "
+                    "and averaged in software — the random part of the "
+                    "noise falls by about the square root of "
+                    + "/".join(str(count) for count in distinct)
+                    + " (pass files kept)"
                 )
             if depth_id != "8":
                 parts.append(

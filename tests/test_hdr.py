@@ -8,6 +8,12 @@ paths run under ``@skipUnless(hdr.venv_available())`` so this
 machine's filmscan venv gives them real coverage while CI skips
 cleanly.
 
+Issue #106 — multi-sampling (``average_passes``) — is covered the
+same way: the σ-drop acceptance test (noise falls by about √N,
+±15%) runs on synthetic noisy passes through the PIL fallback so it
+works headless without installed tools; the numpy/median paths run
+under the venv skip.
+
 Alignment semantics (documented in studio/hdr.py): dx/dy are the
 CONTENT displacement of the moving image relative to the reference —
 a moving image built by shifting content (+7, -4) must report
@@ -34,6 +40,7 @@ Run from the repo root:
 """
 
 import hashlib
+import math
 import os
 import random
 import sys
@@ -202,6 +209,56 @@ def mean_abs_diff(image_a, image_b):
             image_a.getchannel(index), image_b.getchannel(index)
         )
         total += ImageStat.Stat(diff).mean[0]
+    return total / 3.0
+
+
+# --- multi-sampling noise fixtures (issue #106) -------------------------
+
+#: Injected per-pass Gaussian noise σ, in 8-bit LSB.
+NOISE_SIGMA = 8.0
+#: Deterministic noise seeds: pass i always gets noise seed + i.
+NOISE_SEED = 106
+#: Acceptance bound: the √N drop factor, ±15% (issue #106).
+SQRT_N_TOLERANCE = 0.15
+
+
+def add_independent_noise(image, index, sigma=NOISE_SIGMA):
+    """One capture of ``image`` plus seeded independent Gaussian noise."""
+    raw = image.tobytes()
+    pixels = [tuple(raw[i:i + 3]) for i in range(0, len(raw), 3)]
+    rng = random.Random(NOISE_SEED + index)
+    noisy = image.copy()
+    noisy.putdata([
+        tuple(
+            max(0, min(255, value + int(round(rng.gauss(0.0, sigma)))))
+            for value in pixel
+        )
+        for pixel in pixels
+    ])
+    return noisy
+
+
+def crop_interior(image, inset=16):
+    """Interior crop — excludes any edge-fill a shifted align might add."""
+    return image.crop(
+        (inset, inset, image.width - inset, image.height - inset)
+    )
+
+
+def per_channel_difference_sigma(image_a, image_b):
+    """Mean per-channel stddev of the SIGNED difference ``a − b``.
+
+    Uses the exact identity ``std(D)² = rms(|D|)² − mean(D)²`` with
+    ``mean(D) = mean(a) − mean(b)`` — the same estimator
+    ``hdr._noise_single_pass`` documents, measured independently here.
+    """
+    total = 0.0
+    for index in range(3):
+        left = image_a.getchannel(index)
+        right = image_b.getchannel(index)
+        rms = ImageStat.Stat(ImageChops.difference(left, right)).rms[0]
+        delta = ImageStat.Stat(left).mean[0] - ImageStat.Stat(right).mean[0]
+        total += math.sqrt(max(0.0, rms * rms - delta * delta))
     return total / 3.0
 
 
@@ -428,6 +485,221 @@ class MergePilFallbackTests(HdrTestCase):
         self.assertFalse((self.tmp / "out.tiff").exists())
 
 
+class AveragePilFallbackTests(HdrTestCase):
+    """Issue #106 multi-sampling — the pure-PIL mean/median backend.
+
+    The σ-drop acceptance test (noise falls by about √N, ±15%) runs
+    right here on the PIL path: synthetic base texture + independent
+    seeded Gaussian noise per pass, alignment recovering zero shift
+    exactly, and the merged result measured against the noise-free
+    base — deterministic, headless, no venv and no scanner.
+    """
+
+    def noisy_passes(self, count, stem):
+        """`count` real TIFF passes of one base texture + seeded noise."""
+        base = build_texture()
+        passes = [
+            save_tiff(add_independent_noise(base, i), self.tmp / f"{stem}{i}.tiff")
+            for i in range(count)
+        ]
+        return base, passes
+
+    def test_noise_drops_by_the_square_root_of_n(self):
+        """THE acceptance criterion (issue #106): σ drops by about √N."""
+        for count in (2, 4, 8):
+            with self.subTest(passes=count):
+                base, passes = self.noisy_passes(count, f"drop{count}_")
+                out = self.tmp / f"drop{count}_merged.tiff"
+                with forced_pil():
+                    result = hdr.average_passes(passes, str(out), mode="mean")
+                self.assertTrue(result["success"], result)
+
+                with Image.open(passes[0]) as first, Image.open(out) as merged:
+                    first.load()
+                    merged.load()
+                    single = per_channel_difference_sigma(
+                        crop_interior(first), crop_interior(base)
+                    )
+                    averaged = per_channel_difference_sigma(
+                        crop_interior(merged), crop_interior(base)
+                    )
+                drop = single / averaged
+                self.assertAlmostEqual(
+                    drop,
+                    math.sqrt(count),
+                    delta=SQRT_N_TOLERANCE * math.sqrt(count),
+                    msg=(
+                        f"N={count}: single-pass σ {single:.2f}, merged σ "
+                        f"{averaged:.2f}, drop {drop:.2f} vs √{count} = "
+                        f"{math.sqrt(count):.2f}"
+                    ),
+                )
+
+    def test_median_of_two_equals_the_mean(self):
+        """Median of exactly two passes IS the mean (PIL covers it)."""
+        _base, passes = self.noisy_passes(2, "med2_")
+        with forced_pil():
+            median = hdr.average_passes(
+                passes, str(self.tmp / "median.tiff"), mode="median"
+            )
+            mean = hdr.average_passes(
+                passes, str(self.tmp / "mean.tiff"), mode="mean"
+            )
+        self.assertTrue(median["success"], median)
+        self.assertTrue(mean["success"], mean)
+        self.assertEqual(median["report"]["mode"], "median")
+        self.assertEqual(mean["report"]["mode"], "mean")
+        with Image.open(self.tmp / "median.tiff") as med, Image.open(
+            self.tmp / "mean.tiff"
+        ) as avg:
+            med.load()
+            avg.load()
+            self.assertEqual(med.tobytes(), avg.tobytes())
+
+    def test_median_of_more_than_two_needs_the_venv(self):
+        """Without the venv, median N>2 is an honest failure result."""
+        _base, passes = self.noisy_passes(3, "med3_")
+        out = self.tmp / "median3.tiff"
+        with forced_pil():
+            result = hdr.average_passes(passes, str(out), mode="median")
+        self.assertFalse(result["success"])
+        self.assertIn("venv", result["error"])
+        self.assertIn("median", result["error"])
+        self.assertFalse(out.exists())
+
+    def test_report_records_mode_passes_alignments_and_noise(self):
+        _base, passes = self.noisy_passes(4, "report_")
+        with forced_pil():
+            result = hdr.average_passes(passes, str(self.tmp / "merged.tiff"))
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["method"], "pil")
+        report = result["report"]
+        self.assertEqual(report["mode"], "mean")
+        self.assertEqual(report["pass_count"], 4)
+
+        alignments = report["alignments"]
+        self.assertEqual(len(alignments), 4)
+        self.assertEqual(
+            [record["index"] for record in alignments], [0, 1, 2, 3]
+        )
+        for record in alignments:
+            for key in ("dx", "dy", "method", "converged"):
+                self.assertIn(key, record)
+        self.assertEqual(alignments[0]["method"], "reference")
+        self.assertEqual(alignments[0]["dx"], 0.0)
+        self.assertEqual(alignments[0]["dy"], 0.0)
+        for record in alignments[1:]:
+            self.assertEqual(record["method"], "pil-translation")
+            self.assertTrue(record["converged"])
+
+        # The noise estimate is sane: close to the injected per-pass σ,
+        # and the √N relation between the two report numbers holds.
+        noise_single = report["noise_single_pass"]
+        noise_merged = report["noise_expected_merged"]
+        self.assertAlmostEqual(noise_merged, noise_single / 2.0, places=6)
+        self.assertAlmostEqual(noise_single, NOISE_SIGMA, delta=2.5)
+
+    def test_alignment_records_recover_the_known_shift(self):
+        """Alignment reuses the existing code: the known shift is in
+        the report's ``alignments`` records within ±1 px."""
+        base = build_texture()
+        reference = save_tiff(base, self.tmp / "shiftref.tiff")
+        moving = save_tiff(
+            shift_content(base, *KNOWN_SHIFT), self.tmp / "shiftmov.tiff"
+        )
+        with forced_pil():
+            result = hdr.average_passes(
+                [str(reference), str(moving)], str(self.tmp / "merged.tiff")
+            )
+        self.assertTrue(result["success"], result)
+        alignments = result["report"]["alignments"]
+        record = alignments[1]
+        self.assertEqual(record["method"], "pil-translation")
+        self.assertAlmostEqual(record["dx"], KNOWN_SHIFT[0], delta=1,
+                               msg=f"dx off: {record['dx']}")
+        self.assertAlmostEqual(record["dy"], KNOWN_SHIFT[1], delta=1,
+                               msg=f"dy off: {record['dy']}")
+
+    def test_originals_are_never_modified_and_no_sidecars_survive(self):
+        _base, passes = self.noisy_passes(2, "sacred_")
+        before = [sha256(path) for path in passes]
+        files_before = sorted(p.name for p in self.tmp.iterdir())
+        with forced_pil():
+            result = hdr.average_passes(passes, str(self.tmp / "merged.tiff"))
+        self.assertTrue(result["success"], result)
+        self.assertEqual([sha256(path) for path in passes], before)
+        self.assertEqual(
+            sorted(p.name for p in self.tmp.iterdir()),
+            sorted(files_before + ["merged.tiff"]),
+        )
+
+    def test_output_must_be_a_new_file(self):
+        before = sha256(self.reference)
+        with forced_pil():
+            result = hdr.average_passes(
+                [str(self.reference), str(self.moving)],
+                str(self.reference),
+            )
+        self.assertFalse(result["success"])
+        self.assertIn("new file", result["error"])
+        self.assertEqual(sha256(self.reference), before)
+
+
+class AverageContractTests(HdrTestCase):
+    """Issue #106 ``average_passes`` parameter + error contracts."""
+
+    def test_bad_mode_is_a_pure_value_error(self):
+        """Unknown mode → ValueError (the pure parameter contract)."""
+        for bad in ("mean3", "Mean", "", None, 8, ("mean",)):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hdr.average_passes(
+                    [str(self.reference), str(self.moving)],
+                    str(self.tmp / "out.tiff"),
+                    mode=bad,
+                )
+        self.assertFalse((self.tmp / "out.tiff").exists())
+
+    def test_too_few_inputs_is_an_honest_error(self):
+        """<2 inputs → failure result, matching merge_passes."""
+        for inputs in ([], [str(self.reference)]):
+            result = hdr.average_passes(inputs, str(self.tmp / "out.tiff"))
+            self.assertFalse(result["success"])
+            self.assertIn("at least two", result["error"])
+            self.assertEqual(result["report"], {})
+        self.assertFalse((self.tmp / "out.tiff").exists())
+
+    def test_mismatched_sizes_are_honest_errors(self):
+        """Mismatched pass sizes → failure result (merge conventions)."""
+        small = save_tiff(
+            Image.new("RGB", (64, 64), (100, 110, 120)),
+            self.tmp / "small.tiff",
+        )
+        with forced_pil():
+            result = hdr.average_passes(
+                [str(self.reference), str(small)], str(self.tmp / "out.tiff")
+            )
+        self.assertFalse(result["success"])
+        self.assertIn("pass sizes differ", result["error"])
+        self.assertFalse((self.tmp / "out.tiff").exists())
+
+    def test_missing_input_is_an_honest_error(self):
+        result = hdr.average_passes(
+            [str(self.reference), str(self.tmp / "nope.tiff")],
+            str(self.tmp / "out.tiff"),
+        )
+        self.assertFalse(result["success"])
+        self.assertIn("not found", result["error"])
+
+    def test_hostile_arguments_never_raise(self):
+        for result in (
+            hdr.average_passes(None, str(self.tmp / "out.tiff")),
+            hdr.average_passes(42, str(self.tmp / "out.tiff")),
+            hdr.average_passes([], str(self.tmp / "out.tiff")),
+        ):
+            self.assertFalse(result["success"])
+            self.assertTrue(result["error"])
+
+
 class ContractTests(HdrTestCase):
     """Never-raise contracts with hostile inputs."""
 
@@ -583,6 +855,81 @@ class MergeVenvTests(HdrTestCase):
         self.assertLessEqual(abs(m_lo - d_lo), EXPOSURE_SPOT_TOLERANCE,
                              f"merged shadow {m_lo} vs dark {d_lo}")
         self.assertLess(abs(m_lo - d_lo), abs(m_lo - b_lo))
+
+
+@unittest.skipUnless(
+    hdr.venv_available(), "filmscan venv (cv2/numpy/tifffile) not available"
+)
+class AverageVenvTests(HdrTestCase):
+    """The numpy average backend (this machine's venv; CI skips).
+
+    Same alignment (the script's shared ``align_to_reference``), same
+    report contract as the PIL path — plus median for any N.
+    """
+
+    def noisy_passes(self, count, stem):
+        base = build_texture()
+        passes = [
+            save_tiff(add_independent_noise(base, i), self.tmp / f"{stem}{i}.tiff")
+            for i in range(count)
+        ]
+        return base, passes
+
+    def test_venv_mean_drops_noise_by_the_square_root_of_n(self):
+        base, passes = self.noisy_passes(4, "vmean_")
+        out = self.tmp / "merged.tiff"
+        result = hdr.average_passes(passes, str(out), mode="mean")
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["method"], "venv")
+        report = result["report"]
+        self.assertEqual(report["mode"], "mean")
+        self.assertEqual(report["pass_count"], 4)
+        alignments = report["alignments"]
+        self.assertEqual(len(alignments), 4)
+        self.assertEqual(alignments[0]["method"], "reference")
+        for record in alignments[1:]:
+            self.assertEqual(record["method"], "venv-ecc")
+        self.assertAlmostEqual(
+            report["noise_expected_merged"],
+            report["noise_single_pass"] / 2.0,
+            places=6,
+        )
+
+        with Image.open(passes[0]) as first, Image.open(out) as merged:
+            first.load()
+            merged.load()
+            single = per_channel_difference_sigma(
+                crop_interior(first), crop_interior(base)
+            )
+            averaged = per_channel_difference_sigma(
+                crop_interior(merged), crop_interior(base)
+            )
+        drop = single / averaged
+        self.assertAlmostEqual(
+            drop, 2.0, delta=SQRT_N_TOLERANCE * 2.0,
+            msg=f"venv N=4 drop {drop:.2f} vs 2.0",
+        )
+
+    def test_venv_median_of_three(self):
+        """Median needs the venv beyond two passes — here it works."""
+        _base, passes = self.noisy_passes(3, "vmed_")
+        result = hdr.average_passes(
+            passes, str(self.tmp / "median.tiff"), mode="median"
+        )
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["method"], "venv")
+        self.assertEqual(result["report"]["mode"], "median")
+        self.assertEqual(result["report"]["pass_count"], 3)
+
+    def test_venv_average_is_never_raise_with_bad_inputs(self):
+        bad = self.tmp / "bad.tiff"
+        bad.write_bytes(b"this is not a tiff at all" * 128)
+        result = hdr.average_passes(
+            [str(self.reference), str(bad)], str(self.tmp / "out.tiff")
+        )
+        self.assertFalse(result["success"])
+        self.assertTrue(result["error"])
+        self.assertFalse((self.tmp / "out.tiff").exists())
 
 
 if __name__ == "__main__":
