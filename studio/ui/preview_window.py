@@ -5,7 +5,9 @@ more user friendly" — replacing the inline Scan-page preview (issue
 #46; ADR-0009 amends ADR-0008). Left: the ``PreviewCanvas`` inside a
 ``Gtk.ScrolledWindow`` so the preview NEVER draws outside its
 container. Top: tool toggle (Draw / Pan / Pick Color), zoom controls,
-and frame detection with a sensitivity scale. Right: the exposure
+frame detection with a sensitivity scale, and saved frame layouts
+(issue #102) — save the current exposure boxes under a name and load
+them back in one click. Right: the exposure
 list with "+ Add Exposure" and the ALWAYS-VISIBLE per-exposure
 settings (brightness/contrast/multi-pass, histogram + levels, film
 profile, sharpen, grain reduction, Smart Heal, white balance), then
@@ -35,6 +37,10 @@ Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
   software (the noise falls by about √N at N passes of scan time).
   It supersedes multi-pass per exposure and cannot apply in split
   mode (one capture cannot be multi-sampled).
+- Saved frame layouts (issue #102) persist GEOMETRY only (the
+  exposure boxes in millimetres) as small JSON records in
+  ``~/.config/densilume/layouts/`` — per-exposure scan settings are
+  never stored and no scan file is ever touched.
 
 The scan settings (resolution/source/film-type/depth/output path/
 batch name) come from the Scan page via ``set_scan_config``; scan
@@ -63,7 +69,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr
+from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr, layouts
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -303,6 +309,12 @@ class PreviewWindow(Adw.Window):
         # Batch counter fallback when no Settings is wired (issue #105).
         self._batch_counters = {}
 
+        # Saved frame layouts (issue #102) — tests override this seam.
+        self._layout_dir = layouts.default_layouts_dir()
+        self._layout_dialog = None  # Save…/Rename… name dialog
+        self._layout_name_entry = None
+        self._layout_notes_entry = None
+
         self._offset_default = DEFAULT_OFFSET
         if self._settings is not None:
             try:
@@ -483,6 +495,68 @@ class PreviewWindow(Adw.Window):
         popover.set_child(popover_box)
         self._sensitivity_button.set_popover(popover)
         toolbar.append(self._sensitivity_button)
+
+        # --- saved frame layouts (issue #102) ---------------------------
+        # Compact: the saved-layout dropdown plus Save…/Load/Rename…/
+        # Delete. Layouts store the exposure-box GEOMETRY only.
+        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+
+        layouts_label = Gtk.Label(label="Layouts:")
+        layouts_label.add_css_class("dim-label")
+        toolbar.append(layouts_label)
+
+        self._layout_names = []
+        self._layout_dropdown = Gtk.DropDown()
+        self._layout_dropdown.set_size_request(150, -1)
+        self._layout_dropdown.set_tooltip_text(
+            "Saved exposure-box layouts — geometry only; per-exposure "
+            "settings are not stored"
+        )
+        _set_accessible_label(self._layout_dropdown, "Saved layouts")
+        toolbar.append(self._layout_dropdown)
+        self._refresh_layouts_dropdown()
+
+        self._layout_save_button = Gtk.Button(label="Save…")
+        self._layout_save_button.add_css_class("tool-button")
+        self._layout_save_button.set_tooltip_text(
+            "Save the current exposure boxes as a named layout"
+        )
+        _set_accessible_label(self._layout_save_button, "Save layout")
+        self._layout_save_button.connect("clicked", self._on_layout_save_clicked)
+        toolbar.append(self._layout_save_button)
+
+        self._layout_load_button = Gtk.Button(label="Load")
+        self._layout_load_button.add_css_class("tool-button")
+        self._layout_load_button.set_tooltip_text(
+            "Replace the current exposure boxes with the chosen layout "
+            "(per-exposure settings reset)"
+        )
+        _set_accessible_label(self._layout_load_button, "Load layout")
+        self._layout_load_button.connect("clicked", self._on_layout_load_clicked)
+        toolbar.append(self._layout_load_button)
+
+        self._layout_rename_button = Gtk.Button(label="Rename…")
+        self._layout_rename_button.add_css_class("tool-button")
+        self._layout_rename_button.set_tooltip_text(
+            "Rename the chosen layout"
+        )
+        _set_accessible_label(self._layout_rename_button, "Rename layout")
+        self._layout_rename_button.connect(
+            "clicked", self._on_layout_rename_clicked
+        )
+        toolbar.append(self._layout_rename_button)
+
+        self._layout_delete_button = Gtk.Button(label="Delete")
+        self._layout_delete_button.add_css_class("tool-button")
+        self._layout_delete_button.set_tooltip_text(
+            "Delete the chosen layout (the scans themselves are never "
+            "touched)"
+        )
+        _set_accessible_label(self._layout_delete_button, "Delete layout")
+        self._layout_delete_button.connect(
+            "clicked", self._on_layout_delete_clicked
+        )
+        toolbar.append(self._layout_delete_button)
 
     def _build_sidebar(self, main):
         sidebar_scroll = Gtk.ScrolledWindow()
@@ -1035,6 +1109,241 @@ class PreviewWindow(Adw.Window):
             return int(self._settings.get("multiexposure_offset", DEFAULT_OFFSET))
         except (TypeError, ValueError):
             return DEFAULT_OFFSET
+
+    # --- saved frame layouts (issue #102 / PAR-52) ----------------------
+
+    def _refresh_layouts_dropdown(self):
+        """Reload the saved-layout names into the dropdown (issue #102)."""
+        previous = self._selected_layout_name()
+        self._layout_names = layouts.list_layouts(self._layout_dir)
+        model = Gtk.StringList()
+        for name in self._layout_names:
+            model.append(name)
+        self._layout_dropdown.set_model(model)
+        if self._layout_names:
+            try:
+                index = self._layout_names.index(previous)
+            except ValueError:
+                index = 0
+            self._layout_dropdown.set_selected(index)
+        else:
+            self._layout_dropdown.set_selected(Gtk.INVALID_LIST_POSITION)
+
+    def _selected_layout_name(self):
+        """Display name chosen in the Layouts dropdown, or None."""
+        index = self._layout_dropdown.get_selected()
+        if 0 <= index < len(self._layout_names):
+            return self._layout_names[index]
+        return None
+
+    def _on_layout_save_clicked(self, button):
+        """"Save…": save the current exposure boxes as a named layout."""
+        if not self._canvas.exposures:
+            self.set_status(
+                "Nothing to save — draw or detect exposure boxes first."
+            )
+            return
+        self._open_layout_dialog("save").present()
+
+    def _on_layout_load_clicked(self, button):
+        """"Load": replace the exposure boxes with the chosen layout."""
+        self._load_selected_layout()
+
+    def _on_layout_rename_clicked(self, button):
+        """"Rename…": ask for a new name for the chosen layout."""
+        name = self._selected_layout_name()
+        if name is None:
+            self.set_status("Select a layout to rename first.")
+            return
+        self._open_layout_dialog("rename", initial=name).present()
+
+    def _on_layout_delete_clicked(self, button):
+        """"Delete": remove the chosen layout (no confirmation needed)."""
+        self._delete_selected_layout()
+
+    def _open_layout_dialog(self, mode, initial=""):
+        """Build the name (+ notes) dialog for Save…/Rename… (issue #102).
+
+        ``mode`` is ``"save"`` or ``"rename"``. Returns the built
+        (not yet presented) dialog; the click handlers present it. The
+        dialog routes its answer through ``_on_layout_dialog_response``
+        to the plain action methods, so the wiring stays
+        headless-testable.
+        """
+        if mode == "save":
+            heading = "Save Layout"
+            body = (
+                "Save the current exposure boxes as a named layout. "
+                "Layouts store geometry only — per-exposure settings "
+                "are not stored."
+            )
+            accept_id, accept_label = "save", "Save"
+        else:
+            heading = "Rename Layout"
+            body = "Choose a new name for this layout."
+            accept_id, accept_label = "rename", "Rename"
+        dialog = Adw.MessageDialog(heading=heading, body=body)
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        name_entry = Gtk.Entry()
+        name_entry.set_text(initial)
+        name_entry.set_placeholder_text("Layout name")
+        _set_accessible_label(name_entry, "Layout name")
+        box.append(name_entry)
+        notes_entry = None
+        if mode == "save":
+            notes_entry = Gtk.Entry()
+            notes_entry.set_placeholder_text("Notes (optional)")
+            _set_accessible_label(notes_entry, "Layout notes")
+            box.append(notes_entry)
+        dialog.set_extra_child(box)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response(accept_id, accept_label)
+        dialog.set_response_appearance(
+            accept_id, Adw.ResponseAppearance.SUGGESTED
+        )
+        dialog.set_default_response(accept_id)
+        self._layout_dialog = dialog
+        self._layout_name_entry = name_entry
+        self._layout_notes_entry = notes_entry
+        dialog.connect("response", self._on_layout_dialog_response)
+        return dialog
+
+    def _on_layout_dialog_response(self, dialog, response):
+        """Route the Save/Rename dialog's answer to the action."""
+        try:
+            if response == "save":
+                notes = self._layout_notes_entry
+                self._save_layout_as(
+                    self._layout_name_entry.get_text(),
+                    notes.get_text() if notes is not None else "",
+                )
+            elif response == "rename":
+                self._rename_layout_to(self._layout_name_entry.get_text())
+        finally:
+            dialog.destroy()
+
+    def _save_layout_as(self, name, notes=""):
+        """Save every exposure's mm box as the named layout (issue #102).
+
+        Geometry only — the layout records ``[left, top, width,
+        height]`` mm per exposure and the scan source it was saved
+        under. Every ``ValueError`` from ``studio.layouts`` is
+        surfaced in the status line; the app never crashes on a bad
+        name.
+        """
+        frames = [tuple(exposure["mm"]) for exposure in self._canvas.exposures]
+        try:
+            layouts.save_layout(
+                self._layout_dir,
+                name,
+                self._scan_config["source"],
+                frames,
+                notes,
+            )
+        except ValueError as exc:
+            self.set_status(f"Could not save the layout: {exc}")
+            return
+        self._refresh_layouts_dropdown()
+        self.set_status(
+            f'Layout "{str(name).strip()}" saved ({len(frames)} exposure boxes).'
+        )
+
+    def _load_selected_layout(self):
+        """Load the chosen layout's frames as fresh exposures.
+
+        Requires a live preview (layouts are placed in preview
+        millimetres). Each frame is clamped to the source's scan area,
+        mapped mm -> preview px at the computed per-axis DPI and made
+        a fresh exposure — per-exposure settings reset to defaults by
+        design (layouts persist GEOMETRY only).
+        """
+        name = self._selected_layout_name()
+        if name is None:
+            self.set_status("Select a layout to load first.")
+            return
+        if (
+            self._canvas.get_preview_px_size() is None
+            or self._canvas.get_dpi()[0] <= 0
+        ):
+            self.set_status(
+                "Load a preview first — layouts are placed in preview "
+                "millimetres."
+            )
+            return
+        try:
+            layout = layouts.load_layout(self._layout_dir, name)
+        except ValueError as exc:
+            self.set_status(f"Could not load the layout: {exc}")
+            return
+        bounds = _source_bounds(self._scan_config["source"])
+        clamped = layouts.clamp_frames(layout["frames"], bounds)
+        changed = sum(
+            1
+            for original, box in zip(layout["frames"], clamped)
+            if original != box
+        )
+        dpi_x, dpi_y = self._canvas.get_dpi()
+
+        def px_box(left, top, width, height):
+            """mm -> preview px: the exact inverse of px_to_mm_v2."""
+            return (
+                left * dpi_x / MM_PER_INCH,
+                top * dpi_y / MM_PER_INCH,
+                (left + width) * dpi_x / MM_PER_INCH,
+                (top + height) * dpi_y / MM_PER_INCH,
+            )
+
+        exposures = [
+            self._canvas.make_exposure(px_box(*box)) for box in clamped
+        ]
+        self._canvas.set_exposures(exposures)
+        status = (
+            f'Layout "{layout["name"]}" loaded — {len(exposures)} exposure '
+            "boxes"
+        )
+        if changed:
+            status += f" ({changed} boxes clamped to the scan area"
+            status += "; per-exposure settings reset)"
+        else:
+            status += " (per-exposure settings reset)"
+        self.set_status(status + ".")
+
+    def _rename_layout_to(self, new_name):
+        """Rename the chosen layout to ``new_name`` (issue #102)."""
+        old = self._selected_layout_name()
+        if old is None:
+            self.set_status("Select a layout to rename first.")
+            return
+        try:
+            layouts.rename_layout(self._layout_dir, old, new_name)
+        except ValueError as exc:
+            self.set_status(f"Could not rename the layout: {exc}")
+            return
+        self._refresh_layouts_dropdown()
+        self.set_status(
+            f'Layout "{old}" renamed to "{str(new_name).strip()}".'
+        )
+
+    def _delete_selected_layout(self):
+        """Delete the chosen layout — never the scans themselves."""
+        name = self._selected_layout_name()
+        if name is None:
+            self.set_status("Select a layout to delete first.")
+            return
+        try:
+            removed = layouts.delete_layout(self._layout_dir, name)
+        except ValueError as exc:
+            self.set_status(f"Could not delete the layout: {exc}")
+            return
+        self._refresh_layouts_dropdown()
+        if removed:
+            self.set_status(f'Layout "{name}" deleted.')
+        else:
+            self.set_status(
+                f'Layout "{name}" was already gone — nothing deleted.'
+            )
 
     # --- exposure list ---------------------------------------------------
 

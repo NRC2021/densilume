@@ -72,9 +72,17 @@ test may ever touch the real V550):
     session info, multi-pass superseded (controls greyed, stale values
     hard-ignored), the ``Off`` path byte-identical to before.
 
+13. ``LayoutsWiringTests`` — issue #102 saved frame layouts: the
+    toolbar's ``Layouts`` controls wired onto ``studio/layouts.py`` —
+    ``Save…`` records the exposures' mm boxes, ``Load`` replaces them
+    with the clamped frames (per-exposure settings reset), no preview
+    refuses honestly, zero exposures saves nothing, rename/delete
+    refresh the dropdown, and bad layout files never crash the app.
+
 Issue: https://github.com/NRC2021/densilume/issues/55
 Issue: https://github.com/NRC2021/densilume/issues/105
 Issue: https://github.com/NRC2021/densilume/issues/107
+Issue: https://github.com/NRC2021/densilume/issues/102
 
 Run from the repo root:
 
@@ -3298,6 +3306,223 @@ class SplitScanSessionTests(_DisplayTestCase):
             (folder / "converted" / "Gig-2026_001_splitsource_positive.tiff").exists()
         )
         self.assertIn("archived 2 scan(s)", window._status_label.get_text())
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class LayoutsWiringTests(_DisplayTestCase):
+    """Saved frame layouts UI wiring (issue #102 / PAR-52).
+
+    The toolbar's ``Layouts`` controls onto ``studio/layouts.py``:
+    Save… records the exposures' mm boxes, Load replaces the exposures
+    with the clamped frames (per-exposure settings reset by design),
+    rename/delete refresh the dropdown, and every layout error lands
+    in the status line — the app never crashes on a bad layout file.
+    """
+
+    #: 254 dpi is exactly 10 px/mm, and the fake preview (2200x3000 px
+    #: = 220x300 mm) covers the whole flatbed scan area (215.9x297.18
+    #: mm), so the mm<->preview-px mapping is exact and the canvas px
+    #: clamp never interferes with the layout frames.
+    DPI = (254.0, 254.0)
+    PREVIEW_SIZE = (2200, 3000)
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.layout_dir = self.tmp / "layouts"
+        self._windows = []
+
+    def tearDown(self):
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json")
+        )
+        # The tests' seam: layouts live in a throwaway dir, never the
+        # real ~/.config/densilume/layouts.
+        window._layout_dir = self.layout_dir
+        window._refresh_layouts_dropdown()
+        self._windows.append(window)
+        return window
+
+    def make_preview(self, window):
+        window._canvas.set_preview(None, self.PREVIEW_SIZE, self.DPI)
+
+    # -- Save… -----------------------------------------------------------
+
+    def test_save_dialog_records_the_exposure_boxes(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._canvas.add_exposure_px((600.0, 100.0, 960.0, 340.0))
+
+        # Build the real dialog (not presented — a presented-but-dead
+        # dialog segfaults GTK's Wayland dispatch in the test harness)
+        # and answer it exactly like the user would.
+        dialog = window._open_layout_dialog("save")
+        window._layout_name_entry.set_text("Holder A")
+        window._layout_notes_entry.set_text("35 mm strip")
+        window._on_layout_dialog_response(dialog, "save")
+
+        path = self.layout_dir / "Holder-A.json"
+        self.assertTrue(path.is_file())
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["source"], "Flatbed")
+        self.assertEqual(payload["notes"], "35 mm strip")
+        self.assertEqual(len(payload["frames"]), 2)
+        for frame, exposure in zip(payload["frames"], window._canvas.exposures):
+            for stored, mm in zip(frame, exposure["mm"]):
+                self.assertAlmostEqual(stored, mm, delta=1e-6)
+        self.assertEqual(
+            window._status_label.get_text(),
+            'Layout "Holder A" saved (2 exposure boxes).',
+        )
+        self.assertEqual(window._selected_layout_name(), "Holder A")
+
+    def test_save_clicked_opens_the_name_dialog(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        opened = []
+
+        def fake_open(mode, initial=""):
+            opened.append((mode, initial))
+            return SimpleNamespace(present=lambda: None)
+
+        window._open_layout_dialog = fake_open
+
+        window._on_layout_save_clicked(None)
+
+        self.assertEqual(opened, [("save", "")])
+
+    def test_save_with_no_exposures_only_reports(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._on_layout_save_clicked(None)
+        self.assertEqual(
+            window._status_label.get_text(),
+            "Nothing to save — draw or detect exposure boxes first.",
+        )
+        self.assertIsNone(window._layout_dialog)
+        self.assertEqual(list(self.layout_dir.glob("*.json")), [])
+
+    # -- Load ------------------------------------------------------------
+
+    def test_load_replaces_the_exposures_with_the_layout_frames(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._canvas.add_exposure_px((600.0, 100.0, 960.0, 340.0))
+        window._save_layout_as("Holder A", "")
+        window._canvas.set_exposures([])
+
+        window._on_layout_load_clicked(None)
+
+        exposures = window._canvas.exposures
+        self.assertEqual(len(exposures), 2)
+        expected = ((10.0, 10.0, 36.0, 24.0), (60.0, 10.0, 36.0, 24.0))
+        for exposure, frame in zip(exposures, expected):
+            for value, want in zip(exposure["mm"], frame):
+                self.assertAlmostEqual(value, want, places=4)
+        # Layouts persist GEOMETRY only: runtime settings reset.
+        self.assertEqual(exposures[0]["brightness"], 0)
+        self.assertIsNone(exposures[0]["multipass"])
+        self.assertEqual(
+            window._status_label.get_text(),
+            'Layout "Holder A" loaded — 2 exposure boxes '
+            "(per-exposure settings reset).",
+        )
+
+    def test_load_without_a_preview_refuses_honestly(self):
+        window = self.make_window()
+        # No preview installed: there is no mm<->px mapping yet.
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._save_layout_as("Holder A", "")
+        before = list(window._canvas.exposures)
+
+        window._on_layout_load_clicked(None)
+
+        self.assertEqual(window._canvas.exposures, before)
+        self.assertIn("Load a preview first", window._status_label.get_text())
+
+    def test_load_with_zero_dpi_refuses_honestly(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._save_layout_as("Holder A", "")
+        window._canvas._dpi = (0.0, 0.0)  # no usable preview dpi
+        before = list(window._canvas.exposures)
+
+        window._on_layout_load_clicked(None)
+
+        self.assertEqual(window._canvas.exposures, before)
+        self.assertIn("Load a preview first", window._status_label.get_text())
+
+    def test_load_clamps_frames_to_the_source_bounds(self):
+        window = self.make_window()
+        self.make_preview(window)
+        # 200..218 mm — 2.1 mm past the flatbed's 215.9 mm edge.
+        window._canvas.add_exposure_px((2000.0, 100.0, 2180.0, 340.0))
+        window._save_layout_as("Wide", "")
+        window._canvas.set_exposures([])
+
+        window._on_layout_load_clicked(None)
+
+        exposures = window._canvas.exposures
+        self.assertEqual(len(exposures), 1)
+        left, _top, width, _height = exposures[0]["mm"]
+        self.assertAlmostEqual(left, 200.0, places=4)
+        self.assertAlmostEqual(width, 15.9, places=4)
+        self.assertLessEqual(
+            left + width, acquire_module.PLATEN_MAX_X_MM + 1e-9
+        )
+        status = window._status_label.get_text()
+        self.assertIn('Layout "Wide" loaded', status)
+        self.assertIn("clamped to the scan area", status)
+
+    # -- Rename… / Delete -------------------------------------------------
+
+    def test_rename_and_delete_refresh_the_dropdown(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._save_layout_as("First", "")
+
+        # The Rename… click asks for the new name (glue check with the
+        # dialog seam stubbed); the real dialog is then answered the
+        # same way WITHOUT presenting it (see the note in
+        # test_save_dialog_records_the_exposure_boxes).
+        opened = []
+
+        def fake_open(mode, initial=""):
+            opened.append((mode, initial))
+            return SimpleNamespace(present=lambda: None)
+
+        real_open = window._open_layout_dialog
+        window._open_layout_dialog = fake_open
+        window._on_layout_rename_clicked(None)
+        window._open_layout_dialog = real_open
+        self.assertEqual(opened, [("rename", "First")])
+
+        dialog = real_open("rename", initial="First")
+        window._layout_name_entry.set_text("Second")
+        window._on_layout_dialog_response(dialog, "rename")
+        self.assertFalse((self.layout_dir / "First.json").exists())
+        self.assertTrue((self.layout_dir / "Second.json").is_file())
+        self.assertEqual(window._selected_layout_name(), "Second")
+        self.assertIn(
+            'Layout "First" renamed to "Second".',
+            window._status_label.get_text(),
+        )
+
+        window._on_layout_delete_clicked(None)
+        self.assertEqual(
+            window._status_label.get_text(), 'Layout "Second" deleted.'
+        )
+        self.assertIsNone(window._selected_layout_name())
+        self.assertEqual(list(self.layout_dir.glob("*.json")), [])
 
 
 if __name__ == "__main__":

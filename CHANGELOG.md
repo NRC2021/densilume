@@ -74,6 +74,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   exposures` mode (one capture cannot be multi-sampled). With the
   row at `Off`, every behavior is byte-identical to before.
 
+- **Saved frame layouts** (GitHub #102, PAR-52): a compact `Layouts:`
+  control in the preview window's toolbar — `Save…` records the
+  current exposure boxes as a named layout under
+  `~/.config/densilume/layouts/` (one JSON file per layout, written
+  atomically; the file name is sanitised like batch names, so
+  traversal can never survive) and `Load` places them back in one
+  click, clamping every box to the source's scan area and resetting
+  the per-exposure settings — layouts persist GEOMETRY only, and the
+  UI says so. `Rename…` and `Delete` manage the saved ones. Each
+  layout records the scan source it was saved under and optional
+  notes. Loading requires a preview, and a missing or broken layout
+  file is reported honestly in the status line — never a crash. The
+  new `studio/layouts.py` is stdlib-only and headless-testable; 46
+  new tests, suite 508 OK.
+
 ### Governance
 
 - ADR-0011 accepted (2026-11-30): SilverFast editing parity. It
