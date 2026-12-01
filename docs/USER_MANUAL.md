@@ -29,7 +29,10 @@ backticks appear exactly as shown.
   captured.
   Multi-exposure is available as multi-pass capture: passes at
   shifted brightness, auto-aligned and merged in software
-  (ADR-0007) — not a hardware exposure mode.
+  (ADR-0007) — not a hardware exposure mode. Noise reduction is
+  available as multi-sampling: N identical passes aligned and
+  averaged (the noise falls by about √N) — not a hardware noise
+  filter.
 - **Only one application may use the scanner at a time.** Close any
   other scanning app (such as `iscan`) before scanning here. **After
   a failed scan, power-cycle the scanner and wait for a solid green
@@ -343,6 +346,26 @@ never modified:
   the align and merge are software, and the pass files
   (`_p1`/`_p2`) are kept on disk, never deleted (not available in
   `Scan once, split into exposures` mode — see below).
+- `Noise reduction by averaging` (`Off`, `2 passes`, `4 passes`,
+  `8 passes`) — noise reduction by averaging N passes: the exposure
+  is captured N times at IDENTICAL settings, the passes are aligned
+  to the first — translation and rotation — and averaged into ONE
+  file. The honest law and cost are the row's tooltip: `Noise
+  reduction by averaging N passes: identical passes are aligned and
+  averaged, the noise falls by about √N (about half at 4 passes), and
+  it costs N scanner passes of scan time. Capture stays 8-bit; the
+  align and average are software.` The pass files (`_p1` … `_pN`) are
+  kept on disk like multi-pass's, and the status summarizes what ran
+  (`noise reduction: averaged 4 passes`). While it is set
+  it **supersedes multi-pass**: `Multi-pass capture (auto-align and
+  merge)` and `Extra-pass brightness offset` grey out and say why
+  (`Multi-sampling supersedes multi-pass here: N identical passes are
+  aligned and averaged instead of brightness-shifted passes.`) and
+  stale multi-pass values are ignored. Not available in `Scan once,
+  split into exposures` mode — the row greys out too (`Not available
+  in "Scan once, split into exposures" mode — multi-sampling needs
+  several captures, and one capture cannot be multi-sampled.`). With
+  the row at `Off`, scanning behaves exactly as before.
 - `Levels — drag the black / mid / white markers` — a live R/G/B
   histogram of this exposure's preview crop; the three markers set
   the black point, mid gamma and white point of a per-channel levels
@@ -397,14 +420,17 @@ file. Fewer scanner passes for the same files. Its tooltip states the
 trade-off honestly: `One capture over the area covering all ticked
 exposures, then cropped per exposure. Scanner brightness/contrast and
 multi-pass are not applied in this mode.` While the option is ticked
-the per-exposure `Brightness`, `Contrast` and `Multi-pass capture`
-controls grey out and say why (`brightness and contrast are scanner
-capture settings, and one capture covers every ticked exposure`;
-`multi-pass needs several captures of the same exposure`) — one
-capture cannot vary scanner settings per exposure, and multi-pass
-needs several captures. The software adjustments (levels, film
-profile, white balance, Smart Heal, grain reduction, sharpen) are
-**post**-capture steps and still run per exposure, exactly as always.
+the per-exposure `Brightness`, `Contrast`, `Multi-pass capture` and
+`Noise reduction by averaging` controls grey out and say why
+(`brightness and contrast are scanner capture settings, and one
+capture covers every ticked exposure`; `multi-pass needs several
+captures of the same exposure`; `multi-sampling needs several
+captures, and one capture cannot be multi-sampled`) — one capture
+cannot vary scanner settings per exposure, and multi-pass and
+multi-sampling need several captures. The software adjustments
+(levels, film profile, white balance, Smart Heal, grain reduction,
+sharpen) are **post**-capture steps and still run per exposure,
+exactly as always.
 The shared capture is kept as a real file next to the outputs —
 `<stem>_exposure01_splitsource.tiff`, or `<name>_001_splitsource.tiff`
 with a batch name — because it is the original the crops were cut
@@ -454,8 +480,9 @@ it does not tag, rename, or clean up your scans.
 **Output file naming.** Each exposure lands in the folder of your
 chosen scan output (`Save to…` on the Scan page), one file per
 exposure — `<stem>_exposure01.tiff`, `<stem>_exposure02.tiff`, … —
-merged into that single file when multi-pass is on (the pass files
-`<stem>_exposure01_p1.tiff` / `_p2.tiff` are kept). Software
+merged into that single file when multi-pass or multi-sampling is on
+(the pass files `<stem>_exposure01_p1.tiff` / `_p2.tiff` are kept;
+multi-sampling keeps `_p1.tiff` … `_pN.tiff`). Software
 adjustments are written to a NEW `<stem>_exposureNN_adjusted.tiff`
 which then feeds the rest of the pipeline; the captures are never
 modified. With `Output Bit Depth` deeper than 8-bit, the deep file
@@ -466,9 +493,10 @@ everything lands in the `<name>/` folder as `<name>_001.tiff`,
 `<name>_002.tiff`, … with the same suffixes on the same index. The
 completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
-settings used per exposure, and `multi-pass exposures were
+settings used per exposure, `multi-pass exposures were
 brightness-shifted, auto-aligned and merged in software (pass files
-kept)` when multi-pass ran). Results route by count: **one** result
+kept)` when multi-pass ran, and `noise reduction: averaged 4 passes`
+when multi-sampling ran). Results route by count: **one** result
 is handed to the Convert pane exactly like a completed `Start Scan`;
 **several** results load onto the Queue pane for batch processing —
 the right home for a batch of exposures.
@@ -486,10 +514,11 @@ no infrared channel through this driver path (probed 2026-11-29), so
 hardware dust removal is impossible here — `Smart Heal` is software
 defect detection + repair on pixels only, with no AI involved. No
 hardware multi-exposure (multi-pass is software-aligned, software-
-merged), no manufacturer film data (profiles are "inspired by stock
-characteristics"), and no >8-bit capture (deeper outputs are
-upconversions). And nothing here ever modifies your originals: every
-adjustment produces new files.
+merged) and no hardware noise filter (multi-sampling averages N
+identical passes in software), no manufacturer film data (profiles
+are "inspired by stock characteristics"), and no >8-bit capture
+(deeper outputs are upconversions). And nothing here ever modifies
+your originals: every adjustment produces new files.
 
 ### Scanning limitations
 

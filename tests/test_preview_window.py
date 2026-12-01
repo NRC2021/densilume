@@ -59,9 +59,18 @@ test may ever touch the real V550):
     exposures' mm boxes, each crop matching its box within 1 px
     (coordinate-marker captures), the kept ``_splitsource`` capture
     never modified, batch AND legacy naming seams (``_capture8`` /
-    ``_adjusted`` included), stale per-exposure capture settings and
-    multi-pass hard-ignored, the disabled capture controls, honest
-    Stop before/during the capture, and Scan & Archive on the crops.
+    ``_adjusted`` included), stale per-exposure capture settings,
+    multi-pass and multi-sampling hard-ignored, the disabled capture
+    controls, honest Stop before/during the capture, and Scan &
+    Archive on the crops.
+
+12. ``MultiSampleSessionTests`` — issue #106 multi-sampling ("noise
+    reduction by averaging N passes"): one ``scan_frames`` call with
+    ``passes=(0,)*N`` per exposure, ``<base>_pN.tiff`` pass files kept
+    (batch + legacy seams), ``hdr.average_passes`` merging into the
+    session's target, the merge report surfaced per exposure in the
+    session info, multi-pass superseded (controls greyed, stale values
+    hard-ignored), the ``Off`` path byte-identical to before.
 
 Issue: https://github.com/NRC2021/densilume/issues/55
 Issue: https://github.com/NRC2021/densilume/issues/105
@@ -74,6 +83,7 @@ Run from the repo root:
 
 import hashlib
 import json
+import math
 import os
 import random
 import shutil
@@ -235,6 +245,7 @@ def default_exposure(**overrides):
         "brightness": 0,
         "contrast": 0,
         "multipass": None,
+        "multisample": None,
         "levels": (0, 1.0, 255),
         "profile": None,
         "sharpen": 0.0,
@@ -1393,6 +1404,438 @@ class ScanSessionTests(_DisplayTestCase):
         self.assertEqual(len(self.scan_calls), 2)
         for text in observed:
             self.assertIn("Scanning exposure", text)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class MultiSampleSessionTests(_DisplayTestCase):
+    """Issue #106 multi-sampling: noise reduction by averaging N passes.
+
+    The scanner is always stubbed (``acquire.scan_frames`` records the
+    call and writes real small TIFFs per pass through the real
+    ``acquire._frame_output_path`` naming seam; ``hdr.average_passes``
+    records the merge). No test may ever touch the real V550.
+    """
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.scan_frames_calls = []
+        self.merge_calls = []
+        self.average_calls = []
+        self.convert_calls = []
+        self.routed = []
+        self.session_info = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -- stubs ------------------------------------------------------------
+
+    def install_scan_frames_stub(self, fail=False):
+        def fake_scan_frames(
+            frames_mm,
+            output_pattern,
+            passes=(0,),
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            on_frame_start=None,
+            on_frame_done=None,
+            frame_timeout=600,
+            stop_check=None,
+        ):
+            self.scan_frames_calls.append(
+                {
+                    "frames_mm": [tuple(mm) for mm in frames_mm],
+                    "output_pattern": str(output_pattern),
+                    "passes": tuple(passes),
+                    "resolution": resolution,
+                    "source": source,
+                    "film_type": film_type,
+                }
+            )
+            if fail:
+                raise AcquisitionError("multi-sampling scan exploded (stubbed)")
+            multi_pass = len(tuple(passes)) != 1
+            files = []
+            for index, _area_mm in enumerate(frames_mm, start=1):
+                for pass_no in range(1, len(tuple(passes)) + 1):
+                    path = acquire_module._frame_output_path(
+                        output_pattern, index, pass_no, multi_pass
+                    )
+                    write_frame_tiff(path)
+                    files.append(path)
+            self.scan_frames_calls[-1]["files"] = list(files)
+            self.scan_frames_calls[-1]["md5"] = [
+                hashlib.md5(Path(path).read_bytes()).hexdigest()
+                for path in files
+            ]
+            return {
+                "frames": [
+                    {
+                        "index": 1,
+                        "area_mm": tuple(frames_mm[0]),
+                        "files": files,
+                        "error": None,
+                        "duration": 0.01,
+                    }
+                ],
+                "stopped": False,
+                "total": len(frames_mm),
+                "completed": len(frames_mm),
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frames", fake_scan_frames
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_scan_stub(self):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append(
+                {
+                    "path": str(output_path),
+                    "brightness": brightness,
+                    "contrast": contrast,
+                }
+            )
+            write_frame_tiff(output_path)
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_merge_stub(self):
+        def fake_merge_passes(input_paths, output_path):
+            self.merge_calls.append((list(input_paths), str(output_path)))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {"rms_between_passes": 0.0},
+            }
+
+        patcher = mock.patch.object(hdr_module, "merge_passes", fake_merge_passes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_average_stub(self):
+        def fake_average_passes(input_paths, output_path, mode="mean"):
+            inputs = list(input_paths)
+            self.average_calls.append((inputs, str(output_path), mode))
+            shutil.copyfile(inputs[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {
+                    "mode": mode,
+                    "pass_count": len(inputs),
+                    "alignments": [
+                        {
+                            "index": index,
+                            "dx": 0.0,
+                            "dy": 0.0,
+                            "method": "stub",
+                            "converged": True,
+                        }
+                        for index in range(len(inputs))
+                    ],
+                    "noise_single_pass": 2.5,
+                    "noise_expected_merged": 2.5 / math.sqrt(len(inputs)),
+                },
+            }
+
+        patcher = mock.patch.object(
+            hdr_module, "average_passes", fake_average_passes
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # -- helpers ----------------------------------------------------------
+
+    def make_window(self, output_name="roll.tiff", batch_name=""):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / output_name),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def add_exposure(self, window, px, **values):
+        index = window._canvas.add_exposure_px(px)
+        window._canvas.exposures[index].update(values)
+        return index
+
+    def install_info_recorder(self, window):
+        """Record the session info dict the worker hands to the UI."""
+        original = window._exposure_session_done
+
+        def recording(outputs, errors, info):
+            self.session_info.append(dict(info))
+            return original(outputs, errors, info)
+
+        window._exposure_session_done = recording
+
+    def run_session(self, window):
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed multi-sampling session never completed")
+
+    # -- the tests --------------------------------------------------------
+
+    def test_multisample_scans_n_identical_passes_and_averages(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window()
+        self.install_info_recorder(window)
+        self.add_exposure(window, (0, 0, 100, 100), multisample=4)
+
+        self.run_session(window)
+
+        # Exactly ONE scan_frames call with 4 IDENTICAL passes.
+        self.assertEqual(len(self.scan_frames_calls), 1)
+        call = self.scan_frames_calls[0]
+        self.assertEqual(call["passes"], tuple(0 for _ in range(4)))
+        self.assertEqual(len(call["frames_mm"]), 1)
+
+        # Naming seam: <base>_p1.._pN.tiff kept, merged into <base>.tiff.
+        stem = self.tmp / "roll_exposure01"
+        pass_paths = [f"{stem}_p{i}.tiff" for i in (1, 2, 3, 4)]
+        for path in pass_paths:
+            self.assertTrue(Path(path).is_file(), path)
+        self.assertEqual(
+            self.average_calls,
+            [(pass_paths, f"{stem}.tiff", "mean")],
+        )
+        self.assertTrue(Path(f"{stem}.tiff").is_file())
+
+        # Originals are sacred: the pass files survive byte-identical.
+        for path, md5 in zip(call["files"], call["md5"]):
+            self.assertEqual(
+                hashlib.md5(Path(path).read_bytes()).hexdigest(), md5, path
+            )
+
+        self.assertEqual(self.routed, [[f"{stem}.tiff"]])
+        status = window._status_label.get_text()
+        self.assertIn("noise reduction: averaged 4 passes", status)
+
+        # The merge report surfaces per exposure in the session info.
+        entry = self.session_info[0]["multisample"][0]
+        self.assertEqual(entry["exposure"], 1)
+        self.assertEqual(entry["mode"], "mean")
+        self.assertEqual(entry["pass_count"], 4)
+        self.assertEqual(len(entry["alignments"]), 4)
+        self.assertIn("noise_single_pass", entry)
+        self.assertIn("noise_expected_merged", entry)
+
+    def test_multisample_uses_the_batch_naming_seam(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window(output_name="roll.tiff", batch_name="Gig 2026")
+        self.add_exposure(window, (0, 0, 100, 100), multisample=2)
+
+        self.run_session(window)
+
+        folder = self.tmp / "Gig-2026"
+        pass_paths = [
+            str(folder / f"Gig-2026_001_p{i}.tiff") for i in (1, 2)
+        ]
+        for path in pass_paths:
+            self.assertTrue(Path(path).is_file(), path)
+        self.assertEqual(
+            self.average_calls,
+            [(pass_paths, str(folder / "Gig-2026_001.tiff"), "mean")],
+        )
+        self.assertTrue((folder / "Gig-2026_001.tiff").is_file())
+
+    def test_multisample_plus_depth_uses_the_capture8_convention(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        self.add_exposure(window, (0, 0, 100, 100), multisample=2)
+
+        self.run_session(window)
+
+        stem = self.tmp / "roll_exposure01"
+        self.assertEqual(
+            self.average_calls,
+            [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}_capture8.tiff", "mean")],
+        )
+        self.assertEqual(
+            self.convert_calls,
+            [(f"{stem}_capture8.tiff", f"{stem}.tiff", "16-gray")],
+        )
+        self.assertIn("capture8", window._status_label.get_text())
+
+    def test_multisample_passes_keep_the_exposure_capture_settings(self):
+        """The N passes are identical — at the exposure's OWN settings."""
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window()
+        self.add_exposure(
+            window, (0, 0, 100, 100), brightness=5, contrast=10, multisample=2
+        )
+
+        self.run_session(window)
+
+        call = self.scan_frames_calls[0]
+        self.assertEqual(
+            call["passes"],
+            tuple({"brightness": 5, "contrast": 10} for _ in range(2)),
+        )
+        self.assertIn(
+            "brightness +5, contrast +10",
+            window._status_label.get_text(),
+        )
+
+    def test_multisample_supersedes_multipass_and_greys_its_controls(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        self.install_merge_stub()
+        window = self.make_window()
+        index = self.add_exposure(
+            window, (0, 0, 100, 100), multisample=2, multipass=-40
+        )
+        window._canvas.set_selected(index)
+        window._update_exposure_settings()
+
+        # The multi-pass controls are greyed out and say why.
+        self.assertFalse(window._multi_switch.get_sensitive())
+        self.assertIn("supersedes", window._multi_switch.get_tooltip_text())
+        self.assertFalse(window._offset_row.get_sensitive())
+        self.assertIn("supersedes", window._offset_row.get_tooltip_text())
+
+        self.run_session(window)
+
+        # Stale multipass is hard-ignored: no scan_frame calls, no
+        # merge_passes — scan_frames at IDENTICAL passes, average only.
+        self.assertEqual(self.scan_calls, [])
+        self.assertEqual(self.merge_calls, [])
+        self.assertEqual(self.scan_frames_calls[0]["passes"], (0, 0))
+        self.assertEqual(len(self.average_calls), 1)
+
+        # Back to Off: multi-pass behaves exactly as before again.
+        window._multisample_row.set_selected(0)
+        self.assertIsNone(window._canvas.exposures[index]["multisample"])
+        self.assertTrue(window._multi_switch.get_sensitive())
+        self.assertIsNone(window._multi_switch.get_tooltip_text())
+        self.assertTrue(window._offset_row.get_sensitive())  # stale -40 back
+
+    def test_multisample_row_updates_the_exposure_dict(self):
+        window = self.make_window()
+        index = self.add_exposure(window, (0, 0, 100, 100))
+        window._canvas.set_selected(index)
+        window._update_exposure_settings()
+
+        window._multisample_row.set_selected(2)  # 4 passes
+        self.assertEqual(window._canvas.exposures[index]["multisample"], 4)
+        window._multisample_row.set_selected(3)  # 8 passes
+        self.assertEqual(window._canvas.exposures[index]["multisample"], 8)
+        window._multisample_row.set_selected(1)  # 2 passes
+        self.assertEqual(window._canvas.exposures[index]["multisample"], 2)
+        window._multisample_row.set_selected(0)  # Off
+        self.assertIsNone(window._canvas.exposures[index]["multisample"])
+
+    def test_off_keeps_the_old_flow_and_never_calls_scan_frames(self):
+        self.install_scan_stub()
+        self.install_merge_stub()
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100), multipass=-40)
+
+        self.run_session(window)
+
+        # Byte-identical to today: two scan_frame passes + merge_passes.
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assertEqual(self.scan_calls[1]["brightness"], -40)
+        self.assertEqual(len(self.merge_calls), 1)
+        self.assertEqual(self.scan_frames_calls, [])
+        self.assertEqual(self.average_calls, [])
+
+    def test_single_frame_output_pattern_lands_on_the_naming_seam(self):
+        """The {index} field validates scan_frames but renders empty."""
+        pattern = preview_window_module.single_frame_output_pattern(
+            self.tmp, "Gig-2026_003"
+        )
+        self.assertIn("{index", pattern)  # scan_frames' validation
+        self.assertEqual(
+            pattern.format(index=1), str(self.tmp / "Gig-2026_003.tiff")
+        )
+        for pass_no in (1, 2, 8):
+            self.assertEqual(
+                acquire_module._frame_output_path(pattern, 1, pass_no, True),
+                str(self.tmp / f"Gig-2026_003_p{pass_no}.tiff"),
+            )
+        self.assertEqual(
+            acquire_module._frame_output_path(pattern, 1, 1, False),
+            str(self.tmp / "Gig-2026_003.tiff"),
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -2689,6 +3132,65 @@ class SplitScanSessionTests(_DisplayTestCase):
             window._offset_row.get_tooltip_text(),
             "Extra-pass brightness offset, -100 to 100",
         )
+
+    def test_split_greys_out_the_multisample_row(self):
+        """Multi-sampling needs several captures — greyed in split mode."""
+        window = self.make_window()
+        row = window._multisample_row
+        self.assertTrue(row.get_sensitive())
+
+        window._split_check.set_active(True)
+        self.assertFalse(row.get_sensitive())
+        tooltip = row.get_tooltip_text()
+        self.assertIn("needs several captures", tooltip)
+        self.assertIn("one capture cannot be multi-sampled", tooltip)
+
+        # Turning the option off restores the row and its tooltip.
+        window._split_check.set_active(False)
+        self.assertTrue(row.get_sensitive())
+        self.assertIn("aligned and averaged", row.get_tooltip_text())
+
+    def test_split_ignores_stale_multisample(self):
+        """A stale multi-sampling value is hard-ignored in split mode."""
+        self.install_scan_stub()
+        average_calls = []
+
+        def fake_average_passes(input_paths, output_path, mode="mean"):
+            average_calls.append((list(input_paths), str(output_path), mode))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {},
+            }
+
+        patcher = mock.patch.object(
+            hdr_module, "average_passes", fake_average_passes
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, self.THREE_BOXES[0], self.THREE_BOXES[1])
+        for exposure in window._canvas.exposures:
+            exposure["multisample"] = 4
+
+        self.run_session(window)
+
+        # One capture, no pass files, no averaging — multi-sampling is
+        # hard-ignored exactly like stale multi-pass values.
+        self.assertEqual(len(self.scan_calls), 1)
+        self.assertEqual(average_calls, [])
+        out = self.tmp
+        for name in (
+            "roll_exposure01_p1.tiff",
+            "roll_exposure01_p2.tiff",
+            "roll_exposure02_p1.tiff",
+        ):
+            self.assertFalse((out / name).exists(), name)
+        self.assertEqual(len(self.routed[0]), 2)
 
     def test_stop_before_the_capture_makes_no_scanner_call(self):
         self.install_scan_stub()

@@ -50,6 +50,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   completes and is split into N files. With the option off, the
   per-exposure flow is byte-identical to before.
 
+- **Multi-sampling — noise reduction by averaging N passes** (GitHub
+  #106, PAR-56): a per-exposure `Noise reduction by averaging` row
+  (`Off`, `2 passes`, `4 passes`, `8 passes`) in the preview window
+  captures N passes at IDENTICAL settings via `acquire.scan_frames`
+  (pass files `<base>_p1.tiff` … `<base>_pN.tiff`, kept on disk like
+  multi-pass's), aligns every pass to the first with the EXISTING
+  registration (`hdr.align_passes` / the venv script's shared ECC
+  warp — never a new implementation) and merges them per pixel by
+  mean into ONE file through the new `hdr.average_passes` (plus a
+  numpy venv path; median of two == mean in the PIL fallback, median
+  of more needs the venv and says so honestly). Honest label and
+  trade-off, straight from the issue: the noise falls by about √N
+  (about half at 4 passes) and it costs N scanner passes of scan
+  time on the 8-bit capture. The merge report records the mode, the
+  pass count, per-pass alignment (`dx`/`dy`/`method`/`converged`)
+  and a noise estimate (`noise_single_pass` from the aligned pass
+  pairs, `noise_expected_merged` at √N), surfaced per exposure in
+  the session info; the status summarises `noise reduction: averaged
+  4 passes`. Multi-sampling supersedes multi-pass per exposure (its
+  switch and offset grey out and say so; stale values are
+  hard-ignored) and is not available in `Scan once, split into
+  exposures` mode (one capture cannot be multi-sampled). With the
+  row at `Off`, every behavior is byte-identical to before.
+
 ### Governance
 
 - ADR-0011 accepted (2026-11-30): SilverFast editing parity. It
