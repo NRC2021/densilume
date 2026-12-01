@@ -62,9 +62,16 @@ and writes it as a TIFF. The source file is only ever read — the
 project rule that original scans are never modified holds by
 construction.
 
+``mm_box_to_px`` maps a millimetre box to pixel coordinates inside one
+capture (``px = mm * dpi / 25.4``, offset by the capture origin) — the
+pure geometry helper behind "scan once, split into exposures"
+(issue #107): ONE capture over the union of the ticked exposures, then
+an ``extract_frame`` crop per exposure.
+
 Issues: https://github.com/NRC2021/densilume/issues/5
         https://github.com/NRC2021/densilume/issues/53
         https://github.com/NRC2021/densilume/issues/63
+        https://github.com/NRC2021/densilume/issues/107
 
 Run from the repo root:
 
@@ -247,6 +254,61 @@ def extract_frame(image_path, box, output_path):
         return {"success": True, "error": None, "path": str(output_path)}
     except Exception as e:
         return {"success": False, "error": str(e), "path": None}
+
+
+def mm_box_to_px(mm_box, origin_mm, dpi):
+    """Map an mm box to pixel coordinates inside one capture (#107).
+
+    ``mm_box`` is ``(left, top, width, height)`` in millimetres — the
+    exact shape ``acquire.scan_frame`` takes as ``area_mm``, so the
+    mapping matches the capture geometry the scanner was asked for.
+    ``origin_mm`` is ``(left, top)`` in millimetres: where the
+    capture's pixel (0, 0) sits on the platen (the capture's own scan
+    area origin). ``dpi`` is the capture resolution:
+
+        px = mm * dpi / 25.4
+
+    The right/bottom edges come from ``left + width`` /
+    ``top + height``; every value is offset by the origin and rounded
+    to the nearest pixel. Returns ``(x0, y0, x1, y1)`` as ints, ready
+    for ``extract_frame``'s pixel box. No clipping happens here — the
+    caller clips to the capture's image bounds.
+
+    Raises ``ValueError`` on bad parameters: non-numeric mm or dpi
+    values, a malformed box or origin, ``dpi`` non-numeric or
+    <= 0, or an inverted/degenerate box (non-positive extent).
+    """
+    try:
+        left, top, width, height = mm_box
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"mm_box must be a 4-tuple (left, top, width, height) in mm, "
+            f"got {mm_box!r}"
+        )
+    try:
+        origin_left, origin_top = origin_mm
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"origin_mm must be a (left, top) pair in mm, got {origin_mm!r}"
+        )
+    for value in (left, top, width, height, origin_left, origin_top):
+        if not isinstance(value, (int, float)):
+            raise ValueError(f"mm values must be numeric, got {value!r}")
+    if not isinstance(dpi, (int, float)):
+        raise ValueError(f"dpi must be numeric, got {dpi!r}")
+    if dpi <= 0:
+        raise ValueError(f"dpi must be positive, got {dpi!r}")
+    if width <= 0 or height <= 0:
+        raise ValueError(
+            f"mm_box is inverted or degenerate (non-positive extent): "
+            f"{mm_box!r}"
+        )
+    scale = float(dpi) / 25.4
+    x0 = round((float(left) - float(origin_left)) * scale)
+    y0 = round((float(top) - float(origin_top)) * scale)
+    x1 = round((float(left) + float(width) - float(origin_left)) * scale)
+    y1 = round((float(top) + float(height) - float(origin_top)) * scale)
+    return (x0, y0, x1, y1)
 
 
 # --- internals ---------------------------------------------------------

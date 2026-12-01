@@ -28,6 +28,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Convert or archive failures never lose the scans. With no batch
   name set, naming and behavior are byte-identical to before.
 
+- **Scan once, split into exposures** (GitHub #107, PAR-57): a
+  `Scan once, split into exposures` option in the preview window
+  governs BOTH `Scan Selected Exposures…` and `Scan & Archive` —
+  exactly ONE capture over the union bounding box of the ticked
+  exposures' mm areas, at the session's resolution/source/film type,
+  then each exposure is cropped out of it (`extract_frame`, mm→px
+  mapping at the capture resolution) into its normal output name:
+  batch `<name>_<idx>.tiff` or legacy `<stem>_exposureNN.tiff`, with
+  the `_capture8`/`_adjusted` seam unchanged and the per-exposure
+  post pipeline (levels, film look, WB, Smart Heal, grain, sharpen)
+  still applied. The shared capture is KEPT as
+  `<first base>_splitsource.tiff` next to the outputs — the original
+  the crops were cut from, never modified (originals are sacred).
+  Honest trade-off, stated in the UI: per-exposure scanner
+  brightness/contrast and multi-pass are **not applied** in this mode
+  (one capture cannot vary scanner settings; multi-pass needs several
+  captures) — those three controls grey out with tooltips explaining
+  why, and the worker hard-ignores stale values. Stop stays honest:
+  before the capture nothing is scanned; during the capture it
+  completes and is split into N files. With the option off, the
+  per-exposure flow is byte-identical to before.
+
 ### Governance
 
 - ADR-0011 accepted (2026-11-30): SilverFast editing parity. It

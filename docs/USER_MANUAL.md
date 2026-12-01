@@ -334,13 +334,15 @@ adjustments are written to NEW files at scan time — originals are
 never modified:
 
 - `Brightness` and `Contrast` — capture shifts (−100..100) for this
-  exposure only.
+  exposure only (not applied in `Scan once, split into exposures`
+  mode — see below).
 - `Multi-pass capture (auto-align and merge)` — scans a second pass
   at a shifted brightness (`Extra-pass brightness offset`, default
   −40), aligns it with the first — translation and rotation — in
   software, and merges the two into ONE file. Capture stays 8-bit;
   the align and merge are software, and the pass files
-  (`_p1`/`_p2`) are kept on disk, never deleted.
+  (`_p1`/`_p2`) are kept on disk, never deleted (not available in
+  `Scan once, split into exposures` mode — see below).
 - `Levels — drag the black / mid / white markers` — a live R/G/B
   histogram of this exposure's preview crop; the three markers set
   the black point, mid gamma and white point of a per-channel levels
@@ -384,6 +386,52 @@ file (the status narrates `Scanning exposure 2 of 4…`); one
 exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
 boxes by hand) before scanning.`
+
+**Scan once, split into exposures.** The `Scan once, split into
+exposures` checkbox (off by default, above the scan buttons) governs
+BOTH `Scan Selected Exposures…` and `Scan & Archive`: instead of one
+scanner pass per exposure, the session makes **one capture** over the
+area covering all ticked exposures, at the Scan page's resolution and
+settings, then crops each exposure out of it into its normal output
+file. Fewer scanner passes for the same files. Its tooltip states the
+trade-off honestly: `One capture over the area covering all ticked
+exposures, then cropped per exposure. Scanner brightness/contrast and
+multi-pass are not applied in this mode.` While the option is ticked
+the per-exposure `Brightness`, `Contrast` and `Multi-pass capture`
+controls grey out and say why (`brightness and contrast are scanner
+capture settings, and one capture covers every ticked exposure`;
+`multi-pass needs several captures of the same exposure`) — one
+capture cannot vary scanner settings per exposure, and multi-pass
+needs several captures. The software adjustments (levels, film
+profile, white balance, Smart Heal, grain reduction, sharpen) are
+**post**-capture steps and still run per exposure, exactly as always.
+The shared capture is kept as a real file next to the outputs —
+`<stem>_exposure01_splitsource.tiff`, or `<name>_001_splitsource.tiff`
+with a batch name — because it is the original the crops were cut
+from: it is never modified (the crops are NEW files), and it is not
+converted or archived by `Scan & Archive` (only the crops are). The
+status says `one capture was split into N files — scanner
+brightness/contrast and multi-pass were not applied`. Stop is honest
+here too: pressed **before** the capture starts it ends the session
+with nothing scanned (`stopped before the capture started — nothing
+was scanned`); pressed **during** the capture, the capture finishes
+and every crop is still produced from it (crops are free), and the
+status says `the capture completed and was split into N files`.
+
+**Crop geometry and the scanner's own rounding.** Each crop is placed
+by exact millimetre arithmetic (`mm × dpi / 25.4`, offset by the
+capture's origin) and is pixel-exact against the kept capture. What
+the *scanner* delivers can be slightly smaller than the area it was
+asked for: on this V550/epkowa path the captured width is rounded down
+to the backend's 16-pixel alignment unit and the height is rounded
+down (measured 2026-11-30: a 36 × 24 mm box at 400 dpi delivers
+560 × 377 px where the arithmetic says 567 × 378). The same rounding
+shrinks scans made one-exposure-at-a-time — it is a property of the
+scanner driver, not of this mode. The consequence here: a crop at the
+far edge of the shared capture can lose up to 16 pixels (≈ 1 mm at
+400 dpi) of its right/bottom edge to the truncation, and the file is
+simply that much smaller — everything inside it is still exactly its
+own region of the capture.
 
 **Scan & Archive.** `Scan & Archive` does three things in one action,
 in order: it scans every ticked exposure exactly like `Scan Selected

@@ -10,6 +10,7 @@ list with "+ Add Exposure" and the ALWAYS-VISIBLE per-exposure
 settings (brightness/contrast/multi-pass, histogram + levels, film
 profile, sharpen, grain reduction, Smart Heal, white balance), then
 Test Scan / Scan Selected Exposures… / Scan & Archive (issue #105) /
+"Scan once, split into exposures" (issue #107) /
 Stop. Bottom: a live RGB + mm readout and the exposure count.
 
 Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
@@ -24,6 +25,11 @@ Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
   manufacturer data (``studio/filmprofiles.py``).
 - The preview TIFF and the ``_test.tiff`` products are DISPOSABLE
   cache files, not original scans.
+- "Scan once, split into exposures" (issue #107) is ONE capture plus
+  plain cropping — no trademark, "AI", "ICE" or infrared claims.
+  Per-exposure scanner brightness/contrast and multi-pass cannot
+  apply in that mode (one capture / several captures needed) and the
+  UI says so; the kept ``_splitsource`` capture is never modified.
 
 The scan settings (resolution/source/film-type/depth/output path/
 batch name) come from the Scan page via ``set_scan_config``; scan
@@ -92,6 +98,25 @@ TEST_SCAN_RESULT = PREVIEW_DIR / "scan_test.tiff"
 
 #: The no-adjustments levels tuple (identity for ``adjust.levels``).
 NO_LEVELS = (0, 1.0, 255)
+
+#: "Scan once, split into exposures" (issue #107) — honest label and
+#: trade-off. NO trademark, "AI", "ICE" or infrared wording.
+SPLIT_SCAN_LABEL = "Scan once, split into exposures"
+SPLIT_SCAN_TOOLTIP = (
+    "One capture over the area covering all ticked exposures, then "
+    "cropped per exposure. Scanner brightness/contrast and multi-pass "
+    "are not applied in this mode."
+)
+#: Why the scanner-capture controls grey out while the option is on.
+SPLIT_CAPTURE_TOOLTIP = (
+    "Not applied in \"Scan once, split into exposures\" mode — "
+    "brightness and contrast are scanner capture settings, and one "
+    "capture covers every ticked exposure."
+)
+SPLIT_MULTIPASS_TOOLTIP = (
+    "Not available in \"Scan once, split into exposures\" mode — "
+    "multi-pass needs several captures of the same exposure."
+)
 
 
 def adjustment_steps(exposure):
@@ -629,6 +654,34 @@ class PreviewWindow(Adw.Window):
         self._wb_row.add_suffix(self._wb_reset_button)
         self._settings_group.add(self._wb_row)
 
+        # --- scan once, split (issue #107) -------------------------------
+        # The scanner-capture controls swap their tooltips and grey out
+        # while the option is on (one capture cannot carry per-exposure
+        # brightness/contrast; multi-pass needs several captures).
+        self._capture_control_tooltips = {
+            self._brightness_row: (
+                self._brightness_row.get_tooltip_text(),
+                SPLIT_CAPTURE_TOOLTIP,
+            ),
+            self._contrast_row: (
+                self._contrast_row.get_tooltip_text(),
+                SPLIT_CAPTURE_TOOLTIP,
+            ),
+            self._multi_switch: (
+                self._multi_switch.get_tooltip_text(),
+                SPLIT_MULTIPASS_TOOLTIP,
+            ),
+        }
+        # The extra-pass brightness offset is a multi-pass control
+        # too, but its sensitivity is multipass-conditional, so it is
+        # handled separately in _on_split_toggled (issue #107).
+        self._offset_row_original_tooltip = self._offset_row.get_tooltip_text()
+        self._split_check = Gtk.CheckButton(label=SPLIT_SCAN_LABEL)
+        self._split_check.set_tooltip_text(SPLIT_SCAN_TOOLTIP)
+        _set_accessible_label(self._split_check, SPLIT_SCAN_LABEL)
+        self._split_check.connect("toggled", self._on_split_toggled)
+        sidebar.append(self._split_check)
+
         # --- action buttons ----------------------------------------------
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sidebar.append(actions)
@@ -1083,7 +1136,9 @@ class PreviewWindow(Adw.Window):
             )
         finally:
             self._loading = False
-        self._offset_row.set_sensitive(multipass is not None)
+        self._offset_row.set_sensitive(
+            multipass is not None and not self._split_check.get_active()
+        )
         self._heal_sensitivity_row.set_sensitive(bool(exposure.get("heal")))
         self._refresh_histogram(exposure)
         self._update_wb_row(exposure)
@@ -1393,6 +1448,34 @@ class PreviewWindow(Adw.Window):
 
     # --- Scan Selected Exposures (issue #46 flow, moved here in #55) -----
 
+    def _on_split_toggled(self, check):
+        """Toggle "Scan once, split into exposures" (issue #107).
+
+        While the option is on, the per-exposure brightness, contrast
+        and multi-pass controls are insensitive and explain why: they
+        are scanner capture settings (or need several captures) and
+        cannot apply to one shared capture. Turning the option off
+        restores the controls and their tooltips exactly. The worker
+        path additionally hard-ignores stale values in split mode
+        (capture 0/0, single pass).
+        """
+        split = bool(check.get_active())
+        for widget, (original, note) in self._capture_control_tooltips.items():
+            widget.set_sensitive(not split)
+            widget.set_tooltip_text(note if split else original)
+        # The extra-pass brightness offset only matters when
+        # multi-pass runs, so it greys out too — and comes back with
+        # the multipass-conditional state of the selected exposure.
+        exposure = self._selected_exposure()
+        multipass = (
+            exposure.get("multipass") if exposure is not None else None
+        )
+        self._offset_row.set_sensitive((multipass is not None) and not split)
+        self._offset_row.set_tooltip_text(
+            SPLIT_MULTIPASS_TOOLTIP if split
+            else self._offset_row_original_tooltip
+        )
+
     def _on_scan_exposures(self, button):
         """Scan every ticked exposure to its own file."""
         selected = self._checked_exposures()
@@ -1464,7 +1547,13 @@ class PreviewWindow(Adw.Window):
         self._stop_requested = False
         self._set_session_ui(True)
         self._start_progress()
-        if post is None:
+        split = bool(self._split_check.get_active())
+        if split:
+            self._toast(
+                f"Scanning once — splitting into {len(selected)} files"
+                + (" and archiving" if post is not None else "")
+            )
+        elif post is None:
             self._toast(f"Scanning {len(selected)} exposures — one file each")
         else:
             self._toast(
@@ -1472,7 +1561,9 @@ class PreviewWindow(Adw.Window):
             )
 
         threading.Thread(
-            target=self._exposure_worker,
+            target=(
+                self._split_exposure_worker if split else self._exposure_worker
+            ),
             args=(
                 selected, out_dir, stem, depth_id,
                 resolution, source, film_type, _source_bounds(source),
@@ -1680,6 +1771,238 @@ class PreviewWindow(Adw.Window):
             },
         )
 
+    def _split_exposure_worker(
+        self, selected, out_dir, stem, depth_id, resolution, source,
+        film_type, bounds, batch_name="", post=None,
+    ):
+        """Background thread: ONE capture, cropped per exposure (#107).
+
+        "Scan once, split into exposures": exactly ONE
+        ``acquire.scan_frame`` call covers the union bounding box of
+        the ticked exposures' mm boxes (each clamped to the source
+        bounds exactly like the per-exposure path) at the session's
+        resolution/source/film type, with brightness 0 and contrast 0
+        — per-exposure scanner settings cannot vary within one
+        capture, and multi-pass needs several captures, so neither
+        applies here (stale values are hard-ignored). The capture is
+        KEPT as ``<first base>_splitsource.tiff`` next to the outputs
+        (originals are sacred) and cropped READ-ONLY via
+        ``framedetect.extract_frame`` into each exposure's normal
+        output name — the SAME naming seam as the per-exposure path
+        (issue #105 batch indices or ``{stem}_exposureNN``, with the
+        ``_capture8`` convention when depth != "8"). The per-exposure
+        software adjustments, ``_adjusted`` file and depth conversion
+        then run unchanged. ``post`` (Scan & Archive) archives the
+        crops exactly as before.
+
+        Stop is honest: before the capture starts it ends the session
+        with nothing scanned; once the capture exists every crop is
+        produced from it (crops are free) and the status says the
+        capture completed and was split into N files.
+        """
+        outputs = []
+        output_nns = []
+        errors = []
+        settings_used = []
+        stopped = False
+        total = len(selected)
+        split_info = {
+            "split": True,
+            "crops": 0,
+            "split_stopped_during_capture": False,
+        }
+
+        try:
+            if self._stop_requested:
+                # Stop before the capture starts: nothing is scanned.
+                stopped = True
+            else:
+                if batch_name:
+                    Path(out_dir).mkdir(parents=True, exist_ok=True)
+
+                # Union bounding box of the ticked exposures' mm
+                # boxes, each clamped to the source bounds by the
+                # same seam the per-exposure path uses.
+                clamped = [
+                    mm_to_scan_area_v2(exposure.get("mm"), bounds)
+                    for _index, exposure in selected
+                ]
+                left = min(box[0] for box in clamped)
+                top = min(box[1] for box in clamped)
+                right = max(box[0] + box[2] for box in clamped)
+                bottom = max(box[1] + box[3] for box in clamped)
+                union_mm = (left, top, right - left, bottom - top)
+
+                if self._stop_requested:
+                    stopped = True
+                else:
+                    # The kept capture carries the naming base
+                    # reserved for the FIRST exposure of the session.
+                    if batch_name:
+                        first_base = batch_base_name(
+                            batch_name, self._reserve_batch_index(batch_name)
+                        )
+                    else:
+                        first_base = f"{stem}_exposure01"
+                    split_path = os.path.join(
+                        out_dir, f"{first_base}_splitsource.tiff"
+                    )
+
+                    GLib.idle_add(
+                        self.set_status,
+                        f"Scanning once over the {total} ticked "
+                        "exposure(s)…",
+                    )
+                    # Exactly ONE capture for the whole session.
+                    acquire.scan_frame(
+                        split_path,
+                        union_mm,
+                        0,
+                        contrast=0,
+                        resolution=resolution,
+                        source=source,
+                        film_type=film_type,
+                    )
+                    split_info["split_stopped_during_capture"] = bool(
+                        self._stop_requested
+                    )
+
+                    with Image.open(split_path) as capture:
+                        capture_width, capture_height = capture.size
+
+                    for nn, ((_index, exposure), mm) in enumerate(
+                        zip(selected, clamped), start=1
+                    ):
+                        # The existing naming seam, exactly.
+                        if batch_name:
+                            base = (
+                                first_base
+                                if nn == 1
+                                else batch_base_name(
+                                    batch_name,
+                                    self._reserve_batch_index(batch_name),
+                                )
+                            )
+                        else:
+                            base = f"{stem}_exposure{nn:02d}"
+                        final_path = os.path.join(out_dir, f"{base}.tiff")
+                        if depth_id != "8":
+                            target_path = os.path.join(
+                                out_dir, f"{base}_capture8.tiff"
+                            )
+                        else:
+                            target_path = final_path
+
+                        try:
+                            x0, y0, x1, y1 = framedetect.mm_box_to_px(
+                                mm, (union_mm[0], union_mm[1]), resolution
+                            )
+                            box = {
+                                "x0": max(0, min(x0, capture_width)),
+                                "y0": max(0, min(y0, capture_height)),
+                                "x1": max(0, min(x1, capture_width)),
+                                "y1": max(0, min(y1, capture_height)),
+                            }
+                            crop = framedetect.extract_frame(
+                                split_path, box, target_path
+                            )
+                            if not crop.get("success"):
+                                errors.append(
+                                    (nn, f"crop failed: {crop.get('error')}")
+                                )
+                                continue
+                            split_info["crops"] += 1
+
+                            # Software adjustments (issue #55) — NEW
+                            # file, the crop is never modified.
+                            adjusted_path = None
+                            steps = []
+                            with Image.open(target_path) as im:
+                                im.load()
+                                adjusted_image, steps = (
+                                    apply_exposure_adjustments(im, exposure)
+                                )
+                            if steps:
+                                adjusted_path = os.path.join(
+                                    out_dir, f"{base}_adjusted.tiff"
+                                )
+                                adjusted_image.save(
+                                    adjusted_path, format="TIFF"
+                                )
+                            pipeline_input = adjusted_path or target_path
+
+                            if depth_id != "8":
+                                conversion = depth.convert_depth(
+                                    pipeline_input, final_path, depth_id
+                                )
+                                if not conversion.get("success"):
+                                    errors.append(
+                                        (
+                                            nn,
+                                            f"depth conversion failed: "
+                                            f"{conversion.get('error')} — "
+                                            f"the 8-bit capture is preserved "
+                                            f"at {target_path}",
+                                        )
+                                    )
+                                    continue
+
+                            if depth_id != "8":
+                                outputs.append(final_path)
+                            else:
+                                outputs.append(pipeline_input)
+                            output_nns.append(nn)
+                            summary = (
+                                f"exposure {nn}: cropped from the single "
+                                "capture (scanner brightness/contrast and "
+                                "multi-pass not applied)"
+                            )
+                            if steps:
+                                summary += ", adjustments: " + ", ".join(steps)
+                            settings_used.append(summary)
+                        except Exception as exc:  # one failure never stops the rest
+                            errors.append((nn, str(exc)))
+        except Exception as exc:  # session-level safety net
+            GLib.idle_add(
+                self._exposure_session_done,
+                outputs,
+                errors,
+                {
+                    "stopped": stopped,
+                    "total": total,
+                    "depth_id": depth_id,
+                    "multipass_used": False,
+                    "settings_used": settings_used,
+                    "session_error": str(exc),
+                    "post": None,
+                    **split_info,
+                },
+            )
+            return
+
+        # Scan & Archive (issue #105): identical post-step on the crops.
+        post_info = None
+        if post is not None and outputs:
+            post_info = self._archive_scans(
+                output_nns, outputs, post, out_dir, errors
+            )
+
+        GLib.idle_add(
+            self._exposure_session_done,
+            outputs,
+            errors,
+            {
+                "stopped": stopped,
+                "total": total,
+                "depth_id": depth_id,
+                "multipass_used": False,
+                "settings_used": settings_used,
+                "session_error": None,
+                "post": post_info,
+                **split_info,
+            },
+        )
+
     def _reserve_batch_index(self, batch) -> int:
         """One index per exposure for a named batch (issue #105).
 
@@ -1787,6 +2110,18 @@ class PreviewWindow(Adw.Window):
             settings_used = info.get("settings_used") or []
             if settings_used:
                 parts.append("settings used — " + "; ".join(settings_used))
+            if info.get("split"):
+                crops = int(info.get("crops") or 0)
+                if info.get("split_stopped_during_capture"):
+                    parts.append(
+                        f"the capture completed and was split into {crops} "
+                        "files"
+                    )
+                else:
+                    parts.append(
+                        f"one capture was split into {crops} files — scanner "
+                        "brightness/contrast and multi-pass were not applied"
+                    )
             if info.get("multipass_used"):
                 parts.append(
                     "multi-pass exposures were brightness-shifted, "
@@ -1811,9 +2146,14 @@ class PreviewWindow(Adw.Window):
                 f"{post['archive_root']}"
             )
         if stopped:
-            parts.append(
-                "stopped early — the scan in progress was allowed to finish"
-            )
+            if info.get("split"):
+                parts.append(
+                    "stopped before the capture started — nothing was scanned"
+                )
+            else:
+                parts.append(
+                    "stopped early — the scan in progress was allowed to finish"
+                )
         if errors:
             first_nn, first_message = errors[0]
             parts.append(
@@ -1867,6 +2207,7 @@ class PreviewWindow(Adw.Window):
         self._scan_exposures_button.set_sensitive(not running)
         self._scan_archive_button.set_sensitive(not running)
         self._engine_dropdown.set_sensitive(not running)
+        self._split_check.set_sensitive(not running)
         self._stop_button.set_sensitive(running)
         self._add_button.set_sensitive(not running)
         if running:
