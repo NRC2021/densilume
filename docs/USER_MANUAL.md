@@ -31,8 +31,9 @@ backticks appear exactly as shown.
   shifted brightness, auto-aligned and merged in software
   (ADR-0007) — not a hardware exposure mode. Noise reduction is
   available as multi-sampling: N identical passes aligned and
-  averaged (the noise falls by about √N) — not a hardware noise
-  filter.
+  averaged (the noise falls by about √N — the random part of it; any
+  fixed pattern in the scanner's own response does not average away)
+  — not a hardware noise filter.
 - **Only one application may use the scanner at a time.** Close any
   other scanning app (such as `iscan`) before scanning here. **After
   a failed scan, power-cycle the scanner and wait for a solid green
@@ -356,8 +357,12 @@ never modified:
   it costs N scanner passes of scan time. Capture stays 8-bit; the
   align and average are software.` The pass files (`_p1` … `_pN`) are
   kept on disk like multi-pass's, and the status summarizes what ran
-  (`noise reduction: averaged 4 passes`). While it is set
-  it **supersedes multi-pass**: `Multi-pass capture (auto-align and
+  (per exposure: `noise reduction: averaged 4 passes`). Measured on
+  the V550 (2026-12-01): the random noise fell by 2.4× at 4 passes
+  (the √N law says 2), while the scanner's fixed pattern — mat
+  texture and fixed-pattern response, which is identical in every
+  pass — stayed put, exactly as averaging should behave. While it is
+  set it **supersedes multi-pass**: `Multi-pass capture (auto-align and
   merge)` and `Extra-pass brightness offset` grey out and say why
   (`Multi-sampling supersedes multi-pass here: N identical passes are
   aligned and averaged instead of brightness-shifted passes.`) and

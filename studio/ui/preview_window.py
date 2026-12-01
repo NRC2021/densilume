@@ -2334,9 +2334,11 @@ class PreviewWindow(Adw.Window):
                     {int(entry.get("pass_count") or 0) for entry in multisample}
                 )
                 parts.append(
-                    "noise reduction: averaged "
+                    "multi-sampled exposures: identical passes aligned "
+                    "and averaged in software — the random part of the "
+                    "noise falls by about the square root of "
                     + "/".join(str(count) for count in distinct)
-                    + " passes"
+                    + " (pass files kept)"
                 )
             if depth_id != "8":
                 parts.append(
