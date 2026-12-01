@@ -249,6 +249,9 @@ output numbered inside it:
   `<name>_002.tiff`, … — one index per scan (per exposure in the
   preview window), continuing across scans. The counter is remembered
   across app restarts for the same batch name.
+- A failed scan never reuses or overwrites: its number is simply
+  skipped, so a gap in the numbering means a scan failed (the status
+  bar says why) — it does not mean a file went missing.
 - Auxiliary files keep the same index and their usual suffixes:
   `<name>_001_capture8.tiff`, `<name>_001_p1.tiff` / `_p2.tiff`,
   `<name>_001_adjusted.tiff`.
