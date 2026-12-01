@@ -418,6 +418,21 @@ was scanned`); pressed **during** the capture, the capture finishes
 and every crop is still produced from it (crops are free), and the
 status says `the capture completed and was split into N files`.
 
+**Crop geometry and the scanner's own rounding.** Each crop is placed
+by exact millimetre arithmetic (`mm × dpi / 25.4`, offset by the
+capture's origin) and is pixel-exact against the kept capture. What
+the *scanner* delivers can be slightly smaller than the area it was
+asked for: on this V550/epkowa path the captured width is rounded down
+to the backend's 16-pixel alignment unit and the height is rounded
+down (measured 2026-11-30: a 36 × 24 mm box at 400 dpi delivers
+560 × 377 px where the arithmetic says 567 × 378). The same rounding
+shrinks scans made one-exposure-at-a-time — it is a property of the
+scanner driver, not of this mode. The consequence here: a crop at the
+far edge of the shared capture can lose up to 16 pixels (≈ 1 mm at
+400 dpi) of its right/bottom edge to the truncation, and the file is
+simply that much smaller — everything inside it is still exactly its
+own region of the capture.
+
 **Scan & Archive.** `Scan & Archive` does three things in one action,
 in order: it scans every ticked exposure exactly like `Scan Selected
 Exposures…`; if `Convert with:` names a converter (anything but

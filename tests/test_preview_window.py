@@ -2652,6 +2652,44 @@ class SplitScanSessionTests(_DisplayTestCase):
         )
         self.assertIsNone(window._multi_switch.get_tooltip_text())
 
+    def test_split_disables_the_extra_pass_offset_too(self):
+        """The offset row is a multi-pass control: it greys out too.
+
+        Regression guard for the load path: a stale multi-pass value
+        must not re-enable the control while split mode is on.
+        """
+        window = self.make_window()
+        self.set_exposures(window, self.THREE_BOXES[0])
+        window._canvas.set_selected(0)
+
+        # A multi-pass exposure: the offset row is normally sensitive.
+        exposure = window._selected_exposure()
+        self.assertIsNotNone(exposure)
+        exposure["multipass"] = -55
+        window._update_exposure_settings()
+        self.assertTrue(window._offset_row.get_sensitive())
+
+        window._split_check.set_active(True)
+        self.assertFalse(window._offset_row.get_sensitive())
+        self.assertIn(
+            "several captures", window._offset_row.get_tooltip_text()
+        )
+
+        # Re-selecting the stale multi-pass exposure must not
+        # re-enable the control while split mode is on.
+        window._canvas.set_selected(0)
+        window._update_exposure_settings()
+        self.assertIsNotNone(exposure["multipass"])  # stale but ignored
+        self.assertFalse(window._offset_row.get_sensitive())
+
+        # Off again: the multipass-conditional state comes back.
+        window._split_check.set_active(False)
+        self.assertTrue(window._offset_row.get_sensitive())
+        self.assertEqual(
+            window._offset_row.get_tooltip_text(),
+            "Extra-pass brightness offset, -100 to 100",
+        )
+
     def test_stop_before_the_capture_makes_no_scanner_call(self):
         self.install_scan_stub()
         window = self.make_window()

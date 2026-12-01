@@ -672,6 +672,10 @@ class PreviewWindow(Adw.Window):
                 SPLIT_MULTIPASS_TOOLTIP,
             ),
         }
+        # The extra-pass brightness offset is a multi-pass control
+        # too, but its sensitivity is multipass-conditional, so it is
+        # handled separately in _on_split_toggled (issue #107).
+        self._offset_row_original_tooltip = self._offset_row.get_tooltip_text()
         self._split_check = Gtk.CheckButton(label=SPLIT_SCAN_LABEL)
         self._split_check.set_tooltip_text(SPLIT_SCAN_TOOLTIP)
         _set_accessible_label(self._split_check, SPLIT_SCAN_LABEL)
@@ -1132,7 +1136,9 @@ class PreviewWindow(Adw.Window):
             )
         finally:
             self._loading = False
-        self._offset_row.set_sensitive(multipass is not None)
+        self._offset_row.set_sensitive(
+            multipass is not None and not self._split_check.get_active()
+        )
         self._heal_sensitivity_row.set_sensitive(bool(exposure.get("heal")))
         self._refresh_histogram(exposure)
         self._update_wb_row(exposure)
@@ -1457,6 +1463,18 @@ class PreviewWindow(Adw.Window):
         for widget, (original, note) in self._capture_control_tooltips.items():
             widget.set_sensitive(not split)
             widget.set_tooltip_text(note if split else original)
+        # The extra-pass brightness offset only matters when
+        # multi-pass runs, so it greys out too — and comes back with
+        # the multipass-conditional state of the selected exposure.
+        exposure = self._selected_exposure()
+        multipass = (
+            exposure.get("multipass") if exposure is not None else None
+        )
+        self._offset_row.set_sensitive((multipass is not None) and not split)
+        self._offset_row.set_tooltip_text(
+            SPLIT_MULTIPASS_TOOLTIP if split
+            else self._offset_row_original_tooltip
+        )
 
     def _on_scan_exposures(self, button):
         """Scan every ticked exposure to its own file."""
