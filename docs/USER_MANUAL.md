@@ -320,6 +320,30 @@ between frames are visible, raise the sensitivity, or draw boxes by
 hand` — and hand-drawn boxes remain the reliable path.
 Auto-detection is a helper, not the workflow.
 
+**Saved frame layouts.** The `Layouts:` controls (next to `Detect
+Frames`) save the current exposure boxes as a named layout and load
+them back in one click — handy when the same holder comes back roll
+after roll. `Save…` asks for a name and optional notes and writes one
+small JSON file per layout under `~/.config/densilume/layouts/` (the
+name is sanitised into a safe file name just like batch names); the
+status confirms `Layout "NAME" saved (N exposure boxes).`. `Load`
+replaces the current exposure boxes with the chosen layout and the
+status reads `Layout "NAME" loaded — N exposure boxes (per-exposure
+settings reset).` — boxes outside the scan area are clamped into it
+and the status notes `M boxes clamped to the scan area`. `Rename…`
+and `Delete` act on the chosen layout; delete asks nothing — it is
+only a box list — and the status confirms `Layout "NAME" deleted.`.
+Layouts store GEOMETRY only: the boxes in millimetres plus the scan
+source they were saved under (and your optional notes); per-exposure
+settings — brightness, contrast, multi-pass, levels, film profile,
+sharpen, grain, Smart Heal, white balance — are NOT stored and reset
+to their defaults on load. Loading needs a preview (`Load a preview
+first — layouts are placed in preview millimetres.` otherwise), with
+no boxes to save the status says `Nothing to save — draw or detect
+exposure boxes first.`, and a missing or broken layout file is
+reported in the status line instead of crashing anything. No scan
+file is ever created, read or modified by this feature.
+
 **The exposure list.** Every exposure is listed under "Exposures",
 labeled `Exposure 1 — 36.5 × 24.0 mm` (its measured size at the
 computed per-axis DPI). The group description is the contract:
