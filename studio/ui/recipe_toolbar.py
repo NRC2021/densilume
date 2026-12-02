@@ -21,6 +21,8 @@ Run from the repo root:
     xvfb-run -a python3 -m unittest tests.test_recipe_toolbar -v
 """
 
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
