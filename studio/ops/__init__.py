@@ -20,18 +20,23 @@ Version 1 of each op wraps the pre-recipe ``studio/adjust.py`` and
 ``studio/filmprofiles.py`` functions with no algorithm change; a golden
 test (``tests/test_exposure_golden.py``) pins the output bytes. The ops
 call those functions through the module attribute at call time, so
-tests can patch ``studio.adjust.X`` as before.
+tests can patch ``studio.adjust.X`` as before. The ``retouch`` op
+(issue #96) has no pre-recipe function: it is a native op with a
+custom ``validate`` (see ``studio/ops/retouch.py``).
 
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
-from . import defect_repair, film_look, grain, levels, neutral, sharpen
+from . import defect_repair, film_look, grain, levels, neutral, retouch, sharpen
 
 #: The fixed order ops run in. Film looks sit after neutral (white
-#: balance) and before levels (owner decision, 2026-11-30).
+#: balance) and before levels (owner decision, 2026-11-30). Retouch
+#: strokes run right after defect repair (decision D1, issue #96), so
+#: they act on raw scan pixels, before inversion and tone.
 CANONICAL_ORDER = (
     "geometry",
     "defect_repair",
+    "retouch",
     "invert",
     "neutral",
     "film_look",
@@ -46,7 +51,7 @@ CANONICAL_ORDER = (
 #: Implemented ops by ID.
 REGISTRY = {
     module.ID: module
-    for module in (defect_repair, neutral, film_look, levels, grain, sharpen)
+    for module in (defect_repair, retouch, neutral, film_look, levels, grain, sharpen)
 }
 
 
