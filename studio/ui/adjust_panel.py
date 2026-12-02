@@ -100,7 +100,12 @@ class AdjustmentPanel(Gtk.Box):
         self._group.set_description(text)
 
     def set_editable(self, editable):
-        """Grey the whole group out (no exposure selected)."""
+        """Grey the whole panel out (no exposure selected).
+
+        Sets both the panel widget (so callers can check it) and its
+        group (plan §2.6).
+        """
+        self.set_sensitive(bool(editable))
         self._group.set_sensitive(bool(editable))
 
     # --- wiring -----------------------------------------------------------

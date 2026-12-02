@@ -97,6 +97,7 @@ import random
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -507,6 +508,7 @@ class PreviewWindowTests(_DisplayTestCase):
         self.assertIsNone(window._canvas.get_selected_index())
         self.assertTrue(window._settings_group.get_visible())
         self.assertFalse(window._settings_group.get_sensitive())
+        self.assertFalse(window._adjust_panel.get_sensitive())  # issue #73
         self.assertIn(
             "Select an exposure", window._settings_group.get_description()
         )
@@ -587,22 +589,30 @@ class PreviewWindowTests(_DisplayTestCase):
         window._multi_switch.set_active(False)
         self.assertIsNone(exposure["multipass"])
 
-        window._on_levels_changed(20, 1.5, 240)
+        # The six software adjustments now live in the reusable
+        # Adjustments panel (issue #73) and reach the exposure dict
+        # through its "changed" signal — each control still writes
+        # the dict immediately.
+        histogram = window._adjust_panel.tools["levels"].histogram
+        histogram.set_levels(20, 1.5, 240)        # a marker drag moves
+        histogram.on_levels_changed(20, 1.5, 240)  # state, then fires
         self.assertEqual(exposure["levels"], (20, 1.5, 240))
 
-        window._profile_dropdown.set_selected(1)  # first real profile
+        window._adjust_panel.tools["film_look"].dropdown.set_selected(
+            1
+        )  # first real profile
         self.assertEqual(exposure["profile"], "portra-400")
-        window._profile_dropdown.set_selected(0)  # None
+        window._adjust_panel.tools["film_look"].dropdown.set_selected(0)  # None
         self.assertIsNone(exposure["profile"])
 
-        window._sharpen_row.set_value(2.5)
+        window._adjust_panel.tools["sharpen"].row.set_value(2.5)
         self.assertEqual(exposure["sharpen"], 2.5)
-        window._grain_row.set_value(4)
+        window._adjust_panel.tools["grain"].row.set_value(4)
         self.assertEqual(exposure["grain"], 4)
 
-        window._heal_switch.set_active(True)
+        window._adjust_panel.tools["defect_repair"].switch.set_active(True)
         self.assertIs(exposure["heal"], True)
-        window._heal_sensitivity_row.set_value(70)
+        window._adjust_panel.tools["defect_repair"].sensitivity_row.set_value(70)
         self.assertEqual(exposure["heal_sensitivity"], 70)
 
         # Per-exposure values are runtime state: nothing persisted.
@@ -616,7 +626,11 @@ class PreviewWindowTests(_DisplayTestCase):
         window = self.make_window()
         self.make_preview(window)
         index = window._canvas.add_exposure_px((100, 100, 300, 300))
-        window._histogram.on_levels_changed(10, 2.0, 200)
+        # The levels markers moved into the Adjustments panel (issue
+        # #73); a drag updates the widget's levels, then fires the hook.
+        histogram = window._adjust_panel.tools["levels"].histogram
+        histogram.set_levels(10, 2.0, 200)
+        histogram.on_levels_changed(10, 2.0, 200)
         self.assertEqual(window._canvas.exposures[index]["levels"], (10, 2.0, 200))
 
     def test_multiexposure_defaults_seed_new_exposures(self):
@@ -662,7 +676,9 @@ class PreviewWindowTests(_DisplayTestCase):
         luma = 0.299 * 200 + 0.587 * 100 + 0.114 * 50
         for gain, sample in zip(gains, (200, 100, 50)):
             self.assertAlmostEqual(gain, luma / sample, places=3)
-        self.assertIn("R", window._wb_row.get_subtitle())
+        self.assertIn(
+            "R", window._adjust_panel.tools["neutral"].row.get_subtitle()
+        )
 
     def test_pick_without_selection_sets_the_window_default(self):
         window = self.make_window()
@@ -686,7 +702,7 @@ class PreviewWindowTests(_DisplayTestCase):
         window._on_use_wb(None)
         self.assertIsNotNone(window._canvas.exposures[index]["wb_gains"])
 
-        window._on_wb_reset(None)
+        window._adjust_panel.tools["neutral"].reset_button.emit("clicked")
         self.assertIsNone(window._canvas.exposures[index]["wb_gains"])
 
     def test_pick_outside_the_preview_is_honest(self):
@@ -3802,6 +3818,215 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         with mock.patch.object(window, "_toast", toasts.append):
             window.apply_saved_settings(str(tiff))
         self.assertTrue(toasts[0].startswith("No saved settings for"), toasts)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class LivePreviewTests(_DisplayTestCase):
+    """Issue #73: panel changes render live into the canvas overlay.
+
+    ``studio.render.render_proxy`` is faked (a recording side effect,
+    a different colour per call) and ``preview_window_module.
+    pil_to_texture`` maps a result to ``("tex", pixel)`` so the
+    overlay can be identified. No scanner, no real converter.
+    """
+
+    COLOURS = [(30, 60, 90), (120, 40, 200), (10, 200, 60)]
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.strip = build_strip(self.tmp / "preview.tiff")
+        self._windows = []
+        self.render_calls = []   # recipe ops of every fake render call
+        self.render_hook = None  # optional callable(index) inside a call
+        stub_scanner_probes(self)  # this class pumps the main loop
+        for patch in (
+            mock.patch(
+                "studio.render.render_proxy", side_effect=self._fake_render
+            ),
+            mock.patch.object(
+                preview_window_module,
+                "pil_to_texture",
+                lambda im: ("tex", im.getpixel((0, 0))),
+            ),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        for window in self._windows:
+            window._live.cancel()  # never let a timer outlive the test
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _fake_render(self, image, recipe_obj):
+        index = len(self.render_calls)
+        self.render_calls.append(recipe_obj.to_dict()["ops"])
+        if self.render_hook is not None:
+            self.render_hook(index)
+        colour = self.COLOURS[index % len(self.COLOURS)]
+        return Image.new("RGB", image.size, colour)
+
+    def make_window(self):
+        window = PreviewWindow(settings=Settings(path=self.tmp / "settings.json"))
+        self._windows.append(window)
+        return window
+
+    def make_result(self):
+        with Image.open(self.strip) as im:
+            width, height = im.size
+        return {
+            "output_path": str(self.strip),
+            "width": width,
+            "height": height,
+            "dpi": (PREVIEW_DPI, PREVIEW_DPI),
+            "requested_mm": (0.0, 0.0, 215.9, 297.18),
+        }
+
+    def loaded_window(self):
+        """A show_preview'd window with exposure 0 selected."""
+        window = self.make_window()
+        window.show_preview(self.make_result())
+        if not window._canvas.exposures:
+            window._on_add_exposure(None)
+        window._canvas.set_selected(0)
+        return window
+
+    def wait_overlay_colour(self, window, colour, timeout=10.0):
+        return wait_until(
+            lambda: window._canvas.get_overlay() is not None
+            and window._canvas.get_overlay()[0][1] == colour,
+            timeout=timeout,
+        )
+
+    def test_panel_change_gives_one_debounced_render_with_the_current_recipe(self):
+        window = self.loaded_window()
+        sharpen = window._adjust_panel.tools["sharpen"].row
+        sharpen.set_value(1.0)
+        sharpen.set_value(2.0)
+        sharpen.set_value(3.0)  # no pumping between: ONE debounce window
+        self.assertTrue(wait_until(lambda: self.render_calls))
+        wait_until(lambda: False, timeout=0.3)  # pump 300 ms more
+        self.assertEqual(len(self.render_calls), 1)
+        self.assertEqual(
+            self.render_calls[0], [{"op": "sharpen", "v": 1, "amount": 3.0}]
+        )
+
+    def test_stale_result_is_discarded(self):
+        first_started = threading.Event()
+        release_first = threading.Event()
+        self.addCleanup(release_first.set)
+
+        def hook(index):
+            if index == 0:
+                first_started.set()
+                release_first.wait(5.0)
+
+        self.render_hook = hook
+        window = self.loaded_window()
+        sharpen = window._adjust_panel.tools["sharpen"].row
+        sharpen.set_value(1.0)
+        self.assertTrue(wait_until(first_started.is_set), "render 1 never started")
+        sharpen.set_value(2.0)  # a second request while render 1 runs
+        release_first.set()
+        self.assertTrue(
+            self.wait_overlay_colour(window, self.COLOURS[1]),
+            "the second render's overlay never appeared",
+        )
+        self.assertEqual(window._live.dropped, 1)
+        self.assertEqual(len(self.render_calls), 2)
+
+    def test_before_after_toggles_the_displayed_image(self):
+        from gi.repository import Gdk
+
+        from studio.ui.preview_canvas import compare_layout
+
+        window = self.loaded_window()
+        window._adjust_panel.tools["sharpen"].row.set_value(2.0)
+        self.assertTrue(
+            self.wait_overlay_colour(window, self.COLOURS[0]),
+            "the first live render never appeared",
+        )
+        self.assertEqual(window._canvas.get_compare_mode(), "after")
+        self.assertIsNotNone(window._canvas.get_overlay())
+
+        handled = window._on_key_pressed(
+            None, Gdk.KEY_backslash, 0, Gdk.ModifierType(0)
+        )
+        self.assertTrue(handled)
+        self.assertEqual(window._canvas.get_compare_mode(), "before")
+
+        handled = window._on_key_pressed(
+            None, Gdk.KEY_backslash, 0, Gdk.ModifierType(0)
+        )
+        self.assertTrue(handled)
+        self.assertEqual(window._canvas.get_compare_mode(), "after")
+
+        window._compare_buttons["split"].set_active(True)
+        self.assertEqual(window._canvas.get_compare_mode(), "split")
+
+        # "before" draws nothing: the layout is None; "after" is the
+        # whole box.
+        box = window._canvas.get_overlay()[1]
+        zoom, pan = window._canvas._zoom, window._canvas._pan
+        self.assertIsNone(compare_layout(box, zoom, pan, "before"))
+        layout = compare_layout(box, zoom, pan, "after")
+        self.assertEqual(layout["clip"], layout["image"])
+
+    def test_identity_recipe_clears_the_overlay_without_rendering(self):
+        window = self.loaded_window()
+        sharpen = window._adjust_panel.tools["sharpen"].row
+        sharpen.set_value(2.5)
+        self.assertTrue(self.wait_overlay_colour(window, self.COLOURS[0]))
+        calls_before = len(self.render_calls)
+
+        sharpen.set_value(0)  # identity: no ops -> clear, no render
+        self.assertTrue(
+            wait_until(lambda: window._canvas.get_overlay() is None),
+            "the overlay was not cleared for the identity recipe",
+        )
+        wait_until(lambda: False, timeout=0.3)
+        self.assertEqual(len(self.render_calls), calls_before)
+
+    def test_panel_values_reach_the_scan_path(self):
+        window = self.loaded_window()
+        window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+        self.assertEqual(
+            adjustment_steps(window._canvas.exposures[0]), ["sharpen"]
+        )
+
+    def test_pick_white_balance_updates_panel_and_exposure(self):
+        window = self.loaded_window()
+        window._on_pick(10.0, 20.0)
+        window._on_use_wb(None)
+        exposure = window._canvas.exposures[0]
+        self.assertIsNotNone(exposure["wb_gains"])
+        subtitle = window._adjust_panel.tools["neutral"].row.get_subtitle()
+        self.assertIn("R", subtitle)
+        self.assertIn("stored on Exposure 1", window._status_label.get_text())
+
+    def test_live_preview_never_modifies_the_preview_tiff(self):
+        window = self.loaded_window()
+        before = hashlib.sha256(self.strip.read_bytes()).hexdigest()
+        window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+        self.assertTrue(self.wait_overlay_colour(window, self.COLOURS[0]))
+        after = hashlib.sha256(self.strip.read_bytes()).hexdigest()
+        self.assertEqual(before, after)
+
+    def test_render_error_is_reported_honestly(self):
+        def boom(image, recipe_obj):
+            raise ValueError("boom")
+
+        with mock.patch("studio.render.render_proxy", side_effect=boom):
+            window = self.loaded_window()
+            window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+            self.assertTrue(
+                wait_until(
+                    lambda: "Live preview failed: boom"
+                    in window._status_label.get_text()
+                ),
+                f"status was {window._status_label.get_text()!r}",
+            )
+            self.assertIsNone(window._canvas.get_overlay())
 
 
 if __name__ == "__main__":

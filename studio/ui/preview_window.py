@@ -8,9 +8,11 @@ container. Top: tool toggle (Draw / Pan / Pick Color), zoom controls,
 frame detection with a sensitivity scale, and saved frame layouts
 (issue #102) — save the current exposure boxes under a name and load
 them back in one click. Right: the exposure
-list with "+ Add Exposure" and the ALWAYS-VISIBLE per-exposure
-settings (brightness/contrast/multi-pass, histogram + levels, film
-profile, sharpen, grain reduction, Smart Heal, white balance), then
+list with "+ Add Exposure": the ALWAYS-VISIBLE capture settings
+(brightness/contrast/multi-pass/multi-sampling) in Exposure Settings,
+then the reusable Adjustments panel (levels, film profile, sharpen,
+grain reduction, Smart Heal, white balance) with live
+before/after/split preview (issue #73), then
 Test Scan / Scan Selected Exposures… / Scan & Archive (issue #105) /
 "Scan once, split into exposures" (issue #107) /
 Stop. Bottom: a live RGB + mm readout and the exposure count.
@@ -69,7 +71,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr, layouts, ops, recipe
+from .. import acquire, adjust, depth, framedetect, hdr, layouts, ops, recipe
 from .. import render
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
@@ -79,14 +81,17 @@ from ..export import (
     reserve_batch_index,
     sanitize_batch_name,
 )
-from .histogram_widget import HistogramWidget, clamp_levels
+from .adjust_panel import AdjustmentPanel
+from .live_preview import LivePreviewController
 from .preview_canvas import (
     MM_PER_INCH,
     PREVIEW_DIR,
     PreviewCanvas,
     format_exposure_label,
     mm_to_scan_area_v2,
+    pil_to_texture,
 )
+from .tools.neutral_tool import format_gains
 
 #: Window geometry and title (issue #55).
 WINDOW_TITLE = "Preview — Densilume Studio"
@@ -117,9 +122,6 @@ BUILT_IN_PROTECTED_STATUS = (
 #: adjustments the result is written to ``*_test.tiff`` and shown.
 TEST_SCAN_CAPTURE = PREVIEW_DIR / "test_scan_capture.tiff"
 TEST_SCAN_RESULT = PREVIEW_DIR / "scan_test.tiff"
-
-#: The no-adjustments levels tuple (identity for ``adjust.levels``).
-NO_LEVELS = (0, 1.0, 255)
 
 #: "Scan once, split into exposures" (issue #107) — honest label and
 #: trade-off. NO trademark, "AI", "ICE" or infrared wording.
@@ -164,6 +166,32 @@ SPLIT_MULTISAMPLE_TOOLTIP = (
     "multi-sampling needs several captures, and one capture cannot be "
     "multi-sampled."
 )
+
+#: Live adjustment preview (issue #73, PAR-03): the Adjustments
+#: group's description, the honest failure status, and the toolbar's
+#: before/after/split view buttons (plan §6).
+LIVE_PREVIEW_DESCRIPTION = (
+    "Changes show live in the selected exposure's box; the scan writes "
+    "them to a NEW file. Originals are never modified."
+)
+LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
+
+VIEW_LABEL = "View:"
+VIEW_AFTER = "After"
+VIEW_AFTER_TOOLTIP = (
+    "Show the selected exposure with its adjustments "
+    "(\\ switches Before and After)"
+)
+VIEW_AFTER_ACCESSIBLE = "Show adjusted preview"
+VIEW_BEFORE = "Before"
+VIEW_BEFORE_TOOLTIP = (
+    "Show the selected exposure without adjustments "
+    "(\\ switches Before and After)"
+)
+VIEW_BEFORE_ACCESSIBLE = "Show original preview"
+VIEW_SPLIT = "Split"
+VIEW_SPLIT_TOOLTIP = "Left half without adjustments, right half with them"
+VIEW_SPLIT_ACCESSIBLE = "Show before and after side by side"
 
 
 def single_frame_output_pattern(directory, base):
@@ -356,6 +384,14 @@ class PreviewWindow(Adw.Window):
             except (TypeError, ValueError):
                 self._offset_default = DEFAULT_OFFSET
 
+        # Live adjustment preview (issue #73): debounced and
+        # generation-checked; finished results land as the canvas
+        # overlay (never a second render — the canvas draws both).
+        self._live_box = None
+        self._live = LivePreviewController(
+            self._on_live_result, self._on_live_error
+        )
+
         self._build_ui()
 
         # Escape stops a running session honestly (between items).
@@ -483,6 +519,35 @@ class PreviewWindow(Adw.Window):
         _set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
         self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
         toolbar.append(self._zoom_100_button)
+
+        # --- view: before / after / split (issue #73) ---------------------
+        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+
+        view_label = Gtk.Label(label=VIEW_LABEL)
+        view_label.add_css_class("dim-label")
+        toolbar.append(view_label)
+
+        view_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        view_box.add_css_class("linked")
+        toolbar.append(view_box)
+        self._compare_buttons = {}
+        first = None
+        for mode, label, tooltip, accessible in (
+            ("after", VIEW_AFTER, VIEW_AFTER_TOOLTIP, VIEW_AFTER_ACCESSIBLE),
+            ("before", VIEW_BEFORE, VIEW_BEFORE_TOOLTIP, VIEW_BEFORE_ACCESSIBLE),
+            ("split", VIEW_SPLIT, VIEW_SPLIT_TOOLTIP, VIEW_SPLIT_ACCESSIBLE),
+        ):
+            button = Gtk.ToggleButton(label=label)
+            button.set_tooltip_text(tooltip)
+            _set_accessible_label(button, accessible)
+            button.connect("toggled", self._make_compare_handler(mode))
+            if first is None:
+                first = button
+            else:
+                button.set_group(first)
+            view_box.append(button)
+            self._compare_buttons[mode] = button
+        self._compare_buttons["after"].set_active(True)
 
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
@@ -704,124 +769,13 @@ class PreviewWindow(Adw.Window):
         )
         self._settings_group.add(self._multisample_row)
 
-        # Histogram + levels (markers are the levels sliders).
-        levels_box = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=6
+        # --- adjustments: a reusable recipe panel (issue #73) -----------
+        self._adjust_panel = AdjustmentPanel()
+        self._adjust_panel.connect("changed", self._on_adjustments_changed)
+        self._adjust_panel.tools["neutral"].on_reset = lambda: self.set_status(
+            "White balance removed from the selected exposure."
         )
-        levels_box.add_css_class("card")
-        levels_box.add_css_class("levels-card")
-        levels_box.set_margin_top(6)
-        levels_box.set_margin_bottom(6)
-        levels_box.set_margin_start(2)
-        levels_box.set_margin_end(2)
-        levels_label = Gtk.Label(
-            label="Levels — drag the black / mid / white markers"
-        )
-        levels_label.set_halign(Gtk.Align.START)
-        levels_label.add_css_class("dim-label")
-        levels_box.append(levels_label)
-        self._histogram = HistogramWidget()
-        self._histogram.set_hexpand(True)
-        self._histogram.set_tooltip_text(
-            "R/G/B histogram of this exposure's preview crop; drag the "
-            "markers to set the black point, mid gamma and white point"
-        )
-        _set_accessible_label(self._histogram, "Histogram with level markers")
-        self._histogram.on_levels_changed = self._on_levels_changed
-        levels_box.append(self._histogram)
-        self._settings_group.add(levels_box)
-
-        self._profile_row = Adw.ActionRow(
-            title="Film profile",
-            subtitle="Inspired by stock characteristics — not manufacturer data",
-        )
-        profile_names = ["None"] + [
-            profile["name"] for profile in filmprofiles.list_profiles()
-        ]
-        self._profile_ids = [None] + [
-            profile["id"] for profile in filmprofiles.list_profiles()
-        ]
-        self._profile_dropdown = Gtk.DropDown.new_from_strings(profile_names)
-        self._profile_dropdown.set_valign(Gtk.Align.CENTER)
-        self._profile_dropdown.set_tooltip_text(
-            "Film-stock-inspired profile applied at scan time"
-        )
-        _set_accessible_label(self._profile_dropdown, "Film profile")
-        self._profile_dropdown.connect(
-            "notify::selected", self._on_profile_changed
-        )
-        self._profile_row.add_suffix(self._profile_dropdown)
-        self._settings_group.add(self._profile_row)
-
-        self._sharpen_row = Adw.SpinRow(title="Sharpen")
-        self._sharpen_row.set_adjustment(
-            Gtk.Adjustment(
-                value=0, lower=0, upper=10,
-                step_increment=0.5, page_increment=2, page_size=0,
-            )
-        )
-        self._sharpen_row.set_digits(1)
-        self._sharpen_row.set_subtitle("Unsharp-mask amount (0 = off)")
-        self._sharpen_row.set_tooltip_text("Sharpening amount, 0 to 10")
-        _set_accessible_label(self._sharpen_row, "Sharpen amount")
-        self._sharpen_row.connect("notify::value", self._on_sharpen_changed)
-        self._settings_group.add(self._sharpen_row)
-
-        self._grain_row = Adw.SpinRow(title="Grain reduction")
-        self._grain_row.set_adjustment(
-            Gtk.Adjustment(
-                value=0, lower=0, upper=7,
-                step_increment=1, page_increment=2, page_size=0,
-            )
-        )
-        self._grain_row.set_subtitle("Median-filter strength (0 = off)")
-        self._grain_row.set_tooltip_text("Grain reduction strength, 0 to 7")
-        _set_accessible_label(self._grain_row, "Grain reduction strength")
-        self._grain_row.connect("notify::value", self._on_grain_changed)
-        self._settings_group.add(self._grain_row)
-
-        self._heal_switch = Adw.SwitchRow(title="Smart Heal")
-        self._heal_switch.set_subtitle(
-            "Software dust &amp; scratch detection + repair. There is NO "
-            "infrared channel on the V550 — this works on pixels only."
-        )
-        self._heal_switch.set_tooltip_text(
-            "Software defect detection + repair for this exposure"
-        )
-        _set_accessible_label(self._heal_switch, "Smart Heal")
-        self._heal_switch.connect("notify::active", self._on_heal_toggled)
-        self._settings_group.add(self._heal_switch)
-
-        self._heal_sensitivity_row = Adw.SpinRow(title="Heal sensitivity")
-        self._heal_sensitivity_row.set_adjustment(
-            Gtk.Adjustment(
-                value=50, lower=0, upper=100,
-                step_increment=5, page_increment=25, page_size=0,
-            )
-        )
-        self._heal_sensitivity_row.set_tooltip_text(
-            "Defect-detection sensitivity, 0 to 100"
-        )
-        _set_accessible_label(self._heal_sensitivity_row, "Heal sensitivity")
-        self._heal_sensitivity_row.connect(
-            "notify::value", self._on_heal_sensitivity_changed
-        )
-        self._settings_group.add(self._heal_sensitivity_row)
-
-        self._wb_row = Adw.ActionRow(title="White balance")
-        self._wb_row.set_subtitle("None — use the Pick Color tool")
-        self._wb_row.set_tooltip_text(
-            "Gains set by the Pick Color tool's \"Use as white balance\""
-        )
-        self._wb_reset_button = Gtk.Button(label="Reset")
-        self._wb_reset_button.set_valign(Gtk.Align.CENTER)
-        self._wb_reset_button.set_tooltip_text(
-            "Remove this exposure's white-balance gains"
-        )
-        _set_accessible_label(self._wb_reset_button, "Reset white balance")
-        self._wb_reset_button.connect("clicked", self._on_wb_reset)
-        self._wb_row.add_suffix(self._wb_reset_button)
-        self._settings_group.add(self._wb_row)
+        sidebar.append(self._adjust_panel)
 
         # --- saved settings (issue #74) ---------------------------------
         self._recipe_row = Adw.ActionRow(title="Saved settings")
@@ -1064,6 +1018,17 @@ class PreviewWindow(Adw.Window):
 
         return handler
 
+    def _make_compare_handler(self, mode):
+        def handler(button):
+            if button.get_active():
+                self._canvas.set_compare_mode(mode)
+
+        return handler
+
+    def _set_compare_mode(self, mode):
+        """Show ``mode`` (after/before/split), e.g. from the \\ shortcut."""
+        self._compare_buttons[mode].set_active(True)
+
     # --- preview landing + detection ------------------------------------
 
     def show_preview(self, result):
@@ -1094,6 +1059,7 @@ class PreviewWindow(Adw.Window):
         self._canvas.set_preview(
             texture, (width, height), (float(dpi[0]), float(dpi[1]))
         )
+        self._live.cancel()  # the canvas clears its own overlay in set_preview
         self._run_detection()
 
     def _on_detect_frames(self, button):
@@ -1557,6 +1523,8 @@ class PreviewWindow(Adw.Window):
         immediately. With no selection the group stays visible but
         insensitive and says so — settings are never hidden again
         (issue #55's "per-exposure settings invisible" complaint).
+        The six software adjustments live in the reusable Adjustments
+        panel (issue #73); this group keeps the CAPTURE settings.
         """
         exposure = self._selected_exposure()
         self._settings_group.set_sensitive(exposure is not None)
@@ -1564,9 +1532,17 @@ class PreviewWindow(Adw.Window):
             self._settings_group.set_description(
                 "Select an exposure (or add one) to adjust its settings."
             )
-            self._histogram.set_source(None)
-            self._histogram.set_levels(*NO_LEVELS)
-            self._update_wb_row(None)
+            self._adjust_panel.set_recipe(recipe.Recipe())
+            self._adjust_panel.set_source_image(None)
+            self._adjust_panel.set_editable(False)
+            self._adjust_panel.set_description(
+                "Select an exposure (or add one) to adjust its settings."
+            )
+            self._adjust_panel.tools["neutral"].set_default_hint(
+                self._default_wb_gains
+            )
+            self._live.cancel()
+            self._canvas.clear_overlay()
             self._save_recipe_button.set_sensitive(False)
             return
 
@@ -1590,24 +1566,9 @@ class PreviewWindow(Adw.Window):
             self._offset_row.set_value(
                 int(multipass) if multipass is not None else self._offset_default
             )
-            black, mid, white = tuple(exposure.get("levels") or NO_LEVELS)
-            self._histogram.set_levels(black, mid, white)
-            profile = exposure.get("profile")
-            self._profile_dropdown.set_selected(
-                self._profile_ids.index(profile) if profile in self._profile_ids else 0
-            )
-            self._sharpen_row.set_value(float(exposure.get("sharpen") or 0.0))
-            self._grain_row.set_value(int(exposure.get("grain") or 0))
-            self._heal_switch.set_active(bool(exposure.get("heal")))
-            self._heal_sensitivity_row.set_value(
-                int(exposure.get("heal_sensitivity", 50))
-            )
         finally:
             self._loading = False
         self._update_multipass_controls()
-        self._heal_sensitivity_row.set_sensitive(bool(exposure.get("heal")))
-        self._refresh_histogram(exposure)
-        self._update_wb_row(exposure)
         capture = exposure.get("capture_path")
         self._save_recipe_button.set_sensitive(bool(capture))
         self._recipe_row.set_subtitle(
@@ -1615,16 +1576,28 @@ class PreviewWindow(Adw.Window):
             if capture
             else "Scan this exposure to save its settings"
         )
+        try:
+            self._adjust_panel.set_recipe(recipe.exposure_to_recipe(exposure))
+        except ValueError as exc:
+            self.set_status(f"These adjustment settings are invalid: {exc}")
+            self._adjust_panel.set_recipe(recipe.Recipe())
+        self._adjust_panel.set_source_image(self._selected_crop(exposure))
+        self._adjust_panel.set_editable(True)
+        self._adjust_panel.set_description(LIVE_PREVIEW_DESCRIPTION)
+        self._adjust_panel.tools["neutral"].set_default_hint(
+            self._default_wb_gains
+        )
+        self._request_live_preview()
 
-    def _refresh_histogram(self, exposure):
-        """Feed the histogram the preview crop of the exposure's box."""
+    def _selected_crop(self, exposure):
+        """The preview crop of the exposure's box (histogram + live preview)."""
         crop = None
         px = exposure.get("px")
         if self._preview_image is not None and px is not None:
             x0, y0, x1, y1 = (int(v) for v in px)
             if x1 > x0 and y1 > y0:
                 crop = self._preview_image.crop((x0, y0, x1, y1))
-        self._histogram.set_source(crop)
+        return crop
 
     def _on_brightness_changed(self, row, param):
         if self._loading:
@@ -1713,78 +1686,6 @@ class PreviewWindow(Adw.Window):
         if exposure is not None and exposure.get("multipass") is not None:
             exposure["multipass"] = value
 
-    def _on_levels_changed(self, black, mid, white):
-        if self._loading:
-            return
-        exposure = self._selected_exposure()
-        if exposure is not None:
-            exposure["levels"] = clamp_levels(black, mid, white)
-
-    def _on_profile_changed(self, dropdown, param):
-        if self._loading:
-            return
-        exposure = self._selected_exposure()
-        if exposure is None:
-            return
-        index = int(dropdown.get_selected())
-        exposure["profile"] = (
-            self._profile_ids[index]
-            if 0 <= index < len(self._profile_ids)
-            else None
-        )
-
-    def _on_sharpen_changed(self, row, param):
-        if self._loading:
-            return
-        exposure = self._selected_exposure()
-        if exposure is not None:
-            exposure["sharpen"] = float(row.get_value())
-
-    def _on_grain_changed(self, row, param):
-        if self._loading:
-            return
-        exposure = self._selected_exposure()
-        if exposure is not None:
-            exposure["grain"] = int(row.get_value())
-
-    def _on_heal_toggled(self, row, param):
-        if self._loading:
-            return
-        exposure = self._selected_exposure()
-        if exposure is None:
-            return
-        exposure["heal"] = bool(row.get_active())
-        self._heal_sensitivity_row.set_sensitive(exposure["heal"])
-
-    def _on_heal_sensitivity_changed(self, row, param):
-        if self._loading:
-            return
-        exposure = self._selected_exposure()
-        if exposure is not None:
-            exposure["heal_sensitivity"] = int(row.get_value())
-
-    def _format_gains(self, gains):
-        r, g, b = gains
-        return f"R {r:.2f} · G {g:.2f} · B {b:.2f}"
-
-    def _update_wb_row(self, exposure):
-        gains = (exposure or {}).get("wb_gains")
-        if gains:
-            self._wb_row.set_subtitle(self._format_gains(gains))
-        elif self._default_wb_gains:
-            self._wb_row.set_subtitle(
-                f"None — new exposures use {self._format_gains(self._default_wb_gains)}"
-            )
-        else:
-            self._wb_row.set_subtitle("None — use the Pick Color tool")
-
-    def _on_wb_reset(self, button):
-        exposure = self._selected_exposure()
-        if exposure is not None:
-            exposure["wb_gains"] = None
-        self._update_wb_row(exposure)
-        self.set_status("White balance removed from the selected exposure.")
-
     def _on_save_recipe(self, button):
         """Save Settings to Capture (issue #74): a NEW sidecar file."""
         exposure = self._selected_exposure()
@@ -1851,6 +1752,37 @@ class PreviewWindow(Adw.Window):
         else:
             self._toast(f"Saved settings for {name} could not be read — using defaults")
 
+    # --- live preview (issue #73) ----------------------------------------
+
+    def _on_adjustments_changed(self, panel):
+        exposure = self._selected_exposure()
+        if exposure is None:
+            return
+        exposure.update(recipe.exposure_settings_from_recipe(panel.get_recipe()))
+        self._request_live_preview()
+
+    def _request_live_preview(self):
+        exposure = self._selected_exposure()
+        if exposure is None or self._preview_image is None:
+            self._live.cancel()
+            self._canvas.clear_overlay()
+            return
+        box = tuple(float(v) for v in exposure["px"])
+        if box != self._live_box:
+            self._canvas.clear_overlay()   # never show a result in the wrong place
+        self._live_box = box
+        self._live.request(self._selected_crop(exposure), self._adjust_panel.get_recipe())
+
+    def _on_live_result(self, image):
+        if image is None or self._live_box is None:
+            self._canvas.clear_overlay()
+        else:
+            self._canvas.set_overlay(pil_to_texture(image), self._live_box)
+
+    def _on_live_error(self, message):
+        self._canvas.clear_overlay()
+        self.set_status(LIVE_PREVIEW_FAILED.format(message=message))
+
     # --- pick tool / readout --------------------------------------------
 
     def _sample_pixel(self, px_x, px_y):
@@ -1907,7 +1839,9 @@ class PreviewWindow(Adw.Window):
             return
         exposure = self._selected_exposure()
         if exposure is not None:
-            exposure["wb_gains"] = gains
+            # Emits "changed": the window writes the gains to the
+            # exposure and requests a live render (issue #73).
+            self._adjust_panel.tools["neutral"].set_gains(gains)
             where = (
                 f"Exposure {self._canvas.get_selected_index() + 1}"
             )
@@ -1916,10 +1850,10 @@ class PreviewWindow(Adw.Window):
             # exposures (interaction spec, issue #55).
             self._default_wb_gains = gains
             self._canvas.default_wb_gains = gains
+            self._adjust_panel.tools["neutral"].set_default_hint(gains)
             where = "the window default for new exposures"
-        self._update_wb_row(exposure)
         self.set_status(
-            f"White-balance gains ({self._format_gains(gains)}) stored "
+            f"White-balance gains ({format_gains(gains)}) stored "
             f"on {where}."
         )
 
@@ -2904,9 +2838,17 @@ class PreviewWindow(Adw.Window):
         self.request_stop()
 
     def _on_key_pressed(self, controller, keyval, keycode, state):
-        """Escape requests a stop while a session runs."""
+        """Escape requests a stop while a session runs; \\ flips Before/After."""
         if keyval == Gdk.KEY_Escape and self._session_running:
             self.request_stop()
+            return True
+        if keyval == Gdk.KEY_backslash and not (
+            state & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK)
+        ):
+            if isinstance(self.get_focus(), Gtk.Editable):
+                return False
+            mode = self._canvas.get_compare_mode()
+            self._set_compare_mode("after" if mode == "before" else "before")
             return True
         return False
 
