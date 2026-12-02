@@ -45,6 +45,9 @@ DEFAULTS = {
     # counter is persisted so numbering continues across app sessions.
     "batch_name": "",         # batch-name field (sanitised at use time)
     "batch_counters": {},     # batch name -> last reserved index
+    # Edit/Queue page seams (issue #75).
+    "guide_dismissed": False,  # the one-time guide was dismissed for good
+    "queue_mode": "convert",   # queue processing mode ("convert" today)
 }
 
 

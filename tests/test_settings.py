@@ -140,6 +140,14 @@ class SettingsStoreTests(unittest.TestCase):
         settings.set("last_input_dir", None)
         self.assertEqual(settings.get("last_input_dir", "x"), "x")
 
+    def test_seam_keys_default_as_documented(self):
+        """The issue #75 seam keys ship in DEFAULTS with these values."""
+        settings = Settings(path=self.path)
+        self.assertIn("guide_dismissed", DEFAULTS)
+        self.assertIn("queue_mode", DEFAULTS)
+        self.assertEqual(settings.get("guide_dismissed"), False)
+        self.assertEqual(settings.get("queue_mode"), "convert")
+
     def test_default_path_is_the_documented_location(self):
         """The issue's required location: ~/.config/densilume/."""
         self.assertEqual(
