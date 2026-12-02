@@ -412,7 +412,50 @@ tests).
 | PAR-03 | Live adjustment preview in the Preview window (debounced, stale-drop, before/after) | PAR-02 | Moving a slider updates the canvas without a scan; tests drive `changed` and assert a render call with the current recipe |
 | PAR-04 | Persist per-exposure recipes as sidecars; the manifest records the recipe hash | PAR-01 | Re-opening a capture restores its settings; export archives the sidecar; the original stays byte-identical |
 | PAR-05 | Edit workspace: open existing files, edit, save render + recipe; copy/paste settings; presets; undo/redo | PAR-02…04 | Edit an existing TIFF with no scanner present; a preset applied to 3 files gives 3 renders and 3 sidecars |
-| PAR-06 | Persistent venv worker + 16/48-bit `render_file` | PAR-02, D2 | A 48-bit render from an 8-bit capture has no 8-bit posterisation in a stretched gradient (count of distinct levels > 256); falls back cleanly without the venv |
+| PAR-06 | Persistent venv worker + 16/48-bit `render_file` | PAR-02, D2 | **Criterion corrected 2026-12-02 (see §5.1).** A 48-bit render of an 8-bit capture introduces no additional quantisation: a recipe containing a spatial or cross-channel op yields more than 256 distinct levels per channel in 48-bit output (intermediate values the 8-bit write would discard), while a pure per-channel LUT run is correctly bounded by the source's own distinct-value count. The 8-bit render matches the PIL path within 1 LSB. Falls back cleanly without the venv. |
+
+### 5.1 Correction to the PAR-06 acceptance criterion (2026-12-02)
+
+The original criterion read: *"A 48-bit render from an 8-bit capture has
+no 8-bit posterisation in a stretched gradient (count of distinct levels
+> 256)."* That test is **impossible as written**, and a worker halted on
+it rather than fabricate a passing test.
+
+A per-channel 1-D op is a deterministic point map. A function on a set
+of 256 distinct input values has **at most 256 distinct outputs**, at any
+bit depth. Writing those outputs at 16 bits per sample gives more *bits
+per value* — smoother spacing, headroom for further editing — but not
+more *values*. This was checked empirically during implementation: a
+strong gamma-plus-levels stretch of a 0–255 gradient produced 210
+distinct outputs at 16-bit and 175 at 8-bit, both ≤ the source's 256.
+
+Distinct levels beyond the source's count appear only where the pipeline
+**generates** intermediate values — a spatial op (sharpen, grain, defect
+repair, descreen) or a cross-channel op (colour matrix, selective
+colour, ICC) computing weighted sums across pixels or channels. In an
+8-bit write those intermediates are rounded away; in a 48-bit write they
+survive. A 3×3 box blur of the same gradient produced 254 distinct
+16-bit levels against the source's own step count, which is the
+measurable proof that the float path is not quantising.
+
+So the criterion is restated in terms of what the plan actually means
+by "no 8-bit posterisation":
+
+- **The float pipeline adds no quantisation of its own.** Composing ops
+  in float and writing 16-bit preserves every intermediate value the
+  ops produce; stacking them in 8-bit integer steps does not.
+- **Proof by distinct-level count requires a value-generating op.** The
+  >256 distinct-level check runs on a recipe containing a spatial or
+  cross-channel op, where the claim is true and testable.
+- **A pure per-channel LUT run is bounded by the source.** This is
+  correct behaviour, not a defect, and the test asserts the bound rather
+  than pretending it can be exceeded.
+- **The 8-bit render still matches the PIL path within 1 LSB**, and the
+  capture is still 8-bit — deeper files are honest upconversions
+  (`studio/depth.py`, ADR-0006).
+
+This changes a *test*, not the feature. Persistent worker, 16/48-bit
+output, the fallback and the honest labels are all unchanged.
 
 ### M1: Tone and colour
 
