@@ -422,6 +422,102 @@ class ExposureToRecipeTests(unittest.TestCase):
         self.assertEqual(exposure, snapshot)
 
 
+class ExposureSettingsFromRecipeTests(unittest.TestCase):
+    """Issue #73 (PAR-03): exposure-dict inverse used by the live panel."""
+
+    def test_round_trip_over_the_exposure_matrix(self):
+        profile_ids = [profile["id"] for profile in filmprofiles.PROFILES[:2]]
+        exposures = [
+            default_exposure(),
+            default_exposure(heal=True, heal_sensitivity=62.5),
+            default_exposure(wb_gains=(1.15, 0.95, 0.9)),
+            default_exposure(profile=profile_ids[0]),
+            default_exposure(levels=(10, 2.0, 200)),
+            default_exposure(grain=3),
+            default_exposure(sharpen=2.5),
+            default_exposure(
+                heal=True,
+                heal_sensitivity=62.5,
+                wb_gains=(1.15, 0.95, 0.9),
+                profile=profile_ids[0],
+                levels=(10, 2.0, 200),
+                grain=3,
+                sharpen=2.5,
+            ),
+        ]
+        exposures.extend(
+            default_exposure(heal=True, heal_sensitivity=value) for value in (0, 100)
+        )
+        exposures.extend(default_exposure(sharpen=value) for value in (0.5, 10))
+        exposures.extend(default_exposure(grain=value) for value in (1, 7))
+        exposures.extend(default_exposure(profile=value) for value in profile_ids)
+
+        for exposure in exposures:
+            with self.subTest(exposure=exposure):
+                built = recipe.exposure_to_recipe(exposure)
+                restored = {
+                    **exposure,
+                    **recipe.exposure_settings_from_recipe(built),
+                }
+                self.assertEqual(
+                    recipe.exposure_to_recipe(restored).to_dict(), built.to_dict()
+                )
+
+    def test_absent_ops_give_off_values(self):
+        self.assertEqual(
+            recipe.exposure_settings_from_recipe(recipe.Recipe()),
+            {
+                "heal": False,
+                "wb_gains": None,
+                "profile": None,
+                "levels": (0, 1.0, 255),
+                "grain": 0,
+                "sharpen": 0.0,
+            },
+        )
+
+    def test_heal_sensitivity_only_with_defect_repair(self):
+        without_heal = recipe.exposure_settings_from_recipe(
+            recipe.exposure_to_recipe(default_exposure(sharpen=1.0))
+        )
+        self.assertNotIn("heal_sensitivity", without_heal)
+        with_heal = recipe.exposure_settings_from_recipe(
+            recipe.exposure_to_recipe(
+                default_exposure(heal=True, heal_sensitivity=72.5)
+            )
+        )
+        self.assertEqual(with_heal["heal_sensitivity"], 72.5)
+
+    def test_film_look_strength_other_than_one_raises(self):
+        partial = recipe.Recipe(
+            ops=[
+                {
+                    "op": "film_look",
+                    "v": 1,
+                    "profile": filmprofiles.PROFILES[0]["id"],
+                    "strength": 0.5,
+                }
+            ]
+        )
+        with self.assertRaisesRegex(ValueError, "only 1.0"):
+            recipe.exposure_settings_from_recipe(partial)
+
+    def test_recipe_is_not_mutated(self):
+        built = recipe.exposure_to_recipe(
+            default_exposure(
+                heal=True,
+                wb_gains=(1.1, 1.0, 0.9),
+                profile=filmprofiles.PROFILES[0]["id"],
+                levels=(10, 2.0, 200),
+                grain=3,
+                sharpen=2.5,
+            )
+        )
+        before = built.to_dict()
+        recipe.exposure_settings_from_recipe(built)
+        self.assertEqual(built.to_dict(), before)
+
+
 class OriginalsTests(unittest.TestCase):
     def setUp(self):
         self.scratch = make_scratch_dir()

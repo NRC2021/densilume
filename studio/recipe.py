@@ -284,6 +284,50 @@ def exposure_to_recipe(exposure, source=None):
     return Recipe(ops=ops, source=source)
 
 
+def exposure_settings_from_recipe(recipe):
+    """Inverse of exposure_to_recipe: the exposure-dict software keys a recipe sets.
+
+    Returns a NEW dict with exactly the keys heal, wb_gains, profile, levels,
+    grain and sharpen, plus heal_sensitivity only when the recipe has a
+    defect_repair op. Absent ops give the "off" value: heal False,
+    wb_gains None, profile None, levels (0, 1.0, 255), grain 0, sharpen 0.0.
+    Raises ValueError when the exposure dict cannot express the recipe:
+    a film_look whose strength is not 1.0, or an op other than the six.
+    """
+    values = {
+        "heal": False,
+        "wb_gains": None,
+        "profile": None,
+        "levels": (0, 1.0, 255),
+        "grain": 0,
+        "sharpen": 0.0,
+    }
+    for op in recipe.ops:
+        op_id = op["op"]
+        if op_id == "defect_repair":
+            values["heal"] = True
+            values["heal_sensitivity"] = op["sensitivity"]
+        elif op_id == "neutral":
+            values["wb_gains"] = list(op["gains"])
+        elif op_id == "film_look":
+            strength = op["strength"]
+            if strength != 1.0:
+                raise ValueError(
+                    f"film_look strength {strength} cannot be stored on an exposure "
+                    "(only 1.0)"
+                )
+            values["profile"] = op["profile"]
+        elif op_id == "levels":
+            values["levels"] = (op["black"], op["mid"], op["white"])
+        elif op_id == "grain":
+            values["grain"] = op["strength"]
+        elif op_id == "sharpen":
+            values["sharpen"] = op["amount"]
+        else:
+            raise ValueError(f"op {op_id!r} cannot be stored on an exposure")
+    return values
+
+
 def recipe_hash(recipe):
     """SHA-256 of the recipe's canonical JSON (sorted keys, no spaces).
 

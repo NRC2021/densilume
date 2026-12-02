@@ -1,0 +1,58 @@
+"""Shared base for AdjustmentPanel tools (issue #73, PAR-03).
+
+A tool owns the widgets for ONE recipe op. It never knows about exposures,
+scanners or windows, so the same tools serve the Preview window now and
+the Edit workspace later (#75).
+
+Issue: https://github.com/NRC2021/densilume/issues/73
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk  # noqa: E402
+
+from ... import ops  # noqa: E402
+
+
+def set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8)."""
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
+class Tool:
+    """Base class. Subclasses set OP_ID, build ``self.rows`` in __init__,
+    and implement ``set_params`` and ``_params``."""
+
+    #: The recipe op this tool edits, e.g. "sharpen".
+    OP_ID = None
+
+    def __init__(self, on_changed):
+        self._on_changed = on_changed
+        self._loading = False
+        #: Widgets the panel adds to its PreferencesGroup, in order.
+        self.rows = []
+
+    def set_params(self, params):
+        """Show ``params`` (normalised op params without "op"/"v"), or the
+        tool's off state when ``params`` is None. Never calls on_changed."""
+        raise NotImplementedError
+
+    def _params(self):
+        """Current params dict, or None when the tool is off / at identity."""
+        raise NotImplementedError
+
+    def get_op(self):
+        """The recipe op dict for the current widgets, or None when off."""
+        params = self._params()
+        if params is None:
+            return None
+        return {"op": self.OP_ID, "v": ops.get(self.OP_ID).VERSION, **params}
+
+    def _emit(self):
+        """Call from widget handlers; silent while set_params is loading."""
+        if not self._loading:
+            self._on_changed()
