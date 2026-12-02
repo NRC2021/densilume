@@ -4,7 +4,10 @@ Packages a chosen converted positive together with the original scan
 into an archive directory: both files are copied (the original scan is
 never modified — copy only), a human-readable JSON manifest records
 checksums, image statistics, and the adapter provenance, and a contact
-sheet can be generated for quick visual reference.
+sheet can be generated for quick visual reference. When the original
+has a recipe sidecar (``<capture>.densilume.json``, issue #74), it is
+copied into the archive and the manifest's ``recipe`` entry records its
+schema and hash.
 
 Everything here is stdlib + PIL. Failures are reported in the result
 dict rather than raised.
@@ -20,6 +23,7 @@ from typing import List, Optional
 
 from .adapters.base import image_stats, sha256_file
 from .icc import embed_icc_profile
+from . import recipe as recipes
 
 
 MANIFEST_NAME = "export_manifest.json"
@@ -286,8 +290,13 @@ def export_scan(
 
     Returns:
         dict with keys: success, manifest_path, original_path,
-        positive_path, errors. Never raises on missing files —
-        problems are reported in ``errors``.
+        positive_path, recipe_path: archived sidecar path or None,
+        errors. Never raises on missing files — problems are reported
+        in ``errors``.
+
+    When the original has a recipe sidecar (``<capture>.densilume.json``,
+    issue #74), it is copied into the archive and the manifest's
+    ``recipe`` entry records its schema and hash.
     """
     errors: List[str] = []
     result = {
@@ -295,6 +304,7 @@ def export_scan(
         "manifest_path": None,
         "original_path": None,
         "positive_path": None,
+        "recipe_path": None,
         "errors": errors,
     }
 
@@ -339,6 +349,41 @@ def export_scan(
     result["original_path"] = str(original_dest)
     if positive_dest is not None:
         result["positive_path"] = str(positive_dest)
+
+    # The capture's edit recipe (issue #74): archive the sidecar beside
+    # the original and record its hash. A missing sidecar records null;
+    # an unreadable one is noted and NOT archived — never a failure.
+    recipe_entry = None
+    loaded = recipes.load_sidecar(str(original))
+    if loaded["status"] == "loaded":
+        sidecar_dest = out_dir / loaded["path"].name
+        sidecar_file_hash = _archive_copy(loaded["path"], sidecar_dest, errors)
+        if sidecar_file_hash is None:
+            return result
+        result["recipe_path"] = str(sidecar_dest)
+        recipe_entry = {
+            "status": "archived",
+            "schema": recipes.SCHEMA,
+            "sha256": loaded["hash"],
+            "steps": recipes.describe(loaded["recipe"]),
+            "sidecar_path": str(loaded["path"]),
+            "archived_as": sidecar_dest.name,
+            "file_sha256": sidecar_file_hash,
+        }
+    elif loaded["status"] == "corrupt":
+        recipe_entry = {
+            "status": "unreadable",
+            "schema": None,
+            "sha256": None,
+            "steps": None,
+            "sidecar_path": str(loaded["path"]),
+            "archived_as": None,
+            "file_sha256": None,
+            "note": (
+                f"The settings sidecar could not be read ({loaded['message']}); "
+                "it was not archived."
+            ),
+        }
 
     # Embed the assigned ICC profile into the archived positive (issue #4).
     # The archived original scan copy stays byte-identical; only the
@@ -452,6 +497,7 @@ def export_scan(
             "archived_as": original_dest.name,
         },
         "selected_positive": selected_positive_entry,
+        "recipe": recipe_entry,
         "other_adapters": others,
         "environment": _environment_info(),
     }
