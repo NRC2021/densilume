@@ -39,6 +39,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tests cover every 8-bit LUT input, original-file bytes, failure results and
   metadata.
 
+- **Recipe sidecars** (GitHub #74, PAR-04): settings survive. When an
+  exposure with adjustments is scanned, its edit recipe is written
+  beside the capture as `<capture>.densilume.json` — always a new
+  file; the capture is never modified (and a stale sidecar of the
+  same name is rewritten so it never describes a previous capture).
+  The `_adjusted.tiff` ImageDescription names the recipe's SHA-256
+  hash (the canonical-JSON recipe hash, stable across a save/load
+  round trip). The preview window's `Saved settings` row gains
+  `Save Settings to Capture` and `Load Settings from Capture…`: a
+  missing or corrupt sidecar falls back to defaults with a toast and
+  never crashes. The Convert pane (including "Open With" and Library
+  double-click) shows a capture's saved settings in a `Saved settings`
+  row — shown, not applied; converters still receive the untouched
+  file — and the Library status line summarises them. Export archives
+  the sidecar beside the original and `export_manifest.json` gains a
+  `recipe` entry recording its schema, canonical recipe hash, steps
+  and file hash (`null` when there is no sidecar; an unreadable one is
+  noted and not archived). 34 new tests (`test_recipe`,
+  `test_export_recipe`, `test_preview_window`, `test_recipe_reopen`).
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan

@@ -232,6 +232,38 @@ def apply_exposure_adjustments(image, exposure):
     return current, steps
 
 
+def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path, steps):
+    """Write the capture's recipe sidecar and the ``_adjusted`` TIFF (issue #74).
+
+    The sidecar ``<capture>.densilume.json`` is a NEW file; the capture
+    is only read (to hash it). It is written when ``steps`` is non-empty,
+    or when a sidecar from an earlier capture of the same name exists
+    (rewritten so it never describes a previous capture). With steps,
+    ``adjusted_path`` is written with an ImageDescription naming the
+    recipe hash. Returns ``(sidecar_path_or_None, error_or_None)``; a
+    sidecar failure never stops the adjusted file.
+    """
+    existing = recipe.sidecar_path(capture_path)
+    if not steps and not existing.is_file():
+        return None, None
+    sidecar, error = None, None
+    try:
+        rec = recipe.exposure_to_recipe(
+            exposure, source=recipe.source_from_file(capture_path)
+        )
+        sidecar = recipe.save_sidecar(rec, capture_path)
+    except OSError as exc:
+        # Unreadable capture or unwritable folder: keep the adjusted
+        # file; its description still names the settings' hash.
+        rec = recipe.exposure_to_recipe(exposure)
+        error = f"settings not saved: {exc}"
+    if steps:
+        adjusted_image.save(
+            adjusted_path, format="TIFF", description=recipe.image_description(rec)
+        )
+    return sidecar, error
+
+
 def _source_bounds(source):
     """Source-aware scan-area bounds for mm clamping (never hardcoded)."""
     if source == "Transparency Unit":
@@ -790,6 +822,28 @@ class PreviewWindow(Adw.Window):
         self._wb_reset_button.connect("clicked", self._on_wb_reset)
         self._wb_row.add_suffix(self._wb_reset_button)
         self._settings_group.add(self._wb_row)
+
+        # --- saved settings (issue #74) ---------------------------------
+        self._recipe_row = Adw.ActionRow(title="Saved settings")
+        self._recipe_row.set_subtitle("Scan this exposure to save its settings")
+        self._save_recipe_button = Gtk.Button(label="Save Settings to Capture")
+        self._save_recipe_button.set_valign(Gtk.Align.CENTER)
+        self._save_recipe_button.set_tooltip_text(
+            "Write this exposure's settings to a .densilume.json file beside "
+            "its last capture (the capture itself is never modified)"
+        )
+        _set_accessible_label(self._save_recipe_button, "Save settings to capture")
+        self._save_recipe_button.connect("clicked", self._on_save_recipe)
+        self._recipe_row.add_suffix(self._save_recipe_button)
+        self._load_recipe_button = Gtk.Button(label="Load Settings from Capture…")
+        self._load_recipe_button.set_valign(Gtk.Align.CENTER)
+        self._load_recipe_button.set_tooltip_text(
+            "Apply the settings saved beside an earlier capture to this exposure"
+        )
+        _set_accessible_label(self._load_recipe_button, "Load settings from capture")
+        self._load_recipe_button.connect("clicked", self._on_load_recipe_clicked)
+        self._recipe_row.add_suffix(self._load_recipe_button)
+        self._settings_group.add(self._recipe_row)
 
         # --- scan once, split (issue #107) -------------------------------
         # The scanner-capture controls swap their tooltips and grey out
@@ -1513,6 +1567,7 @@ class PreviewWindow(Adw.Window):
             self._histogram.set_source(None)
             self._histogram.set_levels(*NO_LEVELS)
             self._update_wb_row(None)
+            self._save_recipe_button.set_sensitive(False)
             return
 
         index = self._canvas.get_selected_index()
@@ -1553,6 +1608,13 @@ class PreviewWindow(Adw.Window):
         self._heal_sensitivity_row.set_sensitive(bool(exposure.get("heal")))
         self._refresh_histogram(exposure)
         self._update_wb_row(exposure)
+        capture = exposure.get("capture_path")
+        self._save_recipe_button.set_sensitive(bool(capture))
+        self._recipe_row.set_subtitle(
+            f"Last capture: {Path(capture).name}"
+            if capture
+            else "Scan this exposure to save its settings"
+        )
 
     def _refresh_histogram(self, exposure):
         """Feed the histogram the preview crop of the exposure's box."""
@@ -1722,6 +1784,72 @@ class PreviewWindow(Adw.Window):
             exposure["wb_gains"] = None
         self._update_wb_row(exposure)
         self.set_status("White balance removed from the selected exposure.")
+
+    def _on_save_recipe(self, button):
+        """Save Settings to Capture (issue #74): a NEW sidecar file."""
+        exposure = self._selected_exposure()
+        capture = exposure.get("capture_path") if exposure else None
+        if not capture:
+            return
+        try:
+            rec = recipe.exposure_to_recipe(
+                exposure, source=recipe.source_from_file(capture)
+            )
+            recipe.save_sidecar(rec, capture)
+        except (OSError, ValueError) as exc:
+            self._toast(f"Settings could not be saved: {exc}")
+            return
+        self._toast(f"Settings saved beside {Path(capture).name}")
+
+    def _on_load_recipe_clicked(self, button):
+        """Pick a capture whose saved settings to apply (issue #74)."""
+        dialog = Gtk.FileChooserNative(
+            title="Choose a capture with saved settings",
+            action=Gtk.FileChooserAction.OPEN,
+            transient_for=self,
+        )
+        image_filter = Gtk.FileFilter()
+        image_filter.set_name("TIFF captures")
+        image_filter.add_pattern("*.tiff")
+        image_filter.add_pattern("*.tif")
+        dialog.add_filter(image_filter)
+        dialog.connect("response", self._on_load_recipe_chosen)
+        self._load_dialog = dialog  # keep a reference while it is open
+        dialog.show()
+
+    def _on_load_recipe_chosen(self, dialog, response):
+        path = None
+        if response == Gtk.ResponseType.ACCEPT and dialog.get_file() is not None:
+            path = dialog.get_file().get_path()
+        dialog.destroy()
+        self._load_dialog = None
+        if path:
+            self.apply_saved_settings(path)
+
+    def apply_saved_settings(self, image_path):
+        """Apply ``image_path``'s sidecar to the selected exposure.
+
+        A missing or unreadable sidecar falls back to the default
+        settings with a toast; it never raises (issue #74).
+        """
+        exposure = self._selected_exposure()
+        if exposure is None:
+            return
+        name = Path(image_path).name
+        loaded = recipe.load_sidecar(image_path)
+        try:
+            values = recipe.recipe_to_exposure(loaded["recipe"])
+        except ValueError as exc:
+            loaded = {"status": "corrupt", "message": str(exc)}
+            values = dict(recipe.EXPOSURE_DEFAULTS)
+        exposure.update(values)
+        self._update_exposure_settings()
+        if loaded["status"] == "loaded":
+            self._toast(f"Settings loaded from {name}")
+        elif loaded["status"] == "missing":
+            self._toast(f"No saved settings for {name} — using defaults")
+        else:
+            self._toast(f"Saved settings for {name} could not be read — using defaults")
 
     # --- pick tool / readout --------------------------------------------
 
@@ -2071,6 +2199,7 @@ class PreviewWindow(Adw.Window):
         errors = []
         settings_used = []
         multisample_reports = []
+        captures = []
         stopped = False
         multipass_used = False
         total = len(selected)
@@ -2231,7 +2360,16 @@ class PreviewWindow(Adw.Window):
                         adjusted_path = os.path.join(
                             out_dir, f"{base}_adjusted.tiff"
                         )
-                        adjusted_image.save(adjusted_path, format="TIFF")
+                    _sidecar, sidecar_error = write_adjusted_outputs(
+                        exposure,
+                        target_path,
+                        adjusted_image,
+                        adjusted_path or os.path.join(out_dir, f"{base}_adjusted.tiff"),
+                        steps,
+                    )
+                    if sidecar_error:
+                        errors.append((nn, sidecar_error))
+                    captures.append((exposure, target_path))
                     pipeline_input = adjusted_path or target_path
 
                     if depth_id != "8":
@@ -2281,6 +2419,7 @@ class PreviewWindow(Adw.Window):
                     "multipass_used": multipass_used,
                     "multisample": multisample_reports,
                     "settings_used": settings_used,
+                    "captures": captures,
                     "session_error": str(exc),
                     "post": None,
                 },
@@ -2307,6 +2446,7 @@ class PreviewWindow(Adw.Window):
                 "multipass_used": multipass_used,
                 "multisample": multisample_reports,
                 "settings_used": settings_used,
+                "captures": captures,
                 "session_error": None,
                 "post": post_info,
             },
@@ -2346,6 +2486,7 @@ class PreviewWindow(Adw.Window):
         output_nns = []
         errors = []
         settings_used = []
+        captures = []
         stopped = False
         total = len(selected)
         split_info = {
@@ -2468,9 +2609,17 @@ class PreviewWindow(Adw.Window):
                                 adjusted_path = os.path.join(
                                     out_dir, f"{base}_adjusted.tiff"
                                 )
-                                adjusted_image.save(
-                                    adjusted_path, format="TIFF"
-                                )
+                            _sidecar, sidecar_error = write_adjusted_outputs(
+                                exposure,
+                                target_path,
+                                adjusted_image,
+                                adjusted_path
+                                or os.path.join(out_dir, f"{base}_adjusted.tiff"),
+                                steps,
+                            )
+                            if sidecar_error:
+                                errors.append((nn, sidecar_error))
+                            captures.append((exposure, target_path))
                             pipeline_input = adjusted_path or target_path
 
                             if depth_id != "8":
@@ -2515,6 +2664,7 @@ class PreviewWindow(Adw.Window):
                     "depth_id": depth_id,
                     "multipass_used": False,
                     "settings_used": settings_used,
+                    "captures": captures,
                     "session_error": str(exc),
                     "post": None,
                     **split_info,
@@ -2539,6 +2689,7 @@ class PreviewWindow(Adw.Window):
                 "depth_id": depth_id,
                 "multipass_used": False,
                 "settings_used": settings_used,
+                "captures": captures,
                 "session_error": None,
                 "post": post_info,
                 **split_info,
@@ -2637,6 +2788,10 @@ class PreviewWindow(Adw.Window):
         self._session_running = False
         self._stop_progress()
         self._set_session_ui(False)
+
+        for exposure, capture in info.get("captures") or ():
+            exposure["capture_path"] = capture  # for Save Settings (issue #74)
+        self._update_exposure_settings()
 
         depth_id = info.get("depth_id") or "8"
         stopped = bool(info.get("stopped"))

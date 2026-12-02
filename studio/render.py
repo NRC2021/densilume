@@ -20,33 +20,20 @@ consumers get the fused path by calling ``render`` with the whole recipe.
 Issue: https://github.com/NRC2021/densilume/issues/72
 """
 
-import hashlib
-import json
 import os
 from pathlib import Path
 
 from PIL import Image
 
 from . import ops as oplib
-from .recipe import SCHEMA, Recipe
+from .recipe import SCHEMA, Recipe, recipe_hash
 
 #: Single-band conversion used by the existing white-balance operation.
 _LUMA_WEIGHTS = (0.299, 0.587, 0.114)
 
 
-def recipe_hash(recipe):
-    """SHA-256 of a recipe's canonical JSON, as lowercase hexadecimal.
-
-    This is the shared definition used by render metadata and export
-    manifests: sorted keys, compact separators, UTF-8, and no ASCII escaping.
-    Raises ValueError when ``recipe`` is not a :class:`studio.recipe.Recipe`.
-    """
-    if not isinstance(recipe, Recipe):
-        raise ValueError(f"recipe_hash needs a Recipe, got {recipe!r}")
-    text = json.dumps(
-        recipe.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+# ``recipe_hash`` is re-exported from ``studio.recipe`` (issue #74 owns the
+# canonical definition; issue #72's render metadata uses the same one).
 
 
 def render(image, recipe, upto=None):

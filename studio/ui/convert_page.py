@@ -22,6 +22,7 @@ from pathlib import Path
 
 from gi.repository import Adw, Gtk, GLib, Gio
 
+from .. import recipe
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..framedetect import detect_frames, extract_frame
@@ -121,6 +122,18 @@ class ConvertPage(Gtk.Box):
         self._input_row.set_tooltip_text("Choose the input TIFF scan (Ctrl+O)")
         self._input_row.connect("activated", self._on_choose_input)
         input_frame.add(self._input_row)
+
+        # Saved settings for the input (issue #74): shown, not applied —
+        # converters always receive the untouched file.
+        self._recipe_row = Adw.ActionRow(
+            title="Saved settings",
+            subtitle="None saved — defaults",
+        )
+        self._recipe_row.set_tooltip_text(
+            "Settings saved beside this capture (.densilume.json); "
+            "converters receive the untouched file"
+        )
+        input_frame.add(self._recipe_row)
 
         self._input_clear = Gtk.Button(label="Clear")
         self._input_clear.set_valign(Gtk.Align.CENTER)
@@ -240,6 +253,7 @@ class ConvertPage(Gtk.Box):
             self._input_path = path
             self._input_row.set_title(Path(path).name)
             self._input_row.set_subtitle(path)
+            self._show_saved_settings(path)
             if changed:
                 # Frame boxes belong to the scan they were detected
                 # on; never let stale boxes convert against a new
@@ -248,6 +262,29 @@ class ConvertPage(Gtk.Box):
             self._update_convert_state()
         else:
             self._on_clear_input(None)
+
+    def _show_saved_settings(self, path):
+        """Load the input's recipe sidecar and show it (issue #74).
+
+        Never raises: a missing sidecar reads "None saved — defaults";
+        an unreadable one also raises a toast.
+        """
+        loaded = recipe.load_sidecar(path) if path else None
+        if loaded is None or loaded["status"] == "missing":
+            self._recipe_row.set_subtitle("None saved — defaults")
+        elif loaded["status"] == "loaded":
+            self._recipe_row.set_subtitle(
+                f"{recipe.describe(loaded['recipe'])} "
+                f"(recipe {loaded['hash'][:12]})"
+            )
+        else:
+            self._recipe_row.set_subtitle("Unreadable — defaults")
+            _notify(
+                self,
+                f"Saved settings for {Path(path).name} could not be read "
+                "— using defaults",
+            )
+        return loaded
 
     def request_stop(self):
         """Ask a running batch to stop (Escape, issue #8).
@@ -300,6 +337,7 @@ class ConvertPage(Gtk.Box):
         self._input_row.set_subtitle(
             "Click to choose a TIFF scan, or scan from the Scan pane first"
         )
+        self._recipe_row.set_subtitle("None saved — defaults")
         self._build_detect_row()  # frame boxes are meaningless now (issue #5)
         self._update_convert_state()
 

@@ -120,6 +120,9 @@ from studio.export import (  # noqa: E402
 # The pure mm -> px mapping (issue #107) is headless the same way.
 from studio.framedetect import mm_box_to_px  # noqa: E402
 
+# The recipe sidecar API (issue #74) is headless the same way.
+from studio import recipe as recipe_module  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 #: Synthetic strip geometry (same construction as the old flow tests).
@@ -3639,6 +3642,166 @@ class LayoutsWiringTests(_DisplayTestCase):
         # The user copy comes first; the built-in keeps its suffix.
         self.assertEqual(shown[0], "Lomo 35mm — sprockets (full-bleed)")
         self.assertIn("Lomo 35mm — sprockets (full-bleed) (built-in)", shown)
+
+
+class RecipeSidecarScanTests(_DisplayTestCase):
+    """Issue #74: scans leave recipe sidecars; Save/Load in the Preview window."""
+
+    setUp = ScanSessionTests.setUp
+    tearDown = ScanSessionTests.tearDown
+    install_scan_stub = ScanSessionTests.install_scan_stub
+    install_convert_stub = ScanSessionTests.install_convert_stub
+    make_window = ScanSessionTests.make_window
+    add_exposure = ScanSessionTests.add_exposure
+    run_session = ScanSessionTests.run_session
+
+    def scan_with_adjustments(self):
+        """One stubbed scan of an exposure with three adjustments."""
+        self.install_scan_stub()
+        window = self.make_window()
+        self.add_exposure(
+            window, (0, 0, 100, 100), levels=(10, 1.5, 250), sharpen=1.0, heal=True
+        )
+        self.run_session(window)
+        return window
+
+    def test_scan_with_adjustments_leaves_sidecar_that_reloads_equal(self):
+        window = self.scan_with_adjustments()
+        capture = self.tmp / "roll_exposure01.tiff"
+        self.assertTrue((self.tmp / "roll_exposure01.tiff.densilume.json").is_file())
+        got = recipe_module.load_sidecar(capture)
+        expected = recipe_module.exposure_to_recipe(
+            window._canvas.exposures[0],
+            source=recipe_module.source_from_file(capture),
+        )
+        self.assertEqual(got["status"], "loaded")
+        self.assertEqual(got["recipe"].to_dict(), expected.to_dict())
+
+    def test_capture_byte_identical_with_sidecar(self):
+        self.scan_with_adjustments()
+        capture = self.tmp / "roll_exposure01.tiff"
+        self.assertEqual(
+            hashlib.md5(capture.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+
+    def test_adjusted_tiff_description_names_recipe_hash(self):
+        self.scan_with_adjustments()
+        adjusted = self.tmp / "roll_exposure01_adjusted.tiff"
+        with Image.open(adjusted) as im:
+            description = im.tag_v2.get(270)
+        wanted = recipe_module.load_sidecar(self.tmp / "roll_exposure01.tiff")["hash"]
+        self.assertIn(f"sha256:{wanted}", description)
+
+    def test_no_adjustments_no_sidecar(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.run_session(window)
+        self.assertEqual(list(self.tmp.glob("*.densilume.json")), [])
+
+    def test_stale_sidecar_rewritten_without_ops(self):
+        recipe_module.save_sidecar(
+            recipe_module.exposure_to_recipe({"levels": (10, 1.4, 240)}),
+            self.tmp / "roll_exposure01.tiff",
+        )
+        self.install_scan_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.run_session(window)
+        got = recipe_module.load_sidecar(self.tmp / "roll_exposure01.tiff")
+        self.assertEqual(got["status"], "loaded")
+        self.assertEqual(got["recipe"].ops, [])
+
+    def test_deep_output_sidecar_beside_capture8(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "16",
+                "output_path": str(self.tmp / "roll.tiff"),
+            }
+        )
+        self.add_exposure(window, (0, 0, 100, 100), sharpen=1.0)
+        self.run_session(window)
+        self.assertTrue(
+            (self.tmp / "roll_exposure01_capture8.tiff.densilume.json").is_file()
+        )
+        self.assertEqual(
+            recipe_module.load_sidecar(self.tmp / "roll_exposure01.tiff")["status"],
+            "loaded",
+        )
+
+    def test_capture_path_recorded_and_save_enabled(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.run_session(window)
+        window._canvas.set_selected(0)
+        self.assertEqual(
+            window._canvas.exposures[0].get("capture_path"),
+            str(self.tmp / "roll_exposure01.tiff"),
+        )
+        self.assertTrue(window._save_recipe_button.get_sensitive())
+
+    def test_save_settings_writes_sidecar(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.run_session(window)
+        window._canvas.set_selected(0)
+        capture = self.tmp / "roll_exposure01.tiff"
+        before = capture.read_bytes()
+        window._canvas.exposures[0]["sharpen"] = 2.0
+        window._on_save_recipe(None)
+        got = recipe_module.load_sidecar(capture)
+        sharpen_ops = [op for op in got["recipe"].ops if op["op"] == "sharpen"]
+        self.assertEqual(len(sharpen_ops), 1)
+        self.assertEqual(sharpen_ops[0]["amount"], 2.0)
+        self.assertEqual(capture.read_bytes(), before)
+
+    def test_apply_saved_settings_restores_exposure(self):
+        tiff = self.tmp / "saved.tiff"
+        Image.new("RGB", (8, 8), (1, 2, 3)).save(tiff, format="TIFF")
+        recipe_module.save_sidecar(
+            recipe_module.exposure_to_recipe({"levels": (10, 1.4, 240)}), tiff
+        )
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100))
+        window._canvas.set_selected(0)
+        toasts = []
+        with mock.patch.object(window, "_toast", toasts.append):
+            window.apply_saved_settings(str(tiff))
+        self.assertEqual(window._canvas.exposures[0]["levels"], (10, 1.4, 240))
+        self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
+
+    def test_apply_saved_settings_corrupt_falls_back(self):
+        tiff = self.tmp / "saved.tiff"
+        Image.new("RGB", (8, 8), (1, 2, 3)).save(tiff, format="TIFF")
+        recipe_module.sidecar_path(tiff).write_text("{bad", encoding="utf-8")
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100), sharpen=3.0)
+        window._canvas.set_selected(0)
+        toasts = []
+        with mock.patch.object(window, "_toast", toasts.append):
+            window.apply_saved_settings(str(tiff))
+        self.assertEqual(window._canvas.exposures[0]["sharpen"], 0.0)
+        self.assertIn("could not be read — using defaults", toasts[0])
+
+    def test_apply_saved_settings_missing_falls_back(self):
+        tiff = self.tmp / "saved.tiff"
+        Image.new("RGB", (8, 8), (1, 2, 3)).save(tiff, format="TIFF")
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100))
+        window._canvas.set_selected(0)
+        toasts = []
+        with mock.patch.object(window, "_toast", toasts.append):
+            window.apply_saved_settings(str(tiff))
+        self.assertTrue(toasts[0].startswith("No saved settings for"), toasts)
 
 
 if __name__ == "__main__":
