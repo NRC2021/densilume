@@ -147,6 +147,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Governance
 
+- **M0 implementation plans merged** (2026-12-02): three work-block
+  plans for the rest of milestone M0 (Editing foundation), each written
+  to be handed to worker sessions with disjoint file ownership, a
+  verify command per step, and an explicit gate on its dependencies:
+  - `docs/plans/issue-73-live-adjustment-preview.md` (PAR-03, #73) —
+    the live preview: a reusable `AdjustmentPanel`, a
+    `LivePreviewController` with a 120 ms debounce, a worker-thread
+    render and a generation counter that drops stale results, and a
+    before/after canvas overlay.
+  - `docs/plans/issue-74-recipe-sidecars.md` (PAR-04, #74) — the
+    sidecar API, the export manifest's recipe hash, the Preview
+    window's Save/Load settings, and the Convert and Library
+    reopen paths.
+  - `docs/plans/issue-75-edit-workspace.md` (PAR-05, #75) — the Edit
+    pane: open existing files, edit, save a render plus its recipe,
+    copy/paste settings, named presets and undo/redo.
+  These are plans only; no behaviour changes with them.
 - ADR-0011 accepted (2026-11-30): SilverFast editing parity. It
   authorizes an in-house editing and negative-inversion engine, which
   amends the "reuse, don't reimplement colour science" principle of
