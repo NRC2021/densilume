@@ -15,6 +15,8 @@ import os
 import threading
 from pathlib import Path
 
+from .. import recipe
+
 # File extensions to show in the library
 SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
 
@@ -265,7 +267,14 @@ class LibraryPage(Gtk.Box):
         files = getattr(self, "_visible_files", [])
         if 0 <= index < len(files):
             path = files[index]
-            self._status_label.set_text(f"Selected: {path}")
+            loaded = recipe.load_sidecar(path)
+            if loaded["status"] == "loaded":
+                saved = f"saved settings: {recipe.describe(loaded['recipe'])}"
+            elif loaded["status"] == "corrupt":
+                saved = "saved settings unreadable — defaults"
+            else:
+                saved = "no saved settings"
+            self._status_label.set_text(f"Selected: {path} — {saved}")
 
             # Notify the window
             root = self.get_ancestor(Gtk.Window)
