@@ -29,7 +29,8 @@ renders with the GTK4-native snapshot API (``do_snapshot`` +
 — the same technique the old ``preview_dialog.FrameOverlay`` used.
 No cairo anywhere.
 
-Headless-testing seams (covered by tests/test_preview_canvas.py):
+Headless-testing seams (covered by tests/test_preview_canvas.py and
+tests/test_preview_canvas_seams.py):
 
 - the module-level pure functions ``px_to_mm_v2``,
   ``mm_to_scan_area_v2``, ``hit_test_exposures``, ``hit_test_handles``,
@@ -37,14 +38,20 @@ Headless-testing seams (covered by tests/test_preview_canvas.py):
   the ``widget_to_preview``/``preview_to_widget`` transform helpers;
 - the exposure lifecycle (add/move/resize/remove/select) is plain
   methods on the widget and needs no realized window;
+- the issue #75 extension seams: the ``"custom"`` tool's handler
+  dispatch (``set_custom_handler``) and the tool marks
+  (``set_marks``/``clear_marks``), drawn as circle outlines with
+  ``Gsk`` rounded-rect borders — never cairo;
 - the canvas never talks to the scanner: the page owns every
   ``acquire`` call and tests stub them.
 
 Issue: https://github.com/NRC2021/densilume/issues/46
+Issue: https://github.com/NRC2021/densilume/issues/75
 
 Run from the repo root:
 
     python3 -m unittest tests.test_preview_canvas -v
+    python3 -m unittest tests.test_preview_canvas_seams -v
 """
 
 from pathlib import Path
@@ -90,15 +97,31 @@ MIN_EXPOSURE_PX = 8.0
 BAND_MIN_PX = 3.0
 
 #: Tool modes (issue #55) and the cursor each one shows when the
-#: widget is realized: draw boxes, pan the view, or pick a pixel.
-TOOL_MODES = ("draw", "pan", "pick")
-TOOL_CURSORS = {"draw": "default", "pan": "grab", "pick": "crosshair"}
+#: widget is realized: draw boxes, pan the view, pick a pixel, or
+#: drive the issue #75 "custom" handler (cursor crosshair).
+TOOL_MODES = ("draw", "pan", "pick", "custom")
+TOOL_CURSORS = {
+    "draw": "default",
+    "pan": "grab",
+    "pick": "crosshair",
+    "custom": "crosshair",
+}
 
 #: Selection fill/border colors, matching the libadwaita accent.
 SELECTED_FILL = (53 / 255.0, 132 / 255.0, 225 / 255.0, 0.35)
 SELECTED_BORDER = (53 / 255.0, 132 / 255.0, 225 / 255.0, 1.0)
 UNSELECTED_BORDER = (0.5, 0.5, 0.5, 1.0)
 BAND_BORDER = (53 / 255.0, 132 / 255.0, 225 / 255.0, 1.0)
+
+#: Tool marks (issue #75) and their outline colors: a "brush" mark is
+#: a stroke point (the accent), a "source" mark its clone source
+#: (amber). Drawn as circle outlines in WIDGET px thickness.
+MARK_KINDS = ("brush", "source")
+MARK_BORDER_COLORS = {
+    "brush": SELECTED_BORDER,
+    "source": (246 / 255.0, 193 / 255.0, 7 / 255.0, 1.0),
+}
+MARK_LINE_PX = 2.0
 
 #: Fallback canvas size when the widget has no allocation yet (tests,
 #: pre-layout fit) — mirrors the widget's size request.
@@ -321,10 +344,11 @@ class PreviewCanvas(Gtk.Widget):
       widget only stores and reports them.
     - the selected index (or None), the active rubber band, and the
       grab mode (``None | "pan" | "move" | "nw" | "ne" | "sw" |
-      "se" | "band" | "pick"``).
+      "se" | "band" | "pick" | "custom"``).
 
     Interaction (issue #55 — the active tool selects the left-button
-    behavior; ``set_tool("draw"|"pan"|"pick")``, default ``"draw"``):
+    behavior; ``set_tool("draw"|"pan"|"pick"|"custom")``, default
+    ``"draw"``):
 
     - draw tool: left-drag on empty space draws a rubber band;
       released at >= ``BAND_MIN_PX`` widget px on both axes it creates
@@ -336,9 +360,16 @@ class PreviewCanvas(Gtk.Widget):
       zooms to fit that exposure; the Delete key removes the selected
       exposure.
     - pan tool: left-drag pans (no Ctrl or middle button required;
-      Ctrl+left-drag and middle-drag still pan in every tool).
+      Ctrl+left-drag pans in the draw and pick tools, and middle-drag
+      pans in every tool).
     - pick tool: left-click fires ``on_pick(x, y)`` with PREVIEW-px
       coordinates; no box is drawn and no selection changes.
+    - custom tool (issue #75): the primary button drives the handler
+      installed with ``set_custom_handler`` — ``press(x, y, state)``,
+      ``drag(x, y)`` and ``release(x, y)``, all PREVIEW-px — and
+      nothing else happens: no exposure editing, no pan. A handler
+      missing one of those methods is skipped silently. Middle-drag
+      pan and scroll zoom keep working, and ``on_motion`` still fires.
     - in every tool the scroll wheel zooms centered on the cursor
       (clamped ``MIN_ZOOM``..``MAX_ZOOM``).
 
@@ -349,8 +380,9 @@ class PreviewCanvas(Gtk.Widget):
     cursor's preview-px point on every move (or None).
 
     Rendering is GTK4-native ``do_snapshot`` (no cairo — see the
-    module docstring): image, then unselected boxes, then the
-    selected box with its handles, then the rubber band, all clipped
+    module docstring): image, the live overlay, the tool marks
+    (issue #75, ``set_marks``), unselected boxes, then the selected
+    box with its handles, then the rubber band, all clipped
     to the widget's own bounds so the preview NEVER draws outside its
     container (issue #55's "free-floating preview" complaint).
     """
@@ -377,11 +409,13 @@ class PreviewCanvas(Gtk.Widget):
         self.exposures = []
         self._selected = None
         self._band = None            # ((x0, y0), (x1, y1)) preview px
-        self._grab = None            # None|"pan"|"move"|"nw"|"ne"|"sw"|"se"|"band"|"pick"
-        self._tool = "draw"          # "draw" | "pan" | "pick" (issue #55)
+        self._grab = None            # None|"pan"|"move"|"nw"|"ne"|"sw"|"se"|"band"|"pick"|"custom"
+        self._tool = "draw"          # "draw" | "pan" | "pick" | "custom"
         self._press = None           # widget-px press point
         self._grab_box = None        # px box captured at grab time
         self._pan_start = None       # pan captured at pan-grab time
+        self._custom_handler = None  # issue #75 custom-tool handler, or None
+        self._marks = []             # issue #75 tool marks, preview px
 
         #: default multipass offset for NEW exposures (set by the page)
         self.default_multipass = None
@@ -432,12 +466,14 @@ class PreviewCanvas(Gtk.Widget):
     # --- tools (issue #55) ----------------------------------------------
 
     def set_tool(self, tool):
-        """Select the left-button tool: "draw", "pan" or "pick".
+        """Select the left-button tool: "draw", "pan", "pick" or "custom".
 
         "draw" (default) keeps the rubber-band/move/resize behavior;
         "pan" makes left-drag pan the view; "pick" makes a left-click
-        fire ``on_pick`` with preview-px coordinates and nothing else.
-        Raises ValueError on an unknown tool name.
+        fire ``on_pick`` with preview-px coordinates and nothing else;
+        "custom" (issue #75) drives the handler installed with
+        ``set_custom_handler`` and nothing else. Raises ValueError on
+        an unknown tool name.
         """
         if tool not in TOOL_MODES:
             raise ValueError(
@@ -448,6 +484,17 @@ class PreviewCanvas(Gtk.Widget):
 
     def get_tool(self):
         return self._tool
+
+    def set_custom_handler(self, handler):
+        """Install (or with None, clear) the "custom" tool's handler.
+
+        Issue #75 seam: in ``"custom"`` mode the primary button calls
+        ``handler.press(x, y, state)``, ``handler.drag(x, y)`` and
+        ``handler.release(x, y)`` with PREVIEW-px points, and nothing
+        else happens — no exposure editing, no pan. A handler missing
+        one of those methods is skipped silently.
+        """
+        self._custom_handler = handler
 
     def _apply_tool_cursor(self, _widget=None):
         """Show the tool's cursor (default/grab/crosshair)."""
@@ -497,6 +544,11 @@ class PreviewCanvas(Gtk.Widget):
                         Graphene.Rect().init(layout["divider"] - 1, y, 2, h),
                     )
 
+        # Tool marks (issue #75) draw as circle outlines above the
+        # live overlay, one rounded-rect border per mark (never cairo).
+        for mark in self._marks:
+            self._stroke_mark(snapshot, mark, zoom, pan)
+
         # Draw order: unselected boxes, then the selected box (with
         # fill and corner handles), then the rubber band on top.
         for index, exposure in enumerate(self.exposures):
@@ -534,6 +586,25 @@ class PreviewCanvas(Gtk.Widget):
         outline.init_from_rect(rect, 0.0)
         rgba = Gdk.RGBA(*color)
         snapshot.append_border(outline, [thickness] * 4, [rgba] * 4)
+
+    @staticmethod
+    def _stroke_mark(snapshot, mark, zoom, pan):
+        """Circle outline for one tool mark (issue #75, never cairo).
+
+        ``mark`` is ``{"x", "y", "r", "kind"}`` in preview px. A
+        square ``Gsk.RoundedRect`` with full corner radii is a circle,
+        so the same ``append_border`` stroke as ``_stroke_box`` draws
+        the outline.
+        """
+        cx, cy = preview_to_widget((mark["x"], mark["y"]), zoom, pan)
+        radius = float(mark["r"]) * zoom
+        rect = Graphene.Rect().init(
+            cx - radius, cy - radius, radius * 2.0, radius * 2.0
+        )
+        outline = Gsk.RoundedRect()
+        outline.init_from_rect(rect, radius)
+        rgba = Gdk.RGBA(*MARK_BORDER_COLORS[mark["kind"]])
+        snapshot.append_border(outline, [MARK_LINE_PX] * 4, [rgba] * 4)
 
     # --- preview image ---------------------------------------------------
 
@@ -595,6 +666,52 @@ class PreviewCanvas(Gtk.Widget):
 
     def get_dpi(self):
         return self._dpi
+
+    # --- tool marks (issue #75) ------------------------------------------
+
+    def set_marks(self, marks):
+        """Show tool marks, replacing any previous ones (issue #75).
+
+        Each mark is ``{"x", "y", "r", "kind"}`` in PREVIEW px with
+        ``kind`` ``"brush"`` (a stroke point) or ``"source"`` (its
+        clone source); they draw as circle outlines above the overlay
+        (``Gsk`` rounded-rect borders — never cairo, see the module
+        docstring). Raises ValueError on a malformed mark; use
+        ``clear_marks()`` to remove them.
+        """
+        checked = []
+        for mark in marks:
+            if not isinstance(mark, dict):
+                raise ValueError(f"each mark must be a dict, got {mark!r}")
+            missing = [key for key in ("x", "y", "r", "kind") if key not in mark]
+            if missing:
+                raise ValueError(f"mark is missing {missing}: {mark!r}")
+            kind = mark["kind"]
+            if kind not in MARK_KINDS:
+                raise ValueError(
+                    f"mark kind must be one of {MARK_KINDS}, got {kind!r}"
+                )
+            radius = float(mark["r"])
+            if radius <= 0:
+                raise ValueError(
+                    f"mark radius must be positive, got {mark['r']!r}"
+                )
+            checked.append({
+                "x": float(mark["x"]),
+                "y": float(mark["y"]),
+                "r": radius,
+                "kind": kind,
+            })
+        self._marks = checked
+        self.queue_draw()
+
+    def get_marks(self):
+        return list(self._marks)
+
+    def clear_marks(self):
+        """Remove every tool mark (issue #75)."""
+        self._marks = []
+        self.queue_draw()
 
     # --- exposure lifecycle ---------------------------------------------
 
@@ -849,6 +966,18 @@ class PreviewCanvas(Gtk.Widget):
 
     def _on_pressed(self, gesture, n_press, x, y):
         self.grab_focus()
+        if self._tool == "custom":
+            # Custom tool (issue #75): the press goes to the installed
+            # handler in preview px and NOTHING else happens — no
+            # exposure editing and no pan (middle-drag pan and scroll
+            # zoom keep their own controllers).
+            self._press = (x, y)
+            self._grab = "custom"
+            state = 0
+            if gesture is not None:
+                state = gesture.get_current_event_state() or 0
+            self._call_custom("press", *self._to_preview(x, y), state)
+            return
         if self._tool == "pick":
             # Pick tool: a click fires on_pick at release; no boxes.
             if n_press == 1:
@@ -898,7 +1027,11 @@ class PreviewCanvas(Gtk.Widget):
 
     def _on_released(self, gesture, n_press, x, y):
         # A pure click never fires drag-end: close out the grab here.
-        if self._grab == "pick":
+        if self._grab == "custom":
+            # Custom tool (issue #75): release at the release point. A
+            # drag never reaches here because drag-end releases first.
+            self._fire_custom_release(*self._to_preview(x, y))
+        elif self._grab == "pick":
             # A click (no drag) in pick mode fires the hook with the
             # PREVIEW-px point; a drag never reaches here because
             # drag-end clears the grab first.
@@ -928,9 +1061,19 @@ class PreviewCanvas(Gtk.Widget):
             )
         elif self._grab in ("nw", "ne", "sw", "se") and self._selected is not None:
             self.resize_exposure(self._selected, self._grab, (px, py))
+        elif self._grab == "custom":
+            self._call_custom("drag", px, py)
         self.queue_draw()
 
     def _on_drag_end(self, gesture, dx, dy):
+        if self._grab == "custom" and self._press is not None:
+            # Custom tool (issue #75): a drag ends here, so deliver the
+            # handler's release at the end point; ``_fire_custom_release``
+            # makes it exactly once per press (a pure click releases in
+            # ``_on_released`` instead).
+            self._fire_custom_release(
+                *self._to_preview(self._press[0] + dx, self._press[1] + dy)
+            )
         if self._grab == "band" and self._band is not None:
             (ax, ay), (bx, by) = self._band
             widget_dx = abs(bx - ax) * self._zoom
@@ -969,6 +1112,31 @@ class PreviewCanvas(Gtk.Widget):
 
     def _to_preview(self, x, y):
         return widget_to_preview((x, y), self._zoom, self._pan)
+
+    # --- custom-tool handler dispatch (issue #75) ------------------------
+
+    def _call_custom(self, name, *args):
+        """Call one custom-handler method; a missing one is skipped.
+
+        Silent skip (never an error) when there is no handler, when it
+        has no such method, or when that attribute is not callable —
+        the custom tool must never break the canvas.
+        """
+        method = getattr(self._custom_handler, name, None)
+        if callable(method):
+            method(*args)
+
+    def _fire_custom_release(self, x, y):
+        """Deliver ``release`` exactly once per custom press.
+
+        Both end signals route here — ``_on_drag_end`` for a drag and
+        ``_on_released`` for a pure click. Whichever runs first clears
+        the grab, so the other one is a no-op.
+        """
+        if self._grab != "custom":
+            return
+        self._grab = None
+        self._call_custom("release", x, y)
 
     # --- change notifications --------------------------------------------
 
