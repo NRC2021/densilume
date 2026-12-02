@@ -110,11 +110,16 @@ already running always finishes. Keep that "honest stop" wording.
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
 | `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (PAR-01, #71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
+| `recipe_edit.py` | Recipe history/clipboard + op merge for the Edit pane: `pick_ops`, `merge_ops`, `RecipeHistory`, `RecipeClipboard` (PAR-05, #75) |
+| `presets.py` | Named partial recipes — one atomic JSON file each under `~/.config/densilume/presets/` (PAR-05, #75) |
+| `edit_io.py` | Edit-pane file I/O: `edited_output_path`, `open_for_edit`, never-raise `save_edit`/`apply_preset_to_files`; originals are never modified (PAR-05, #75) |
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
+| `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (PAR-05, #75) |
+| `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (PAR-05, #75) |
 
 ### How adjustments work today (the main limitation for parity)
 
@@ -125,13 +130,12 @@ software settings `levels`, `profile`, `sharpen`, `grain`, `heal`, `heal_sensiti
 `apply_exposure_adjustments()`, which turns the dict into an edit recipe
 (`recipe.exposure_to_recipe`) and runs its ops (`ops.apply_ops`) in the canonical order:
 smart heal → white balance → film profile → levels → grain → sharpen (PAR-01, #71). The
-recipe is not persisted yet (PAR-04). The work is 8-bit PIL, and the result is written to
+recipe is persisted beside the capture as its `.densilume.json` sidecar (PAR-04), and the
+same settings can be re-applied by editing the file in the `Edit` pane (PAR-05, #75). The
+work is 8-bit PIL, and the result is written to
 `<stem>_exposureNN_adjusted.tiff` beside the untouched capture.
 
 Several things don't exist yet:
-- a persisted recipe (the schema exists, `studio/recipe.py`; nothing saves it yet);
-- a live preview of adjustments (only Test Scan shows them);
-- re-editing an existing file;
 - per-channel levels (`levels` applies one LUT to R, G and B);
 - curves;
 - in-house inversion (negatives are inverted only by the adapters);

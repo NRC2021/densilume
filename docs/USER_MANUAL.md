@@ -44,8 +44,8 @@ backticks appear exactly as shown.
 1. **Launch the app.** Run `python3 -m studio` from the repository
    root, or the launcher `~/.local/bin/densilume` created
    by `./install.sh`. The window "Densilume Studio" opens with
-   seven panes in the sidebar: **Scan**, **Library**, **Convert**,
-   **Compare**, **Export**, **Queue**, **Calibration**.
+   eight panes in the sidebar: **Scan**, **Library**, **Convert**,
+   **Compare**, **Export**, **Queue**, **Calibration**, **Edit**.
 2. **Verify the scanner is ready.** On the Scan pane, "Scanner Status"
    should read `Epson Perfection V550 — Ready`. If not, click
    `Refresh` (see Troubleshooting if it does not recover).
@@ -118,7 +118,7 @@ to install nothing).
 
 ### First run
 
-The window opens (about 1200 × 800) with the seven panes in the
+The window opens (about 1200 × 800) with the eight panes in the
 sidebar; Scan is selected. The header-bar menu (top right) has
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit). Scan checks for
 the scanner immediately; Convert and Queue detect available adapters.
@@ -150,7 +150,9 @@ positive; multiple TIFFs load onto the Queue pane for batch
 processing; files that are not TIFFs are skipped with a toast
 explaining why (`Not a TIFF scan — only .tif/.tiff files can be
 opened`, or `N files skipped — only .tif/.tiff scans can be opened`
-for several).
+for several). This routing is unchanged by the Edit pane: to edit the
+file instead, click `Open in Edit` on the Convert pane's input row
+(see [Editing existing files (the Edit pane)](#editing-existing-files-the-edit-pane)).
 
 ## Scanning workflow
 
@@ -797,6 +799,97 @@ Click a card to select it (highlight + check icon); the first output
 is auto-selected so Export always has a default, and clicking the
 selected card again deselects it. The label shows `Selected for
 export: <file> (<adapter>)`.
+
+## Editing existing files (the Edit pane)
+
+*Screenshot: Edit pane — TODO (to be captured on a desktop session)*
+
+The **Edit** pane (the eighth sidebar pane, `Ctrl+8`) edits TIFFs you
+already have — converted outputs, older scans, anything — with **no
+scanner attached**. Its one rule: the original file is never changed.
+Saving always writes a new file beside it. With no file open the pane
+says `Open a TIFF to edit it. The original file is never changed.`
+
+### Opening files
+
+Four routes lead in:
+
+- `Open Files…` at the top of the file list (TIFFs only);
+- **Library**: select a file and click `Open in Edit`;
+- **Convert**: `Open in Edit` on the input row, or `Edit` on a result
+  row to edit that run's TIFF outputs;
+- **Compare**: select an output and click `Edit Selected Output`.
+
+"Open With" from the file manager still opens one TIFF in Convert —
+that routing is unchanged — and `Open in Edit` there moves it to
+Edit. When a file's saved settings exist but cannot be read, the pane
+toasts `Saved settings for {file} could not be read — starting from
+defaults` and shows the file with default settings.
+
+### Live preview and Save Edited Copy
+
+The middle column is a live preview: move any slider and the image
+re-renders (debounced, on a background thread). The `Before`/`After`
+buttons switch between the unadjusted and the adjusted view, and the
+zoom buttons fit the image, show it at its pixel size, or step the
+zoom. Each open file keeps its own settings while the app runs —
+switching files never loses unsaved work.
+
+`Save Edited Copy` writes **two new files** and leaves the original
+byte-for-byte untouched:
+
+- `<name>_edited.tiff` — the rendered image. If that name exists, the
+  next free one is used (`<name>_edited-2.tiff`, `-3`, …): a save
+  never overwrites anything.
+- `<name>.tiff.densilume.json` — the settings sidecar (see
+  [Saved settings (recipes)](#saved-settings-recipes)), replaced on
+  each save so it always describes the latest settings.
+
+A clean save toasts `Saved {render_name} and its settings`; anything
+that goes wrong is reported as `Could not save: {message}`.
+
+### Undo and redo
+
+`Ctrl+Z` undoes the last settings change in the Edit pane and
+`Ctrl+Shift+Z` redoes it. The two toolbar buttons do the same and
+carry the tooltips `Undo (Ctrl+Z)` / `Redo (Ctrl+Shift+Z)`. Each open
+file has its own history of the last 100 settings states, and an undo
+restores a state exactly — the preview re-renders from it. The three
+keys this pane adds to the `F1` shortcut list are
+`Ctrl+8 — Switch to the Edit pane`,
+`Ctrl+Z — Undo the last settings change in the Edit pane` and
+`Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane`.
+
+### Copy, paste and presets
+
+`Copy Settings`, `Copy Selected Settings…`, `Paste Settings` and the
+`Presets` menu sit above the sliders. The same toolbar lives in the
+Preview window, and both share one clipboard and the same preset
+store.
+
+- `Copy Settings` copies the whole settings recipe. `Copy Selected
+  Settings…` opens a list of the current steps — each labelled with
+  its step name, e.g. `levels`, `grain reduction` — and its `Copy`
+  button takes only the ticked ones.
+- `Paste Settings` applies what was copied and toasts `Pasted {n}
+  setting(s)`. A **partial** paste (or a
+  preset) only **adds or replaces** settings — it never removes one; a
+  whole-recipe paste replaces the whole set. With an empty clipboard
+  it toasts `Nothing to paste — copy settings first`.
+- Presets are named partial recipes, one JSON file per preset in
+  `~/.config/densilume/presets/`. `Save as Preset…` names the current
+  settings (entry placeholder `Preset name`, then `Save`); `Delete
+  Preset…` removes one after the confirmation `Delete preset "{name}"?`.
+  Applying one toasts `Applied preset "{name}"`.
+
+### Apply a preset to every open file
+
+`Apply Preset to All Files…` asks which preset to use, then applies it
+to every file open in the pane, saving a new edited copy and sidecar
+for each. The status line counts the work as
+`Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
+honestly — the file already running finishes — with `Stopped — {ok} of
+{total} files saved; the file already running finished`.
 
 ## Export and archival best practices
 

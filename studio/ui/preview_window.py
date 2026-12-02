@@ -71,7 +71,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, hdr, layouts, ops, recipe
+from .. import acquire, adjust, depth, framedetect, hdr, layouts, ops, presets, recipe
 from .. import render
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
@@ -83,6 +83,7 @@ from ..export import (
 )
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
+from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
     MM_PER_INCH,
     PREVIEW_DIR,
@@ -331,7 +332,7 @@ class PreviewWindow(Adw.Window):
     ``studio.acquire`` and never touch the real V550.
     """
 
-    def __init__(self, settings=None, on_scan_completed=None, **kwargs):
+    def __init__(self, settings=None, on_scan_completed=None, presets_dir=None, **kwargs):
         super().__init__(**kwargs)
         self.set_title(WINDOW_TITLE)
         self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
@@ -374,6 +375,11 @@ class PreviewWindow(Adw.Window):
         self._layout_dialog = None  # Save…/Rename… name dialog
         self._layout_name_entry = None
         self._layout_notes_entry = None
+
+        # Named setting presets (issue #75) — injectable for tests.
+        self._presets_dir = (
+            presets_dir if presets_dir is not None else presets.default_presets_dir()
+        )
 
         self._offset_default = DEFAULT_OFFSET
         if self._settings is not None:
@@ -775,6 +781,18 @@ class PreviewWindow(Adw.Window):
         self._adjust_panel.tools["neutral"].on_reset = lambda: self.set_status(
             "White balance removed from the selected exposure."
         )
+
+        # --- copy/paste/presets of exposure settings (issue #75) --------
+        # Placed ABOVE the Adjustments panel: the toolbar edits the SAME
+        # recipe the panel holds, through the panel's own edit path. No
+        # undo here (decision E6) — the Edit pane owns undo/redo.
+        self._recipe_toolbar = RecipeToolbar(
+            get_recipe=self._adjust_panel.get_recipe,
+            set_recipe=self._on_toolbar_set_recipe,
+            notify=self.set_status,
+            presets_dir=self._presets_dir,
+        )
+        sidebar.append(self._recipe_toolbar)
         sidebar.append(self._adjust_panel)
 
         # --- saved settings (issue #74) ---------------------------------
@@ -1528,6 +1546,7 @@ class PreviewWindow(Adw.Window):
         """
         exposure = self._selected_exposure()
         self._settings_group.set_sensitive(exposure is not None)
+        self._recipe_toolbar.set_sensitive(exposure is not None)  # issue #75
         if exposure is None:
             self._settings_group.set_description(
                 "Select an exposure (or add one) to adjust its settings."
@@ -1760,6 +1779,17 @@ class PreviewWindow(Adw.Window):
             return
         exposure.update(recipe.exposure_settings_from_recipe(panel.get_recipe()))
         self._request_live_preview()
+
+    def _on_toolbar_set_recipe(self, new_recipe):
+        """A paste/preset from the RecipeToolbar (issue #75).
+
+        The panel's ``set_recipe`` never emits, so the exposure update
+        and the live-preview request are made explicitly — the same
+        path the panel's own edits take, so the exposure, the live
+        preview and the saved settings all follow.
+        """
+        self._adjust_panel.set_recipe(new_recipe)
+        self._on_adjustments_changed(self._adjust_panel)
 
     def _request_live_preview(self):
         exposure = self._selected_exposure()

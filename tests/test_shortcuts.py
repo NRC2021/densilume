@@ -64,7 +64,7 @@ class ShortcutHelpTextTests(unittest.TestCase):
         _accels, help_text = self._shortcut_data()
         for fragment in (
             "Ctrl+O", "Ctrl+S", "Ctrl+P", "Ctrl+E", "Ctrl+1", "Ctrl+7",
-            "Escape", "F1",
+            "Ctrl+8", "Ctrl+Z", "Ctrl+Shift+Z", "Escape", "F1",
         ):
             self.assertIn(fragment, help_text, f"help text missing {fragment}")
 
@@ -81,8 +81,8 @@ class ShortcutHelpTextTests(unittest.TestCase):
         self.assertEqual(
             len(tokens), len(set(tokens)), "two actions bind the same key"
         )
-        # Ctrl+O/S/E/P + seven panes + Escape + F1
-        self.assertEqual(len(tokens), 3 + 7 + 2 + 1)
+        # Ctrl+O/S/E/P + eight panes + Escape + F1 + undo/redo
+        self.assertEqual(len(tokens), 4 + 8 + 2 + 2)
 
 
 class ShortcutGuiWiringTests(unittest.TestCase):
@@ -151,7 +151,7 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def make_window(self, settings=None):
-        """Build the full 7-page window against a settings instance.
+        """Build the full 8-page window against a settings instance.
 
         No application is attached: accelerators are not installed,
         and the window-scoped actions are activated directly instead.
@@ -162,11 +162,12 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         return window
 
     def test_page_actions_switch_panes(self):
-        """Ctrl+1..7 — each numbered action selects its sidebar pane.
+        """Ctrl+1..8 — each numbered action selects its sidebar pane.
 
         Numbering is 1-based over the PAGES order (scan, library,
-        convert, compare, export, queue, calibration), so page-3 is
-        the Convert pane and page-4 the Compare pane.
+        convert, compare, export, queue, calibration, edit), so page-3
+        is the Convert pane, page-4 the Compare pane and page-8 the
+        Edit pane.
         """
         window = self.make_window()
         for position, (page_id, _title, _icon) in enumerate(self.PAGES, start=1):
@@ -254,6 +255,29 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         window.activate_action("win.cancel", None)
         self.assertTrue(convert._stop_requested)
         self.assertTrue(queue._stop_requested)
+
+    def test_undo_redo_reach_only_the_edit_pane(self):
+        """Ctrl+Z / Ctrl+Shift+Z call the Edit page only while it is visible."""
+        window = self.make_window()
+        edit = window._pages["edit"]
+
+        window.activate_action("win.page-8", None)  # the Edit pane
+        with mock.patch.object(edit, "undo") as undo, mock.patch.object(
+            edit, "redo"
+        ) as redo:
+            window.activate_action("win.undo", None)
+            window.activate_action("win.redo", None)
+        self.assertEqual(undo.call_count, 1, "Ctrl+Z must reach the Edit page")
+        self.assertEqual(redo.call_count, 1, "Ctrl+Shift+Z must reach the Edit page")
+
+        window.activate_action("win.page-1", None)  # another pane
+        with mock.patch.object(edit, "undo") as undo, mock.patch.object(
+            edit, "redo"
+        ) as redo:
+            window.activate_action("win.undo", None)
+            window.activate_action("win.redo", None)
+        self.assertEqual(undo.call_count, 0, "Ctrl+Z fired outside the Edit pane")
+        self.assertEqual(redo.call_count, 0, "Ctrl+Shift+Z fired outside the Edit pane")
 
     def test_help_action_presents_the_shortcut_dialog(self):
         """F1 — shows a modal MessageDialog with the help text."""

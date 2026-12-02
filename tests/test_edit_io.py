@@ -1,0 +1,318 @@
+"""Open, save and batch-apply for the Edit pane — ``studio/edit_io.py``
+(issue #75, PAR-05).
+
+Pure, headless file-I/O tests. Every test builds its own source TIFF and
+records the source's bytes; ``tearDown`` asserts they are unchanged, so
+the "originals are never modified" rule is checked after EVERY test.
+Acceptance 1 (edit an existing TIFF with no scanner present) and
+acceptance 2 (a preset on 3 files gives 3 renders and 3 sidecars) run
+with the real ``render_file`` — no scanner, no installed converter is
+ever touched.
+
+Issue: https://github.com/NRC2021/densilume/issues/75
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_edit_io -v
+"""
+
+import hashlib
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from PIL import Image  # noqa: E402
+
+from studio import edit_io, presets  # noqa: E402
+from studio.recipe import Recipe, save_sidecar, sidecar_path  # noqa: E402
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
+GRAIN = {"op": "grain", "v": 1, "strength": 2}
+
+
+def make_scratch_dir() -> Path:
+    """A private throwaway directory for one test."""
+    return Path(tempfile.mkdtemp(prefix="pn-edit-io-tests-", dir=_SCRATCH_BASE)).resolve()
+
+
+def make_tiff(path) -> Path:
+    """A small RGB TIFF fixture."""
+    Image.new("RGB", (64, 48), (120, 90, 60)).save(path)
+    return Path(path)
+
+
+def stub_render(ok=True, error=None, raise_exc=None):
+    """A render_file stand-in that reports without writing anything."""
+
+    def _render(src, recipe, out, depth="8"):
+        if raise_exc is not None:
+            raise raise_exc
+        return {
+            "success": ok,
+            "error": error,
+            "depth": depth,
+            "backend": "stub",
+            "bits_per_sample": 8,
+            "output_path": str(out),
+            "input_unchanged": True,
+            "steps": [],
+            "recipe_hash": None,
+        }
+
+    return _render
+
+
+class EditedOutputPathTests(unittest.TestCase):
+    """edited_output_path: the first free name, never an overwrite."""
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.src = make_tiff(self.dir / "a.tiff")
+        self.src_bytes = self.src.read_bytes()
+
+    def tearDown(self):
+        self.assertEqual(self.src.read_bytes(), self.src_bytes, "source was modified")
+
+    def test_first_free_name(self):
+        """a.tiff gives a_edited.tiff, never the source itself."""
+        out = edit_io.edited_output_path(self.src)
+        self.assertEqual(out, self.dir / "a_edited.tiff")
+        self.assertNotEqual(out, self.src)
+
+    def test_existing_output_gets_the_next_number(self):
+        """With a_edited.tiff present: a_edited-2.tiff, then -3."""
+        make_tiff(self.dir / "a_edited.tiff")
+        self.assertEqual(edit_io.edited_output_path(self.src), self.dir / "a_edited-2.tiff")
+        make_tiff(self.dir / "a_edited-2.tiff")
+        self.assertEqual(edit_io.edited_output_path(self.src), self.dir / "a_edited-3.tiff")
+
+    def test_tif_suffix_accepted(self):
+        """".tif" is accepted; the output is still .tiff."""
+        other = make_tiff(self.dir / "b.tif")
+        self.assertEqual(edit_io.edited_output_path(other), self.dir / "b_edited.tiff")
+
+    def test_non_tiff_raises(self):
+        """A .png path raises ValueError."""
+        with self.assertRaises(ValueError):
+            edit_io.edited_output_path(self.dir / "x.png")
+
+
+class OpenForEditTests(unittest.TestCase):
+    """open_for_edit: sidecar states, default recipe, the §3 note."""
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.src = make_tiff(self.dir / "a.tiff")
+        self.src_bytes = self.src.read_bytes()
+
+    def tearDown(self):
+        self.assertEqual(self.src.read_bytes(), self.src_bytes, "source was modified")
+
+    def test_no_sidecar_gives_defaults(self):
+        """Missing sidecar: empty ops and the right sha256/size."""
+        recipe, note = edit_io.open_for_edit(self.src)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, [])
+        self.assertEqual(recipe.source["sha256"], hashlib.sha256(self.src_bytes).hexdigest())
+        self.assertEqual(recipe.source["size"], [64, 48])
+
+    def test_valid_sidecar_gives_its_recipe(self):
+        """A saved sidecar round-trips into the opening recipe."""
+        save_sidecar(Recipe(ops=[LEVELS, GRAIN], output={"depth": "8", "icc": "srgb", "size": None}), self.src)
+        recipe, note = edit_io.open_for_edit(self.src)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, [LEVELS, GRAIN])
+        self.assertEqual(recipe.output, {"depth": "8", "icc": "srgb", "size": None})
+
+    def test_corrupt_sidecar_gives_defaults_and_the_note(self):
+        """A broken sidecar: defaults plus the fixed §3 note."""
+        sidecar = sidecar_path(self.src)
+        sidecar.write_text("{not json", encoding="utf-8")
+        before = sidecar.read_bytes()
+        recipe, note = edit_io.open_for_edit(self.src)
+        self.assertEqual(recipe.ops, [])
+        self.assertEqual(
+            note,
+            "Saved settings for a.tiff could not be read — starting from defaults",
+        )
+        self.assertEqual(sidecar.read_bytes(), before, "sidecar was modified")
+
+
+class SaveEditTests(unittest.TestCase):
+    """save_edit: acceptance 1, never-overwrite, honest failures."""
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.src = make_tiff(self.dir / "a.tiff")
+        self.src_bytes = self.src.read_bytes()
+
+    def tearDown(self):
+        self.assertEqual(self.src.read_bytes(), self.src_bytes, "source was modified")
+
+    def test_acceptance_edit_with_no_scanner(self):
+        """REAL render_file: new TIFF + sidecar; reopen gives the recipe."""
+        recipe = Recipe(
+            ops=[LEVELS, GRAIN],
+            output={"depth": "8", "icc": "srgb", "size": None},
+            app="edit-io-test",
+        )
+        result = edit_io.save_edit(self.src, recipe)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(result["message"], "")
+        self.assertEqual(result["render"], str(self.dir / "a_edited.tiff"))
+        self.assertEqual(result["sidecar"], str(sidecar_path(self.src)))
+        rendered = Path(result["render"])
+        self.assertTrue(rendered.is_file())
+        self.assertTrue(sidecar_path(self.src).is_file())
+        with Image.open(rendered) as image:
+            self.assertEqual(image.size, (64, 48))
+        reopened, note = edit_io.open_for_edit(self.src)
+        self.assertIsNone(note)
+        self.assertEqual(reopened.ops, [LEVELS, GRAIN])
+        self.assertEqual(reopened.output, recipe.output)
+        self.assertEqual(reopened.app, "edit-io-test")
+
+    def test_save_never_overwrites_a_render(self):
+        """A second save takes the next free name; the first is untouched."""
+        first = make_tiff(self.dir / "a_edited.tiff")
+        first_bytes = first.read_bytes()
+        result = edit_io.save_edit(self.src, Recipe(ops=[LEVELS]))
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(result["render"], str(self.dir / "a_edited-2.tiff"))
+        self.assertEqual(first.read_bytes(), first_bytes, "existing render was overwritten")
+
+    def test_render_failure_writes_no_sidecar(self):
+        """A failed render gives ok=False and no sidecar."""
+        result = edit_io.save_edit(
+            self.src, Recipe(ops=[LEVELS]), render_file=stub_render(ok=False, error="boom")
+        )
+        self.assertFalse(result["ok"])
+        self.assertIsNone(result["render"])
+        self.assertIsNone(result["sidecar"])
+        self.assertEqual(result["message"], "boom")
+        self.assertFalse(sidecar_path(self.src).exists())
+
+    def test_save_edit_never_raises(self):
+        """A render_file that raises OSError gives ok=False, not a crash."""
+        result = edit_io.save_edit(
+            self.src,
+            Recipe(ops=[LEVELS]),
+            render_file=stub_render(raise_exc=OSError("disk gone")),
+        )
+        self.assertFalse(result["ok"])
+        self.assertIsNone(result["sidecar"])
+        self.assertIn("disk gone", result["message"])
+
+    def test_bad_recipe_returns_a_failure_dict(self):
+        """A non-Recipe parameter fails in the result dict, never raises."""
+        result = edit_io.save_edit(self.src, {"ops": []}, render_file=stub_render())
+        self.assertFalse(result["ok"])
+        self.assertIn("Recipe", result["message"])
+
+    def test_output_depth_is_passed_through(self):
+        """The render is asked for recipe.output["depth"] (decision E8)."""
+        seen = {}
+
+        def _render(src, recipe, out, depth="8"):
+            seen["depth"] = depth
+            return {"success": True, "error": None}
+
+        recipe = Recipe(ops=[LEVELS], output={"depth": "8", "icc": None, "size": None})
+        result = edit_io.save_edit(self.src, recipe, render_file=_render)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(seen["depth"], "8")
+
+
+class ApplyPresetTests(unittest.TestCase):
+    """apply_preset_to_files: acceptance 2, honest stop, per-file failures."""
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.preset_dir = make_scratch_dir()
+        self.sources = []
+        self.bytes_before = {}
+        for name in ("a.tiff", "b.tiff", "c.tiff"):
+            path = make_tiff(self.dir / name)
+            self.sources.append(path)
+            self.bytes_before[str(path)] = path.read_bytes()
+
+    def tearDown(self):
+        for path in self.sources:
+            self.assertEqual(
+                path.read_bytes(),
+                self.bytes_before[str(path)],
+                f"source {path.name} was modified",
+            )
+
+    def test_acceptance_preset_on_three_files(self):
+        """REAL renders: 3 results, 3 edited TIFFs, 3 sidecars."""
+        presets.save_preset(self.preset_dir, "Warm", [LEVELS, GRAIN])
+        loaded = presets.load_preset(self.preset_dir, "Warm")
+        calls = []
+        results = edit_io.apply_preset_to_files(
+            self.sources,
+            loaded["ops"],
+            progress=lambda index, total, result: calls.append((index, total)),
+        )
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(calls, [(1, 3), (2, 3), (3, 3)])
+        for source, result in zip(self.sources, results):
+            self.assertEqual(result["path"], str(source))
+            self.assertEqual(result["render"], str(source.with_name(f"{source.stem}_edited.tiff")))
+            self.assertTrue(Path(result["render"]).is_file())
+            self.assertTrue(sidecar_path(source).is_file())
+            reopened, note = edit_io.open_for_edit(source)
+            self.assertIsNone(note)
+            self.assertEqual(reopened.ops, [LEVELS, GRAIN])
+
+    def test_stop_between_files_is_honest(self):
+        """stop_check True after the first file: 1 result, 1 render."""
+        state = {"count": 0}
+
+        def stop_after_first():
+            state["count"] += 1
+            return state["count"] > 1
+
+        results = edit_io.apply_preset_to_files(
+            self.sources, [LEVELS], stop_check=stop_after_first
+        )
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["ok"], results[0]["message"])
+        self.assertTrue(Path(results[0]["render"]).is_file())
+        self.assertFalse((self.dir / "b_edited.tiff").exists())
+        self.assertFalse((self.dir / "c_edited.tiff").exists())
+
+    def test_one_failure_does_not_stop_the_others(self):
+        """A failing file is reported; the batch still finishes."""
+
+        def _render(src, recipe, out, depth="8"):
+            if Path(src).name == "b.tiff":
+                return {"success": False, "error": "stub says no"}
+            return {"success": True, "error": None}
+
+        results = edit_io.apply_preset_to_files(self.sources, [LEVELS], render_file=_render)
+        self.assertEqual([item["ok"] for item in results], [True, False, True])
+        self.assertEqual(results[1]["message"], "stub says no")
+        self.assertFalse(sidecar_path(self.sources[1]).exists())
+        self.assertTrue(sidecar_path(self.sources[0]).is_file())
+
+    def test_bad_preset_ops_fail_per_file(self):
+        """Invalid ops fail honestly per file and never raise."""
+        results = edit_io.apply_preset_to_files(self.sources, [{"op": "banana", "v": 1}])
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all(not item["ok"] for item in results))
+        for item in results:
+            self.assertIn("banana", item["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()

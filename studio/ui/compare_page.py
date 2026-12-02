@@ -70,6 +70,7 @@ class ComparePage(Gtk.Box):
         self._results = results or {}
         self._results_token += 1
         self._selected_output = None
+        self._edit_output_button.set_sensitive(False)
         self._clear_flow_box()
 
         entries = []  # (adapter_name, output_path, stats)
@@ -127,7 +128,18 @@ class ComparePage(Gtk.Box):
         title = Gtk.Label(label="Compare")
         title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
+        title.set_hexpand(True)
         header.append(title)
+
+        # "Edit Selected Output" (issue #75): sensitive only while an
+        # output is selected for export.
+        self._edit_output_button = Gtk.Button(label="Edit Selected Output")
+        self._edit_output_button.set_tooltip_text(
+            "Edit the selected output in the Edit pane"
+        )
+        self._edit_output_button.set_sensitive(False)
+        self._edit_output_button.connect("clicked", self._on_edit_selected_output)
+        header.append(self._edit_output_button)
         self.append(header)
 
         # --- Stack: empty state vs. results grid ---
@@ -252,6 +264,15 @@ class ComparePage(Gtk.Box):
     # Selection
     # ------------------------------------------------------------------
 
+    def _on_edit_selected_output(self, _button):
+        """Send the selected output to the Edit pane (issue #75)."""
+        path = self.get_selected_output()
+        if not path:
+            return
+        root = self.get_ancestor(Gtk.Window)
+        if root and hasattr(root, "open_in_edit"):
+            root.open_in_edit([path])
+
     def _on_card_clicked(self, gesture, n_press, x, y, output_path):
         """Toggle selection when an output card is clicked."""
         if self._selected_output == output_path:
@@ -269,6 +290,7 @@ class ComparePage(Gtk.Box):
 
     def _update_selection_ui(self):
         """Apply the selected style and update the selection label."""
+        self._edit_output_button.set_sensitive(self._selected_output is not None)
         for path, widgets in self._card_widgets.items():
             selected = path == self._selected_output
             card = widgets["card"]

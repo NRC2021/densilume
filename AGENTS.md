@@ -55,6 +55,9 @@ densilume/
 │   ├── inpaint.py        # Content-aware repair via the filmscan venv (issue #68)
 │   ├── recipe.py         # Edit recipe schema densilume.recipe/1 (issue #71)
 │   ├── ops/              # Edit op registry + canonical order; one module per op (issue #71)
+│   ├── recipe_edit.py    # Recipe history/clipboard + op merge for the Edit pane (issue #75)
+│   ├── presets.py        # Named setting presets (~/.config/densilume/presets; issue #75)
+│   ├── edit_io.py        # Edit-pane open/save/batch; never overwrites (issue #75)
 │   ├── *_venv_script.py  # Run BY the filmscan venv as subprocesses; never imported
 │   ├── export.py         # Export/archive module
 │   ├── icc.py            # ICC profile resolution + embedding (issue #4)
@@ -69,7 +72,7 @@ densilume/
 │   │   ├── filmscankit.py
 │   │   └── recovery.py   # Retry/backoff + failure suggestions (issue #2)
 │   └── ui/              # GTK4 widgets
-│       ├── window.py     # Main window with 7-page navigation
+│       ├── window.py     # Main window with 8-page navigation
 │       ├── scan_page.py
 │       ├── library_page.py
 │       ├── convert_page.py
@@ -77,6 +80,8 @@ densilume/
 │       ├── export_page.py
 │       ├── queue_page.py
 │       ├── calibration_page.py
+│       ├── edit_page.py          # Edit pane: existing TIFFs, undo/redo (issue #75)
+│       ├── recipe_toolbar.py    # Copy/paste/presets toolbar (issue #75)
 │       ├── preview_window.py    # SilverFast-style preview window (issue #55)
 │       ├── preview_canvas.py    # mm-space canvas: Draw/Pan/Pick tools
 │       ├── histogram_widget.py  # Histogram + levels markers

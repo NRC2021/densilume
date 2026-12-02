@@ -1,0 +1,259 @@
+"""The Edit pane — ``studio/ui/edit_page.py`` (issue #75, PAR-05).
+
+GUI tests (skipped without a display, like
+``tests/test_shortcuts.py::ShortcutGuiWiringTests``). ``render_proxy``
+is stubbed so no test waits on rendering, and the save/batch methods
+run with ``run_sync=True`` so no main loop is needed. Every test builds
+its own source TIFF and asserts its bytes are unchanged afterwards —
+originals are never modified. No scanner and no installed converter is
+ever touched.
+
+Issue: https://github.com/NRC2021/densilume/issues/75
+
+Run from the repo root:
+
+    xvfb-run -a python3 -m unittest tests.test_edit_page -v
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
+LEVELS_B = {"op": "levels", "v": 1, "black": 20, "mid": 2.0, "white": 200}
+GRAIN = {"op": "grain", "v": 1, "strength": 2}
+
+
+def make_scratch_dir() -> Path:
+    """A private throwaway directory for one test."""
+    return Path(tempfile.mkdtemp(prefix="pn-edit-page-", dir=_SCRATCH_BASE)).resolve()
+
+
+class EditPageTests(unittest.TestCase):
+    """EditPage behaviour (skips without a display)."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Adw, Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()  # canary: some setups pass init_check but fail here
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"display unusable: {exc}")
+        cls.Adw = Adw
+        cls.Gtk = Gtk
+
+    def setUp(self):
+        from PIL import Image
+
+        from studio.recipe import Recipe, sidecar_path
+        from studio.ui.edit_page import EditPage
+
+        self.Recipe = Recipe
+        self.sidecar_path = sidecar_path
+        self.tmp = make_scratch_dir()
+        self.preset_dir = self.tmp / "presets"
+        self.src = self.tmp / "a.tiff"
+        self.src2 = self.tmp / "b.tiff"
+        Image.new("RGB", (64, 48), (120, 90, 60)).save(self.src)
+        Image.new("RGB", (32, 32), (10, 20, 30)).save(self.src2)
+        self.bytes_before = {
+            self.src: self.src.read_bytes(),
+            self.src2: self.src2.read_bytes(),
+        }
+        self.patches = [
+            mock.patch("studio.render.render_proxy", side_effect=lambda image, recipe: image),
+        ]
+        for patch in self.patches:
+            patch.start()
+        self.page = EditPage(presets_dir=self.preset_dir)
+
+    def tearDown(self):
+        for patch in self.patches:
+            patch.stop()
+        for path, data in self.bytes_before.items():
+            self.assertEqual(path.read_bytes(), data, f"{path.name} was modified")
+
+    def _recipe(self, *ops):
+        return self.Recipe(ops=list(ops))
+
+    # --- opening ---------------------------------------------------------
+
+    def test_open_files_skips_non_tiffs(self):
+        """open_files([tiff, x.png]) adds one file and selects it."""
+        added = self.page.open_files([str(self.src), str(self.tmp / "x.png")])
+        self.assertEqual(added, 1)
+        self.assertEqual(self.page.get_current_path(), str(self.src))
+
+    def test_open_files_ignores_duplicates(self):
+        """A file already open is not added twice."""
+        self.assertEqual(self.page.open_files([str(self.src)]), 1)
+        self.assertEqual(self.page.open_files([str(self.src)]), 0)
+
+    def test_initial_state(self):
+        """Nothing open: no path, no recipe."""
+        self.assertIsNone(self.page.get_current_path())
+        self.assertIsNone(self.page.get_current_recipe())
+        self.assertFalse(self.page.undo())
+        self.assertFalse(self.page.redo())
+
+    def test_save_without_a_file_fails_honestly(self):
+        """save_current with no file open returns ok=False."""
+        result = self.page.save_current(run_sync=True)
+        self.assertFalse(result["ok"])
+        self.assertIsNone(result["render"])
+
+    # --- history (the §4.5 signal guard) ---------------------------------
+
+    def test_undo_redo_restore_states_exactly(self):
+        """Fire the debounce: undo gives the previous recipe, redo returns."""
+        self.page.open_files([str(self.src)])
+        initial = self.page.get_current_recipe().to_dict()
+        self.page._panel.set_recipe(self._recipe(LEVELS))
+        self.page._on_edit_timer()  # the debounced edit lands here
+        edited = self.page.get_current_recipe().to_dict()
+        self.assertNotEqual(edited, initial)
+
+        self.assertTrue(self.page.undo())
+        self.assertEqual(self.page.get_current_recipe().to_dict(), initial)
+        self.assertTrue(self.page.redo())
+        self.assertEqual(self.page.get_current_recipe().to_dict(), edited)
+
+    def test_undo_must_not_clear_redo(self):
+        """The changed-signal guard: an echo never pushes a state."""
+        self.page.open_files([str(self.src)])
+        self.page._panel.set_recipe(self._recipe(LEVELS))
+        self.page._on_edit_timer()
+        self.assertTrue(self.page.undo())
+        self.assertTrue(self.page.redo())
+        self.assertTrue(self.page.undo())
+        # Simulate the panel echoing a change during set_recipe.
+        self.page._applying = True
+        try:
+            self.page._on_panel_changed(self.page._panel)
+        finally:
+            self.page._applying = False
+        self.assertIsNone(self.page._edit_timer, "the echo scheduled a push")
+        self.assertTrue(self.page.redo())  # redo still works
+
+    def test_pending_edit_is_flushed_before_undo(self):
+        """A not-yet-debounced edit is pushed first, so undo steps over it."""
+        self.page.open_files([str(self.src)])
+        initial = self.page.get_current_recipe().to_dict()
+        self.page._panel.set_recipe(self._recipe(LEVELS))
+        # No debounce fire: the edit is still pending.
+        self.assertTrue(self.page.undo())
+        self.assertEqual(self.page.get_current_recipe().to_dict(), initial)
+        self.assertTrue(self.page.redo())
+        self.assertEqual(self.page.get_current_recipe().ops, [LEVELS])
+
+    def test_two_files_keep_separate_recipes_and_histories(self):
+        """Each open file has its own recipe and undo stack."""
+        self.page.open_files([str(self.src), str(self.src2)])
+        self.page._panel.set_recipe(self._recipe(LEVELS))
+        self.page._on_edit_timer()  # edit file a
+
+        self.page._select_path(str(self.src2))
+        self.assertEqual(self.page.get_current_recipe().ops, [])
+        self.assertFalse(self.page.undo())  # b has no history yet
+
+        self.page._select_path(str(self.src))
+        self.assertEqual(self.page.get_current_recipe().ops, [LEVELS])
+        self.assertTrue(self.page.undo())
+        self.assertEqual(self.page.get_current_recipe().ops, [])
+
+    def test_paste_is_one_undoable_step(self):
+        """A toolbar paste (settings applied) lands as one history state."""
+        self.page.open_files([str(self.src)])
+        initial = self.page.get_current_recipe().to_dict()
+        self.page._on_settings_applied(self._recipe(GRAIN))
+        self.assertEqual(self.page.get_current_recipe().ops, [GRAIN])
+        self.assertTrue(self.page.undo())
+        self.assertEqual(self.page.get_current_recipe().to_dict(), initial)
+        self.assertTrue(self.page.redo())
+        self.assertEqual(self.page.get_current_recipe().ops, [GRAIN])
+
+    # --- saving (acceptance 1 at page level) ------------------------------
+
+    def test_save_current_writes_new_file_and_sidecar(self):
+        """run_sync save writes <stem>_edited.tiff + sidecar, bytes unchanged."""
+        self.page.open_files([str(self.src)])
+        self.page._panel.set_recipe(self._recipe(LEVELS))
+        self.page._on_edit_timer()
+        result = self.page.save_current(run_sync=True)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(result["render"], str(self.tmp / "a_edited.tiff"))
+        self.assertTrue(Path(result["render"]).is_file())
+        self.assertTrue(self.sidecar_path(self.src).is_file())
+        self.assertEqual(self.src.read_bytes(), self.bytes_before[self.src])
+
+    def test_save_twice_uses_the_next_free_name(self):
+        """A second save never overwrites the first render."""
+        self.page.open_files([str(self.src)])
+        first = self.page.save_current(run_sync=True)
+        self.assertTrue(first["ok"], first["message"])
+        first_bytes = Path(first["render"]).read_bytes()
+        second = self.page.save_current(run_sync=True)
+        self.assertTrue(second["ok"], second["message"])
+        self.assertEqual(second["render"], str(self.tmp / "a_edited-2.tiff"))
+        self.assertEqual(Path(first["render"]).read_bytes(), first_bytes)
+
+    # --- batch (acceptance 2 at page level) -------------------------------
+
+    def test_apply_preset_to_all_saves_every_file(self):
+        """A preset over the open files: N results, N renders, N sidecars."""
+        from studio import presets
+
+        presets.save_preset(self.preset_dir, "Warm", [LEVELS])
+        self.page.open_files([str(self.src), str(self.src2)])
+        results = self.page.apply_preset_to_all("Warm", run_sync=True)
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(
+            self.page._status_label.get_text(), 'Preset "Warm": 2 of 2 files saved'
+        )
+        for source in (self.src, self.src2):
+            edited = self.tmp / f"{source.stem}_edited.tiff"
+            self.assertTrue(edited.is_file())
+            self.assertTrue(self.sidecar_path(source).is_file())
+            self.assertEqual(source.read_bytes(), self.bytes_before[source])
+        # The pane follows the sidecars and keeps it undoable.
+        self.assertEqual(self.page.get_current_recipe().ops, [LEVELS])
+        self.assertTrue(self.page.undo())
+
+    def test_apply_preset_to_all_without_files(self):
+        """No open files: no batch, and it says so."""
+        from studio import presets
+
+        presets.save_preset(self.preset_dir, "Warm", [LEVELS])
+        self.assertEqual(self.page.apply_preset_to_all("Warm", run_sync=True), [])
+        self.assertEqual(
+            self.page._status_label.get_text(), "No file is open in the Edit pane"
+        )
+
+    def test_apply_unknown_preset_reports(self):
+        """A missing preset fails in the status line, never a crash."""
+        self.page.open_files([str(self.src)])
+        self.assertEqual(self.page.apply_preset_to_all("Gone", run_sync=True), [])
+        self.assertIn("not found", self.page._status_label.get_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

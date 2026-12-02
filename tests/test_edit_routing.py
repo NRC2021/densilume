@@ -1,0 +1,245 @@
+"""Edit-pane routing — ``StudioWindow.open_in_edit`` and its four buttons
+(issue #75, PAR-05).
+
+GUI tests (skipped without a display, like
+``tests/test_shortcuts.py::ShortcutGuiWiringTests``). The window is
+built WITHOUT an application (as in test_settings/test_shortcuts) and
+adapter discovery is stubbed with fakes, so no real converter tool and
+no scanner is ever touched. ``tests/test_open_with.py`` must keep
+passing unchanged — decision E7 keeps "Open With" routing in
+``handle_opened_files``.
+
+Issue: https://github.com/NRC2021/densilume/issues/75
+
+Run from the repo root:
+
+    xvfb-run -a python3 -m unittest tests.test_edit_routing tests.test_open_with -v
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+
+def make_scratch_dir() -> Path:
+    """A private throwaway directory for one test."""
+    return Path(tempfile.mkdtemp(prefix="pn-edit-routing-", dir=_SCRATCH_BASE)).resolve()
+
+
+def find_button(widget, label):
+    """Depth-first search for a Gtk.Button with this label."""
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    if isinstance(widget, Gtk.Button) and widget.get_label() == label:
+        return widget
+    child = widget.get_first_child()
+    while child is not None:
+        found = find_button(child, label)
+        if found is not None:
+            return found
+        child = child.get_next_sibling()
+    return None
+
+
+class EditRoutingTests(unittest.TestCase):
+    """open_in_edit + the Library/Compare/Convert buttons (needs a display)."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Adw, Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()  # canary: some setups pass init_check but fail here
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"display unusable: {exc}")
+        cls.Adw = Adw
+        cls.Gtk = Gtk
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.path = self.tmp / "settings.json"
+        # Fixtures live in a subdirectory so the Library listing of the
+        # tmp dir itself stays empty and row indices are predictable.
+        scans = self.tmp / "scans"
+        scans.mkdir()
+        self.tiff = scans / "scan.tiff"
+        self.png = scans / "note.png"
+        from PIL import Image
+
+        Image.new("RGB", (32, 24), (10, 20, 30)).save(self.tiff)
+        Image.new("RGB", (8, 8), (1, 2, 3)).save(self.png)
+
+        fake_adapters = lambda: [
+            SimpleNamespace(
+                name=name,
+                description=f"stub {name}",
+                is_available=lambda: True,
+            )
+            for name in ("negpy", "darktable", "negative_vibes", "minilab", "filmscankit")
+        ]
+        import studio.ui.convert_page as convert_module
+        import studio.ui.queue_page as queue_module
+
+        for module in (convert_module, queue_module):
+            patcher = mock.patch.object(module, "get_all_adapters", fake_adapters)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        from studio.settings import Settings
+        from studio.ui.window import StudioWindow
+
+        settings = Settings(path=self.path)
+        settings.set("library_dir", str(self.tmp))
+        self.window = StudioWindow(settings=settings)
+        self.addCleanup(self.window.destroy)
+
+    # --- open_in_edit ----------------------------------------------------
+
+    def test_open_in_edit_routes_and_selects_the_edit_row(self):
+        """open_in_edit([tiff]) returns 1 and shows the Edit pane."""
+        count = self.window.open_in_edit([str(self.tiff)])
+        self.assertEqual(count, 1)
+        self.assertIs(
+            self.window._list_box.get_selected_row(),
+            self.window._nav_rows["edit"],
+        )
+        self.assertEqual(self.window._stack.get_visible_child_name(), "edit")
+        edit = self.window._pages["edit"]
+        self.assertEqual(edit.get_current_path(), str(self.tiff))
+
+    def test_open_in_edit_skips_non_tiffs_with_a_toast(self):
+        """A non-TIFF is skipped with the handle_opened_files toast."""
+        with mock.patch.object(self.window, "_show_toast") as toast:
+            count = self.window.open_in_edit([str(self.png)])
+        self.assertEqual(count, 0)
+        toast.assert_called_once_with(
+            "Not a TIFF scan — only .tif/.tiff files can be opened"
+        )
+
+    def test_open_in_edit_mixed_list_toasts_the_skipped(self):
+        """One TIFF is routed; the skipped non-TIFF is explained."""
+        with mock.patch.object(self.window, "_show_toast") as toast:
+            count = self.window.open_in_edit([str(self.png), str(self.tiff)])
+        self.assertEqual(count, 1)
+        toast.assert_called_once_with(
+            "Not a TIFF scan — only .tif/.tiff files can be opened"
+        )
+
+    def test_handle_opened_files_is_untouched_by_edit_routing(self):
+        """Decision E7: "Open With" still routes a single TIFF to Convert."""
+        count = self.window.handle_opened_files([str(self.tiff)])
+        self.assertEqual(count, 1)
+        self.assertEqual(self.window._stack.get_visible_child_name(), "convert")
+
+    # --- the four buttons ------------------------------------------------
+
+    def test_library_button_calls_open_in_edit(self):
+        """The Library "Open in Edit" button sends the selected file."""
+        library = self.window._pages["library"]
+        library._visible_files = [str(self.tiff)]
+        child = self.Gtk.FlowBoxChild()
+        child.set_child(self.Gtk.Label(label="scan.tiff"))
+        library._flow_box.insert(child, -1)
+        button = library._open_edit_button
+        self.assertFalse(button.get_sensitive())
+        library._flow_box.select_child(child)
+        self.assertTrue(button.get_sensitive())
+        with mock.patch.object(self.window, "open_in_edit") as open_edit:
+            button.emit("clicked")
+        open_edit.assert_called_once_with([str(self.tiff)])
+
+    def test_compare_button_calls_open_in_edit(self):
+        """The Compare "Edit Selected Output" button sends the selection."""
+        compare = self.window._pages["compare"]
+        self.assertFalse(compare._edit_output_button.get_sensitive())
+        compare.set_results(
+            {
+                "negpy": {
+                    "status": "pass",
+                    "outputs": [str(self.tiff)],
+                    "stats": {str(self.tiff): {}},
+                    "warnings": [],
+                    "duration": 0.1,
+                }
+            }
+        )
+        self.assertEqual(compare.get_selected_output(), str(self.tiff))
+        self.assertTrue(compare._edit_output_button.get_sensitive())
+        with mock.patch.object(self.window, "open_in_edit") as open_edit:
+            compare._edit_output_button.emit("clicked")
+        open_edit.assert_called_once_with([str(self.tiff)])
+
+    def test_convert_input_button_calls_open_in_edit(self):
+        """The Convert input row's "Open in Edit" sends the input path."""
+        convert = self.window._pages["convert"]
+        self.assertFalse(convert._input_edit.get_sensitive())
+        convert.set_input_path(str(self.tiff))
+        self.assertTrue(convert._input_edit.get_sensitive())
+        with mock.patch.object(self.window, "open_in_edit") as open_edit:
+            convert._input_edit.emit("clicked")
+        open_edit.assert_called_once_with([str(self.tiff)])
+        convert._on_clear_input(None)
+        self.assertFalse(convert._input_edit.get_sensitive())
+
+    def test_convert_result_edit_button_calls_open_in_edit(self):
+        """A passing result row's "Edit" button sends its TIFF outputs."""
+        convert = self.window._pages["convert"]
+        convert._add_result_row(
+            "negpy",
+            {
+                "status": "pass",
+                "outputs": [str(self.tiff)],
+                "stats": {str(self.tiff): {}},
+                "warnings": [],
+                "duration": 0.1,
+            },
+        )
+        button = find_button(convert._result_rows[-1], "Edit")
+        self.assertIsNotNone(button, "pass row with TIFF output has no Edit button")
+        with mock.patch.object(self.window, "open_in_edit") as open_edit:
+            button.emit("clicked")
+        open_edit.assert_called_once_with([str(self.tiff)])
+
+    def test_result_rows_without_tiff_outputs_have_no_edit_button(self):
+        """Fail rows and non-TIFF outputs get no Edit button."""
+        convert = self.window._pages["convert"]
+        convert._add_result_row(
+            "negpy", {"status": "fail", "outputs": [], "warnings": ["nope"]}
+        )
+        self.assertIsNone(find_button(convert._result_rows[-1], "Edit"))
+        convert._add_result_row(
+            "minilab",
+            {
+                "status": "pass",
+                "outputs": [str(self.png)],
+                "stats": {},
+                "warnings": [],
+                "duration": 0.1,
+            },
+        )
+        self.assertIsNone(find_button(convert._result_rows[-1], "Edit"))
+
+
+if __name__ == "__main__":
+    unittest.main()

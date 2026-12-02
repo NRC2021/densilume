@@ -1,0 +1,798 @@
+"""The Edit pane: edit existing TIFFs without a scanner (issue #75, PAR-05).
+
+The eighth page (Ctrl+8, window wiring is issue #75 block B6). It opens
+files from Library, Convert, Compare and its own ``Open Files…`` button,
+shows a live preview on a pan/zoom canvas and saves **new** files:
+
+``Save Edited Copy`` writes ``<stem>_edited.tiff`` (the first free
+``-2``, ``-3``, … name) plus the source's settings sidecar — the
+original bytes are never touched (:mod:`studio.edit_io`). Settings
+history is per open file: ``Ctrl+Z`` / ``Ctrl+Shift+Z`` undo and redo
+exact recipe states (decision E6). ``Copy Settings`` / ``Paste
+Settings`` / ``Presets`` come from :mod:`studio.ui.recipe_toolbar`.
+
+Live preview reuses the issue #73 controller
+(:class:`studio.ui.live_preview.LivePreviewController`): one debounced,
+generation-checked render on a worker thread per burst of edits.
+
+Issue: https://github.com/NRC2021/densilume/issues/75
+
+Run from the repo root:
+
+    xvfb-run -a python3 -m unittest tests.test_edit_page -v
+"""
+
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from .. import edit_io, presets  # noqa: E402
+from ..recipe_edit import RecipeHistory, merge_ops  # noqa: E402
+from .adjust_panel import AdjustmentPanel  # noqa: E402
+from .live_preview import LivePreviewController  # noqa: E402
+from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
+from .recipe_toolbar import RecipeToolbar  # noqa: E402
+
+# --- fixed UI strings (plan §3 — copy these into the manual verbatim) ---
+
+EMPTY_STATE_TEXT = "Open a TIFF to edit it. The original file is never changed."
+OPEN_FILES_LABEL = "Open Files…"
+SAVE_LABEL = "Save Edited Copy"
+APPLY_ALL_LABEL = "Apply Preset to All Files…"
+STOP_LABEL = "Stop"
+UNDO_TOOLTIP = "Undo (Ctrl+Z)"
+REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
+SAVE_OK_TEXT = "Saved {render_name} and its settings"
+SAVE_FAIL_TEXT = "Could not save: {message}"
+BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
+BATCH_STOPPED_TEXT = (
+    "Stopped — {ok} of {total} files saved; the file already running finished"
+)
+
+# --- wording shared with the Preview window (issue #73) -----------------
+
+VIEW_AFTER = "After"
+VIEW_BEFORE = "Before"
+LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
+
+# --- minimal extra wording (honest labels only, per the standing rules) -
+
+ZOOM_FIT_TOOLTIP = "Fit the image in the view"
+ZOOM_100_TOOLTIP = "Show the image at its pixel size"
+ZOOM_IN_TOOLTIP = "Zoom in"
+ZOOM_OUT_TOOLTIP = "Zoom out"
+VIEW_AFTER_TOOLTIP = "Show the file with its adjustments"
+VIEW_BEFORE_TOOLTIP = "Show the file without adjustments"
+OPEN_FAILED_TEXT = "Could not open {file}: {message}"
+NO_PRESETS_TEXT = "No presets saved yet"
+NO_FILE_TEXT = "No file is open in the Edit pane"
+BATCH_DIALOG_HEADING = "Apply Preset to All Files…"
+APPLY_LABEL = "Apply"
+
+#: Extensions accepted as editable sources.
+_TIFF_SUFFIXES = (".tif", ".tiff")
+
+#: Fallback preview dpi when the TIFF tag is missing or unusable.
+_DEFAULT_DPI = (300.0, 300.0)
+
+#: Delay after the last settings change before the history push and the
+#: live render (the issue #73 debounce).
+EDIT_DEBOUNCE_MS = 120
+
+
+def _set_accessible_label(widget, label):
+    """Best-effort screen-reader label for a widget (issue #8)."""
+    try:
+        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
+    except Exception:
+        pass
+
+
+def _notify(widget, title):
+    """Raise a toast on the main window's overlay (issue #56).
+
+    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
+    through their toplevel. Test roots without the overlay are a
+    silent no-op.
+    """
+    root = widget.get_ancestor(Gtk.Window)
+    if root is not None and hasattr(root, "_show_toast"):
+        root._show_toast(title)
+
+
+def _dpi_pair(info):
+    """``(xdpi, ydpi)`` floats from a PIL info dict, or the fallback."""
+    value = info.get("dpi", _DEFAULT_DPI)
+    try:
+        pair = (float(value[0]), float(value[1]))
+    except (TypeError, ValueError, IndexError):
+        return _DEFAULT_DPI
+    if pair[0] <= 0 or pair[1] <= 0:
+        return _DEFAULT_DPI
+    return pair
+
+
+class EditPage(Gtk.Box):
+    """Edit pane: file list, canvas and settings editor for open TIFFs.
+
+    Per open file the page keeps ``{"recipe", "history", "base", "dpi"}``
+    (``studio.recipe_edit.RecipeHistory``), so switching files keeps each
+    file's unsaved settings for the session.
+    """
+
+    def __init__(self, settings=None, presets_dir=None, **kwargs):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, **kwargs)
+        self.set_margin_top(8)
+        self.set_margin_bottom(8)
+        self.set_margin_start(8)
+        self.set_margin_end(8)
+        self._settings = settings
+        self._presets_dir = (
+            presets_dir if presets_dir is not None else presets.default_presets_dir()
+        )
+        #: path str -> {"recipe", "history", "base", "dpi"}
+        self._docs = {}
+        self._order = []
+        self._current = None
+        self._applying = False
+        self._edit_timer = None
+        self._load_generation = 0
+        self._stop_requested = False
+        self._batch_running = False
+        self._rows = {}
+
+        self._canvas = PreviewCanvas()
+        self._canvas.set_tool("pan")  # never add exposures (this pane edits files)
+        self._live = LivePreviewController(
+            self._on_live_result, self._on_live_error, debounce_ms=0
+        )
+        self._panel = AdjustmentPanel()
+        self._panel.connect("changed", self._on_panel_changed)
+        self._toolbar = RecipeToolbar(
+            get_recipe=self._get_panel_recipe,
+            set_recipe=self._on_settings_applied,
+            notify=self._toast,
+            presets_dir=self._presets_dir,
+        )
+
+        self._build_ui()
+
+    # --- UI construction -------------------------------------------------
+
+    def _build_ui(self):
+        self._stack = Gtk.Stack()
+        self._stack.set_hexpand(True)
+        self.append(self._stack)
+
+        empty = Gtk.Label(label=EMPTY_STATE_TEXT)
+        empty.set_halign(Gtk.Align.CENTER)
+        empty.set_valign(Gtk.Align.CENTER)
+        empty.add_css_class("dim-label")
+        self._stack.add_named(empty, "empty")
+
+        editor = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._stack.add_named(editor, "editor")
+        self._stack.set_visible_child_name("empty")
+
+        editor.append(self._build_file_column())
+        editor.append(self._build_canvas_column())
+        editor.append(self._build_settings_column())
+
+    def _build_file_column(self):
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        column.set_size_request(180, -1)
+
+        open_button = Gtk.Button(label=OPEN_FILES_LABEL)
+        open_button.connect("clicked", self._on_open_files_clicked)
+        _set_accessible_label(open_button, OPEN_FILES_LABEL)
+        column.append(open_button)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        self._file_list = Gtk.ListBox()
+        self._file_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._file_list.add_css_class("navigation-sidebar")
+        self._file_list.connect("row-selected", self._on_row_selected)
+        scroll.set_child(self._file_list)
+        column.append(scroll)
+        return column
+
+    def _build_canvas_column(self):
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        column.set_hexpand(True)
+
+        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for icon, tooltip, handler in (
+            ("zoom-fit-best-symbolic", ZOOM_FIT_TOOLTIP, self._on_zoom_fit),
+            ("zoom-original-symbolic", ZOOM_100_TOOLTIP, self._on_zoom_100),
+            ("zoom-in-symbolic", ZOOM_IN_TOOLTIP, self._on_zoom_in),
+            ("zoom-out-symbolic", ZOOM_OUT_TOOLTIP, self._on_zoom_out),
+        ):
+            button = Gtk.Button(icon_name=icon)
+            button.set_tooltip_text(tooltip)
+            _set_accessible_label(button, tooltip)
+            button.connect("clicked", handler)
+            toolbar.append(button)
+
+        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        self._view_buttons = {}
+        first = None
+        for mode, label, tooltip in (
+            ("after", VIEW_AFTER, VIEW_AFTER_TOOLTIP),
+            ("before", VIEW_BEFORE, VIEW_BEFORE_TOOLTIP),
+        ):
+            button = Gtk.ToggleButton(label=label)
+            button.set_tooltip_text(tooltip)
+            _set_accessible_label(button, tooltip)
+            button.connect("toggled", self._on_view_toggled, mode)
+            if first is None:
+                first = button
+            else:
+                button.set_group(first)
+            toolbar.append(button)
+            self._view_buttons[mode] = button
+        self._view_buttons["after"].set_active(True)
+
+        column.append(toolbar)
+        self._canvas.set_vexpand(True)
+        self._canvas.set_hexpand(True)
+        column.append(self._canvas)
+        return column
+
+    def _build_settings_column(self):
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        column.set_size_request(320, -1)
+
+        self._toolbar.set_hexpand(True)
+        column.append(self._toolbar)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        scroll.set_child(self._panel)
+        column.append(scroll)
+
+        self._status_label = Gtk.Label()
+        self._status_label.set_halign(Gtk.Align.START)
+        self._status_label.set_wrap(True)
+        self._status_label.add_css_class("dim-label")
+        column.append(self._status_label)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        self._undo_button = Gtk.Button(icon_name="edit-undo-symbolic")
+        self._undo_button.set_tooltip_text(UNDO_TOOLTIP)
+        _set_accessible_label(self._undo_button, UNDO_TOOLTIP)
+        self._undo_button.connect("clicked", lambda _b: self.undo())
+        buttons.append(self._undo_button)
+
+        self._redo_button = Gtk.Button(icon_name="edit-redo-symbolic")
+        self._redo_button.set_tooltip_text(REDO_TOOLTIP)
+        _set_accessible_label(self._redo_button, REDO_TOOLTIP)
+        self._redo_button.connect("clicked", lambda _b: self.redo())
+        buttons.append(self._redo_button)
+
+        self._save_button = Gtk.Button(label=SAVE_LABEL)
+        self._save_button.add_css_class("suggested-action")
+        self._save_button.connect("clicked", self._on_save_clicked)
+        _set_accessible_label(self._save_button, SAVE_LABEL)
+        buttons.append(self._save_button)
+
+        self._apply_all_button = Gtk.Button(label=APPLY_ALL_LABEL)
+        self._apply_all_button.connect("clicked", self._on_apply_all_clicked)
+        _set_accessible_label(self._apply_all_button, APPLY_ALL_LABEL)
+        buttons.append(self._apply_all_button)
+
+        self._stop_button = Gtk.Button(label=STOP_LABEL)
+        self._stop_button.add_css_class("destructive-action")
+        self._stop_button.connect("clicked", self._on_stop_clicked)
+        _set_accessible_label(self._stop_button, STOP_LABEL)
+        self._stop_button.set_visible(False)
+        buttons.append(self._stop_button)
+
+        column.append(buttons)
+        return column
+
+    # --- documents -------------------------------------------------------
+
+    def open_files(self, paths) -> int:
+        """Open TIFFs in the pane; return how many were added.
+
+        Non-TIFFs and files that cannot be read are skipped (with a
+        toast). The first NEW file is selected. A file already open is
+        left alone.
+        """
+        added = 0
+        first_new = None
+        for path in paths:
+            item = Path(path)
+            if item.suffix.lower() not in _TIFF_SUFFIXES:
+                continue
+            key = str(item)
+            if key in self._docs:
+                continue
+            try:
+                recipe, note = edit_io.open_for_edit(item)
+            except (OSError, ValueError) as exc:
+                self._toast(OPEN_FAILED_TEXT.format(file=item.name, message=exc))
+                continue
+            if note:
+                self._toast(note)
+            self._docs[key] = {
+                "recipe": recipe,
+                "history": RecipeHistory(recipe),
+                "base": None,
+                "dpi": _DEFAULT_DPI,
+            }
+            self._order.append(key)
+            self._add_file_row(item.name, key)
+            added += 1
+            if first_new is None:
+                first_new = key
+        if added:
+            self._stack.set_visible_child_name("editor")
+            self._select_path(first_new)
+        return added
+
+    def _on_open_files_clicked(self, _button):
+        """``Open Files…`` — Gtk.FileDialog.open_multiple with a TIFF filter."""
+        dialog = Gtk.FileDialog(title=OPEN_FILES_LABEL)
+        filter_tiff = Gtk.FileFilter()
+        filter_tiff.set_name("TIFF scans")
+        filter_tiff.add_pattern("*.tiff")
+        filter_tiff.add_pattern("*.tif")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(filter_tiff)
+        dialog.set_filters(filters)
+        parent = self.get_root()
+        dialog.open_multiple(
+            parent if isinstance(parent, Gtk.Window) else None,
+            None,
+            self._on_open_files_dialog,
+        )
+
+    def _on_open_files_dialog(self, source, result):
+        try:
+            files = source.open_multiple_finish(result)
+        except GLib.Error:
+            return  # the chooser was cancelled
+        paths = []
+        for index in range(files.get_n_items()):
+            item = files.get_item(index)
+            path = item.get_path() if item is not None else None
+            if path:
+                paths.append(path)
+        self.open_files(paths)
+
+    def _add_file_row(self, name, key):
+        row = Gtk.ListBoxRow()
+        label = Gtk.Label(label=name, halign=Gtk.Align.START)
+        label.set_margin_top(4)
+        label.set_margin_bottom(4)
+        label.set_margin_start(6)
+        row.set_child(label)
+        row.set_tooltip_text(key)
+        self._file_list.append(row)
+        self._rows[key] = row
+
+    def _on_row_selected(self, _list_box, row):
+        if row is None:
+            return
+        for key, candidate in self._rows.items():
+            if candidate is row:
+                self._select_path(key)
+                break
+
+    def _select_path(self, path):
+        """Switch to one open file, keeping the previous file's state."""
+        if path == self._current:
+            return
+        self._flush_pending_edit()
+        self._current = path
+        doc = self._docs.get(path)
+        if doc is None:
+            return
+        self._apply_recipe(doc["recipe"])
+        row = self._rows.get(path)
+        if row is not None and row.get_parent() is not None:
+            self._file_list.select_row(row)
+        self._update_undo_buttons()
+        if doc["base"] is None:
+            self._start_load(path)
+        else:
+            self._show_base(doc)
+            self._request_render()
+
+    def get_current_path(self) -> "str | None":
+        return self._current
+
+    def get_current_recipe(self):
+        """The current file's recipe (fresh from the panel), or None."""
+        doc = self._current_doc()
+        if doc is None:
+            return None
+        recipe = self._get_panel_recipe()
+        doc["recipe"] = recipe
+        return recipe
+
+    def _current_doc(self):
+        return self._docs.get(self._current) if self._current is not None else None
+
+    def _get_panel_recipe(self):
+        """The panel's recipe; the doc's copy if the panel cannot build one."""
+        doc = self._current_doc()
+        try:
+            return self._panel.get_recipe()
+        except ValueError:
+            return doc["recipe"] if doc is not None else None
+
+    # --- history (undo / redo) ------------------------------------------
+
+    def undo(self) -> bool:
+        """Undo the last settings change; False when there is none."""
+        self._flush_pending_edit()
+        doc = self._current_doc()
+        if doc is None:
+            return False
+        recipe = doc["history"].undo()
+        if recipe is None:
+            return False
+        self._after_history_move(doc, recipe)
+        return True
+
+    def redo(self) -> bool:
+        """Redo the settings change an undo left; False when there is none."""
+        self._flush_pending_edit()
+        doc = self._current_doc()
+        if doc is None:
+            return False
+        recipe = doc["history"].redo()
+        if recipe is None:
+            return False
+        self._after_history_move(doc, recipe)
+        return True
+
+    def _after_history_move(self, doc, recipe):
+        doc["recipe"] = recipe
+        self._apply_recipe(recipe)
+        self._update_undo_buttons()
+        self._request_render()
+
+    def _update_undo_buttons(self):
+        doc = self._current_doc()
+        can_undo = bool(doc and doc["history"].can_undo)
+        can_redo = bool(doc and doc["history"].can_redo)
+        self._undo_button.set_sensitive(can_undo)
+        self._redo_button.set_sensitive(can_redo)
+
+    # --- live preview + history push (the #73 debounce pattern) ----------
+
+    def _on_panel_changed(self, _panel):
+        doc = self._current_doc()
+        if doc is None:
+            return
+        doc["recipe"] = self._get_panel_recipe()
+        if self._applying:
+            # A set-recipe echo (undo/redo/switch/paste): re-render but
+            # never push — without this guard an undo would push a new
+            # state and clear redo.
+            self._request_render()
+            return
+        self._arm_edit_timer()
+
+    def _arm_edit_timer(self):
+        if self._edit_timer is not None:
+            GLib.source_remove(self._edit_timer)
+        self._edit_timer = GLib.timeout_add(EDIT_DEBOUNCE_MS, self._on_edit_timer)
+
+    def _on_edit_timer(self):
+        """The debounced edit lands here: ONE history push + one render."""
+        self._edit_timer = None
+        doc = self._current_doc()
+        if doc is None:
+            return False
+        recipe = self._get_panel_recipe()
+        doc["recipe"] = recipe
+        doc["history"].push(recipe)  # coalesces a slider drag into one step
+        self._update_undo_buttons()
+        self._request_render()
+        return False
+
+    def _flush_pending_edit(self):
+        """Push any debounced edit now, before the state is left behind."""
+        if self._edit_timer is not None:
+            GLib.source_remove(self._edit_timer)
+            self._edit_timer = None
+        doc = self._current_doc()
+        if doc is None:
+            return
+        recipe = self._get_panel_recipe()
+        doc["recipe"] = recipe
+        doc["history"].push(recipe)
+        self._update_undo_buttons()
+
+    def _apply_recipe(self, recipe):
+        """Show ``recipe`` in the panel under the changed-signal guard."""
+        self._applying = True
+        try:
+            self._panel.set_recipe(recipe)
+        except ValueError as exc:
+            self._toast(str(exc))
+        finally:
+            self._applying = False
+
+    def _on_settings_applied(self, recipe):
+        """A paste or preset from the toolbar: one undoable settings step."""
+        doc = self._current_doc()
+        if doc is None:
+            return
+        self._flush_pending_edit()
+        doc["recipe"] = recipe
+        doc["history"].push(recipe)
+        self._apply_recipe(recipe)
+        self._update_undo_buttons()
+        self._request_render()
+
+    def _request_render(self):
+        doc = self._current_doc()
+        if doc is None or doc["base"] is None:
+            self._live.cancel()
+            self._canvas.clear_overlay()
+            return
+        self._live.request(doc["base"], self._get_panel_recipe())
+
+    def _on_live_result(self, image):
+        doc = self._current_doc()
+        if image is None or doc is None or doc["base"] is None:
+            self._canvas.clear_overlay()
+            return
+        width, height = doc["base"].size
+        self._canvas.set_overlay(pil_to_texture(image), (0, 0, width, height))
+
+    def _on_live_error(self, message):
+        self._canvas.clear_overlay()
+        self._set_status(LIVE_PREVIEW_FAILED.format(message=message))
+
+    # --- base image loading (never in a GTK callback) --------------------
+
+    def _start_load(self, path):
+        self._load_generation += 1
+        generation = self._load_generation
+
+        def work():
+            try:
+                with Image.open(path) as handle:
+                    dpi = _dpi_pair(handle.info)
+                    base = handle.convert("RGB")
+            except Exception as exc:
+                GLib.idle_add(
+                    self._on_load_done, generation, path, None, None, str(exc)
+                )
+                return
+            GLib.idle_add(self._on_load_done, generation, path, base, dpi, None)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_load_done(self, generation, path, base, dpi, error):
+        if generation != self._load_generation:
+            return False
+        doc = self._docs.get(path)
+        if doc is None or self._current != path:
+            return False
+        if error is not None:
+            self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
+            return False
+        doc["base"] = base
+        doc["dpi"] = dpi
+        self._show_base(doc)
+        self._request_render()
+        return False
+
+    def _show_base(self, doc):
+        base = doc["base"]
+        if base is None:
+            return
+        self._canvas.set_preview(pil_to_texture(base), base.size, doc["dpi"])
+        self._canvas.set_compare_mode(self._active_view_mode())
+
+    def _active_view_mode(self):
+        if self._view_buttons["before"].get_active():
+            return "before"
+        return "after"
+
+    # --- canvas controls -------------------------------------------------
+
+    def _on_zoom_fit(self, _button):
+        self._canvas.zoom_fit()
+
+    def _on_zoom_100(self, _button):
+        self._canvas.zoom_100()
+
+    def _on_zoom_in(self, _button):
+        self._canvas.zoom_in()
+
+    def _on_zoom_out(self, _button):
+        self._canvas.zoom_out()
+
+    def _on_view_toggled(self, button, mode):
+        if button.get_active():
+            self._canvas.set_compare_mode(mode)
+
+    # --- saving ----------------------------------------------------------
+
+    def _on_save_clicked(self, _button):
+        self.save_current()
+
+    def save_current(self, run_sync=False) -> dict:
+        """Save the current recipe as a NEW ``<stem>_edited.tiff`` + sidecar.
+
+        With ``run_sync=True`` everything runs inline and the
+        ``edit_io.save_edit`` result dict is returned (tests use this);
+        otherwise the save runs on a worker thread and ``{}`` is
+        returned — the result lands as a toast.
+        """
+        self._flush_pending_edit()
+        doc = self._current_doc()
+        if doc is None:
+            return {
+                "ok": False,
+                "render": None,
+                "sidecar": None,
+                "message": NO_FILE_TEXT,
+            }
+        path = self._current
+        recipe = doc["recipe"]
+
+        def run():
+            result = edit_io.save_edit(path, recipe)
+            if run_sync:
+                self._finish_save(result)
+                return result
+            GLib.idle_add(self._finish_save, result)
+            return None
+
+        if run_sync:
+            return run()
+        threading.Thread(target=run, daemon=True).start()
+        return {}
+
+    def _finish_save(self, result):
+        if result.get("ok"):
+            render = result.get("render") or ""
+            self._toast(SAVE_OK_TEXT.format(render_name=Path(render).name if render else ""))
+        else:
+            self._toast(SAVE_FAIL_TEXT.format(message=result.get("message", "")))
+        return False
+
+    # --- batch (Apply Preset to All Files…) ------------------------------
+
+    def _on_apply_all_clicked(self, _button):
+        try:
+            names = presets.list_presets(self._presets_dir)
+        except (ValueError, OSError):
+            names = []
+        if not names:
+            self._set_status(NO_PRESETS_TEXT)
+            return
+        dialog = Adw.AlertDialog(heading=BATCH_DIALOG_HEADING)
+        dropdown = Gtk.DropDown.new_from_strings(list(names))
+        dialog.set_extra_child(dropdown)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("apply", APPLY_LABEL)
+        dialog.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("apply")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", self._on_apply_all_response, dropdown, names)
+        root = self.get_root()
+        if root is not None:
+            dialog.present(root)
+
+    def _on_apply_all_response(self, dialog, response, dropdown, names):
+        try:
+            if response == "apply":
+                index = dropdown.get_selected()
+                if 0 <= index < len(names):
+                    self.apply_preset_to_all(names[index])
+        finally:
+            if dialog.get_root() is not None:
+                dialog.close()
+
+    def apply_preset_to_all(self, name, run_sync=False) -> list:
+        """Merge the preset into every open file's saved settings and save.
+
+        Runs ``edit_io.apply_preset_to_files`` over every open file with
+        ``stop_check`` wired to the ``Stop`` button (an honest stop:
+        between files). With ``run_sync=True`` it runs inline and returns
+        the result list (tests use this); otherwise it runs on a worker
+        thread and ``[]`` is returned. Open documents get the same merge
+        applied to their session recipe (one undoable step each), so the
+        pane and the sidecar never disagree.
+        """
+        self._flush_pending_edit()
+        try:
+            ops = presets.load_preset(self._presets_dir, name)["ops"]
+        except (ValueError, OSError) as exc:
+            self._set_status(str(exc))
+            return []
+        paths = list(self._order)
+        total = len(paths)
+        if not total:
+            self._set_status(NO_FILE_TEXT)
+            return []
+        self._stop_requested = False
+        self._batch_running = True
+        self._update_batch_controls()
+        display = str(name).strip()
+
+        def progress(index, _total, _result):
+            # Same §3 wording with the running counts while it works.
+            GLib.idle_add(
+                self._set_status,
+                BATCH_STATUS_TEXT.format(name=display, ok=index, total=total),
+            )
+
+        def run():
+            results = edit_io.apply_preset_to_files(
+                paths, ops, stop_check=lambda: self._stop_requested,
+                progress=progress,
+            )
+            if run_sync:
+                self._finish_batch(display, results, total, ops)
+                return results
+            GLib.idle_add(self._finish_batch, display, results, total, ops)
+            return None
+
+        if run_sync:
+            return run()
+        threading.Thread(target=run, daemon=True).start()
+        return []
+
+    def _finish_batch(self, name, results, total, ops):
+        ok = sum(1 for item in results if item.get("ok"))
+        stopped = self._stop_requested and len(results) < total
+        if stopped:
+            self._set_status(
+                BATCH_STOPPED_TEXT.format(ok=ok, total=total)
+            )
+        else:
+            self._set_status(BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total))
+        self._batch_running = False
+        self._stop_requested = False
+        self._update_batch_controls()
+        # The pane follows the sidecars (one undoable step per document).
+        done = {item.get("path") for item in results if item.get("ok")}
+        for key, doc in self._docs.items():
+            if key not in done:
+                continue
+            merged = merge_ops(doc["recipe"], ops)
+            doc["recipe"] = merged
+            doc["history"].push(merged)
+            if key == self._current:
+                self._apply_recipe(merged)
+        self._update_undo_buttons()
+        self._request_render()
+        return False
+
+    def _on_stop_clicked(self, _button):
+        self._stop_requested = True
+
+    def _update_batch_controls(self):
+        self._stop_button.set_visible(self._batch_running)
+        self._save_button.set_sensitive(not self._batch_running)
+        self._apply_all_button.set_sensitive(not self._batch_running)
+
+    # --- small helpers ---------------------------------------------------
+
+    def _toast(self, message):
+        _notify(self, str(message))
+
+    def _set_status(self, message):
+        self._status_label.set_text(str(message))

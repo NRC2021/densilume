@@ -48,15 +48,12 @@ preview, edit existing files, 16-bit render path. Each work item
 lists the dependencies and the items that can start now. Plan:
 [`docs/plans/silverfast-parity.md`](docs/plans/silverfast-parity.md).
 
-**M0 progress (2026-12-02):** PAR-01 (#71) is done (PR #123 merged
-2026-12-02). PAR-02 (#72, render engine) is implemented on
-`feat/issue-72-render-engine` and awaiting PR review. The implementation
-plans for PAR-03, PAR-04 and PAR-05 are merged
-(`docs/plans/issue-73-live-adjustment-preview.md`,
-`docs/plans/issue-74-recipe-sidecars.md`,
-`docs/plans/issue-75-edit-workspace.md`). PAR-04 (#74, sidecars) is being
-implemented in parallel; PAR-03 (#73) and PAR-06 (#76) follow #72;
-PAR-05 (#75) follows #73 and #74.
+**M0 progress (2026-12-02):** PAR-01 (#71), PAR-02 (#72), PAR-03
+(#73), PAR-04 (#74) and PAR-06 (#76) are done and merged (PRs #123,
+#129, #131, #130 and the `feat/issue-74-recipe-sidecars` merge,
+2026-12-02). PAR-05 (#75, the Edit workspace) is implemented on
+`feat/issue-75-edit-workspace` and awaiting review (see Awaiting
+review; plan `docs/plans/issue-75-edit-workspace.md`).
 
 ## Blocked
 
@@ -81,6 +78,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Submitted by | Reviewer | Status |
 |----|------|--------------|----------|--------|
+| PAR-05 | Edit workspace: edit existing files, copy/paste settings, presets, undo/redo ([GitHub #75](https://github.com/NRC2021/densilume/issues/75)) | Dmax (worker agent) | River / Luz (owner) | Submitted 2026-12-02 on `feat/issue-75-edit-workspace` (plan [`docs/plans/issue-75-edit-workspace.md`](docs/plans/issue-75-edit-workspace.md)): the eighth `Edit` pane (Ctrl+8) opens existing TIFFs from `Open Files…` and the Library/Convert/Compare routes with a live preview and the reusable AdjustmentPanel; `Save Edited Copy` writes a NEW `<stem>_edited.tiff` (first free `-2`, `-3`, … name) + the `.densilume.json` sidecar, originals byte-identical; app-wide copy/paste/presets toolbar (`~/.config/densilume/presets/`, partial paste/preset only adds or replaces) shared with the Preview window; per-file undo/redo (Ctrl+Z / Ctrl+Shift+Z, 100 recipe-snapshot states, debounced drag coalescing, the set-recipe signal guard); `Apply Preset to All Files…` with the honest Stop wording. 111 new tests (35 recipe-edit + 20 presets + 17 edit-io incl. both acceptance criteria + 15 toolbar + 14 edit-page + 8 routing + shortcuts/preview-window additions), suite 804 OK. **Owner decision E7 to confirm:** "Open With" keeps routing to Convert (its tests are pinned); `Open in Edit` on the Convert input row covers the gap — a `--edit` desktop action would touch the #11 crash area and is proposed as a follow-up |
 | ARC-01 | Proposed architecture (`ARCHITECTURE.md`) | Bulk Loader | Dmax | Parked indefinitely by approved ADR-0003 |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Dmax | Retained as learning record; no further review required under ADR-0003 |
 | RES-07 | Combined professional feature baseline, triaged ([research/combined_feature_baseline.md](research/combined_feature_baseline.md)) | Owner-supplied external draft; Lab triage | Dmax | Reference record; owner-adjudicated 2026-11-30 (RAW = HARDWARE-GATED, calibration = PLANNED); no implementation authorized (ADR-0003, ADR-0005) |

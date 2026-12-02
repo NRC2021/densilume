@@ -79,10 +79,17 @@ test may ever touch the real V550):
     refuses honestly, zero exposures saves nothing, rename/delete
     refresh the dropdown, and bad layout files never crash the app.
 
+14. ``RecipeSharingTests`` — issue #75 the copy/paste/presets toolbar
+    above the Adjustments panel: copying one exposure's settings and
+    pasting them onto another updates only the pasted exposure, and a
+    preset changes only the selected exposure (decision E6: no undo
+    here — the Edit pane owns undo/redo).
+
 Issue: https://github.com/NRC2021/densilume/issues/55
 Issue: https://github.com/NRC2021/densilume/issues/105
 Issue: https://github.com/NRC2021/densilume/issues/107
 Issue: https://github.com/NRC2021/densilume/issues/102
+Issue: https://github.com/NRC2021/densilume/issues/75
 
 Run from the repo root:
 
@@ -712,6 +719,102 @@ class PreviewWindowTests(_DisplayTestCase):
         self.assertIsNone(window._picked)
         self.assertFalse(window._use_wb_button.get_sensitive())
         self.assertIn("No preview pixel", window._status_label.get_text())
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class RecipeSharingTests(_DisplayTestCase):
+    """The RecipeToolbar above the Adjustments panel (issue #75).
+
+    Copy one exposure's settings, paste them onto another; apply a
+    preset to the selected exposure only. The clipboard is the
+    app-wide one (shared with the Edit pane) and is cleared around
+    every test; presets live in a temp directory, never ~/.config.
+    """
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self._windows = []
+        from studio.recipe_edit import CLIPBOARD
+
+        CLIPBOARD.clear()
+        self._clipboard = CLIPBOARD
+
+    def tearDown(self):
+        self._clipboard.clear()
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            presets_dir=self.tmp / "presets",
+        )
+        self._windows.append(window)
+        window._canvas.set_preview(None, (2000, 1000), (200.0, 200.0))
+        window._canvas.zoom_fit()
+        return window
+
+    def _set_levels(self, window, index, levels):
+        """Select exposure ``index`` and drag its levels there."""
+        window._canvas.set_selected(index)
+        histogram = window._adjust_panel.tools["levels"].histogram
+        histogram.set_levels(*levels)        # a marker drag moves
+        histogram.on_levels_changed(*levels)  # state, then fires
+
+    def test_copy_paste_moves_settings_between_exposures(self):
+        """Copy exposure 1, select exposure 2, paste: 2 has 1's ops."""
+        window = self.make_window()
+        window._on_add_exposure(None)
+        window._on_add_exposure(None)
+        self._set_levels(window, 0, (20, 1.5, 240))
+        self.assertEqual(window._canvas.exposures[0]["levels"], (20, 1.5, 240))
+        self.assertEqual(window._canvas.exposures[1]["levels"], (0, 1.0, 255))
+
+        self.assertEqual(window._recipe_toolbar.copy_all(), 1)
+        window._canvas.set_selected(1)
+        self.assertTrue(window._recipe_toolbar.paste())
+
+        # Exposure 2 now has exposure 1's ops; exposure 1 is untouched.
+        self.assertEqual(window._canvas.exposures[1]["levels"], (20, 1.5, 240))
+        self.assertEqual(window._canvas.exposures[0]["levels"], (20, 1.5, 240))
+        pasted = recipe_module.exposure_to_recipe(window._canvas.exposures[1])
+        self.assertEqual([op["op"] for op in pasted.ops], ["levels"])
+
+    def test_preset_changes_only_the_selected_exposure(self):
+        """A preset merges into the selected exposure, not the others."""
+        from studio import presets
+
+        presets_dir = self.tmp / "presets"
+        presets.save_preset(
+            presets_dir,
+            "Grainy",
+            [{"op": "grain", "v": 1, "strength": 3}],
+        )
+        window = self.make_window()
+        window._on_add_exposure(None)
+        window._on_add_exposure(None)
+        self._set_levels(window, 0, (20, 1.5, 240))
+        self._set_levels(window, 1, (10, 1.0, 200))
+
+        window._canvas.set_selected(1)
+        self.assertTrue(window._recipe_toolbar.apply_preset("Grainy"))
+
+        selected = window._canvas.exposures[1]
+        self.assertEqual(selected["grain"], 3)
+        self.assertEqual(selected["levels"], (10, 1.0, 200))  # merge, not replace
+        other = window._canvas.exposures[0]
+        self.assertEqual(other["grain"], 0)
+        self.assertEqual(other["levels"], (20, 1.5, 240))
+
+    def test_toolbar_is_insensitive_without_a_selection(self):
+        """With no exposure selected the toolbar is greyed out."""
+        window = self.make_window()
+        self.assertFalse(window._recipe_toolbar.get_sensitive())
+        window._on_add_exposure(None)
+        self.assertTrue(window._recipe_toolbar.get_sensitive())
+        window._canvas.set_selected(None)
+        self.assertFalse(window._recipe_toolbar.get_sensitive())
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
