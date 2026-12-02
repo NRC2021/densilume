@@ -15,6 +15,14 @@ Live preview reuses the issue #73 controller
 (:class:`studio.ui.live_preview.LivePreviewController`): one debounced,
 generation-checked render on a worker thread per burst of edits.
 
+Extension seams (issue #75): the page loads the bundled extension
+modules at construction (:data:`EXTENSION_MODULES`; each may define
+``attach_to_edit_page(page)``) and offers them a small public API —
+``settings``, ``canvas``, ``get_current_base``, ``commit_recipe``,
+``focus_tool``, ``add_canvas_tool``, ``add_header_widget``,
+``register_opener`` and ``add_current_changed_callback``. With no
+extension module installed the pane behaves exactly as before.
+
 Issue: https://github.com/NRC2021/densilume/issues/75
 
 Run from the repo root:
@@ -22,8 +30,11 @@ Run from the repo root:
     xvfb-run -a python3 -m unittest tests.test_edit_page -v
 """
 
+import importlib
 import threading
+import traceback
 from pathlib import Path
+from types import SimpleNamespace
 
 import gi
 
@@ -40,6 +51,20 @@ from .live_preview import LivePreviewController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
 
+# TODO(G1): remove once S1/S3 merge — S3 lands these on edit_io.
+def _fallback_file_target(src):
+    """EditTarget stand-in with the fields the page reads (S3's shape)."""
+    recipe, note = edit_io.open_for_edit(src)
+    return SimpleNamespace(image_path=str(src), recipe=recipe, note=note,
+                           kind="file", label=None, save=None)
+
+
+# TODO(G1): remove once S1/S3 merge — S3 lands these on edit_io.
+file_target = getattr(edit_io, "file_target", _fallback_file_target)
+save_target = getattr(edit_io, "save_target",
+                      lambda t, r: t.save(r) if t.save
+                      else edit_io.save_edit(t.image_path, r))
+
 # --- fixed UI strings (plan §3 — copy these into the manual verbatim) ---
 
 EMPTY_STATE_TEXT = "Open a TIFF to edit it. The original file is never changed."
@@ -52,6 +77,9 @@ REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
 SAVE_OK_TEXT = "Saved {render_name} and its settings"
 SAVE_FAIL_TEXT = "Could not save: {message}"
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
+BATCH_SKIPPED_TEXT = (
+    'Preset "{name}": {ok} of {total} files saved; {skipped} archive(s) skipped'
+)
 BATCH_STOPPED_TEXT = (
     "Stopped — {ok} of {total} files saved; the file already running finished"
 )
@@ -78,6 +106,15 @@ APPLY_LABEL = "Apply"
 
 #: Extensions accepted as editable sources.
 _TIFF_SUFFIXES = (".tif", ".tiff")
+
+#: Extension modules loaded at page construction (issue #75). Each may
+#: define ``attach_to_edit_page(page)``; a module that is not installed
+#: is skipped.
+EXTENSION_MODULES = (
+    "studio.ui.retouch_brush",
+    "studio.ui.guide",
+    "studio.raw_archive",
+)
 
 #: Fallback preview dpi when the TIFF tag is missing or unusable.
 _DEFAULT_DPI = (300.0, 300.0)
@@ -122,9 +159,9 @@ def _dpi_pair(info):
 class EditPage(Gtk.Box):
     """Edit pane: file list, canvas and settings editor for open TIFFs.
 
-    Per open file the page keeps ``{"recipe", "history", "base", "dpi"}``
-    (``studio.recipe_edit.RecipeHistory``), so switching files keeps each
-    file's unsaved settings for the session.
+    Per open file the page keeps ``{"target", "recipe", "history",
+    "base", "dpi"}`` (``studio.recipe_edit.RecipeHistory``), so
+    switching files keeps each file's unsaved settings for the session.
     """
 
     def __init__(self, settings=None, presets_dir=None, **kwargs):
@@ -147,6 +184,10 @@ class EditPage(Gtk.Box):
         self._stop_requested = False
         self._batch_running = False
         self._rows = {}
+        #: [(opener, patterns, filter_name)] — issue #75 openers.
+        self._openers = []
+        #: Called with the current path (or None) after every switch.
+        self._current_changed = []
 
         self._canvas = PreviewCanvas()
         self._canvas.set_tool("pan")  # never add exposures (this pane edits files)
@@ -163,6 +204,7 @@ class EditPage(Gtk.Box):
         )
 
         self._build_ui()
+        self._load_extensions()
 
     # --- UI construction -------------------------------------------------
 
@@ -241,6 +283,7 @@ class EditPage(Gtk.Box):
             self._view_buttons[mode] = button
         self._view_buttons["after"].set_active(True)
 
+        self._canvas_toolbar = toolbar
         column.append(toolbar)
         self._canvas.set_vexpand(True)
         self._canvas.set_hexpand(True)
@@ -250,6 +293,11 @@ class EditPage(Gtk.Box):
     def _build_settings_column(self):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         column.set_size_request(320, -1)
+
+        # Slot for add_header_widget, above the RecipeToolbar.
+        self._header_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._header_slot.set_hexpand(True)
+        column.append(self._header_slot)
 
         self._toolbar.set_hexpand(True)
         column.append(self._toolbar)
@@ -304,36 +352,34 @@ class EditPage(Gtk.Box):
     # --- documents -------------------------------------------------------
 
     def open_files(self, paths) -> int:
-        """Open TIFFs in the pane; return how many were added.
+        """Open files in the pane; return how many were added.
 
-        Non-TIFFs and files that cannot be read are skipped (with a
-        toast). The first NEW file is selected. A file already open is
-        left alone.
+        Registered openers see every path first (folders and non-TIFFs
+        included); what none claims falls back to the TIFF file target.
+        Unreadable files are skipped (with a toast). The first NEW file
+        is selected. A file already open is left alone.
         """
         added = 0
         first_new = None
         for path in paths:
             item = Path(path)
-            if item.suffix.lower() not in _TIFF_SUFFIXES:
-                continue
             key = str(item)
             if key in self._docs:
                 continue
-            try:
-                recipe, note = edit_io.open_for_edit(item)
-            except (OSError, ValueError) as exc:
-                self._toast(OPEN_FAILED_TEXT.format(file=item.name, message=exc))
+            target = self._claim_target(item)
+            if target is None:
                 continue
-            if note:
-                self._toast(note)
+            if target.note:
+                self._toast(target.note)
             self._docs[key] = {
-                "recipe": recipe,
-                "history": RecipeHistory(recipe),
+                "target": target,
+                "recipe": target.recipe,
+                "history": RecipeHistory(target.recipe),
                 "base": None,
                 "dpi": _DEFAULT_DPI,
             }
             self._order.append(key)
-            self._add_file_row(item.name, key)
+            self._add_file_row(target.label or item.name, key)
             added += 1
             if first_new is None:
                 first_new = key
@@ -342,8 +388,36 @@ class EditPage(Gtk.Box):
             self._select_path(first_new)
         return added
 
+    def _claim_target(self, item):
+        """The EditTarget for one path, or None when nothing claims it.
+
+        Registered openers run in registration order on every path;
+        only what none of them accepts falls through to the TIFF file
+        target. An opener that raises ValueError reports the failure as
+        ``Could not open {file}: {message}`` and the path is skipped.
+        """
+        for opener, _patterns, _filter_name in self._openers:
+            try:
+                target = opener(item)
+            except ValueError as exc:
+                self._toast(OPEN_FAILED_TEXT.format(file=item.name, message=exc))
+                return None
+            if target is not None:
+                return target
+        if item.suffix.lower() not in _TIFF_SUFFIXES:
+            return None
+        try:
+            return file_target(item)
+        except (OSError, ValueError) as exc:
+            self._toast(OPEN_FAILED_TEXT.format(file=item.name, message=exc))
+            return None
+
     def _on_open_files_clicked(self, _button):
-        """``Open Files…`` — Gtk.FileDialog.open_multiple with a TIFF filter."""
+        """``Open Files…`` — Gtk.FileDialog.open_multiple with filters.
+
+        One ``TIFF scans`` filter plus one filter per registered opener
+        (issue #75).
+        """
         dialog = Gtk.FileDialog(title=OPEN_FILES_LABEL)
         filter_tiff = Gtk.FileFilter()
         filter_tiff.set_name("TIFF scans")
@@ -351,6 +425,12 @@ class EditPage(Gtk.Box):
         filter_tiff.add_pattern("*.tif")
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(filter_tiff)
+        for _opener, patterns, filter_name in self._openers:
+            entry = Gtk.FileFilter()
+            entry.set_name(filter_name)
+            for pattern in patterns:
+                entry.add_pattern(pattern)
+            filters.append(entry)
         dialog.set_filters(filters)
         parent = self.get_root()
         dialog.open_multiple(
@@ -398,18 +478,18 @@ class EditPage(Gtk.Box):
         self._flush_pending_edit()
         self._current = path
         doc = self._docs.get(path)
-        if doc is None:
-            return
-        self._apply_recipe(doc["recipe"])
-        row = self._rows.get(path)
-        if row is not None and row.get_parent() is not None:
-            self._file_list.select_row(row)
-        self._update_undo_buttons()
-        if doc["base"] is None:
-            self._start_load(path)
-        else:
-            self._show_base(doc)
-            self._request_render()
+        if doc is not None:
+            self._apply_recipe(doc["recipe"])
+            row = self._rows.get(path)
+            if row is not None and row.get_parent() is not None:
+                self._file_list.select_row(row)
+            self._update_undo_buttons()
+            if doc["base"] is None:
+                self._start_load(path)
+            else:
+                self._show_base(doc)
+                self._request_render()
+        self._emit_current_changed()
 
     def get_current_path(self) -> "str | None":
         return self._current
@@ -433,6 +513,97 @@ class EditPage(Gtk.Box):
             return self._panel.get_recipe()
         except ValueError:
             return doc["recipe"] if doc is not None else None
+
+    # --- extension API (issue #75) ---------------------------------------
+
+    @property
+    def settings(self):
+        """The Settings object the page was built with, or None."""
+        return self._settings
+
+    @property
+    def canvas(self):
+        """The PreviewCanvas (preview px == full-res base px)."""
+        return self._canvas
+
+    def get_current_base(self) -> "Image | None":
+        """The current file's decoded base image, or None while it loads."""
+        doc = self._current_doc()
+        return doc["base"] if doc is not None else None
+
+    def commit_recipe(self, recipe) -> bool:
+        """Commit ``recipe`` as ONE undoable settings step; False with no file.
+
+        The public form of a paste or preset landing on the pane:
+        pending edit flushed, one history push, the panel updated under
+        the changed-signal guard, then one live render.
+        """
+        doc = self._current_doc()
+        if doc is None:
+            return False
+        self._flush_pending_edit()
+        doc["recipe"] = recipe
+        doc["history"].push(recipe)
+        self._apply_recipe(recipe)
+        self._update_undo_buttons()
+        self._request_render()
+        return True
+
+    def focus_tool(self, op_id) -> bool:
+        """Focus the adjustment tool for ``op_id``; False when it has none."""
+        # TODO(G1): remove once S1/S3 merge — S1 lands this on the panel.
+        focus = getattr(self._panel, "focus_tool", None)
+        return bool(focus(op_id)) if focus is not None else False
+
+    def add_canvas_tool(self, widget):
+        """Append ``widget`` to the canvas toolbar, after the view toggles."""
+        self._canvas_toolbar.append(widget)
+
+    def add_header_widget(self, widget):
+        """Append ``widget`` to the slot above the RecipeToolbar."""
+        self._header_slot.append(widget)
+
+    def register_opener(self, opener, patterns, filter_name):
+        """Register ``opener(path) -> EditTarget | None`` for documents.
+
+        Openers run in registration order on every path opened (folders
+        and non-TIFFs included) before the TIFF fallback. ``patterns``
+        (glob strings like ``"*.raw"``) and ``filter_name`` add one
+        filter to the ``Open Files…`` dialog. An opener that raises
+        ValueError reports ``Could not open {file}: {message}`` and the
+        path is skipped.
+        """
+        self._openers.append((opener, tuple(patterns), str(filter_name)))
+
+    def add_current_changed_callback(self, fn):
+        """Call ``fn(path_or_None)`` after every file switch (or close)."""
+        self._current_changed.append(fn)
+
+    def _emit_current_changed(self):
+        for fn in list(self._current_changed):
+            fn(self._current)
+
+    def _load_extensions(self):
+        """Let each installed extension module attach to the page.
+
+        A module that is not installed is skipped and nothing else is
+        ignored. An exception raised inside ``attach_to_edit_page`` is
+        printed to stderr and the page keeps working.
+        """
+        for name in EXTENSION_MODULES:
+            try:
+                module = importlib.import_module(name)
+            except ModuleNotFoundError as exc:
+                if exc.name == name:
+                    continue
+                raise
+            attach = getattr(module, "attach_to_edit_page", None)
+            if attach is None:
+                continue
+            try:
+                attach(self)
+            except Exception:
+                traceback.print_exc()
 
     # --- history (undo / redo) ------------------------------------------
 
@@ -531,15 +702,7 @@ class EditPage(Gtk.Box):
 
     def _on_settings_applied(self, recipe):
         """A paste or preset from the toolbar: one undoable settings step."""
-        doc = self._current_doc()
-        if doc is None:
-            return
-        self._flush_pending_edit()
-        doc["recipe"] = recipe
-        doc["history"].push(recipe)
-        self._apply_recipe(recipe)
-        self._update_undo_buttons()
-        self._request_render()
+        self.commit_recipe(recipe)
 
     def _request_render(self):
         doc = self._current_doc()
@@ -566,10 +729,12 @@ class EditPage(Gtk.Box):
     def _start_load(self, path):
         self._load_generation += 1
         generation = self._load_generation
+        doc = self._docs.get(path)
+        image_path = doc["target"].image_path if doc is not None else path
 
         def work():
             try:
-                with Image.open(path) as handle:
+                with Image.open(image_path) as handle:
                     dpi = _dpi_pair(handle.info)
                     base = handle.convert("RGB")
             except Exception as exc:
@@ -635,7 +800,7 @@ class EditPage(Gtk.Box):
         """Save the current recipe as a NEW ``<stem>_edited.tiff`` + sidecar.
 
         With ``run_sync=True`` everything runs inline and the
-        ``edit_io.save_edit`` result dict is returned (tests use this);
+        ``edit_io.save_target`` result dict is returned (tests use this);
         otherwise the save runs on a worker thread and ``{}`` is
         returned — the result lands as a toast.
         """
@@ -648,11 +813,10 @@ class EditPage(Gtk.Box):
                 "sidecar": None,
                 "message": NO_FILE_TEXT,
             }
-        path = self._current
         recipe = doc["recipe"]
 
         def run():
-            result = edit_io.save_edit(path, recipe)
+            result = save_target(doc["target"], recipe)
             if run_sync:
                 self._finish_save(result)
                 return result
@@ -710,11 +874,13 @@ class EditPage(Gtk.Box):
 
         Runs ``edit_io.apply_preset_to_files`` over every open file with
         ``stop_check`` wired to the ``Stop`` button (an honest stop:
-        between files). With ``run_sync=True`` it runs inline and returns
-        the result list (tests use this); otherwise it runs on a worker
-        thread and ``[]`` is returned. Open documents get the same merge
-        applied to their session recipe (one undoable step each), so the
-        pane and the sidecar never disagree.
+        between files). Documents whose target kind is not ``"file"``
+        (archives) are skipped and counted in the status. With
+        ``run_sync=True`` it runs inline and returns the result list
+        (tests use this); otherwise it runs on a worker thread and ``[]``
+        is returned. Open documents get the same merge applied to their
+        session recipe (one undoable step each), so the pane and the
+        sidecar never disagree.
         """
         self._flush_pending_edit()
         try:
@@ -722,9 +888,13 @@ class EditPage(Gtk.Box):
         except (ValueError, OSError) as exc:
             self._set_status(str(exc))
             return []
-        paths = list(self._order)
+        paths = [
+            key for key in self._order
+            if self._docs[key]["target"].kind == "file"
+        ]
+        skipped = len(self._order) - len(paths)
         total = len(paths)
-        if not total:
+        if not self._order:
             self._set_status(NO_FILE_TEXT)
             return []
         self._stop_requested = False
@@ -745,9 +915,9 @@ class EditPage(Gtk.Box):
                 progress=progress,
             )
             if run_sync:
-                self._finish_batch(display, results, total, ops)
+                self._finish_batch(display, results, total, ops, skipped)
                 return results
-            GLib.idle_add(self._finish_batch, display, results, total, ops)
+            GLib.idle_add(self._finish_batch, display, results, total, ops, skipped)
             return None
 
         if run_sync:
@@ -755,12 +925,18 @@ class EditPage(Gtk.Box):
         threading.Thread(target=run, daemon=True).start()
         return []
 
-    def _finish_batch(self, name, results, total, ops):
+    def _finish_batch(self, name, results, total, ops, skipped=0):
         ok = sum(1 for item in results if item.get("ok"))
         stopped = self._stop_requested and len(results) < total
         if stopped:
             self._set_status(
                 BATCH_STOPPED_TEXT.format(ok=ok, total=total)
+            )
+        elif skipped:
+            self._set_status(
+                BATCH_SKIPPED_TEXT.format(
+                    name=name, ok=ok, total=total, skipped=skipped
+                )
             )
         else:
             self._set_status(BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total))
