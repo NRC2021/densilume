@@ -21,6 +21,7 @@ Issue: https://github.com/NRC2021/densilume/issues/72
 """
 
 import os
+import tempfile
 from pathlib import Path
 
 from PIL import Image
@@ -104,14 +105,87 @@ def render_proxy(image, recipe, max_edge=1200):
     return render(preview, recipe)[0]
 
 
+def _fused_luts(recipe):
+    """Compose every op in ``recipe`` into three unrounded 256-entry float LUTs.
+
+    Only per-channel 1-D ops can be carried this way; a spatial or
+    cross-channel op is named in the ValueError rather than silently dropped,
+    because a high-bit render must never quietly lose part of the recipe.
+    """
+    checked = oplib.validate_ops(recipe.ops)
+    luts = []
+    for op in checked:
+        module = oplib.get(op["op"])
+        lut = getattr(module, "lut", None)
+        if not callable(lut):
+            raise ValueError(
+                f"op {op['op']!r} is not a per-channel 1-D op and cannot be "
+                "rendered at depth 16/48 yet; use depth '8' for this recipe"
+            )
+        params = {key: value for key, value in op.items() if key not in ("op", "v")}
+        luts.append(lut(params))
+    if not luts:
+        return [[float(value) for value in range(256)] for _ in range(3)]
+    return _compose_luts(luts)
+
+
+def _render_high_bit(source, target, recipe, depth, description):
+    """Write a 16/48-bit TIFF through the filmscan venv; return a result dict.
+
+    Raises :class:`studio.venv_worker.VenvWorkerError` when the venv is
+    unavailable or the request fails, so ``render_file`` can report its PIL
+    fallback honestly.
+
+    The worker reads a plain 8-bit TIFF of the right channel count, so an
+    ``L``/``P``/``RGB`` source is normalised through a temporary copy first.
+    The original is opened read-only and never written.
+    """
+    from . import venv_worker
+
+    channels = 1 if depth == "16" else 3
+    luts = _fused_luts(recipe)
+    payload_luts = [luts[0]] if channels == 1 else luts
+
+    handle, staging_name = tempfile.mkstemp(suffix=".tif", prefix="densilume-render-")
+    os.close(handle)
+    staging = Path(staging_name)
+    try:
+        with Image.open(source) as image:
+            mode = "L" if channels == 1 else "RGB"
+            prepared = image if image.mode == mode else image.convert(mode)
+            prepared.save(str(staging), format="TIFF")
+        return venv_worker.request(
+            "render",
+            input=str(staging),
+            output=str(target),
+            depth=depth,
+            description=description,
+            luts=payload_luts,
+        )
+    finally:
+        try:
+            staging.unlink()
+        except OSError:
+            pass
+
+
 def render_file(src, recipe, out, depth="8"):
-    """Render ``src`` to a new 8-bit TIFF; return a result dict, never raise.
+    """Render ``src`` to a new TIFF; return a result dict, never raise.
 
     The result has the ``studio.depth.convert_depth`` keys plus ``steps`` and
-    ``recipe_hash``. ``backend`` is ``"pil"`` on success. The source's file
-    metadata is checked before and after, and an output naming the same file
-    (including a symlink or resolved path alias) is refused before rendering.
-    Other depths are an honest failure until PAR-06 implements them.
+    ``recipe_hash``. ``backend`` is ``"pil"`` for 8-bit output and ``"venv"``
+    for 16/48-bit output, which is written by the persistent filmscan-venv
+    worker. The source's file metadata is checked before and after, and an
+    output naming the same file (including a symlink or resolved path alias)
+    is refused before rendering.
+
+    When the venv is unavailable, or a recipe carries an op the high-bit path
+    cannot transport, the call falls back to the PIL 8-bit path and says so in
+    the result: ``backend`` stays ``"pil"`` and ``error`` names the reason.
+    Deeper output is never silently downgraded to 8-bit without a message.
+
+    Deeper files are honest upconversions: capture is 8-bit (ADR-0006), and
+    their ImageDescription says so next to the recipe hash.
     """
     before = _snapshot(src)
     try:
@@ -130,10 +204,9 @@ def render_file(src, recipe, out, depth="8"):
         "recipe_hash": None,
     }
     try:
-        if depth != "8":
+        if depth not in ("8", "16", "48"):
             result["error"] = (
-                f"render depth {depth!r} is not available yet; "
-                "this build writes 8-bit TIFF only (deeper output is PAR-06)"
+                f"render depth {depth!r} is not supported; use '8', '16' or '48'"
             )
             return result
         source = Path(src)
@@ -150,20 +223,55 @@ def render_file(src, recipe, out, depth="8"):
 
         digest = recipe_hash(recipe)
         result["recipe_hash"] = digest
-        description = (
-            f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}"
-        )
         parent = os.path.dirname(os.path.abspath(str(target)))
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with Image.open(source) as image:
-            rendered, steps = render(image, recipe)
-            result["steps"] = steps
-            rendered.save(str(target), format="TIFF", description=description)
+
+        if depth == "8":
+            description = (
+                f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}"
+            )
+            with Image.open(source) as image:
+                rendered, steps = render(image, recipe)
+                result["steps"] = steps
+                rendered.save(str(target), format="TIFF", description=description)
+            result["success"] = True
+            result["backend"] = "pil"
+            result["bits_per_sample"] = 8
+            return result
+
+        description = (
+            f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}. "
+            "Capture is 8-bit; this deeper file is an upconversion."
+        )
+        try:
+            remote = _render_high_bit(source, target, recipe, depth, description)
+        except Exception as exc:
+            # An honest fallback, never a silent downgrade: the caller is told
+            # exactly why the deeper file was not written.
+            result["error"] = (
+                f"deep render unavailable ({exc}); writing the 8-bit path instead"
+            )
+            with Image.open(source) as image:
+                rendered, steps = render(image, recipe)
+                result["steps"] = steps
+                rendered.save(
+                    str(target),
+                    format="TIFF",
+                    description=(
+                        f"Densilume Studio adjusted output; recipe {SCHEMA} "
+                        f"sha256:{digest}"
+                    ),
+                )
+            result["success"] = True
+            result["backend"] = "pil"
+            result["bits_per_sample"] = 8
+            return result
 
         result["success"] = True
-        result["backend"] = "pil"
-        result["bits_per_sample"] = 8
+        result["backend"] = "venv"
+        result["bits_per_sample"] = remote.get("bits_per_sample")
+        result["steps"] = oplib.step_labels(oplib.validate_ops(recipe.ops))
         return result
     except Exception as exc:
         result["success"] = False

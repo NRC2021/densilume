@@ -59,6 +59,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   noted and not archived). 34 new tests (`test_recipe`,
   `test_export_recipe`, `test_preview_window`, `test_recipe_reopen`).
 
+- **Persistent venv worker and 16/48-bit output** (GitHub #76, PAR-06).
+  `studio/venv_worker.py` keeps **one** long-lived filmscan-venv
+  subprocess (`studio/venv_worker_script.py`) speaking line-delimited
+  JSON over stdin/stdout, so repeated deep renders no longer pay Python
+  and numpy start-up every call. Measured on this host: **cold 0.09 s,
+  warm 0.003 s**. The worker has an availability probe, per-request
+  timeouts and restart-on-crash — a request interrupted by a crash is
+  reported as failed and never silently retried against stale image
+  paths. The venv script stays standalone and never imports `studio`.
+  `render_file` gains `depth="16"` (16-bit grayscale) and `depth="48"`
+  (16 bits per channel), applying the recipe's **fused float LUTs** at
+  full precision through numpy and writing with tifffile. Without the
+  venv — or for a recipe carrying an op the high-bit path cannot
+  transport — the call falls back to the PIL 8-bit path and **says so**
+  in the result dictionary; it never downgrades silently. Deep files are
+  labelled as honest upconversions: capture is 8-bit (ADR-0006) and the
+  ImageDescription states it next to the recipe hash. The 8-bit path is
+  byte-identical to before, pinned by the unchanged golden test.
+
+  *Acceptance criterion corrected (plan §5.1).* The issue's original
+  test asked for "more than 256 distinct levels per channel" from an
+  8-bit gradient, which is impossible: a per-channel 256-entry LUT maps
+  N distinct inputs to at most N distinct outputs at any bit depth. The
+  corrected tests assert what is true — a value-generating step (the
+  worker's spatial pass) survives at depth and an 8-bit write loses it
+  (measured: 7254 distinct levels per channel against the source's
+  214), while a pure LUT run is asserted to stay bounded by its source.
+  13 new tests (`test_venv_worker`).
+
 - **Live adjustment preview in the Preview window** (GitHub #73,
   PAR-03). The six software adjustments (levels/histogram, film
   profile, sharpen, grain, Smart Heal + sensitivity, white balance)
