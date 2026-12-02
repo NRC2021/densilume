@@ -13,7 +13,7 @@ headlessly. The preview window owns all widget wiring. File names are
 sanitised with the same rules as ``export.sanitize_batch_name``
 (issue #105) — traversal, separators and hidden segments never
 survive — and every I/O function takes the target ``directory``
-first so tests pass a temp dir. The eight built-in starter layouts
+first so tests pass a temp dir. The nine built-in starter layouts
 (``built_in_layouts``) are plain module data — geometry measured on
 the owner's V550, never written to disk.
 
@@ -326,10 +326,12 @@ def rename_layout(directory, old, new) -> Path:
 def built_in_layouts() -> list:
     """Built-in starter layouts (issue #102 / PAR-52) — measured data.
 
-    Eight ready-made layouts for the holders the owner actually uses,
-    in a fixed order: the two 35 mm strip lanes and the 120 formats
-    for the Epson film holder, then the two Lomo magnetic-carrier
-    crops. Every entry has the same shape ``load_layout`` returns —
+    Nine ready-made layouts for the holders the owner actually uses,
+    in a fixed order: the two 35 mm strip lanes, the 120 formats and
+    the 4-up slide grid (the 35 mm holder flipped upside down at
+    register C) for the Epson holders, then the two Lomo
+    magnetic-carrier crops. Every entry has the same shape
+    ``load_layout`` returns —
     ``{name, source, frames, notes}`` with ``frames`` a list of
     ``(left, top, width, height)`` mm tuples — and ``source`` is
     always ``"Transparency Unit"``.
@@ -351,6 +353,12 @@ def built_in_layouts() -> list:
     roll_6x45 = [(4.41, 23.18 + k * 44.5, 57.19, 41.5) for k in range(4)]
     roll_6x7 = [(4.41, 23.18 + k * 72.0, 57.19, 69.0) for k in range(3)]
     roll_6x9 = [(4.41, 23.18 + k * 87.0, 57.19, 84.0) for k in range(2)]
+    slides_4up = [
+        (6.845, 17.594, 51.371, 51.258),
+        (6.845, 72.472, 51.371, 51.321),
+        (6.845, 127.351, 51.371, 51.258),
+        (6.845, 182.166, 51.371, 51.321),
+    ]
     lomo_sprockets = [
         (27.90, 10.0 + k * 37.9, 33.60, 36.0) for k in range(6)
     ]
@@ -421,6 +429,17 @@ def built_in_layouts() -> list:
                 "NOMINAL, NOT MEASURED — format math on the measured "
                 "120 aperture (no 6×9 roll available). Roll film "
                 "slides — nudge the boxes after loading."
+            ),
+        },
+        {
+            "name": "Epson 4-up mounted slides",
+            "source": "Transparency Unit",
+            "frames": slides_4up,
+            "notes": (
+                "Measured on a V550 (2026-12-01), register C — the "
+                "35mm holder flipped upside down. The boxes cover the "
+                "whole 50 mm mount window: crop tighter to the image "
+                "after loading if your slides are mounted consistently."
             ),
         },
         {

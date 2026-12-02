@@ -344,7 +344,7 @@ exposure boxes first.`, and a missing or broken layout file is
 reported in the status line instead of crashing anything. No scan
 file is ever created, read or modified by this feature.
 
-**Built-in starter layouts.** The dropdown also lists eight built-in
+**Built-in starter layouts.** The dropdown also lists nine built-in
 layouts — marked with a ` (built-in)` suffix, after your saved ones —
 for the holders measured on the owner's Epson V550:
 
@@ -356,6 +356,11 @@ for the holders measured on the owner's Epson V550:
   film in the Epson 120 holder (6×6 measured; the other three are
   nominal format math on the measured 120 aperture — no rolls of
   those sizes were available to measure).
+- `Epson 4-up mounted slides` — four 51.4 × 51.3 mm boxes on the
+  measured mount windows of the slide side (register C — the same
+  35 mm holder flipped upside down). The boxes cover the whole
+  50 mm mount window: crop tighter to the image after loading if
+  your slides are mounted consistently (measured).
 - `Lomo 35mm — sprockets (full-bleed)` — the contact-sheet look: the
   whole strip width including both perforation rails (nominal).
 - `Lomo 35mm — clean frames` — clean crops of the image area only
@@ -371,26 +376,27 @@ deleted — load it and use Save… to keep your own copy.` — but
 layout file; the dropdown then shows yours first and the built-in
 with its suffix.
 
-**Where the boxes come from — holder notes.** The Epson V550 film
-holder engages one of three registers on the scanner body — A (35 mm
-holder), B (120) and C (slides). Engaging the register is the
-difference between 0.13 mm and 7.4 mm of drift: the same strip
-re-seated at its register repeated to 0.13 mm, while seating without
-one drifted 7.4 mm. And the lid closing does not mean the holder is
-registered — a holder at the wrong register looked closed but was
-measured 86 mm off. 35 mm strip frames sit by their leader length,
-not by the register: different strips were measured about 9 mm apart,
-so the strip layouts' frame grid is nominal (save a layout for your
-own strips — same-strip repeatability was measured at 0.13 mm). The
-Lomo magnetic carrier holds the film at a constant height above the
-glass — the owner finds it visibly sharper on the V550 than the film
-sagging in the Epson holder (user experience, not a spec claim) —
-but the carrier has no register at all: each load scattered the film
-about 8 × 11 mm (threading and placement coupled), so its two
-layouts are nominal starting grids. There is deliberately no 4-up
-mounted-slide built-in: the owner has no slide holder to measure
-(register C geometry is unknown and a placeholder would land nowhere
-honest) — it waits on the task-board backlog.
+**Where the boxes come from — holder notes.** The Epson holders
+engage registers on the scanner body — A (35 mm strips) and C
+(slides: the same 35 mm holder flipped upside down), B (120). The
+35 mm holder's two sides were both measured on 2026-12-01. Engaging
+the register is the difference between 0.13 mm and 7.4 mm of drift:
+the same strip re-seated at its register repeated to 0.13 mm, while
+seating without one drifted 7.4 mm. And the lid closing does not
+mean the holder is registered — a holder at the wrong register
+looked closed but was measured 86 mm off. 35 mm strip frames sit by
+their leader length, not by the register: different strips were
+measured about 9 mm apart, so the strip layouts' frame grid is
+nominal (save a layout for your own strips — same-strip repeatability
+was measured at 0.13 mm). The Lomo magnetic carrier holds the film
+at a constant height above the glass — the owner finds it visibly
+sharper on the V550 than the film sagging in the Epson holder (user
+experience, not a spec claim) — but the carrier has no register at
+all: each load scattered the film about 8 × 11 mm (threading and
+placement coupled), so its two layouts are nominal starting grids.
+The slide layout's boxes cover the measured mount windows; tightening
+them to the image aperture wants mounted slides on the glass to
+measure, so crop to taste after loading.
 
 **The exposure list.** Every exposure is listed under "Exposures",
 labeled `Exposure 1 — 36.5 × 24.0 mm` (its measured size at the

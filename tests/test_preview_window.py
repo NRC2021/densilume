@@ -3330,7 +3330,7 @@ class LayoutsWiringTests(_DisplayTestCase):
     DPI = (254.0, 254.0)
     PREVIEW_SIZE = (2200, 3000)
 
-    #: The eight built-in display labels, in dropdown order (issue #102).
+    #: The nine built-in display labels, in dropdown order (issue #102).
     BUILT_IN_DISPLAY = [
         "Epson 35mm strip — lane 1 (built-in)",
         "Epson 35mm strip — lane 2 (built-in)",
@@ -3338,6 +3338,7 @@ class LayoutsWiringTests(_DisplayTestCase):
         "Epson 120 6×4.5 — 4 frames (built-in)",
         "Epson 120 6×7 — 3 frames (built-in)",
         "Epson 120 6×9 — 2 frames (built-in)",
+        "Epson 4-up mounted slides (built-in)",
         "Lomo 35mm — sprockets (full-bleed) (built-in)",
         "Lomo 35mm — clean frames (built-in)",
     ]

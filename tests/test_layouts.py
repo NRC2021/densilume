@@ -403,11 +403,11 @@ class BuiltInLayoutTests(unittest.TestCase):
     TPU_MAX_X_MM = 68.58
     TPU_MAX_Y_MM = 242.316
 
-    def test_eight_built_ins_with_unique_names_and_provenance(self):
+    def test_nine_built_ins_with_unique_names_and_provenance(self):
         entries = layouts.built_in_layouts()
-        self.assertEqual(len(entries), 8)
+        self.assertEqual(len(entries), 9)
         names = [entry["name"] for entry in entries]
-        self.assertEqual(len(set(names)), 8)
+        self.assertEqual(len(set(names)), 9)
         # Pinned order: the dropdown shows them exactly like this.
         self.assertEqual(
             names,
@@ -418,6 +418,7 @@ class BuiltInLayoutTests(unittest.TestCase):
                 "Epson 120 6×4.5 — 4 frames",
                 "Epson 120 6×7 — 3 frames",
                 "Epson 120 6×9 — 2 frames",
+                "Epson 4-up mounted slides",
                 "Lomo 35mm — sprockets (full-bleed)",
                 "Lomo 35mm — clean frames",
             ],
@@ -468,14 +469,17 @@ class BuiltInLayoutTests(unittest.TestCase):
         entries = layouts.built_in_layouts()
         self.assertEqual(
             [len(entry["frames"]) for entry in entries],
-            [6, 6, 3, 4, 3, 2, 6, 6],
+            [6, 6, 3, 4, 3, 2, 4, 6, 6],
         )
-        # Measured entries 1, 3 and 7 — first/last frames exactly as
-        # measured on the V550 (2026-12-01).
+        # The measured entries (strip lanes, 120 6×6, slides, Lomo
+        # sprockets) — first/last frames exactly as measured on the
+        # V550 (2026-12-01).
         fixtures = (
             (entries[0]["frames"][0], (1.92, 15.12, 24.82, 36.0)),
             (entries[2]["frames"][2], (4.41, 141.18, 57.19, 56.0)),
-            (entries[6]["frames"][5], (27.9, 199.5, 33.6, 36.0)),
+            (entries[6]["frames"][0], (6.845, 17.594, 51.371, 51.258)),
+            (entries[6]["frames"][3], (6.845, 182.166, 51.371, 51.321)),
+            (entries[7]["frames"][5], (27.9, 199.5, 33.6, 36.0)),
         )
         for frame, want in fixtures:
             for value, expected in zip(frame, want):
@@ -489,7 +493,7 @@ class BuiltInLayoutTests(unittest.TestCase):
         first[0]["frames"].append((0.0, 0.0, 1.0, 1.0))
         del first[-1]
         second = layouts.built_in_layouts()
-        self.assertEqual(len(second), 8)
+        self.assertEqual(len(second), 9)
         self.assertEqual(second[0]["name"], "Epson 35mm strip — lane 1")
         self.assertEqual(len(second[0]["frames"]), 6)
         self.assertEqual(second[0]["frames"][0], (1.92, 15.12, 24.82, 36.0))
