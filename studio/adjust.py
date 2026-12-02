@@ -416,6 +416,88 @@ def detect_defects(image, sensitivity=50) -> list[dict]:
     return boxes
 
 
+def _fill_box_from_ring(work, mask, box):
+    """Replace one box's masked pixels with its ring median (in place).
+
+    The ring is the ``_HEAL_RING``-wide frame just outside ``box``,
+    clipped to the image; the fill is the per-channel median of that
+    frame, read from ``work`` as it stands when this runs (earlier
+    fills count). An empty ring fills nothing. Both ``work`` and
+    ``mask`` must be pixel-accessible images of the same size.
+    """
+    px = work.load()
+    mp = mask.load()
+    w, h = work.size
+    x0 = box["x"]
+    y0 = box["y"]
+    x1 = x0 + box["w"]
+    y1 = y0 + box["h"]
+    rx0 = max(0, x0 - _HEAL_RING)
+    ry0 = max(0, y0 - _HEAL_RING)
+    rx1 = min(w, x1 + _HEAL_RING)
+    ry1 = min(h, y1 + _HEAL_RING)
+    if work.mode == "RGB":
+        reds, greens, blues = [], [], []
+        for y in range(ry0, ry1):
+            for x in range(rx0, rx1):
+                if x0 <= x < x1 and y0 <= y < y1:
+                    continue
+                r, g, b = px[x, y]
+                reds.append(r)
+                greens.append(g)
+                blues.append(b)
+        if not reds:
+            return
+        fill = (_median(reds), _median(greens), _median(blues))
+    else:
+        values = []
+        for y in range(ry0, ry1):
+            for x in range(rx0, rx1):
+                if x0 <= x < x1 and y0 <= y < y1:
+                    continue
+                values.append(px[x, y])
+        if not values:
+            return
+        fill = _median(values)
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            if mp[x, y]:
+                px[x, y] = fill
+
+
+def ring_median_fill(image, mask) -> Image:
+    """Fill the masked pixels with the ring median around each region.
+
+    Deterministic in-process repair shared by :func:`smart_heal` and
+    the ``retouch`` edit op's heal mode (issue #96). The pixels where
+    ``mask`` is non-zero are grouped into regions the same way
+    :func:`_mask_boxes` groups defects; every masked pixel inside a
+    region's bounding box is replaced by the per-channel median of the
+    ring of pixels just outside that box. A pixel where the mask is 0
+    is copied unchanged, and so is a masked pixel whose region was
+    dropped by the overlap thinning (see :func:`_mask_boxes`).
+
+    ``mask`` must be an "L" image the size of ``image``; any non-zero
+    value marks a pixel. Returns a NEW image in a work mode ("L" and
+    "RGB" keep their mode, anything else converts to "RGB"); the
+    inputs are never mutated or closed. Raises ValueError on a bad
+    image or mask.
+    """
+    if not isinstance(image, Image.Image):
+        raise ValueError(f"ring_median_fill needs a PIL image, got {image!r}")
+    if not isinstance(mask, Image.Image) or mask.mode != "L":
+        raise ValueError(f"ring_median_fill needs an 'L' mask, got {mask!r}")
+    if mask.size != image.size:
+        raise ValueError(
+            f"mask size {mask.size} does not match image size {image.size}"
+        )
+    work = _work_copy(image)
+    binary = mask.point([255 if v else 0 for v in range(256)])
+    for box in _mask_boxes(binary):
+        _fill_box_from_ring(work, binary, box)
+    return work
+
+
 def smart_heal(image, sensitivity=50) -> Image:
     """Detect defects and repair exactly those pixels.
 
@@ -426,7 +508,9 @@ def smart_heal(image, sensitivity=50) -> Image:
     the sanctioned filmscan venv (``studio/inpaint.py``, subprocess
     only); tiny speck sets, and any environment without that venv,
     get the in-process fallback: each defect pixel is replaced by the
-    per-channel median of the ring of pixels just outside its box.
+    per-channel median of the ring of pixels just outside its box
+    (:func:`ring_median_fill`, one solid box region at a time so the
+    boxes and their order stay exactly those detection returned).
 
     This is SOFTWARE defect detection + repair only (ADR-0006: no
     infrared channel on the V550). Returns a new image; the input is
@@ -449,46 +533,22 @@ def smart_heal(image, sensitivity=50) -> Image:
             healed = None
         if healed is not None:
             return healed
-    px = work.load()
     rp = repair_mask.load()
     w, h = work.size
-    rgb_mode = work.mode == "RGB"
     for box in boxes:
         x0 = box["x"]
         y0 = box["y"]
         x1 = x0 + box["w"]
         y1 = y0 + box["h"]
-        rx0 = max(0, x0 - _HEAL_RING)
-        ry0 = max(0, y0 - _HEAL_RING)
-        rx1 = min(w, x1 + _HEAL_RING)
-        ry1 = min(h, y1 + _HEAL_RING)
-        if rgb_mode:
-            reds, greens, blues = [], [], []
-            for y in range(ry0, ry1):
-                for x in range(rx0, rx1):
-                    if x0 <= x < x1 and y0 <= y < y1:
-                        continue
-                    r, g, b = px[x, y]
-                    reds.append(r)
-                    greens.append(g)
-                    blues.append(b)
-            if not reds:
-                continue
-            fill = (_median(reds), _median(greens), _median(blues))
-        else:
-            values = []
-            for y in range(ry0, ry1):
-                for x in range(rx0, rx1):
-                    if x0 <= x < x1 and y0 <= y < y1:
-                        continue
-                    values.append(px[x, y])
-            if not values:
-                continue
-            fill = _median(values)
+        box_mask = Image.new("L", (w, h), 0)
+        box_mask.paste(255, (x0, y0, x1, y1))
+        filled = ring_median_fill(work, box_mask)
+        px = work.load()
+        fx = filled.load()
         for y in range(y0, y1):
             for x in range(x0, x1):
                 if rp[x, y]:
-                    px[x, y] = fill
+                    px[x, y] = fx[x, y]
     return work
 
 

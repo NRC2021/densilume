@@ -148,6 +148,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the golden test still pins the output bytes byte-identically.
   42 new tests; suite 680 OK.
 
+- **Clone and heal brush on the Edit pane** (GitHub #96, PAR-41). The
+  canvas toolbar gains a `Retouch` group — `Off` / `Clone` / `Heal`
+  plus `Radius` and `Hardness` sliders — that paints repair strokes
+  straight into the file's recipe. `Clone` copies pixels from a source
+  spot set with Ctrl+click (a clone stroke with no source paints
+  nothing and toasts `Ctrl+click to set the clone source first`);
+  `Heal` fills the brushed area with the median of the pixels just
+  around it, through the deterministic `adjust.ring_median_fill`
+  factored out of Smart Heal (decision D3 — never the venv inpaint, so
+  replay is byte-identical in every environment). One drag paints ONE
+  stroke as exactly ONE undo step. Stroke geometry is normalised
+  (decision D2): points and offset are fractions of the image and the
+  radius a fraction of the long edge, so one recipe replays
+  byte-identically at proxy and at full resolution. Strokes are
+  file-specific (decision D4, `recipe_edit.NON_TRANSFERABLE_OPS`) and
+  never travel with copied settings or presets; a file switch resets
+  the brush and its marks. The `retouch` op runs immediately after
+  `defect_repair` in the canonical order (decision D1), so strokes act
+  on raw scan pixels, before inversion and tone. New modules:
+  `studio/ops/retouch.py` (the `retouch` op — feathered-mask clone
+  compositing and hard-mask heal fills; 500 strokes of 2000 points,
+  radius at most 25% of the long edge) and
+  `studio/ui/retouch_brush.py`. Originals are never modified: strokes
+  render into the new edited copy only. 45 new tests (`test_retouch`,
+  `test_retouch_brush`). (#96)
 - **Raw archive mode** (GitHub #112, PAR-64): the untouched capture
   plus its settings, and no rendered positive. The Export pane's
   `Raw archive` switch (first row of `Options`; a per-export choice,

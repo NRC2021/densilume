@@ -38,6 +38,14 @@ GRAIN = {"op": "grain", "v": 1, "strength": 2}
 SHARPEN = {"op": "sharpen", "v": 1, "amount": 1.5}
 HEAL = {"op": "defect_repair", "v": 1, "sensitivity": 50.0}
 NEUTRAL = {"op": "neutral", "v": 1, "gains": [1.05, 1.0, 0.95]}
+#: Strokes are file-specific (decision D4, issue #96) and never travel.
+RETOUCH_OP = {
+    "op": "retouch",
+    "v": 1,
+    "strokes": [
+        {"mode": "heal", "points": [[0.5, 0.5]], "radius": 0.05, "hardness": 1.0}
+    ],
+}
 
 SOURCE = {
     "path": "/tmp/opencode/recipe-edit.tiff",
@@ -102,6 +110,13 @@ class PickOpsTests(unittest.TestCase):
         picked[0]["black"] = 99
         picked.append({"op": "grain", "v": 1, "strength": 1})
         self.assertEqual(base.ops, [LEVELS])
+
+    def test_non_transferable_ops_are_left_out(self):
+        """Decision D4 (issue #96): strokes never travel between images."""
+        base = recipe(HEAL, RETOUCH_OP, NEUTRAL, LEVELS)
+        self.assertEqual(pick_ops(base), [HEAL, NEUTRAL, LEVELS])
+        self.assertEqual(pick_ops(base, ["retouch"]), [])
+        self.assertEqual(pick_ops(base, ["retouch", "levels"]), [LEVELS])
 
     def test_non_recipe_raises(self):
         """A non-Recipe raises ValueError."""
@@ -338,6 +353,22 @@ class RecipeClipboardTests(unittest.TestCase):
         self.assertEqual(self.clipboard.op_ids(), [])
         with self.assertRaises(ValueError):
             self.clipboard.paste_onto(recipe(LEVELS))
+
+    def test_strokes_never_travel(self):
+        """Decision D4 (issue #96): a copy holds no ``retouch`` op."""
+        self.assertEqual(self.clipboard.copy(recipe(HEAL, RETOUCH_OP)), 1)
+        self.assertEqual(self.clipboard.op_ids(), ["defect_repair"])
+        pasted = self.clipboard.paste_onto(recipe())
+        self.assertEqual(pasted.ops, [HEAL])
+
+    def test_whole_paste_keeps_the_targets_own_strokes(self):
+        """A paste replaces the settings, never the target's strokes."""
+        self.clipboard.copy(recipe(HEAL, RETOUCH_OP, NEUTRAL))
+        pasted = self.clipboard.paste_onto(recipe(RETOUCH_OP, LEVELS))
+        self.assertEqual(
+            [op["op"] for op in pasted.ops], ["defect_repair", "retouch", "neutral"]
+        )
+        self.assertEqual(pasted.ops[1], RETOUCH_OP)
 
     def test_clipboard_holds_copies(self):
         """Editing the source recipe after a copy never edits the held ops."""

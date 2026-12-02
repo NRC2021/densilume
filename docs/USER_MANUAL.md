@@ -861,6 +861,35 @@ keys this pane adds to the `F1` shortcut list are
 `Ctrl+Z — Undo the last settings change in the Edit pane` and
 `Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane`.
 
+### The Retouch brush (clone and heal)
+
+The `Retouch` group on the canvas toolbar (beside `Before`/`After`)
+paints repair strokes onto the image. `Off`, `Clone` and `Heal` pick
+the brush; the `Radius` and `Hardness` sliders shape it.
+
+- `Off` — the starting choice: no brush, and the canvas pans and
+  zooms as usual.
+- `Clone` — copies pixels from a source spot onto the area you brush.
+  `Ctrl+click` sets the source first (a marker shows it, and the
+  brush marker follows the pointer). Brushing with no source paints
+  nothing and toasts `Ctrl+click to set the clone source first`.
+- `Heal` — fills the brushed area with the median of the pixels just
+  around it, without copying from another spot.
+- `Radius` — the brush size, 0.5% to 25% of the image's long edge.
+- `Hardness` — the brush edge: 1.0 is a hard-edged disc, 0.0 fades
+  linearly out from the centre.
+
+One drag paints one stroke, and one stroke is exactly one undo step:
+`Ctrl+Z` removes the whole stroke (see [Undo and redo](#undo-and-redo)).
+Each stroke is stored as fractions of the image rather than pixels, so
+it stays where you put it at any zoom and the saved copy renders it
+exactly as previewed. Strokes are file-specific — they never travel
+with `Copy Settings`, `Paste Settings` or a preset (see [Copy, paste
+and presets](#copy-paste-and-presets)) — and switching to another
+file resets the brush and its markers. The original file is never
+modified: a stroke is applied when `Save Edited Copy` writes its new
+files.
+
 ### Copy, paste and presets
 
 `Copy Settings`, `Copy Selected Settings…`, `Paste Settings` and the
