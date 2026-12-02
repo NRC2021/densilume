@@ -353,3 +353,169 @@ def open_archive(path) -> tuple:
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError(f"cannot read the archived capture {capture}: {exc}") from None
     return capture, default, NO_SETTINGS_NOTE
+
+
+# ---------------------------------------------------------------------------
+# attach_to_edit_page (the Edit pane seam, issue #75)
+# ---------------------------------------------------------------------------
+
+def attach_to_edit_page(page) -> None:
+    """Register the raw-archive opener on an Edit pane (issue #112).
+
+    Called by :class:`studio.ui.edit_page.EditPage` at construction
+    (issue #75's ``EXTENSION_MODULES``). The opener claims an archive
+    folder — or its ``export_manifest.json`` — whose manifest has
+    ``"mode": "raw-archive"``, and hands back an
+    :class:`studio.edit_io.EditTarget` with ``kind="archive"``, the
+    label ``"{folder} (raw archive)"``, and its own ``save`` hook.
+
+    The hook serves decision D9: **an archive is never written to**. It
+    renders the archived capture to ``<archive>_renders/<stem>_edited.tiff``
+    (then ``-2``, ``-3``, … — never an overwrite) plus that render's
+    own sidecar, all BESIDE the archive. Nothing goes through
+    :func:`studio.edit_io.save_edit`, which writes into the source's
+    folder — the archive itself.
+
+    Decision D11: when the archive fails its checksum check the opener
+    raises its OWN toast ``Archive {folder} failed its checksum check:
+    {details}`` and returns ``None``. It does not raise ``ValueError``
+    there — the Edit pane's generic opener contract would wrap that in
+    ``Could not open {file}: {message}`` and the two sentences would
+    nest inside each other. An archive that verifies but whose capture
+    cannot be read still raises, so that failure gets the honest generic
+    wrap.
+
+    Issue: https://github.com/NRC2021/densilume/issues/112
+
+    Run from the repo root:
+
+        python3 -m unittest tests.test_raw_archive_ui -v
+    """
+    from .edit_io import EditTarget
+
+    def archive_folder(item):
+        """The raw-archive folder for ``item``, or None when not one.
+
+        ``item`` is the archive folder itself or its
+        ``export_manifest.json``. Only a manifest with
+        ``"mode": "raw-archive"`` is claimed; a plain export archive
+        belongs to no opener.
+        """
+        try:
+            path = Path(item)
+        except (TypeError, ValueError):
+            return None
+        if path.is_dir():
+            folder, manifest = path, path / MANIFEST_NAME
+        elif path.name == MANIFEST_NAME:
+            folder, manifest = path.parent, path
+        else:
+            return None
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if isinstance(data, dict) and data.get("mode") == "raw-archive":
+            return folder
+        return None
+
+    def next_render(renders, capture):
+        """The next free ``<stem>_edited.tiff`` name under ``renders``.
+
+        Never an overwrite: ``<stem>_edited-2.tiff``, ``-3``, …
+        """
+        candidate = renders / f"{capture.stem}_edited.tiff"
+        counter = 1
+        while candidate.exists():
+            counter += 1
+            candidate = renders / f"{capture.stem}_edited-{counter}.tiff"
+        return candidate
+
+    def make_save(folder, capture):
+        """The target's ``save`` hook: a render BESIDE the archive (D9)."""
+
+        def save(recipe):
+            from .render import render_file
+
+            if not isinstance(recipe, Recipe):
+                return {
+                    "ok": False,
+                    "render": None,
+                    "sidecar": None,
+                    "message": f"archive save needs a Recipe, got {recipe!r}",
+                }
+            render_name = None
+            try:
+                renders = folder.parent / (folder.name + "_renders")
+                out = next_render(renders, capture)
+                result = render_file(
+                    str(capture), recipe, str(out), depth=recipe.output["depth"]
+                )
+                if not isinstance(result, dict) or not result.get("success"):
+                    message = (
+                        str(result.get("error"))
+                        if isinstance(result, dict) and result.get("error")
+                        else "the render did not succeed"
+                    )
+                    return {
+                        "ok": False,
+                        "render": None,
+                        "sidecar": None,
+                        "message": message,
+                    }
+                render_name = str(out)
+                # The render's own sidecar, beside the render — the
+                # capture inside the archive is only ever read.
+                saved = Recipe(
+                    ops=list(recipe.ops),
+                    source=recipes.source_from_file(render_name),
+                    output=recipe.output,
+                    app=recipe.app,
+                )
+                sidecar = recipes.save_sidecar(saved, render_name)
+                note = result.get("error")
+                return {
+                    "ok": True,
+                    "render": render_name,
+                    "sidecar": str(sidecar),
+                    "message": str(note) if note else "",
+                }
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "render": render_name,
+                    "sidecar": None,
+                    "message": str(exc) or repr(exc),
+                }
+
+        return save
+
+    def opener(item):
+        """``EditTarget`` for one raw archive, or None when not claimed.
+
+        Decision D11: a checksum failure is the opener's own toast and
+        ``None`` — never a raised ``ValueError``.
+        """
+        folder = archive_folder(item)
+        if folder is None:
+            return None
+        verified = verify_archive(folder)
+        if not verified["ok"]:
+            page._toast(
+                "Archive {folder} failed its checksum check: {details}".format(
+                    folder=folder.name,
+                    details="; ".join(verified["errors"]),
+                )
+            )
+            return None
+        capture, recipe, note = open_archive(folder)
+        return EditTarget(
+            image_path=str(capture),
+            recipe=recipe,
+            note=note,
+            kind="archive",
+            label=f"{folder.name} (raw archive)",
+            save=make_save(folder, Path(capture)),
+        )
+
+    page.register_opener(opener, (MANIFEST_NAME,), "Raw archives")
