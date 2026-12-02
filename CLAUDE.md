@@ -115,6 +115,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `edit_io.py` | Edit-pane file I/O: `edited_output_path`, `open_for_edit`, never-raise `save_edit`/`apply_preset_to_files`; originals are never modified (PAR-05, #75) |
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
+| `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (PAR-64, #112) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |

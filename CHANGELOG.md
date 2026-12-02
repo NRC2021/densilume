@@ -148,6 +148,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the golden test still pins the output bytes byte-identically.
   42 new tests; suite 680 OK.
 
+- **Raw archive mode** (GitHub #112, PAR-64): the untouched capture
+  plus its settings, and no rendered positive. The Export pane's
+  `Raw archive` switch (first row of `Options`; a per-export choice,
+  never remembered) archives the capture exactly as scanned — a
+  byte-identical, checksum-verified copy, its `.densilume.json`
+  sidecar when it has one, and an `export_manifest.json` with
+  `"mode": "raw-archive"`, the SHA-256 of every archived file and a
+  reproducible `render_fingerprint` (the pixel fingerprint of the
+  archived capture rendered with its settings — never the file
+  bytes), so the frame can be re-derived whenever it is needed. New
+  module `studio/raw_archive.py` (`render_fingerprint`,
+  `export_raw_archive`, `verify_archive`, `open_archive`) plus the
+  Edit-pane opener. **An archive is never written to**: an export
+  into a folder that already holds an archive is refused before
+  anything is copied, the originals are never modified, and a
+  re-edit saves BESIDE the archive as
+  `<archive>_renders/<stem>_edited.tiff` (first free `-2`, `-3`, …
+  name — never an overwrite) plus that render's own sidecar. The
+  Edit pane reopens an archive from `Open Files…`
+  (`export_manifest.json` or the folder, labelled
+  `<folder> (raw archive)`) after re-checking every archived
+  checksum — a failed check reports
+  `Archive {folder} failed its checksum check: {details}` and leaves
+  the archive closed. The
+  user manual documents the mode and states the hardware limits
+  plainly: no infrared dust removal and no 48-bit capture on this
+  scanner path (ADR-0006) — verified hardware limits, not bugs.
+  15 new tests (`test_raw_archive`, `test_raw_archive_ui`); suite
+  865 OK. (#112)
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
