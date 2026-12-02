@@ -113,6 +113,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `recipe_edit.py` | Recipe history/clipboard + op merge for the Edit pane: `pick_ops`, `merge_ops`, `RecipeHistory`, `RecipeClipboard` (PAR-05, #75) |
 | `presets.py` | Named partial recipes — one atomic JSON file each under `~/.config/densilume/presets/` (PAR-05, #75) |
 | `edit_io.py` | Edit-pane file I/O: `edited_output_path`, `open_for_edit`, never-raise `save_edit`/`apply_preset_to_files`; originals are never modified (PAR-05, #75) |
+| `guide_steps.py` | Guided-edit step model: `STEPS` (ten steps in the op registry's canonical order) and `GuideState` navigation (PAR-54, #104) |
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
@@ -120,6 +121,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (PAR-05, #75) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (PAR-05, #75) |
+| `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (PAR-54, #104) |
 
 ### How adjustments work today (the main limitation for parity)
 
