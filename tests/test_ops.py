@@ -3,13 +3,15 @@
 Headless and scanner-free. Covers:
 
 - the registry: the canonical order (film looks after neutral, before
-  levels: owner decision, 2026-11-30), the six ported ops, their
-  labels and the module interface each op declares;
+  levels: owner decision, 2026-11-30; retouch strokes right after
+  defect repair: decision D1, issue #96), the six ported ops plus the
+  retouch op, their labels and the module interface each op declares;
 - the per-op contract, driven by each op's ``PARAMS``: identity at
   defaults, inputs left untouched (pixels in memory and a TIFF on disk
   compared before and after), and the ValueError contract;
-- delegation: each op calls the unchanged ``adjust``/``filmprofiles``
-  function, with the call shape the preview-window tests rely on;
+- delegation: each wrapped op calls the unchanged ``adjust``/``filmprofiles``
+  function, with the call shape the preview-window tests rely on (the
+  retouch op is native and wraps nothing);
 - ``lut()`` for neutral and levels matching ``apply_pil`` exactly;
 - ``apply_ops``: order, labels, the same object back for no ops, and
   rejection of bad op lists before anything runs.
@@ -50,6 +52,16 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 #: Non-identity params for each op.
 ACTIVE = {
     "defect_repair": {"sensitivity": 80},
+    "retouch": {
+        "strokes": [
+            {
+                "mode": "heal",
+                "points": [[0.5, 0.5]],
+                "radius": 0.1,
+                "hardness": 1.0,
+            }
+        ]
+    },
     "neutral": {"gains": [1.15, 0.95, 0.9]},
     "film_look": {"profile": "portra-400", "strength": 0.6},
     "levels": {"black": 10, "mid": 1.4, "white": 240},
@@ -58,6 +70,7 @@ ACTIVE = {
 }
 
 #: The wrapped function each op must call, as (module, attribute).
+#: ``retouch`` is a native op (issue #96) and wraps nothing.
 WRAPPED = {
     "defect_repair": (adjust, "smart_heal"),
     "neutral": (adjust, "apply_white_balance"),
@@ -69,6 +82,7 @@ WRAPPED = {
 
 LABELS = {
     "defect_repair": "smart heal",
+    "retouch": "retouch",
     "neutral": "white balance",
     "film_look": "film profile",
     "levels": "levels",
@@ -150,7 +164,57 @@ def invalid_cases(module):
         else:
             bad = ["nope", "", 5, None, True]
         cases.extend((f"{name}={value!r}", {name: value}) for value in bad)
+    cases.extend(EXTRA_INVALID.get(module.ID, []))
     return cases
+
+
+#: Ops with a custom validate declare no Param rows (retouch, issue
+#: #96); their bad params are listed here so the ValueError contract
+#: runs on them too.
+EXTRA_INVALID = {
+    "retouch": [
+        ("strokes not a list", {"strokes": 5}),
+        (
+            "stroke empty points",
+            {"strokes": [{"mode": "heal", "points": [], "radius": 0.1, "hardness": 1.0}]},
+        ),
+        (
+            "stroke radius out of range",
+            {
+                "strokes": [
+                    {"mode": "heal", "points": [[0.5, 0.5]], "radius": 1.0, "hardness": 1.0}
+                ]
+            },
+        ),
+        (
+            "offset on heal",
+            {
+                "strokes": [
+                    {
+                        "mode": "heal",
+                        "points": [[0.5, 0.5]],
+                        "radius": 0.1,
+                        "hardness": 1.0,
+                        "offset": [0.1, 0.1],
+                    }
+                ]
+            },
+        ),
+        (
+            "too many points",
+            {
+                "strokes": [
+                    {
+                        "mode": "heal",
+                        "points": [[0.5, 0.5]] * 2001,
+                        "radius": 0.1,
+                        "hardness": 1.0,
+                    }
+                ]
+            },
+        ),
+    ],
+}
 
 
 class _InpaintOffMixin:
@@ -167,6 +231,7 @@ class RegistryTests(unittest.TestCase):
             (
                 "geometry",
                 "defect_repair",
+                "retouch",
                 "invert",
                 "neutral",
                 "film_look",
@@ -179,13 +244,21 @@ class RegistryTests(unittest.TestCase):
             ),
         )
 
+    def test_retouch_sits_right_after_defect_repair(self):
+        """Decision D1 (issue #96): strokes act on raw scan pixels."""
+        order = ops.CANONICAL_ORDER
+        self.assertEqual(
+            order[order.index("defect_repair") + 1], "retouch"
+        )
+        self.assertLess(order.index("retouch"), order.index("invert"))
+
     def test_film_look_sits_after_neutral_and_before_levels(self):
         """Owner decision 2026-11-30 (ADR-0011), pinned here."""
         order = ops.CANONICAL_ORDER
         self.assertLess(order.index("neutral"), order.index("film_look"))
         self.assertLess(order.index("film_look"), order.index("levels"))
 
-    def test_registry_holds_exactly_the_six_ported_ops(self):
+    def test_registry_holds_exactly_the_implemented_ops(self):
         self.assertEqual(set(ops.REGISTRY), set(LABELS))
         for op_id in ops.REGISTRY:
             self.assertIn(op_id, ops.CANONICAL_ORDER)
@@ -208,7 +281,8 @@ class RegistryTests(unittest.TestCase):
                 self.assertEqual(module.ID, op_id)
                 self.assertEqual(module.VERSION, 1)
                 self.assertEqual(module.LABEL, LABELS[op_id])
-                self.assertTrue(module.PARAMS)
+                # retouch declares no Param rows (custom validate, #96).
+                self.assertIsInstance(module.PARAMS, tuple)
                 for attr in ("validate", "is_identity", "apply_pil"):
                     self.assertTrue(callable(getattr(module, attr)), attr)
 
@@ -222,7 +296,9 @@ class OpContractTests(_InpaintOffMixin, unittest.TestCase):
         for op_id, module in ops.REGISTRY.items():
             with self.subTest(op=op_id):
                 params = module.validate({})
-                self.assertEqual([p.name for p in module.PARAMS], list(params))
+                # retouch declares no Param rows (custom validate, #96).
+                declared = [p.name for p in module.PARAMS] or ["strokes"]
+                self.assertEqual(declared, list(params))
                 self.assertTrue(module.is_identity({}))
 
     def test_active_params_are_not_identity(self):
@@ -306,6 +382,8 @@ class OpContractTests(_InpaintOffMixin, unittest.TestCase):
 
 
 class DelegationTests(_InpaintOffMixin, unittest.TestCase):
+    """The six wrapped ops; ``retouch`` is native and wraps nothing."""
+
     def test_output_matches_the_wrapped_function(self):
         direct = {
             "defect_repair": lambda im: adjust.smart_heal(im, 80),
@@ -315,7 +393,8 @@ class DelegationTests(_InpaintOffMixin, unittest.TestCase):
             "grain": lambda im: adjust.reduce_grain(im, 3),
             "sharpen": lambda im: adjust.unsharp_mask(im, amount=1.5),
         }
-        for op_id, module in ops.REGISTRY.items():
+        for op_id in WRAPPED:
+            module = ops.get(op_id)
             for image in (scene_rgb(), scene_l()):
                 with self.subTest(op=op_id, mode=image.mode):
                     out = module.apply_pil(image, ACTIVE[op_id])
@@ -325,13 +404,23 @@ class DelegationTests(_InpaintOffMixin, unittest.TestCase):
 
     def test_each_op_calls_through_the_module_attribute(self):
         image = scene_rgb()
-        for op_id, module in ops.REGISTRY.items():
+        for op_id in WRAPPED:
+            module = ops.get(op_id)
             owner, attr = WRAPPED[op_id]
             with self.subTest(op=op_id):
                 with mock.patch.object(owner, attr, return_value="sentinel") as fake:
                     self.assertEqual(module.apply_pil(image, ACTIVE[op_id]), "sentinel")
                 fake.assert_called_once()
                 self.assertIs(fake.call_args.args[0], image)
+
+    def test_retouch_wraps_nothing_and_renders_itself(self):
+        """Issue #96: the retouch op has no delegated adjust function."""
+        self.assertNotIn("retouch", WRAPPED)
+        image = scene_rgb()
+        before = image.tobytes()
+        out = ops.get("retouch").apply_pil(image, ACTIVE["retouch"])
+        self.assertIsNot(out, image)
+        self.assertEqual(image.tobytes(), before)
 
     def test_call_shapes_the_preview_window_tests_rely_on(self):
         image = scene_rgb()
@@ -435,12 +524,20 @@ class ApplyOpsTests(_InpaintOffMixin, unittest.TestCase):
         self.assertEqual(steps, ["white balance"])
         self.assertEqual(out.tobytes(), image.tobytes())
 
-    def test_all_six_in_canonical_order(self):
+    def test_all_implemented_ops_in_canonical_order(self):
         recipe_ops = [{"op": op_id, "v": 1, **ACTIVE[op_id]} for op_id in ops.CANONICAL_ORDER if op_id in ops.REGISTRY]
         _out, steps = ops.apply_ops(scene_rgb(), recipe_ops)
         self.assertEqual(
             steps,
-            ["smart heal", "white balance", "film profile", "levels", "grain reduction", "sharpen"],
+            [
+                "smart heal",
+                "retouch",
+                "white balance",
+                "film profile",
+                "levels",
+                "grain reduction",
+                "sharpen",
+            ],
         )
 
     def test_bad_op_lists_raise_before_anything_runs(self):

@@ -43,7 +43,9 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 SHA = "0123456789abcdef" * 4
 
-#: Every field set, every op away from its defaults, in canonical order.
+#: Every field set, every exposure op away from its defaults, in
+#: canonical order. The ``retouch`` op (issue #96) is not an exposure
+#: op: strokes are file-specific and never live on an exposure.
 FULL = {
     "schema": "densilume.recipe/1",
     "source": {
@@ -284,10 +286,41 @@ class MalformedTests(unittest.TestCase):
 class CanonicalOrderTests(unittest.TestCase):
     def test_full_canonical_order_is_accepted(self):
         built = recipe.Recipe.from_dict(FULL)
+        # The six exposure ops (issue #96 adds ``retouch`` to
+        # CANONICAL_ORDER/REGISTRY, but it is never an exposure op).
         self.assertEqual(
             [op["op"] for op in built.ops],
-            [op_id for op_id in ops.CANONICAL_ORDER if op_id in ops.REGISTRY],
+            [
+                op_id
+                for op_id in ops.CANONICAL_ORDER
+                if op_id in ops.REGISTRY and op_id != "retouch"
+            ],
         )
+
+    def test_retouch_is_accepted_right_after_defect_repair(self):
+        """Decision D1 (issue #96): strokes act on raw scan pixels."""
+        strokes = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {
+                    "mode": "clone",
+                    "points": [[0.25, 0.75]],
+                    "radius": 0.05,
+                    "hardness": 0.5,
+                    "offset": [0.1, -0.1],
+                }
+            ],
+        }
+        built = recipe.Recipe.from_dict(
+            {"schema": recipe.SCHEMA, "ops": [{"op": "defect_repair", "v": 1}, strokes]}
+        )
+        self.assertEqual([op["op"] for op in built.ops], ["defect_repair", "retouch"])
+        self.assertEqual(built.to_dict()["ops"][1], strokes)
+        with self.assertRaises(ValueError):
+            recipe.Recipe.from_dict(
+                {"schema": recipe.SCHEMA, "ops": [strokes, {"op": "defect_repair", "v": 1}]}
+            )
 
     def test_every_swapped_adjacent_pair_is_rejected(self):
         for i in range(len(FULL["ops"]) - 1):

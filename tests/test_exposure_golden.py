@@ -386,7 +386,20 @@ class RecipePathGoldenTests(_GoldenMixin, unittest.TestCase):
         for _label, exposure in MATRIX:
             _out, steps = _legacy_apply_exposure_adjustments(image, exposure)
             seen.update(steps)
-        self.assertEqual(seen, {module.LABEL for module in ops.REGISTRY.values()})
+        # The six exposure ops (issue #96 adds ``retouch``, which an
+        # exposure dict can never produce and which is never
+        # transferable onto one).
+        self.assertEqual(
+            seen,
+            {
+                "smart heal",
+                "white balance",
+                "film profile",
+                "levels",
+                "grain reduction",
+                "sharpen",
+            },
+        )
         for name, on in ON.items():
             with self.subTest(setting=name):
                 out, _steps = _legacy_apply_exposure_adjustments(image, default_exposure(**on))
