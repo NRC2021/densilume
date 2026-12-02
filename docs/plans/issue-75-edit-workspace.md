@@ -125,6 +125,7 @@ Workers use this table over §1 where the two differ.
 | `render_proxy(image, recipe, max_edge=1200)` | real, as assumed. `render(image, recipe, upto=None) -> (image, steps)` | `studio/render.py:40,91` |
 | #73 before/after toggle key | the `\` key (no conflict with Ctrl+Z / Ctrl+Shift+Z) | `studio/ui/preview_window.py:1029` |
 | `export.sanitize_batch_name(name)` | returns `""` for unusable / non-str input (B2 turns `""` into ValueError) | `studio/export.py:191` |
+| (new, found in B3) `recipe.output["depth"]` and `render_file(depth=...)` speak **different vocabularies** | `output.depth` is validated against `depth.OUTPUT_DEPTHS = ("8", "16-gray", "48-rgb", "64-rgba")` while `render_file` accepts `"8"`, `"16"`, `"48"`. §4.3 step 3 is implemented literally (`depth=saved.output["depth"]`): every recipe this issue creates has depth `"8"` (E8 offers no depth control), so it renders; a hand-written deeper sidecar fails honestly in `render_file`'s own words. Flagged for the owner / PAR-06. | `studio/depth.py:57`, `studio/render.py:207` |
 
 B0 baseline (untouched branch): **693 tests OK**
 (`python3 -m unittest discover -s tests`). No key in §4.6 was taken
