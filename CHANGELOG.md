@@ -27,14 +27,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   levels, grain reduction, sharpen) are ported as version-1 ops with
   no algorithm change. 68 new tests (`test_recipe`, `test_ops`,
   `test_exposure_golden`).
+- **Recipe render engine with LUT fusion** (GitHub #72, PAR-02).
+  `studio/render.py` provides whole-recipe and partial (`upto`) rendering,
+  bounded live-preview proxies, and a never-raise 8-bit TIFF file API.
+  Consecutive per-channel float LUTs are composed without intermediate
+  rounding and applied once through Pillow; spatial and non-LUT ops break a
+  run. The before image (`upto=0`) and identity recipe leave their input
+  untouched. Rendered TIFFs name the recipe's canonical-JSON SHA-256 in
+  ImageDescription, and output-over-source aliases are refused. Deeper output
+  depths report an honest unsupported result until PAR-06. 18 new headless
+  tests cover every 8-bit LUT input, original-file bytes, failure results and
+  metadata.
 
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
-  Selected Exposures) now run through the recipe and op registry
-  (`recipe.exposure_to_recipe` → `ops.apply_ops`). Output is
-  byte-identical to before, which a golden test pins over a matrix of
-  settings; the step names and the UI are unchanged. Invalid settings
+  Selected Exposures) now run through the recipe render engine
+  (`recipe.exposure_to_recipe` → `studio.render.render`, issue #72). This
+  legacy scan path renders one op at a time to retain its historical 8-bit
+  rounding; whole-recipe consumers use fused LUT runs. Output is
+  byte-identical to before, which the unchanged golden test pins over a
+  matrix of settings; the step names and the UI are unchanged. Invalid settings
   now raise ValueError before any step runs; an unknown film profile
   is a ValueError rather than a KeyError. `clamp_levels` moved from
   the histogram widget to `studio/adjust.py` (still importable from

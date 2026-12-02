@@ -70,6 +70,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 from PIL import Image
 
 from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr, layouts, ops, recipe
+from .. import render
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -202,8 +203,10 @@ def apply_exposure_adjustments(image, exposure):
     """Apply an exposure's software adjustments; return (image, steps).
 
     The exposure becomes an edit recipe (``recipe.exposure_to_recipe``)
-    whose ops run through the op registry (``ops.apply_ops``, issue
-    #71); the output is byte-identical to the pre-recipe code
+    whose ops run through ``studio.render.render`` (issue #72). One op is
+    rendered at a time here so this legacy scan path keeps its historical
+    rounding between 8-bit steps; new whole-recipe consumers use LUT fusion.
+    Output remains byte-identical to the pre-recipe code
     (``tests/test_exposure_golden.py``). Each step runs on a NEW image
     — the input is never mutated or closed (originals are sacred).
     Order is ``ops.CANONICAL_ORDER``:
@@ -220,7 +223,13 @@ def apply_exposure_adjustments(image, exposure):
     returned alongside ``[]`` and the caller writes NO file. Invalid
     settings raise ValueError before any step runs.
     """
-    return ops.apply_ops(image, recipe.exposure_to_recipe(exposure).ops)
+    exposure_recipe = recipe.exposure_to_recipe(exposure)
+    current = image
+    steps = []
+    for op in exposure_recipe.ops:
+        current, applied = render.render(current, recipe.Recipe(ops=[op]))
+        steps.extend(applied)
+    return current, steps
 
 
 def _source_bounds(source):

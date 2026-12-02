@@ -49,13 +49,14 @@ lists the dependencies and the items that can start now. Plan:
 [`docs/plans/silverfast-parity.md`](docs/plans/silverfast-parity.md).
 
 **M0 progress (2026-12-02):** PAR-01 (#71) is done (PR #123 merged
-2026-12-02). The implementation plans for PAR-03, PAR-04 and PAR-05
-are merged (`docs/plans/issue-73-live-adjustment-preview.md`,
+2026-12-02). PAR-02 (#72, render engine) is implemented on
+`feat/issue-72-render-engine` and awaiting PR review. The implementation
+plans for PAR-03, PAR-04 and PAR-05 are merged
+(`docs/plans/issue-73-live-adjustment-preview.md`,
 `docs/plans/issue-74-recipe-sidecars.md`,
-`docs/plans/issue-75-edit-workspace.md`). Remaining M0: PAR-02 (#72,
-render engine) and PAR-04 (#74, sidecars) can start now in parallel —
-both are blocked only by #71; PAR-03 (#73) and PAR-06 (#76) follow
-#72; PAR-05 (#75) follows #73 and #74.
+`docs/plans/issue-75-edit-workspace.md`). PAR-04 (#74, sidecars) is being
+implemented in parallel; PAR-03 (#73) and PAR-06 (#76) follow #72;
+PAR-05 (#75) follows #73 and #74.
 
 ## Blocked
 
@@ -73,6 +74,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Owner | Status |
 |----|------|-------|--------|
+| PAR-02 | Render engine with LUT fusion, proxies and before/after ([GitHub #72](https://github.com/NRC2021/densilume/issues/72)) | Dmax (worker agent) | Implemented on `feat/issue-72-render-engine`; 18 new headless tests, the unchanged exposure golden test and the full 604-test suite pass locally; awaiting PR review/merge |
 | MSC-47 | Multi-scanner parallel support ([GitHub #47](https://github.com/NRC2021/densilume/issues/47)) | — | Deferred to backlog OFR-003 (owner decision 2026-11-30); GitHub #47 closed as parked future feature per ADR-0008 |
 | LIVE-V550-01 | Live V550 verification of the merged 2026-11-30/12-01 scanner-work batch: PAR-52 saved + built-in frame layouts (#102), OFR-004 named batches and scan-and-archive (#105), PAR-56 multi-sampling (#106), PAR-57 scan-once-split (#107) | River / Luz (owner) | **Pending an owner-available live check.** All four are merged (PRs #122/#127, #119, #121, #120) and unit-tested (suite 586 OK), but none has been exercised on the real V550. A live check needs the owner present: recovery from an unresponsive scanner is a physical power-cycle, so an agent must never attempt it unattended. What to confirm: the `Layouts:` toolbar saves/loads and the 9 built-ins load as exposures in mm; a named batch writes `<name>/` with `<name>_001.tiff` and continues its index across app restarts; multi-sampling at 2/4/8 passes averages the passes and reports the noise estimate; scan-once-split makes ONE scanner call for the ticked exposures and greys out the per-exposure brightness/contrast and multi-pass controls with honest tooltips. This does not block the M0 parity milestone. |
 
