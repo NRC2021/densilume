@@ -12,6 +12,13 @@ NEVER raise: they return result dicts like
 :func:`studio.render.render_file` (``ok``, ``render``, ``sidecar``,
 ``message``).
 
+Edit documents that are not plain TIFF files (issue #112's raw archive
+and future kinds) use :class:`EditTarget`: what the canvas shows, what
+the recipe is, and how to save. :func:`file_target` wraps
+:func:`open_for_edit` for a plain file; :func:`save_target` saves
+through the target's own ``save`` hook and falls back to
+:func:`save_edit` — and NEVER raises.
+
 Issue: https://github.com/NRC2021/densilume/issues/75
 
 Run from the repo root:
@@ -19,7 +26,9 @@ Run from the repo root:
     python3 -m unittest tests.test_edit_io -v
 """
 
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from .recipe import Recipe, load_sidecar, save_sidecar, source_from_file
 from .recipe_edit import merge_ops
@@ -34,6 +43,29 @@ _TIFF_SUFFIXES = (".tif", ".tiff")
 _UNREADABLE_NOTE = (
     "Saved settings for {file} could not be read — starting from defaults"
 )
+
+
+@dataclass(frozen=True)
+class EditTarget:
+    """One edit document: what to show, what to save, how to save it.
+
+    The seam for edit documents that are not plain TIFF files (issue
+    #112's raw archive and future kinds). ``image_path`` is what the
+    canvas shows and :func:`studio.render.render_file` reads; ``recipe``
+    is the document's current recipe. ``kind`` names the document kind
+    (``"file"``, ``"archive"``, future kinds). ``label`` is the
+    file-list text; ``None`` means ``Path(image_path).name``. ``save``
+    is the document's own save hook (``Callable[[Recipe], dict]``);
+    ``None`` means :func:`save_target` falls through to
+    :func:`save_edit`.
+    """
+
+    image_path: str            # what the canvas shows and render_file reads
+    recipe: Recipe
+    note: str | None = None
+    kind: str = "file"         # "file" | "archive" | future kinds
+    label: str | None = None  # file-list text; default Path(image_path).name
+    save: Callable[[Recipe], dict] | None = None  # None -> save_edit(image_path, recipe)
 
 
 def edited_output_path(src) -> Path:
@@ -75,6 +107,20 @@ def open_for_edit(src) -> tuple:
     if loaded["status"] == "corrupt":
         return default, _UNREADABLE_NOTE.format(file=Path(src).name)
     return default, None
+
+
+def file_target(src) -> EditTarget:
+    """An :class:`EditTarget` for the plain image file ``src``.
+
+    A thin wrap of :func:`open_for_edit`: the recipe and the note are
+    exactly what it returns, and a bad ``src`` fails exactly as it does
+    there (its documented ``ValueError`` on bad parameters included) —
+    nothing is caught or rewritten. ``kind`` is ``"file"``, ``label``
+    and ``save`` stay ``None``, so :func:`save_target` saves through
+    :func:`save_edit`.
+    """
+    recipe, note = open_for_edit(src)
+    return EditTarget(image_path=str(src), recipe=recipe, note=note)
 
 
 def save_edit(src, recipe, render_file=None) -> dict:
@@ -144,18 +190,45 @@ def save_edit(src, recipe, render_file=None) -> dict:
         }
 
 
+def save_target(target, recipe, render_file=None) -> dict:
+    """Save ``recipe`` for ``target``. NEVER raises.
+
+    With no custom ``save`` hook this is exactly
+    :func:`save_edit` on ``target.image_path``, and returns its result
+    dict (``ok``, ``render``, ``sidecar``, ``message``). With a custom
+    ``save`` the hook is called with ``recipe`` and its result is
+    returned unchanged. When the hook raises — or ``target`` is not an
+    :class:`EditTarget` at all — the failure becomes the same result
+    dict with ``ok=False`` and the reason in ``message``; nothing
+    propagates to the caller.
+    """
+    try:
+        if target.save is not None:
+            return target.save(recipe)
+        return save_edit(target.image_path, recipe, render_file)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "render": None,
+            "sidecar": None,
+            "message": str(exc) or repr(exc),
+        }
+
+
 def apply_preset_to_files(
-    paths, ops, render_file=None, stop_check=None, progress=None
+    paths, ops, render_file=None, stop_check=None, progress=None,
+    replace_all=False,
 ) -> list:
     """Merge ``ops`` into each file's saved settings and save the results.
 
     For each path in order: check ``stop_check()`` (the honest stop —
     BETWEEN files only, so a file already running finishes), open the
     file's saved settings, merge the preset's ops (decision E4: a
-    partial merge adds or replaces, never removes) and
-    :func:`save_edit` the result. Each entry is that result dict plus
-    ``"path"``; ``progress(index, total, result)`` is called after each
-    file with a 1-based ``index``.
+    partial merge adds or replaces, never removes; ``replace_all=True``
+    instead REPLACES the whole op set, dropping the ops the preset does
+    not carry) and :func:`save_edit` the result. Each entry is that
+    result dict plus ``"path"``; ``progress(index, total, result)`` is
+    called after each file with a 1-based ``index``.
 
     Never raises, and a failure on one file does not stop the others.
     """
@@ -170,7 +243,7 @@ def apply_preset_to_files(
             break
         try:
             recipe, _note = open_for_edit(path)
-            merged = merge_ops(recipe, ops)
+            merged = merge_ops(recipe, ops, replace_all)
             result = save_edit(path, merged, render_file)
         except Exception as exc:
             result = {

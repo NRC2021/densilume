@@ -7,12 +7,20 @@ nothing about exposures, scanners or windows: the window writes the
 recipe back into the exposure dict through
 ``recipe.exposure_settings_from_recipe()`` (plan decision 1).
 
+An op that is in :data:`studio.ops.REGISTRY` but has no panel tool is
+not refused: ``set_recipe`` keeps it (issue #75 seam) and
+``get_recipe`` hands it back untouched, so a future op without a
+panel tool survives a slider move. An op that is not registered still
+raises ``ValueError``.
+
 Issue: https://github.com/NRC2021/densilume/issues/73
 
 Run from the repo root:
 
     python3 -m unittest tests.test_adjust_panel -v
 """
+
+import copy
 
 import gi
 
@@ -44,6 +52,10 @@ class AdjustmentPanel(Gtk.Box):
         #: the capture does).
         self._source = None
         self._output = dict(DEFAULT_OUTPUT)
+        #: Registered ops with no panel tool, kept by set_recipe and
+        #: put back by get_recipe (issue #75 seam). Deep copies in,
+        #: deep copies out.
+        self._passthrough = []
         #: op_id -> Tool, in display order (plan §2.6).
         self.tools = {}
         for tool_class in TOOL_CLASSES:
@@ -55,17 +67,27 @@ class AdjustmentPanel(Gtk.Box):
     # --- recipe I/O -------------------------------------------------------
 
     def set_recipe(self, recipe):
-        """Show ``recipe``; ValueError when an op has no tool. Never emits.
+        """Show ``recipe``; ValueError when an op is neither registered
+        nor a tool's op. Never emits.
 
-        Tools whose op is absent get ``set_params(None)`` (their off
-        state). Every widget update runs under the tool's ``_loading``
-        guard, so no handler can echo a change back out.
+        An op in ``ops.REGISTRY`` whose id has no panel tool is kept
+        in ``self._passthrough`` (issue #75 seam) instead of raising;
+        ``get_recipe`` puts it back. Tools whose op is absent get
+        ``set_params(None)`` (their off state). Every widget update
+        runs under the tool's ``_loading`` guard, so no handler can
+        echo a change back out.
         """
+        passthrough = []
         for op in recipe.ops:
-            if op["op"] not in self.tools:
+            if op["op"] in self.tools:
+                continue
+            if op["op"] in ops.REGISTRY:
+                passthrough.append(copy.deepcopy(op))
+            else:
                 raise ValueError(f"no AdjustmentPanel tool for op {op['op']!r}")
         self._source = recipe.source
         self._output = dict(recipe.output)
+        self._passthrough = passthrough
         present = {op["op"]: op for op in recipe.ops}
         for op_id, tool in self.tools.items():
             params = present.get(op_id)
@@ -81,7 +103,11 @@ class AdjustmentPanel(Gtk.Box):
                 )
 
     def get_recipe(self):
-        """NEW Recipe: ops in ops.CANONICAL_ORDER; source/output of set_recipe."""
+        """NEW Recipe: ops in ops.CANONICAL_ORDER; source/output of set_recipe.
+
+        Tool ops plus the passthrough ops set_recipe kept (issue #75
+        seam), sorted into ``ops.CANONICAL_ORDER``.
+        """
         ops_list = [
             op
             for op_id in ops.CANONICAL_ORDER
@@ -89,7 +115,41 @@ class AdjustmentPanel(Gtk.Box):
             for op in [self.tools[op_id].get_op()]
             if op is not None
         ]
+        ops_list.extend(copy.deepcopy(op) for op in self._passthrough)
+        ops_list.sort(key=lambda op: ops.CANONICAL_ORDER.index(op["op"]))
         return Recipe(ops=ops_list, source=self._source, output=self._output)
+
+    def passthrough_ops(self):
+        """Deep copies of the kept registered ops (issue #75 seam).
+
+        The ops ``set_recipe`` found in ``ops.REGISTRY`` but no panel
+        tool owns; mutating the result never touches the panel.
+        """
+        return [copy.deepcopy(op) for op in self._passthrough]
+
+    def has_tool(self, op_id):
+        """True when a panel tool edits ``op_id``."""
+        return op_id in self.tools
+
+    def focus_tool(self, op_id):
+        """Put the keyboard focus on ``op_id``'s tool; False when there is none.
+
+        Grabs focus on the tool's first row so the enclosing
+        ScrolledWindow scrolls to it, and marks that tool's rows with
+        the ``guide-focus`` CSS class, removing it from every other
+        tool's rows.
+        """
+        tool = self.tools.get(op_id)
+        if tool is None:
+            return False
+        for other in self.tools.values():
+            for row in other.rows:
+                row.remove_css_class("guide-focus")
+        for row in tool.rows:
+            row.add_css_class("guide-focus")
+        if tool.rows:
+            tool.rows[0].grab_focus()
+        return True
 
     def set_source_image(self, image):
         """Feed the levels histogram (a PIL image or None); never emits."""
