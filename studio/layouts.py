@@ -13,7 +13,9 @@ headlessly. The preview window owns all widget wiring. File names are
 sanitised with the same rules as ``export.sanitize_batch_name``
 (issue #105) — traversal, separators and hidden segments never
 survive — and every I/O function takes the target ``directory``
-first so tests pass a temp dir.
+first so tests pass a temp dir. The nine built-in starter layouts
+(``built_in_layouts``) are plain module data — geometry measured on
+the owner's V550, never written to disk.
 
 Issue: https://github.com/NRC2021/densilume/issues/102
 
@@ -316,6 +318,155 @@ def rename_layout(directory, old, new) -> Path:
     )
     old_path.unlink()
     return new_path
+
+
+# --- built-in layouts (issue #102 / PAR-52) ------------------------------
+
+
+def built_in_layouts() -> list:
+    """Built-in starter layouts (issue #102 / PAR-52) — measured data.
+
+    Nine ready-made layouts for the holders the owner actually uses,
+    in a fixed order: the two 35 mm strip lanes, the 120 formats and
+    the 4-up slide grid (the 35 mm holder flipped upside down at
+    register C) for the Epson holders, then the two Lomo
+    magnetic-carrier crops. Every entry has the same shape
+    ``load_layout`` returns —
+    ``{name, source, frames, notes}`` with ``frames`` a list of
+    ``(left, top, width, height)`` mm tuples — and ``source`` is
+    always ``"Transparency Unit"``.
+
+    The notes are honest labels, not marketing: measured entries say
+    so (measured on a V550 on 2026-12-01 — the fixture values are
+    pinned by tests), nominal entries say NOMINAL and tell the user
+    to nudge the boxes after loading. This is internal constant data:
+    no validation, but every call builds fresh lists/dicts/tuples so
+    callers can mutate what they get without touching this module.
+    """
+    strip_lane_1 = [
+        (1.92, 15.12 + k * 37.09, 24.82, 36.0) for k in range(6)
+    ]
+    strip_lane_2 = [
+        (38.90, 15.12 + k * 37.09, 24.82, 36.0) for k in range(6)
+    ]
+    roll_6x6 = [(4.41, 23.18 + k * 59.0, 57.19, 56.0) for k in range(3)]
+    roll_6x45 = [(4.41, 23.18 + k * 44.5, 57.19, 41.5) for k in range(4)]
+    roll_6x7 = [(4.41, 23.18 + k * 72.0, 57.19, 69.0) for k in range(3)]
+    roll_6x9 = [(4.41, 23.18 + k * 87.0, 57.19, 84.0) for k in range(2)]
+    slides_4up = [
+        (6.845, 17.594, 51.371, 51.258),
+        (6.845, 72.472, 51.371, 51.321),
+        (6.845, 127.351, 51.371, 51.258),
+        (6.845, 182.166, 51.371, 51.321),
+    ]
+    lomo_sprockets = [
+        (27.90, 10.0 + k * 37.9, 33.60, 36.0) for k in range(6)
+    ]
+    lomo_clean = [(32.30, 10.0 + k * 37.9, 24.70, 36.0) for k in range(6)]
+    return [
+        {
+            "name": "Epson 35mm strip — lane 1",
+            "source": "Transparency Unit",
+            "frames": strip_lane_1,
+            "notes": (
+                "Measured on a V550 (2026-12-01), register A, left lane. "
+                "Frame grid is NOMINAL: strip frames sit by their leader "
+                "length (measured spread about 9 mm between different "
+                "strips) — nudge the boxes after loading, or save a "
+                "layout for your own strips (same-strip repeatability "
+                "measured at 0.13 mm)."
+            ),
+        },
+        {
+            "name": "Epson 35mm strip — lane 2",
+            "source": "Transparency Unit",
+            "frames": strip_lane_2,
+            "notes": (
+                "Measured on a V550 (2026-12-01), register A, right lane. "
+                "Frame grid is NOMINAL: strip frames sit by their leader "
+                "length (measured spread about 9 mm between different "
+                "strips) — nudge the boxes after loading, or save a "
+                "layout for your own strips (same-strip repeatability "
+                "measured at 0.13 mm)."
+            ),
+        },
+        {
+            "name": "Epson 120 6×6 — 3 frames",
+            "source": "Transparency Unit",
+            "frames": roll_6x6,
+            "notes": (
+                "Measured on a V550 (2026-12-01), register B, 6×6 "
+                "format. Roll film slides to wherever its unrolled "
+                "length puts it (measured 4.9 mm between reseats) — "
+                "nudge the boxes after loading."
+            ),
+        },
+        {
+            "name": "Epson 120 6×4.5 — 4 frames",
+            "source": "Transparency Unit",
+            "frames": roll_6x45,
+            "notes": (
+                "NOMINAL, NOT MEASURED — format math on the measured "
+                "120 aperture (no 6×4.5 roll available). Roll film "
+                "slides — nudge the boxes after loading."
+            ),
+        },
+        {
+            "name": "Epson 120 6×7 — 3 frames",
+            "source": "Transparency Unit",
+            "frames": roll_6x7,
+            "notes": (
+                "NOMINAL, NOT MEASURED — format math on the measured "
+                "120 aperture (no 6×7 roll available). Roll film "
+                "slides — nudge the boxes after loading."
+            ),
+        },
+        {
+            "name": "Epson 120 6×9 — 2 frames",
+            "source": "Transparency Unit",
+            "frames": roll_6x9,
+            "notes": (
+                "NOMINAL, NOT MEASURED — format math on the measured "
+                "120 aperture (no 6×9 roll available). Roll film "
+                "slides — nudge the boxes after loading."
+            ),
+        },
+        {
+            "name": "Epson 4-up mounted slides",
+            "source": "Transparency Unit",
+            "frames": slides_4up,
+            "notes": (
+                "Measured on a V550 (2026-12-01), register C — the "
+                "35mm holder flipped upside down. The boxes cover the "
+                "whole 50 mm mount window: crop tighter to the image "
+                "after loading if your slides are mounted consistently."
+            ),
+        },
+        {
+            "name": "Lomo 35mm — sprockets (full-bleed)",
+            "source": "Transparency Unit",
+            "frames": lomo_sprockets,
+            "notes": (
+                "The contact-sheet look: the whole strip width "
+                "including both perforation rails. NOMINAL — the "
+                "magnetic carrier has no register (measured scatter "
+                "about 8 × 11 mm per load, threading and placement "
+                "coupled): the boxes are a starting grid; nudge after "
+                "loading, or save your own layout."
+            ),
+        },
+        {
+            "name": "Lomo 35mm — clean frames",
+            "source": "Transparency Unit",
+            "frames": lomo_clean,
+            "notes": (
+                "Clean crops of the image area only. NOMINAL — the "
+                "magnetic carrier has no register (measured scatter "
+                "about 8 × 11 mm per load): the boxes are a starting "
+                "grid; nudge after loading, or save your own layout."
+            ),
+        },
+    ]
 
 
 # --- geometry ------------------------------------------------------------

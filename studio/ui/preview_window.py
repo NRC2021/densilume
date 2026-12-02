@@ -101,6 +101,16 @@ DEFAULT_OFFSET = -40
 #: in the current view.
 NEW_EXPOSURE_MM = (36.0, 24.0)
 
+#: Dropdown suffix marking the built-in starter layouts (issue #102).
+BUILT_IN_SUFFIX = " (built-in)"
+
+#: Honest status for rename/delete attempts on a built-in — they are
+#: module data, not user files (issue #102).
+BUILT_IN_PROTECTED_STATUS = (
+    "Built-in layouts can't be renamed or deleted — load it and use "
+    "Save… to keep your own copy."
+)
+
 #: Test Scan products in the DISPOSABLE cache directory. The raw
 #: capture is never adjusted in place; when the exposure sets software
 #: adjustments the result is written to ``*_test.tiff`` and shown.
@@ -250,6 +260,19 @@ def _source_bounds(source):
     if source == "Transparency Unit":
         return (acquire.TPU_MAX_X_MM, acquire.TPU_MAX_Y_MM)
     return (acquire.PLATEN_MAX_X_MM, acquire.PLATEN_MAX_Y_MM)
+
+
+def _built_in_layout(name):
+    """The built-in layout dict named ``name`` (issue #102).
+
+    Raises ``ValueError`` when no built-in carries that name — the
+    same contract as ``layouts.load_layout`` — so the load path
+    treats user and built-in layouts identically.
+    """
+    for entry in layouts.built_in_layouts():
+        if entry["name"] == name:
+            return entry
+    raise ValueError(f"built-in layout {name!r} not found")
 
 
 def _set_accessible_label(widget, label):
@@ -505,7 +528,7 @@ class PreviewWindow(Adw.Window):
         layouts_label.add_css_class("dim-label")
         toolbar.append(layouts_label)
 
-        self._layout_names = []
+        self._layout_entries = []
         self._layout_dropdown = Gtk.DropDown()
         self._layout_dropdown.set_size_request(150, -1)
         self._layout_dropdown.set_tooltip_text(
@@ -1113,27 +1136,44 @@ class PreviewWindow(Adw.Window):
     # --- saved frame layouts (issue #102 / PAR-52) ----------------------
 
     def _refresh_layouts_dropdown(self):
-        """Reload the saved-layout names into the dropdown (issue #102)."""
-        previous = self._selected_layout_name()
-        self._layout_names = layouts.list_layouts(self._layout_dir)
+        """Reload the layouts into the dropdown (issue #102).
+
+        User layouts come first (``layouts.list_layouts``), then the
+        built-in starter layouts (``layouts.built_in_layouts``) in
+        order, each displayed with a `` (built-in)`` suffix. The
+        previous selection is kept when its entry is still present.
+        """
+        previous = self._selected_layout()
+        user_names = layouts.list_layouts(self._layout_dir)
+        self._layout_entries = [("user", name) for name in user_names]
+        self._layout_entries += [
+            ("built-in", entry["name"]) for entry in layouts.built_in_layouts()
+        ]
         model = Gtk.StringList()
-        for name in self._layout_names:
-            model.append(name)
+        for kind, name in self._layout_entries:
+            model.append(
+                f"{name}{BUILT_IN_SUFFIX}" if kind == "built-in" else name
+            )
         self._layout_dropdown.set_model(model)
-        if self._layout_names:
+        if self._layout_entries:
             try:
-                index = self._layout_names.index(previous)
+                index = self._layout_entries.index(previous)
             except ValueError:
                 index = 0
             self._layout_dropdown.set_selected(index)
         else:
             self._layout_dropdown.set_selected(Gtk.INVALID_LIST_POSITION)
 
-    def _selected_layout_name(self):
-        """Display name chosen in the Layouts dropdown, or None."""
+    def _selected_layout(self):
+        """``(kind, name)`` of the chosen layout, or None (issue #102).
+
+        ``kind`` is ``"user"`` (a layout file on disk) or ``"built-in"``
+        (one of ``layouts.built_in_layouts``); ``name`` is the layout's
+        own display name, without the dropdown's suffix.
+        """
         index = self._layout_dropdown.get_selected()
-        if 0 <= index < len(self._layout_names):
-            return self._layout_names[index]
+        if 0 <= index < len(self._layout_entries):
+            return self._layout_entries[index]
         return None
 
     def _on_layout_save_clicked(self, button):
@@ -1151,11 +1191,14 @@ class PreviewWindow(Adw.Window):
 
     def _on_layout_rename_clicked(self, button):
         """"Rename…": ask for a new name for the chosen layout."""
-        name = self._selected_layout_name()
-        if name is None:
+        selected = self._selected_layout()
+        if selected is None:
             self.set_status("Select a layout to rename first.")
             return
-        self._open_layout_dialog("rename", initial=name).present()
+        if selected[0] == "built-in":
+            self.set_status(BUILT_IN_PROTECTED_STATUS)
+            return
+        self._open_layout_dialog("rename", initial=selected[1]).present()
 
     def _on_layout_delete_clicked(self, button):
         """"Delete": remove the chosen layout (no confirmation needed)."""
@@ -1253,14 +1296,15 @@ class PreviewWindow(Adw.Window):
     def _load_selected_layout(self):
         """Load the chosen layout's frames as fresh exposures.
 
+        Works for user and built-in layouts alike (issue #102).
         Requires a live preview (layouts are placed in preview
         millimetres). Each frame is clamped to the source's scan area,
         mapped mm -> preview px at the computed per-axis DPI and made
         a fresh exposure — per-exposure settings reset to defaults by
         design (layouts persist GEOMETRY only).
         """
-        name = self._selected_layout_name()
-        if name is None:
+        selected = self._selected_layout()
+        if selected is None:
             self.set_status("Select a layout to load first.")
             return
         if (
@@ -1272,8 +1316,12 @@ class PreviewWindow(Adw.Window):
                 "millimetres."
             )
             return
+        kind, name = selected
         try:
-            layout = layouts.load_layout(self._layout_dir, name)
+            if kind == "built-in":
+                layout = _built_in_layout(name)
+            else:
+                layout = layouts.load_layout(self._layout_dir, name)
         except ValueError as exc:
             self.set_status(f"Could not load the layout: {exc}")
             return
@@ -1312,26 +1360,33 @@ class PreviewWindow(Adw.Window):
 
     def _rename_layout_to(self, new_name):
         """Rename the chosen layout to ``new_name`` (issue #102)."""
-        old = self._selected_layout_name()
+        old = self._selected_layout()
         if old is None:
             self.set_status("Select a layout to rename first.")
             return
+        if old[0] == "built-in":
+            self.set_status(BUILT_IN_PROTECTED_STATUS)
+            return
         try:
-            layouts.rename_layout(self._layout_dir, old, new_name)
+            layouts.rename_layout(self._layout_dir, old[1], new_name)
         except ValueError as exc:
             self.set_status(f"Could not rename the layout: {exc}")
             return
         self._refresh_layouts_dropdown()
         self.set_status(
-            f'Layout "{old}" renamed to "{str(new_name).strip()}".'
+            f'Layout "{old[1]}" renamed to "{str(new_name).strip()}".'
         )
 
     def _delete_selected_layout(self):
         """Delete the chosen layout — never the scans themselves."""
-        name = self._selected_layout_name()
-        if name is None:
+        selected = self._selected_layout()
+        if selected is None:
             self.set_status("Select a layout to delete first.")
             return
+        if selected[0] == "built-in":
+            self.set_status(BUILT_IN_PROTECTED_STATUS)
+            return
+        name = selected[1]
         try:
             removed = layouts.delete_layout(self._layout_dir, name)
         except ValueError as exc:
