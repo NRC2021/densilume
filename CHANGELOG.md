@@ -59,6 +59,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   noted and not archived). 34 new tests (`test_recipe`,
   `test_export_recipe`, `test_preview_window`, `test_recipe_reopen`).
 
+- **Live adjustment preview in the Preview window** (GitHub #73,
+  PAR-03). The six software adjustments (levels/histogram, film
+  profile, sharpen, grain, Smart Heal + sensitivity, white balance)
+  move into a reusable `Adjustments` panel (`studio/ui/adjust_panel.py`,
+  one module per op in `studio/ui/tools/`) that edits one recipe and
+  emits `changed` on every user edit. Moving a control updates the
+  selected exposure's box on the preview about a tenth of a second
+  after you stop — with NO scan — through the GTK-free debounced
+  `LivePreviewController` (120 ms debounce, generation-checked stale
+  results dropped) and a canvas overlay: no second render, the canvas
+  draws before/after itself. New `View:` toolbar buttons `After` /
+  `Before` / `Split` (plus a `\` key flip) choose what the box shows;
+  an identity recipe clears the overlay without rendering, a failed
+  render reports `Live preview failed: …` honestly, and a Smart Heal
+  preview is labelled `Approximate preview; the final render runs at
+  full resolution.` The exposure dict stays the source of truth for
+  scanning (the panel writes back through
+  `recipe.exposure_settings_from_recipe()`), so Test Scan, Scan
+  Selected Exposures, split scans and Scan & Archive are unchanged
+  and the golden test still pins the output bytes byte-identically.
+  42 new tests; suite 680 OK.
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
@@ -177,6 +199,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   visibly sharper than sagging film — user experience, not a spec
   claim) but no register (~8 × 11 mm scatter per load). 10 new tests
   (6 pure + 4 GUI wiring), suite 518 OK.
+
+- The preview window's adjustment rows (levels/histogram, film
+  profile, sharpen, grain, Smart Heal + sensitivity, white balance)
+  moved out of the `Exposure Settings` group into the reusable
+  `Adjustments` panel (GitHub #73, PAR-03); `Exposure Settings` keeps
+  the CAPTURE settings (brightness, contrast, multi-pass,
+  multi-sampling) with their split-mode and multi-sampling greying
+  logic unchanged. The rows' visual order and every existing UI
+  string are unchanged. Plan decision 9 (flagged): with Smart Heal
+  switched off, reselecting an exposure shows the default sensitivity
+  (50) instead of the stored value — the exposure dict keeps its old
+  `heal_sensitivity`, because the inverse writes it only when the op
+  is present.
 
 ### Governance
 

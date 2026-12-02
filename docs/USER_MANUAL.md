@@ -411,12 +411,12 @@ places a 36 × 24 mm box centered in the current view. The count at
 the bottom right always equals the list length. Clicking a row (or a
 box) selects the exposure — on the canvas and in the settings below.
 
-**Per-exposure settings (always visible).** The `Exposure Settings`
-group is always shown — with nothing selected it greys out and says
-`Select an exposure (or add one) to adjust its settings.` With a
-selection it names the exposure being edited and notes that
-adjustments are written to NEW files at scan time — originals are
-never modified:
+**Per-exposure settings (always visible).** The sidebar splits into
+two groups. `Exposure Settings` holds the CAPTURE settings; it is
+always shown — with nothing selected it greys out and says `Select an
+exposure (or add one) to adjust its settings.` With a selection it
+names the exposure being edited and notes that adjustments are
+written to NEW files at scan time — originals are never modified:
 
 - `Brightness` and `Contrast` — capture shifts (−100..100) for this
   exposure only (not applied in `Scan once, split into exposures`
@@ -452,6 +452,27 @@ never modified:
   in "Scan once, split into exposures" mode — multi-sampling needs
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
+
+`Adjustments` holds the six SOFTWARE adjustments — the `Levels` card,
+`Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal` (with
+`Heal sensitivity`) and `White balance` — in the order listed below.
+
+**Live adjustment preview.** Moving any Adjustments control updates
+the selected exposure's box on the preview about a tenth of a second
+after you stop moving it — with NO scan: the live result is drawn as
+an overlay inside that exposure's box. The `View:` toolbar buttons —
+`After` (the default), `Before` and `Split` (left half without
+adjustments, right half with them) — choose what the box shows, and
+the `\` key flips Before ↔ After (from Split it goes to Before).
+Adjustments still run at scan time in a fixed order — smart heal →
+white balance → film profile → levels → grain reduction → sharpen —
+each on a NEW image; with none set, no adjusted file is produced, and
+with adjustments set the scan writes them to a NEW
+`<stem>_exposureNN_adjusted.tiff` — originals are never modified. If
+a live render fails, the status says `Live preview failed: …` and the
+box falls back to the unadjusted preview; scanning itself is
+unaffected.
+
 - `Levels — drag the black / mid / white markers` — a live R/G/B
   histogram of this exposure's preview crop; the three markers set
   the black point, mid gamma and white point of a per-channel levels
@@ -475,13 +496,14 @@ never modified:
   patches). The default sensitivity is calibrated for real film;
   dense texture is skipped instead of peppered with edits.
   Restoration-grade scratch reconstruction and masks are future work
-  (backlog REST-006).
+  (backlog REST-006). While the switch is on, the row shows the note
+  `Approximate preview; the final render runs at full resolution.`:
+  the live preview runs on a downscaled crop of the exposure's box,
+  so the defects the preview finds can differ slightly from the
+  full-resolution scan — the scan itself always renders at full
+  resolution.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
-
-Adjustments run at scan time in a fixed order — smart heal → white
-balance → film profile → levels → grain reduction → sharpen — each on
-a NEW image; with none set, no adjusted file is produced.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
