@@ -17,8 +17,13 @@ here; no test in this file may ever touch a real scanner):
    ``list`` / ``clear`` from two threads (plain thread joins, no
    sleep-loop flakiness).
 
-4. ``ScannerLockTests`` — ``SCANNER_LOCK`` is really taken: a second
-   concurrent caller gets "The scanner is busy with another scan".
+4. ``ScannerLockTests`` / ``WorkerSessionLockTests`` —
+   ``SCANNER_LOCK`` is really taken and is a SESSION lock: a second
+   concurrent caller gets "The scanner is busy with another scan", and
+   the lock spans the gaps BETWEEN exposures of a session
+   (``run_jobs``' batch and the preview window's ``_exposure_worker``)
+   — a turned-away session scans nothing and every item reports the
+   busy error.
 
 Issue: https://github.com/NRC2021/densilume/issues/103
 
@@ -33,6 +38,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -49,6 +55,21 @@ import studio.hdr as hdr_module  # noqa: E402
 from studio import jobs  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+
+def _gtk_available() -> bool:
+    """The worker's module imports GTK; skip its tests when it cannot."""
+    try:
+        import studio.ui.preview_window  # noqa: F401
+
+        return True
+    except Exception:
+        return False
+
+
+GTK_AVAILABLE = _gtk_available()
+if GTK_AVAILABLE:
+    from studio.ui.preview_window import PreviewWindow  # noqa: E402
 
 
 def make_scratch_dir() -> Path:
@@ -86,6 +107,24 @@ def write_frame_tiff(path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (40, 30), (100, 120, 140)).save(path, format="TIFF")
     return path
+
+
+def pump_until(predicate, timeout=5.0):
+    """Pump the GLib main loop (non-blocking) until predicate() is true.
+
+    The idle callbacks the worker queues need a pump to land; no
+    display and no widgets are involved.
+    """
+    from gi.repository import GLib
+
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.001)
+    return True
 
 
 class BlockGate:
@@ -447,6 +486,166 @@ class ScannerLockTests(_JobsTestCase):
         self.assertTrue(first["result"]["ok"], first["result"]["error"])
         self.assertTrue((self.tmp / "first.tiff").is_file())
         self.assertFalse((self.tmp / "second.tiff").exists())
+
+    def test_run_jobs_holds_the_lock_between_exposures(self):
+        """A batch lock spans the GAPS between exposures (issue #103)."""
+        pause = threading.Event()
+        resumed = threading.Event()
+        batch = {}
+
+        def progress(done, total, result):
+            if done == 1:
+                pause.set()
+                resumed.wait(10.0)
+
+        def session():
+            batch["results"] = jobs.run_jobs(
+                [
+                    jobs.ScanJob(
+                        name="roll",
+                        exposures=[make_exposure() for _ in range(3)],
+                        output={"dir": str(self.tmp)},
+                    )
+                ],
+                progress=progress,
+            )
+
+        thread = threading.Thread(target=session)
+        thread.start()
+        self.assertTrue(pause.wait(10.0), "the batch never reached exposure 2")
+
+        # Exposure 1 is done and exposure 2 has not started — the
+        # scanner is STILL the batch's.
+        self.assertTrue(jobs.SCANNER_LOCK.locked())
+        intruder = jobs.run_exposure(
+            make_exposure(), str(self.tmp), "intruder", {"depth": "8"}
+        )
+        self.assertFalse(intruder["ok"])
+        self.assertEqual(intruder["error"], jobs.SCANNER_BUSY_ERROR)
+        self.assertEqual(intruder["files"], [])
+
+        resumed.set()
+        thread.join(10.0)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(self.scan_calls), 3)  # the intruder scanned nothing
+        self.assertEqual(len(batch["results"]), 3)
+        self.assertTrue(all(result["ok"] for result in batch["results"]))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+
+
+class FakeWorker:
+    """Just enough of PreviewWindow for ``_exposure_worker`` (issue #103).
+
+    The worker touches only these attributes, so its session logic is
+    testable headless — no widgets, no display, no scanner.
+    """
+
+    def __init__(self):
+        self._stop_requested = False
+        self.statuses = []
+        self.sessions = []
+        self._batch_index = 0
+
+    def set_status(self, text):
+        self.statuses.append(text)
+
+    def _reserve_batch_index(self, batch):
+        self._batch_index += 1
+        return self._batch_index
+
+    def _exposure_session_done(self, outputs, errors, info):
+        self.sessions.append((outputs, errors, info))
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class WorkerSessionLockTests(_JobsTestCase):
+    """``_exposure_worker`` holds SCANNER_LOCK for its whole loop (#103).
+
+    The lock is a SESSION lock: it spans the gaps between exposures, so
+    a concurrent one-shot scan is turned away between frames — not only
+    while a frame is being scanned. Driven deterministically: the
+    worker pauses in the inter-exposure gap on a gate, the test probes
+    the scanner from the main thread, then opens the gate.
+    """
+
+    def run_worker(self, window, count=3, batch_name="Lock2026"):
+        """Start ``_exposure_worker`` on ``window`` in a thread."""
+        selected = [(n, make_exposure(brightness=n)) for n in range(count)]
+        thread = threading.Thread(
+            target=PreviewWindow._exposure_worker,
+            args=(
+                window,
+                selected,
+                str(self.tmp),
+                "roll",
+                "8",
+                400,
+                "Flatbed",
+                None,
+                (200.0, 300.0),
+                batch_name,
+            ),
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def test_the_lock_spans_the_gap_between_exposures(self):
+        window = FakeWorker()
+        pause = threading.Event()
+        resumed = threading.Event()
+        reserves = {"count": 0}
+
+        def reserve(batch):
+            reserves["count"] += 1
+            if reserves["count"] == 2:
+                # Exactly the gap between exposure 1 and exposure 2.
+                pause.set()
+                resumed.wait(10.0)
+            return reserves["count"]
+
+        window._reserve_batch_index = reserve
+        thread = self.run_worker(window)
+        self.assertTrue(
+            pause.wait(10.0), "the session never reached exposure 2"
+        )
+
+        # The session holds the scanner BETWEEN exposures — a one-shot
+        # caller must NOT get in here.
+        self.assertTrue(jobs.SCANNER_LOCK.locked())
+        intruder = jobs.run_exposure(
+            make_exposure(), str(self.tmp), "intruder", {"depth": "8"}
+        )
+        self.assertFalse(intruder["ok"])
+        self.assertEqual(intruder["error"], jobs.SCANNER_BUSY_ERROR)
+
+        resumed.set()
+        thread.join(10.0)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(self.scan_calls), 3)  # the intruder scanned nothing
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+
+    def test_a_turned_away_session_scans_nothing_and_reports_every_item(self):
+        self.assertTrue(jobs.SCANNER_LOCK.acquire(blocking=False))
+        window = FakeWorker()
+        try:
+            thread = self.run_worker(window, count=3, batch_name="")
+            thread.join(10.0)  # the session runs while the lock is held
+        finally:
+            jobs.SCANNER_LOCK.release()
+        self.assertFalse(thread.is_alive())
+
+        # Nothing was scanned, and every item got the busy error.
+        self.assertEqual(self.scan_calls, [])
+        self.assertTrue(pump_until(lambda: window.sessions, timeout=5.0))
+        outputs, errors, info = window.sessions[0]
+        self.assertEqual(outputs, [])
+        self.assertEqual(
+            errors,
+            [(nn, jobs.SCANNER_BUSY_ERROR) for nn in (1, 2, 3)],
+        )
+        self.assertEqual(info["captures"], [])
+        self.assertFalse(info["stopped"])
 
 
 if __name__ == "__main__":

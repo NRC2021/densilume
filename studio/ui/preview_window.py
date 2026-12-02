@@ -72,7 +72,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 from PIL import Image
 
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
-from ..jobs import apply_exposure_adjustments, run_exposure, write_adjusted_outputs
+from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -2036,13 +2036,19 @@ class PreviewWindow(Adw.Window):
 
         The per-exposure body (capture per pass, multi-pass merge,
         multi-sampling, software adjustments and depth conversion)
-        moved to :func:`studio.jobs.run_exposure` (issue #103) so the
-        job manager can reuse it. This worker keeps the session: the
-        naming seam (issue #105 batches or ``{stem}_exposureNN``), the
-        honest stop between items (the scan in progress finishes, the
-        stop lands between items), the per-exposure records, and — for
+        moved to :mod:`studio.jobs` (issue #103) so the job manager can
+        reuse it. This worker keeps the session: the naming seam
+        (issue #105 batches or ``{stem}_exposureNN``), the honest stop
+        between items (the scan in progress finishes, the stop lands
+        between items), the per-exposure records, and — for
         Scan & Archive (issue #105) — the ``post`` step. One
         exposure's failure is recorded and the rest continue.
+
+        The scanner is a SESSION lock (issue #103): the whole loop
+        holds ``jobs.SCANNER_LOCK``, gaps between exposures included,
+        exactly as ``jobs.run_jobs`` holds it for a batch — so no other
+        scan slips in mid-session. A session that finds it held scans
+        NOTHING and every item reports ``jobs.SCANNER_BUSY_ERROR``.
 
         Issue: https://github.com/NRC2021/densilume/issues/55
         Issue: https://github.com/NRC2021/densilume/issues/103
@@ -2057,6 +2063,11 @@ class PreviewWindow(Adw.Window):
         multipass_used = False
         total = len(selected)
 
+        # Session lock (issue #103): held for the WHOLE loop — the
+        # gaps between exposures included — so a concurrent scan cannot
+        # slip in mid-session. Taken before the first item and released
+        # after the last one (the post step touches no scanner).
+        acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2064,29 +2075,35 @@ class PreviewWindow(Adw.Window):
                 if self._stop_requested:
                     stopped = True
                     break
-                if batch_name:
-                    # Named batch (issue #105): one persistent index
-                    # per exposure, reserved at write time.
-                    base = batch_base_name(
-                        batch_name, self._reserve_batch_index(batch_name)
+                if acquired:
+                    if batch_name:
+                        # Named batch (issue #105): one persistent index
+                        # per exposure, reserved at write time.
+                        base = batch_base_name(
+                            batch_name, self._reserve_batch_index(batch_name)
+                        )
+                    else:
+                        base = f"{stem}_exposure{nn:02d}"
+                    result = jobs._run_exposure(
+                        exposure,
+                        out_dir,
+                        base,
+                        {
+                            "depth": depth_id,
+                            "resolution": resolution,
+                            "source": source,
+                            "film_type": film_type,
+                            "index": nn,
+                            "total": total,
+                        },
+                        lambda: self._stop_requested,
+                        lambda text: GLib.idle_add(self.set_status, text),
                     )
                 else:
-                    base = f"{stem}_exposure{nn:02d}"
-                result = run_exposure(
-                    exposure,
-                    out_dir,
-                    base,
-                    {
-                        "depth": depth_id,
-                        "resolution": resolution,
-                        "source": source,
-                        "film_type": film_type,
-                        "index": nn,
-                        "total": total,
-                    },
-                    stop_check=lambda: self._stop_requested,
-                    on_status=lambda text: GLib.idle_add(self.set_status, text),
-                )
+                    # Another session holds the scanner: this session
+                    # scans NOTHING and every item reports the same
+                    # honest busy error.
+                    result = jobs.busy_result()
                 if result.get("stopped"):
                     stopped = True
                     break
@@ -2122,6 +2139,9 @@ class PreviewWindow(Adw.Window):
                 },
             )
             return
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): convert (optional) + archive
         # each finished scan. Failures never lose the scans — they are

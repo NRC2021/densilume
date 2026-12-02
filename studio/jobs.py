@@ -13,6 +13,10 @@ manager (issue #103) can reuse it:
 - :func:`run_jobs` — every exposure of every job, with an honest stop
   between items;
 - :data:`SCANNER_LOCK` — one scanner user at a time (project rule).
+  It is a SESSION lock: ``run_jobs`` holds it for a whole batch and
+  the preview window's ``_exposure_worker`` for a whole scan session
+  (gaps between exposures included); :func:`run_exposure` takes it for
+  a single one-shot exposure.
 
 Original scans are NEVER modified: every software adjustment writes a
 NEW ``*_adjusted.tiff`` and the captures stay byte-identical on disk.
@@ -39,9 +43,10 @@ from PIL import Image
 from . import acquire, depth, hdr, layouts, ops, recipe, render
 from .export import batch_base_name, reserve_batch_index
 
-#: One scanner user at a time (project rule): ``run_jobs`` holds it for
-#: a whole batch and ``run_exposure`` for a single exposure. A call
-#: that finds it held returns :data:`SCANNER_BUSY_ERROR` and scans
+#: One scanner user at a time (project rule): a SESSION lock —
+#: ``run_jobs`` holds it for a whole batch and ``_exposure_worker`` for
+#: a whole scan session; ``run_exposure`` for one one-shot exposure. A
+#: call that finds it held returns :data:`SCANNER_BUSY_ERROR` and scans
 #: nothing.
 SCANNER_LOCK = threading.Lock()
 
@@ -204,6 +209,17 @@ def _exposure_result(
     }
 
 
+def busy_result():
+    """The per-exposure record of a caller the scanner turned away.
+
+    Same shape as every other record (see :func:`run_exposure`); the
+    ``error`` is :data:`SCANNER_BUSY_ERROR` and NOTHING was scanned.
+    Sessions use it per item when another session holds
+    :data:`SCANNER_LOCK` (issue #103).
+    """
+    return _exposure_result(error=SCANNER_BUSY_ERROR)
+
+
 def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
     """One exposure: capture -> merge -> adjust -> depth (issue #103).
 
@@ -212,8 +228,11 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
     ``acquire.scan_frames`` call for multi-sampling), the merge into
     the session's target, the software adjustments to a NEW
     ``<base>_adjusted.tiff`` and the depth conversion. The caller holds
-    :data:`SCANNER_LOCK`. Never raises — every failure becomes
-    ``result["error"]`` and one exposure's failure never stops the rest.
+    :data:`SCANNER_LOCK` (a whole session takes it once for its loop —
+    ``run_jobs``' batch, the preview worker's session — instead of
+    taking and releasing it per exposure). Never raises — every
+    failure becomes ``result["error"]`` and one exposure's failure
+    never stops the rest.
     """
     result = _exposure_result()
     try:
@@ -413,19 +432,23 @@ def run_exposure(exposure, out_dir, base_name, options, stop_check=None, on_stat
     first one — a file being written is never cut. ``on_status`` gets
     the plain narration strings.
 
-    Takes :data:`SCANNER_LOCK`; when it is already held the call scans
-    nothing and returns the busy error. Returns one record per
-    exposure with the contract keys ``ok`` (bool), ``files`` (the kept
-    output files routed onward), ``adjusted`` (the ``_adjusted`` TIFF
-    or None), ``sidecar`` (the recipe sidecar or None) and ``error``
-    (the plain failure sentence or None), plus the session detail
-    ``capture``, ``summary``, ``multisample``, ``multipass``,
+    Takes :data:`SCANNER_LOCK` for the single exposure — one-shot
+    callers get mutual exclusion for free. A caller that already runs
+    inside a session (which holds :data:`SCANNER_LOCK` for its whole
+    loop) must call :func:`_run_exposure` instead, or the call deadlocks
+    on the non-reentrant lock. When the lock is already held the call
+    scans nothing and returns :func:`busy_result`. Returns one record
+    per exposure with the contract keys ``ok`` (bool), ``files`` (the
+    kept output files routed onward), ``adjusted`` (the ``_adjusted``
+    TIFF or None), ``sidecar`` (the recipe sidecar or None) and
+    ``error`` (the plain failure sentence or None), plus the session
+    detail ``capture``, ``summary``, ``multisample``, ``multipass``,
     ``sidecar_error`` and ``stopped``.
 
     Issue: https://github.com/NRC2021/densilume/issues/103
     """
     if not SCANNER_LOCK.acquire(blocking=False):
-        return _exposure_result(error=SCANNER_BUSY_ERROR)
+        return busy_result()
     try:
         return _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status)
     finally:
@@ -511,15 +534,17 @@ class JobQueue:
 def run_jobs(jobs, stop_check=None, progress=None) -> list:
     """Run every exposure of every job; return their records (issue #103).
 
-    Holds :data:`SCANNER_LOCK` for the whole batch — a second caller
-    gets ``[{ok: False, error: <busy>}]`` and scans nothing. The stop
+    Holds :data:`SCANNER_LOCK` for the whole batch — every exposure,
+    the gaps between them included — so a concurrent scanner session
+    cannot slip in between frames; a second caller gets
+    ``[busy_result()]`` and scans nothing. The stop
     is honest and checked BETWEEN exposures (a file being written is
     never cut): the results collected so far come back. One
     exposure's failure is recorded and the rest continue. ``progress``
     is called after each exposure as ``progress(done, total, result)``.
     """
     if not SCANNER_LOCK.acquire(blocking=False):
-        return [_exposure_result(error=SCANNER_BUSY_ERROR)]
+        return [busy_result()]
     try:
         results = []
         all_jobs = list(jobs or ())
