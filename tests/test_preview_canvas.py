@@ -1,4 +1,4 @@
-"""Issues #46/#55 — the preview canvas and its pure geometry helpers.
+"""Issues #46/#55/#73 — the preview canvas, its geometry and live overlay.
 
 Two layers, scanner never involved (a hard project constraint — no
 test may ever touch the real V550):
@@ -21,8 +21,13 @@ test may ever touch the real V550):
 The preview-window flow (detection, per-exposure settings, Test Scan,
 the per-exposure scan session) lives in tests/test_preview_window.py.
 
+3. ``CompareLayoutTests`` / ``OverlayTests`` (issue #73) — the pure
+   before/after/split overlay placement math and the canvas's overlay
+   state (set/clear/get, compare mode validation, ``pil_to_texture``).
+
 Issue: https://github.com/NRC2021/densilume/issues/46
 Issue: https://github.com/NRC2021/densilume/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/73
 
 Run from the repo root:
 
@@ -69,6 +74,7 @@ TALL_PX = (1072, 3815)
 
 if GTK_AVAILABLE:
     from studio.ui.preview_canvas import (
+        COMPARE_MODES,
         FALLBACK_HEIGHT,
         FALLBACK_WIDTH,
         MAX_ZOOM,
@@ -76,10 +82,12 @@ if GTK_AVAILABLE:
         MIN_ZOOM,
         PreviewCanvas,
         TOOL_MODES,
+        compare_layout,
         format_exposure_label,
         hit_test_exposures,
         hit_test_handles,
         mm_to_scan_area_v2,
+        pil_to_texture,
         preview_to_widget,
         px_to_mm_v2,
         rubber_band,
@@ -563,6 +571,112 @@ class PreviewCanvasTests(_DisplayTestCase):
         handled = canvas._on_key_pressed(None, Gdk.KEY_Delete, 0, 0)
         self.assertTrue(handled)
         self.assertEqual(canvas.exposures, [])
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class CompareLayoutTests(unittest.TestCase):
+    """Pure before/after/split overlay placement (issue #73, plan §2.7)."""
+
+    BOX = (100.0, 50.0, 300.0, 200.0)
+    ZOOM = 2.0
+    PAN = (10.0, 20.0)
+
+    def widget_box(self):
+        x, y = preview_to_widget((self.BOX[0], self.BOX[1]), self.ZOOM, self.PAN)
+        x1, y1 = preview_to_widget((self.BOX[2], self.BOX[3]), self.ZOOM, self.PAN)
+        return (x, y, x1 - x, y1 - y)
+
+    def test_before_draws_nothing(self):
+        self.assertIsNone(compare_layout(self.BOX, self.ZOOM, self.PAN, "before"))
+
+    def test_after_is_the_whole_box_in_widget_space(self):
+        layout = compare_layout(self.BOX, self.ZOOM, self.PAN, "after")
+        expected = self.widget_box()
+        self.assertEqual(layout["image"], expected)
+        self.assertEqual(layout["clip"], expected)
+        self.assertIsNone(layout["divider"])
+
+    def test_split_clips_the_right_half_with_a_centre_divider(self):
+        layout = compare_layout(self.BOX, self.ZOOM, self.PAN, "split")
+        x, y, w, h = self.widget_box()
+        self.assertEqual(layout["image"], (x, y, w, h))
+        # Right half only: clip starts at the box's vertical centre.
+        divider = x + w / 2.0
+        self.assertAlmostEqual(layout["divider"], divider)
+        self.assertAlmostEqual(layout["clip"][0], divider)
+        self.assertAlmostEqual(layout["clip"][2], w / 2.0)
+        self.assertEqual(layout["clip"][1], y)
+        self.assertEqual(layout["clip"][3], h)
+
+    def test_unknown_mode_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            compare_layout(self.BOX, self.ZOOM, self.PAN, "bogus")
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class OverlayTests(_DisplayTestCase):
+    """Canvas overlay state and PIL texture conversion (issue #73)."""
+
+    BOX = (100.0, 50.0, 300.0, 200.0)
+
+    def make_canvas(self):
+        canvas = PreviewCanvas()
+        canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return canvas
+
+    def test_default_compare_mode_is_after(self):
+        self.assertEqual(PreviewCanvas().get_compare_mode(), "after")
+        self.assertEqual(self.make_canvas().get_compare_mode(), "after")
+
+    def test_set_compare_mode_validates(self):
+        canvas = self.make_canvas()
+        with self.assertRaises(ValueError):
+            canvas.set_compare_mode("bogus")
+        canvas.set_compare_mode("split")
+        self.assertEqual(canvas.get_compare_mode(), "split")
+        self.assertIn(canvas.get_compare_mode(), COMPARE_MODES)
+
+    def test_overlay_round_trips_through_get_overlay(self):
+        from PIL import Image
+
+        canvas = self.make_canvas()
+        texture = pil_to_texture(Image.new("RGB", (4, 4)))
+        canvas.set_overlay(texture, self.BOX)
+        stored_texture, stored_box = canvas.get_overlay()
+        self.assertIs(stored_texture, texture)
+        self.assertEqual(stored_box, self.BOX)
+        canvas.clear_overlay()
+        self.assertIsNone(canvas.get_overlay())
+
+    def test_set_overlay_with_none_clears(self):
+        from PIL import Image
+
+        canvas = self.make_canvas()
+        canvas.set_overlay(pil_to_texture(Image.new("RGB", (2, 2))), self.BOX)
+        canvas.set_overlay(None, self.BOX)
+        self.assertIsNone(canvas.get_overlay())
+
+    def test_set_preview_clears_the_overlay(self):
+        from PIL import Image
+
+        canvas = self.make_canvas()
+        canvas.set_overlay(pil_to_texture(Image.new("RGB", (2, 2))), self.BOX)
+        canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        self.assertIsNone(canvas.get_overlay())
+
+    def test_pil_to_texture_rgb_size(self):
+        from PIL import Image
+
+        texture = pil_to_texture(Image.new("RGB", (7, 5)))
+        self.assertEqual(texture.get_width(), 7)
+        self.assertEqual(texture.get_height(), 5)
+
+    def test_pil_to_texture_converts_mode_l_without_error(self):
+        from PIL import Image
+
+        texture = pil_to_texture(Image.new("L", (3, 2)))
+        self.assertEqual(texture.get_width(), 3)
+        self.assertEqual(texture.get_height(), 2)
 
 
 if __name__ == "__main__":

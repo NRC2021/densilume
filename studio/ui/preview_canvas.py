@@ -56,7 +56,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
 
-from gi.repository import Gdk, Graphene, Gsk, Gtk
+from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk
 
 #: Disposable preview cache location. The preview is NOT an original
 #: scan; it is rewritten on every Preview click.
@@ -248,6 +248,43 @@ def preview_to_widget(point, zoom, pan):
     )
 
 
+COMPARE_MODES = ("after", "before", "split")
+
+
+def pil_to_texture(image):
+    """Convert a PIL image to an RGB ``Gdk.MemoryTexture`` without a temp file."""
+    rgb = image.convert("RGB") if image.mode != "RGB" else image
+    width, height = rgb.size
+    return Gdk.MemoryTexture.new(
+        width,
+        height,
+        Gdk.MemoryFormat.R8G8B8,
+        GLib.Bytes.new(rgb.tobytes()),
+        width * 3,
+    )
+
+
+def compare_layout(px_box, zoom, pan, mode):
+    """Widget-space placement of the live overlay. Pure; ValueError on an unknown mode.
+
+    "before" -> None. "after" -> {"image": r, "clip": r, "divider": None} where r is the
+    box as (x, y, w, h). "split" -> {"image": r, "clip": right half of r,
+    "divider": x of the box's vertical centre}.
+    """
+    if mode not in COMPARE_MODES:
+        raise ValueError(f"compare mode must be one of {COMPARE_MODES}, got {mode!r}")
+    if mode == "before":
+        return None
+    x, y = preview_to_widget((px_box[0], px_box[1]), zoom, pan)
+    x1, y1 = preview_to_widget((px_box[2], px_box[3]), zoom, pan)
+    rect = (x, y, x1 - x, y1 - y)
+    if mode == "after":
+        return {"image": rect, "clip": rect, "divider": None}
+    divider = x + (x1 - x) / 2.0
+    clip = (divider, y, x1 - divider, y1 - y)
+    return {"image": rect, "clip": clip, "divider": divider}
+
+
 def widget_to_preview(point, zoom, pan):
     """Widget-px point -> preview-px point (the inverse transform)."""
     zoom = float(zoom)
@@ -327,6 +364,9 @@ class PreviewCanvas(Gtk.Widget):
         self.add_css_class("preview-canvas")
 
         self._texture = None
+        self._overlay = None
+        self._overlay_box = None
+        self._compare_mode = "after"
         self._preview_px_size = None  # (width, height) preview px
         self._dpi = (400.0, 400.0)    # (xdpi, ydpi) computed, never the tag
         self._zoom = 1.0
@@ -440,6 +480,23 @@ class PreviewCanvas(Gtk.Widget):
             rect = Graphene.Rect().init(x, y, px_w * zoom, px_h * zoom)
             snapshot.append_texture(self._texture, rect)
 
+        if self._overlay is not None:
+            layout = compare_layout(
+                self._overlay_box, zoom, pan, self._compare_mode
+            )
+            if layout is not None:
+                snapshot.push_clip(Graphene.Rect().init(*layout["clip"]))
+                snapshot.append_texture(
+                    self._overlay, Graphene.Rect().init(*layout["image"])
+                )
+                snapshot.pop()
+                if layout["divider"] is not None:
+                    _x, y, _w, h = layout["image"]
+                    snapshot.append_color(
+                        Gdk.RGBA(*SELECTED_BORDER),
+                        Graphene.Rect().init(layout["divider"] - 1, y, 2, h),
+                    )
+
         # Draw order: unselected boxes, then the selected box (with
         # fill and corner handles), then the rubber band on top.
         for index, exposure in enumerate(self.exposures):
@@ -452,7 +509,8 @@ class PreviewCanvas(Gtk.Widget):
             x, y = preview_to_widget((px[0], px[1]), zoom, pan)
             x1, y1 = preview_to_widget((px[2], px[3]), zoom, pan)
             rect = Graphene.Rect().init(x, y, x1 - x, y1 - y)
-            snapshot.append_color(Gdk.RGBA(*SELECTED_FILL), rect)
+            if self._overlay is None:
+                snapshot.append_color(Gdk.RGBA(*SELECTED_FILL), rect)
             self._stroke_box(snapshot, px, zoom, pan, SELECTED_BORDER, 2.0)
             for hx, hy in ((x, y), (x1, y), (x, y1), (x1, y1)):
                 handle = Graphene.Rect().init(
@@ -489,6 +547,7 @@ class PreviewCanvas(Gtk.Widget):
         The zoom refits on the next draw (the allocation may not
         exist yet when the preview lands).
         """
+        self.clear_overlay()
         self._texture = texture
         self._preview_px_size = (int(px_size[0]), int(px_size[1]))
         self._dpi = (float(dpi[0]), float(dpi[1]))
@@ -500,6 +559,36 @@ class PreviewCanvas(Gtk.Widget):
         self._fire_exposures_changed()
         self._fire_selection_changed()
         self.queue_draw()
+
+    # --- live overlay: before / after / split (issue #73) ----------------
+
+    def set_overlay(self, texture, px_box):
+        """Show a live result over ``px_box``; None clears it."""
+        if texture is None:
+            self.clear_overlay()
+            return
+        self._overlay = texture
+        self._overlay_box = tuple(float(value) for value in px_box)
+        self.queue_draw()
+
+    def clear_overlay(self):
+        self._overlay = None
+        self._overlay_box = None
+        self.queue_draw()
+
+    def get_overlay(self):
+        if self._overlay is None:
+            return None
+        return self._overlay, self._overlay_box
+
+    def set_compare_mode(self, mode):
+        if mode not in COMPARE_MODES:
+            raise ValueError(f"compare mode must be one of {COMPARE_MODES}, got {mode!r}")
+        self._compare_mode = mode
+        self.queue_draw()
+
+    def get_compare_mode(self):
+        return self._compare_mode
 
     def get_preview_px_size(self):
         return self._preview_px_size
