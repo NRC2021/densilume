@@ -2,7 +2,9 @@
 
 Shows the ready-for-export items (from the last conversion), lets the
 user pick an output directory, and writes the original + chosen
-positive + JSON manifest + contact sheet.
+positive + JSON manifest + contact sheet. With the ``Raw archive``
+switch on (issue #112) it writes the untouched capture and its
+settings instead — no rendered positive.
 """
 
 import gi
@@ -183,6 +185,16 @@ class ExportPage(Gtk.Box):
         )
         self.append(options_frame)
 
+        # Raw archive (issue #112): an untouched capture and its
+        # settings, no rendered positive. Not restored — it is a
+        # per-export choice, not a setting.
+        self._raw_archive_row = Adw.SwitchRow(
+            title="Raw archive",
+            subtitle="Untouched capture and its settings — no rendered positive",
+        )
+        options_frame.add(self._raw_archive_row)
+        self._raw_archive_row.connect("notify::active", self._on_raw_archive_toggled)
+
         # Restored state first, then signal connections, so programmatic
         # set_active/set_value calls don't count as user changes.
         self._contact_sheet_check = Gtk.CheckButton(label="Generate contact sheet")
@@ -359,10 +371,22 @@ class ExportPage(Gtk.Box):
                     _notify(self, "Export destination set")
         dialog.destroy()
 
+    def _on_raw_archive_toggled(self, _row, _param):
+        """A raw archive needs no positive (issue #112)."""
+        self._update_export_state()
+
     def _update_export_state(self):
-        """Enable the export button when we have everything we need."""
+        """Enable the export button when we have everything we need.
+
+        A raw archive (issue #112) is the untouched capture and its
+        settings, so with the ``Raw archive`` switch on only the capture
+        is required — no rendered positive.
+        """
         has_output = getattr(self, "_output_dir", None) is not None
-        has_data = self._selected_output is not None and self._original_path is not None
+        if self._raw_archive_row.get_active():
+            has_data = self._original_path is not None
+        else:
+            has_data = self._selected_output is not None and self._original_path is not None
         self._export_button.set_sensitive(has_output and has_data and not self._exporting)
 
     def _on_export(self, button):
@@ -370,7 +394,10 @@ class ExportPage(Gtk.Box):
         if self._exporting:
             return
         output_dir = getattr(self, "_output_dir", None)
-        if not output_dir or not self._selected_output or not self._original_path:
+        raw_archive = self._raw_archive_row.get_active()
+        if not output_dir or not self._original_path:
+            return
+        if not raw_archive and not self._selected_output:
             return
 
         self._exporting = True
@@ -382,6 +409,35 @@ class ExportPage(Gtk.Box):
         # Create a timestamped subdirectory
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         archive_dir = os.path.join(output_dir, f"densilume_{timestamp}")
+
+        if raw_archive:
+            # The untouched capture and its settings — no positive to
+            # profile or contact-sheet (issue #112).
+            self._profile_note = None
+
+            def do_export():
+                try:
+                    from ..export import export_raw_archive
+
+                    result = export_raw_archive(
+                        original_path=self._original_path,
+                        output_dir=archive_dir,
+                    )
+                    GLib.idle_add(self._export_done, result, True)
+                except ImportError:
+                    GLib.idle_add(
+                        self._export_done,
+                        {"ok": False, "errors": ["Export module not yet available"]},
+                        True,
+                    )
+                except Exception as e:
+                    GLib.idle_add(
+                        self._export_done, {"ok": False, "errors": [str(e)]}, True
+                    )
+
+            thread = threading.Thread(target=do_export, daemon=True)
+            thread.start()
+            return
 
         want_contact_sheet = self._contact_sheet_check.get_active()
         jpeg_quality = int(self._quality_spin.get_value_as_int())
@@ -447,16 +503,25 @@ class ExportPage(Gtk.Box):
         thread = threading.Thread(target=do_export, daemon=True)
         thread.start()
 
-    def _export_done(self, result):
-        """Handle export completion."""
+    def _export_done(self, result, raw_archive=False):
+        """Handle export completion.
+
+        A raw-archive result (issue #112) reports the archive folder
+        and its manifest: there is no rendered positive to report.
+        """
         self._exporting = False
         self._progress_bar.set_visible(False)
         self._export_button.set_sensitive(True)
 
-        if result.get("success"):
+        ok = result.get("ok") if raw_archive else result.get("success")
+        if ok:
             manifest = result.get("manifest_path", "")
+            if raw_archive:
+                done = result.get("archive_dir", "")
+            else:
+                done = result.get("positive_path", "")
             status = (
-                f"Export complete: {result.get('positive_path', '')}\n"
+                f"Export complete: {done}\n"
                 f"Manifest: {manifest}"
             )
             if self._profile_note:

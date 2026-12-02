@@ -13,6 +13,11 @@ bad parameter and never mutates its inputs:
   recipe or a chosen subset of ops between the Edit pane and the Preview
   window.
 
+:data:`NON_TRANSFERABLE_OPS` never travel between images (decision D4,
+issue #96): ``pick_ops`` — and therefore :class:`RecipeClipboard` and
+presets saved through it — leaves them out, and a whole paste keeps the
+target's own of them.
+
 Issue: https://github.com/NRC2021/densilume/issues/75
 
 Run from the repo root:
@@ -28,14 +33,24 @@ from .recipe import Recipe
 #: Undo states kept per open file (decision E6: one history per file).
 HISTORY_LIMIT = 100
 
+#: Ops that never travel between images (decision D4, issue #96):
+#: strokes are tied to positions in one image. ``pick_ops`` — and so
+#: :class:`RecipeClipboard` and every preset saved through it — leaves
+#: them out of every transfer.
+NON_TRANSFERABLE_OPS = ("retouch",)
+
 
 def pick_ops(recipe, op_ids=None) -> list:
-    """Deep copies of the recipe's ops, in canonical order.
+    """Deep copies of the recipe's transferable ops, in canonical order.
 
-    ``op_ids=None`` selects every op. Otherwise it is an iterable of
-    ``ops.CANONICAL_ORDER`` ids (``ValueError`` for anything else); ids
-    the recipe lacks are skipped. The result is always deep-copied, so
-    the caller may mutate it without touching the recipe.
+    ``op_ids=None`` selects every transferable op. Otherwise it is an
+    iterable of ``ops.CANONICAL_ORDER`` ids (``ValueError`` for
+    anything else); ids the recipe lacks are skipped.
+    :data:`NON_TRANSFERABLE_OPS` are
+    never returned (decision D4): a recipe's strokes stay with its
+    image, so they cannot be copied onto another. The result is always
+    deep-copied, so the caller may mutate it without touching the
+    recipe.
     """
     if not isinstance(recipe, Recipe):
         raise ValueError(f"pick_ops needs a Recipe, got {recipe!r}")
@@ -58,7 +73,10 @@ def pick_ops(recipe, op_ids=None) -> list:
     # Recipe construction already enforces CANONICAL_ORDER, so the
     # recipe's own order is the canonical order.
     return [
-        copy.deepcopy(op) for op in recipe.ops if wanted is None or op["op"] in wanted
+        copy.deepcopy(op)
+        for op in recipe.ops
+        if (wanted is None or op["op"] in wanted)
+        and op["op"] not in NON_TRANSFERABLE_OPS
     ]
 
 
@@ -188,8 +206,9 @@ class RecipeClipboard:
         """Store ``pick_ops(recipe, op_ids)``; return the op count.
 
         ``op_ids=None`` marks a whole-recipe copy, whose paste replaces
-        the target's whole ops list; anything else is a partial copy
-        whose paste merges. Any copy sets :attr:`has_content`, even a
+        the target's transferable ops; anything else is a partial copy
+        whose paste merges. :data:`NON_TRANSFERABLE_OPS` are never held
+        (decision D4). Any copy sets :attr:`has_content`, even a
         whole copy of zero ops.
         """
         held = pick_ops(recipe, op_ids)
@@ -211,12 +230,24 @@ class RecipeClipboard:
         """Merge the held ops onto ``recipe``; a NEW Recipe.
 
         A whole copy replaces the ops list (``replace_all``), a partial
-        copy merges. Raises ``ValueError`` ("nothing to paste") when
-        nothing was copied.
+        copy merges. The target's own :data:`NON_TRANSFERABLE_OPS` are
+        kept even by a whole paste (decision D4: its strokes belong to
+        its image and cannot be replaced by another's settings).
+        Raises ``ValueError`` ("nothing to paste") when nothing was
+        copied.
         """
         if not self._has_content:
             raise ValueError("nothing to paste")
-        return merge_ops(recipe, self._held, replace_all=self._whole)
+        merged = merge_ops(recipe, self._held, replace_all=self._whole)
+        if self._whole:
+            own = [
+                copy.deepcopy(op)
+                for op in recipe.ops
+                if op["op"] in NON_TRANSFERABLE_OPS
+            ]
+            if own:
+                merged = merge_ops(merged, own)
+        return merged
 
     def clear(self) -> None:
         """Drop the held ops."""

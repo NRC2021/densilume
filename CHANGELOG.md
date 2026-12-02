@@ -148,6 +148,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the golden test still pins the output bytes byte-identically.
   42 new tests; suite 680 OK.
 
+- **Clone and heal brush on the Edit pane** (GitHub #96, PAR-41). The
+  canvas toolbar gains a `Retouch` group — `Off` / `Clone` / `Heal`
+  plus `Radius` and `Hardness` sliders — that paints repair strokes
+  straight into the file's recipe. `Clone` copies pixels from a source
+  spot set with Ctrl+click (a clone stroke with no source paints
+  nothing and toasts `Ctrl+click to set the clone source first`);
+  `Heal` fills the brushed area with the median of the pixels just
+  around it, through the deterministic `adjust.ring_median_fill`
+  factored out of Smart Heal (decision D3 — never the venv inpaint, so
+  replay is byte-identical in every environment). One drag paints ONE
+  stroke as exactly ONE undo step. Stroke geometry is normalised
+  (decision D2): points and offset are fractions of the image and the
+  radius a fraction of the long edge, so one recipe replays
+  byte-identically at proxy and at full resolution. Strokes are
+  file-specific (decision D4, `recipe_edit.NON_TRANSFERABLE_OPS`) and
+  never travel with copied settings or presets; a file switch resets
+  the brush and its marks. The `retouch` op runs immediately after
+  `defect_repair` in the canonical order (decision D1), so strokes act
+  on raw scan pixels, before inversion and tone. New modules:
+  `studio/ops/retouch.py` (the `retouch` op — feathered-mask clone
+  compositing and hard-mask heal fills; 500 strokes of 2000 points,
+  radius at most 25% of the long edge) and
+  `studio/ui/retouch_brush.py`. Originals are never modified: strokes
+  render into the new edited copy only. 45 new tests (`test_retouch`,
+  `test_retouch_brush`). (#96)
 - **Guided workflow stepper in the Edit pane** (GitHub #104, PAR-54).
   The `Guide` toggle in the Edit pane header opens a stepper bar that
   walks one file through ten editing steps — `Frame the photo`,
@@ -164,6 +189,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dismissed. New modules: `studio/guide_steps.py` (pure `STEPS` +
   `GuideState`) and `studio/ui/guide.py`. 26 new tests
   (`test_guide_steps`, `test_guide`). (#104)
+- **Raw archive mode** (GitHub #112, PAR-64): the untouched capture
+  plus its settings, and no rendered positive. The Export pane's
+  `Raw archive` switch (first row of `Options`; a per-export choice,
+  never remembered) archives the capture exactly as scanned — a
+  byte-identical, checksum-verified copy, its `.densilume.json`
+  sidecar when it has one, and an `export_manifest.json` with
+  `"mode": "raw-archive"`, the SHA-256 of every archived file and a
+  reproducible `render_fingerprint` (the pixel fingerprint of the
+  archived capture rendered with its settings — never the file
+  bytes), so the frame can be re-derived whenever it is needed. New
+  module `studio/raw_archive.py` (`render_fingerprint`,
+  `export_raw_archive`, `verify_archive`, `open_archive`) plus the
+  Edit-pane opener. **An archive is never written to**: an export
+  into a folder that already holds an archive is refused before
+  anything is copied, the originals are never modified, and a
+  re-edit saves BESIDE the archive as
+  `<archive>_renders/<stem>_edited.tiff` (first free `-2`, `-3`, …
+  name — never an overwrite) plus that render's own sidecar. The
+  Edit pane reopens an archive from `Open Files…`
+  (`export_manifest.json` or the folder, labelled
+  `<folder> (raw archive)`) after re-checking every archived
+  checksum — a failed check reports
+  `Archive {folder} failed its checksum check: {details}` and leaves
+  the archive closed. The
+  user manual documents the mode and states the hardware limits
+  plainly: no infrared dust removal and no 48-bit capture on this
+  scanner path (ADR-0006) — verified hardware limits, not bugs.
+  15 new tests (`test_raw_archive`, `test_raw_archive_ui`); suite
+  865 OK. (#112)
 
 ### Changed
 

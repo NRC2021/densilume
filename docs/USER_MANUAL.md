@@ -814,7 +814,8 @@ says `Open a TIFF to edit it. The original file is never changed.`
 
 Four routes lead in:
 
-- `Open Files…` at the top of the file list (TIFFs only);
+- `Open Files…` at the top of the file list (TIFFs, and raw archives —
+  see [Raw archive mode](#raw-archive-mode));
 - **Library**: select a file and click `Open in Edit`;
 - **Convert**: `Open in Edit` on the input row, or `Edit` on a result
   row to edit that run's TIFF outputs;
@@ -859,6 +860,35 @@ keys this pane adds to the `F1` shortcut list are
 `Ctrl+8 — Switch to the Edit pane`,
 `Ctrl+Z — Undo the last settings change in the Edit pane` and
 `Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane`.
+
+### The Retouch brush (clone and heal)
+
+The `Retouch` group on the canvas toolbar (beside `Before`/`After`)
+paints repair strokes onto the image. `Off`, `Clone` and `Heal` pick
+the brush; the `Radius` and `Hardness` sliders shape it.
+
+- `Off` — the starting choice: no brush, and the canvas pans and
+  zooms as usual.
+- `Clone` — copies pixels from a source spot onto the area you brush.
+  `Ctrl+click` sets the source first (a marker shows it, and the
+  brush marker follows the pointer). Brushing with no source paints
+  nothing and toasts `Ctrl+click to set the clone source first`.
+- `Heal` — fills the brushed area with the median of the pixels just
+  around it, without copying from another spot.
+- `Radius` — the brush size, 0.5% to 25% of the image's long edge.
+- `Hardness` — the brush edge: 1.0 is a hard-edged disc, 0.0 fades
+  linearly out from the centre.
+
+One drag paints one stroke, and one stroke is exactly one undo step:
+`Ctrl+Z` removes the whole stroke (see [Undo and redo](#undo-and-redo)).
+Each stroke is stored as fractions of the image rather than pixels, so
+it stays where you put it at any zoom and the saved copy renders it
+exactly as previewed. Strokes are file-specific — they never travel
+with `Copy Settings`, `Paste Settings` or a preset (see [Copy, paste
+and presets](#copy-paste-and-presets)) — and switching to another
+file resets the brush and its markers. The original file is never
+modified: a stroke is applied when `Save Edited Copy` writes its new
+files.
 
 ### Copy, paste and presets
 
@@ -964,7 +994,9 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
-   `JPEG Quality` (1–100, default 95) sets its compression.
+   `JPEG Quality` (1–100, default 95) sets its compression. The
+   first row, `Raw archive`, changes what the archive holds — see
+   [Raw archive mode](#raw-archive-mode).
 4. **`Export Archive`** — enabled once a positive is selected, the
    original is known, and a destination is chosen.
 
@@ -999,6 +1031,106 @@ and an unreadable sidecar is noted but not archived); the
 model and the 8-bit limitation note — the archive is honest about how
 the scan was made); and the **options** in effect (contact-sheet JPEG
 quality).
+
+### Raw archive mode
+
+The `Raw archive` switch — the first row of the **Options** group —
+changes what Export writes. Its subtitle says it exactly:
+`Untouched capture and its settings — no rendered positive`. It is a
+per-export choice, not a setting: it is not remembered between
+exports. With the switch on no rendered positive is needed —
+`Export Archive` enables once the original scan and a destination are
+known — and the completion status reports the archive folder where
+the positive path usually appears:
+
+```
+Export complete: {archive_dir}
+Manifest: {manifest_path}
+```
+
+A raw archive holds the capture **exactly as scanned** plus the
+settings that say how to develop it later — and **no rendered
+positive**, so the frame can be re-derived whenever it is needed:
+
+```
+densilume_<timestamp>/
+├── <original scan>.tiff     # byte-identical copy, checksum-verified
+├── <original scan>.tiff.densilume.json
+│                            # the capture's settings sidecar, when it
+│                            # has one
+└── export_manifest.json     # mode "raw-archive"
+```
+
+The manifest records the usual archive fields and adds three of its
+own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
+archived file (the manifest cannot hash itself); and
+`render_fingerprint` — the reproducible identity of the archived
+capture rendered with its settings, computed from the rendered pixels
+(never the file bytes), with the render's mode, size and applied
+steps.
+
+**An archive is never written to.** Export refuses to write into a
+folder that already holds an archive, before anything is copied, and
+the originals are never modified. When you re-edit an archive and
+save, the render goes **beside** the archive — a sibling
+`<archive>_renders/` folder — as `<name>_edited.tiff` (then
+`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus that
+render's own `.densilume.json` sidecar. The archived capture is never
+touched: a re-edit never writes a byte inside the archive. A save
+reports like any Edit-pane save with
+`Saved {render_name} and its settings`, and anything that goes wrong
+surfaces as `Could not save: {message}` — including the defensive
+refusal `archive save needs a Recipe, got {recipe!r}`, which a normal
+re-edit never triggers.
+
+**Opening an archive again.** In the Edit pane, choose `Open Files…`
+and pick the archive's `export_manifest.json` — the `Raw archives`
+filter lists them — or the archive folder itself. The pane labels the
+open document `{folder} (raw archive)` in its file list, where
+`{folder}` is the archive folder's name. A clean open shows one of
+two notes:
+
+```
+Opened the untouched capture and its saved settings from the archive.
+Opened the untouched capture from the archive; no saved settings were archived.
+```
+
+An archive with no archived settings opens with default settings,
+exactly like a TIFF without a sidecar.
+
+**The checksum check.** Before an archive opens, every file listed in
+the manifest's `checksums` is re-hashed: every archived file must
+exist and match its recorded SHA-256, the manifest must name the
+archived capture, and the archived settings (when present) must still
+load. An archive that fails any of this does not open; the pane says
+what is wrong with:
+
+```
+Archive {folder} failed its checksum check: {details}
+```
+
+`{folder}` is the archive folder's name and `{details}` lists each
+problem — a missing file, a checksum mismatch, and so on. The same
+SHA-256 values let you verify an archive by hand years from now, as
+with any other export.
+
+**Hardware limits.** A raw archive holds the capture exactly as this
+scanner path produced it, so two hardware limits shape what is in it
+(see `docs/decisions/ADR-0006-scope-and-parity.md`):
+
+- **There is no infrared dust removal on this scanner path.** No
+  channel for hardware dust removal is exposed (probed 2026-11-29),
+  so dust handling is software-only: the repair lives in the settings
+  you archive and in the renders you make from them, and an archive
+  never contains a hardware dust pass. Clean the film before scanning
+  — the app cannot recover what was never captured.
+- **There is no 48-bit capture.** Capture is 8-bit. The 16/48/64-bit
+  output files the app can write are upconversions made after the
+  scan (`studio/depth.py`) and are labelled as such — they are never
+  deeper captured data. (The 2026-11-29 re-test was declined; the
+  verdict is final.)
+
+These are verified hardware limits, not bugs.
 
 ### Best practices
 
