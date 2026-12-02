@@ -280,6 +280,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `heal_sensitivity`, because the inverse writes it only when the op
   is present.
 
+### Fixed
+
+- CI lint failure from the recipe toolbar annotation (#75).
+
 ### Governance
 
 - **M0 implementation plans merged** (2026-12-02): three work-block
