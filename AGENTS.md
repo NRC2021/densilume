@@ -60,6 +60,7 @@ densilume/
 │   ├── edit_io.py        # Edit-pane open/save/batch; never overwrites (issue #75)
 │   ├── *_venv_script.py  # Run BY the filmscan venv as subprocesses; never imported
 │   ├── export.py         # Export/archive module
+│   ├── raw_archive.py    # Raw archive: untouched capture + settings, never written to (issue #112)
 │   ├── icc.py            # ICC profile resolution + embedding (issue #4)
 │   ├── settings.py       # User settings (~/.config/densilume/settings.json)
 │   ├── adapters/         # Converter adapter wrappers
