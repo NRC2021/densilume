@@ -34,7 +34,6 @@ import importlib
 import threading
 import traceback
 from pathlib import Path
-from types import SimpleNamespace
 
 import gi
 
@@ -50,20 +49,6 @@ from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
-
-# TODO(G1): remove once S1/S3 merge — S3 lands these on edit_io.
-def _fallback_file_target(src):
-    """EditTarget stand-in with the fields the page reads (S3's shape)."""
-    recipe, note = edit_io.open_for_edit(src)
-    return SimpleNamespace(image_path=str(src), recipe=recipe, note=note,
-                           kind="file", label=None, save=None)
-
-
-# TODO(G1): remove once S1/S3 merge — S3 lands these on edit_io.
-file_target = getattr(edit_io, "file_target", _fallback_file_target)
-save_target = getattr(edit_io, "save_target",
-                      lambda t, r: t.save(r) if t.save
-                      else edit_io.save_edit(t.image_path, r))
 
 # --- fixed UI strings (plan §3 — copy these into the manual verbatim) ---
 
@@ -407,7 +392,7 @@ class EditPage(Gtk.Box):
         if item.suffix.lower() not in _TIFF_SUFFIXES:
             return None
         try:
-            return file_target(item)
+            return edit_io.file_target(item)
         except (OSError, ValueError) as exc:
             self._toast(OPEN_FAILED_TEXT.format(file=item.name, message=exc))
             return None
@@ -551,9 +536,7 @@ class EditPage(Gtk.Box):
 
     def focus_tool(self, op_id) -> bool:
         """Focus the adjustment tool for ``op_id``; False when it has none."""
-        # TODO(G1): remove once S1/S3 merge — S1 lands this on the panel.
-        focus = getattr(self._panel, "focus_tool", None)
-        return bool(focus(op_id)) if focus is not None else False
+        return bool(self._panel.focus_tool(op_id))
 
     def add_canvas_tool(self, widget):
         """Append ``widget`` to the canvas toolbar, after the view toggles."""
@@ -816,7 +799,7 @@ class EditPage(Gtk.Box):
         recipe = doc["recipe"]
 
         def run():
-            result = save_target(doc["target"], recipe)
+            result = edit_io.save_target(doc["target"], recipe)
             if run_sync:
                 self._finish_save(result)
                 return result
