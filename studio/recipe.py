@@ -3,7 +3,8 @@
 A recipe describes how to render one source image: an ordered list of
 versioned edit ops (``studio/ops``) plus output settings. It is plain
 JSON, so it can live in a sidecar beside the capture (ADR-0011,
-decision 2; persistence beside captures is PAR-04). The original image
+decision 2; sidecars are written by :func:`save_sidecar` and read by
+:func:`load_sidecar`, issue #74). The original image
 is never written: :func:`save` refuses any path that is not ``.json``.
 
 JSON shape::
@@ -28,6 +29,7 @@ version this build does not have, an out-of-range param, or ops out of
 the canonical order (``studio.ops.CANONICAL_ORDER``).
 
 Issue: https://github.com/NRC2021/densilume/issues/71
+Issue: https://github.com/NRC2021/densilume/issues/74
 """
 
 import copy
@@ -57,6 +59,20 @@ _SOURCE_KEYS = ("path", "sha256", "size", "kind")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _NO_LEVELS = (0, 1.0, 255)
 _HASH_CHUNK = 1 << 20
+
+#: Appended to the capture's FULL file name: ``x.tiff`` -> ``x.tiff.densilume.json``.
+SIDECAR_SUFFIX = ".densilume.json"
+
+#: The preview window's software-setting defaults (an exposure with no ops).
+EXPOSURE_DEFAULTS = {
+    "heal": False,
+    "heal_sensitivity": 50,
+    "wb_gains": None,
+    "profile": None,
+    "levels": (0, 1.0, 255),
+    "grain": 0,
+    "sharpen": 0.0,
+}
 
 
 def _check_keys(name, data, allowed, required=()):
@@ -266,3 +282,147 @@ def exposure_to_recipe(exposure, source=None):
     if sharpen > 0:
         ops.append({"op": "sharpen", "v": 1, "amount": sharpen})
     return Recipe(ops=ops, source=source)
+
+
+def recipe_hash(recipe):
+    """SHA-256 of the recipe's canonical JSON (sorted keys, no spaces).
+
+    Stable across a save/load round trip; the export manifest and the
+    ``_adjusted.tiff`` ImageDescription both name this hash (issue #74).
+    """
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"recipe_hash needs a Recipe, got {recipe!r}")
+    text = json.dumps(
+        recipe.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def sidecar_path(capture_path):
+    """The sidecar beside ``capture_path``: its full name + SIDECAR_SUFFIX."""
+    text = str(capture_path) if capture_path is not None else ""
+    if not text:
+        raise ValueError("sidecar_path needs a capture path")
+    if text.endswith(SIDECAR_SUFFIX):
+        raise ValueError(f"{text!r} is already a recipe sidecar")
+    return Path(text + SIDECAR_SUFFIX)
+
+
+def sidecar_candidates(image_path):
+    """Sidecar paths that may hold ``image_path``'s recipe, best first.
+
+    1. the file's own sidecar;
+    2. for ``<base>_adjusted<ext>``, the capture ``<base><ext>``'s sidecar;
+    3. ``<base>_capture8<ext>``'s sidecar (deep outputs keep the 8-bit
+       capture under that name).
+    """
+    path = Path(image_path)
+    stem, suffix = path.stem, path.suffix
+    base = stem[: -len("_adjusted")] if stem.endswith("_adjusted") else stem
+    names = [path.name, f"{base}{suffix}", f"{base}_capture8{suffix}"]
+    candidates = []
+    for name in names:
+        candidate = sidecar_path(path.with_name(name))
+        if candidate not in candidates:
+            candidates.append(candidate)
+    return candidates
+
+
+def find_sidecar(image_path):
+    """The first existing candidate sidecar for ``image_path``, or None."""
+    for candidate in sidecar_candidates(image_path):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def save_sidecar(recipe, capture_path):
+    """Write ``recipe`` beside ``capture_path``; return the sidecar Path.
+
+    A NEW ``.json`` file: the capture itself is never opened for writing.
+    """
+    return save(recipe, sidecar_path(capture_path))
+
+
+def load_sidecar(image_path):
+    """Load ``image_path``'s sidecar recipe. NEVER raises.
+
+    Returns a dict:
+    ``status`` is ``"loaded"``, ``"missing"`` or ``"corrupt"``;
+    ``recipe`` (the default ``Recipe()`` unless loaded);
+    ``path`` (the sidecar Path, or None when missing);
+    ``hash`` (``recipe_hash`` of ``recipe``);
+    ``message`` (why a corrupt sidecar was rejected, else None).
+    """
+    found = None
+    try:
+        found = find_sidecar(image_path) if image_path else None
+        if found is not None:
+            loaded = load(found)
+            return {
+                "status": "loaded",
+                "recipe": loaded,
+                "path": found,
+                "hash": recipe_hash(loaded),
+                "message": None,
+            }
+        status, message = "missing", None
+    except (OSError, ValueError, TypeError) as exc:
+        status, message = "corrupt", str(exc)
+    default = Recipe()
+    return {
+        "status": status,
+        "recipe": default,
+        "path": found,
+        "hash": recipe_hash(default),
+        "message": message,
+    }
+
+
+def recipe_to_exposure(recipe):
+    """The preview window's software settings for ``recipe``.
+
+    The inverse of :func:`exposure_to_recipe` for every recipe it
+    writes. Raises ValueError for anything the Preview window has no
+    control for (an op outside the six, or a film look at a strength
+    other than 1.0).
+    """
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"recipe_to_exposure needs a Recipe, got {recipe!r}")
+    values = dict(EXPOSURE_DEFAULTS)
+    for op in recipe.ops:
+        name = op["op"]
+        if name == "defect_repair":
+            values["heal"] = True
+            values["heal_sensitivity"] = op["sensitivity"]
+        elif name == "neutral":
+            values["wb_gains"] = tuple(op["gains"])
+        elif name == "film_look":
+            if op["strength"] != 1.0:
+                raise ValueError(
+                    f"film look strength {op['strength']} has no Preview-window control"
+                )
+            values["profile"] = op["profile"]
+        elif name == "levels":
+            values["levels"] = (op["black"], op["mid"], op["white"])
+        elif name == "grain":
+            values["grain"] = op["strength"]
+        elif name == "sharpen":
+            values["sharpen"] = op["amount"]
+        else:
+            raise ValueError(f"op {name!r} has no Preview-window control yet")
+    return values
+
+
+def describe(recipe):
+    """Human summary: the step names joined by ", ", or "no adjustments"."""
+    labels = oplib.step_labels(recipe.ops)
+    return ", ".join(labels) if labels else "no adjustments"
+
+
+def image_description(recipe):
+    """TIFF ImageDescription (tag 270) text naming the recipe hash."""
+    return (
+        f"Densilume Studio adjusted output; recipe {SCHEMA} "
+        f"sha256:{recipe_hash(recipe)}"
+    )

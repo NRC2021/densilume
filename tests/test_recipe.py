@@ -1,4 +1,4 @@
-"""Issue #71 (PAR-01): edit recipe schema v1 (studio/recipe).
+"""Issues #71 (PAR-01) and #74 (PAR-04): edit recipe schema v1 (studio/recipe).
 
 Headless and scanner-free. Covers:
 
@@ -7,9 +7,12 @@ Headless and scanner-free. Covers:
 - ops out of the canonical order being rejected;
 - ``exposure_to_recipe`` mapping each preview-window setting to its op;
 - originals: ``source_from_file`` only reads, and ``save`` refuses any
-  path that is not ``.json``, so it can never overwrite an image.
+  path that is not ``.json``, so it can never overwrite an image;
+- issue #74: recipe sidecars (``<capture>.densilume.json``) — paths,
+  save/load round trips, the recipe hash, and the exposure mapping.
 
-Issue: https://github.com/NRC2021/densilume/issues/71
+Issues: https://github.com/NRC2021/densilume/issues/71
+        https://github.com/NRC2021/densilume/issues/74
 
 Run from the repo root:
 
@@ -32,6 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import studio.filmprofiles as filmprofiles
 import studio.ops as ops
 import studio.recipe as recipe
 
@@ -452,6 +456,146 @@ class OriginalsTests(unittest.TestCase):
                 recipe.save(built, target)
         self.assertEqual(self.tiff.read_bytes(), self.before)
         self.assertEqual(sorted(p.name for p in self.scratch.iterdir()), ["capture.tiff"])
+
+
+class SidecarTests(unittest.TestCase):
+    """Issue #74 (PAR-04): recipe sidecars beside captures."""
+
+    def setUp(self):
+        self.scratch = Path(tempfile.mkdtemp(prefix="pn-recipe-sidecar-", dir=_SCRATCH_BASE))
+
+    def tearDown(self):
+        shutil.rmtree(self.scratch, ignore_errors=True)
+
+    def make_tiff(self, name="cap.tiff"):
+        """An 8x8 RGB TIFF in the scratch folder; returns its Path."""
+        path = self.scratch / name
+        Image.new("RGB", (8, 8), (120, 130, 140)).save(path, format="TIFF")
+        return path
+
+    def test_sidecar_path_appends_suffix(self):
+        self.assertEqual(
+            recipe.sidecar_path("/x/a.tiff"), Path("/x/a.tiff.densilume.json")
+        )
+
+    def test_sidecar_path_rejects_empty_and_sidecar(self):
+        for bad in ("", None, "a.tiff.densilume.json"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                recipe.sidecar_path(bad)
+
+    def test_candidates_for_adjusted_and_deep(self):
+        candidates = recipe.sidecar_candidates("/d/r_exposure01_adjusted.tiff")
+        self.assertEqual(
+            [candidate.name for candidate in candidates],
+            [
+                "r_exposure01_adjusted.tiff.densilume.json",
+                "r_exposure01.tiff.densilume.json",
+                "r_exposure01_capture8.tiff.densilume.json",
+            ],
+        )
+
+    def test_save_load_round_trip_equal_recipe(self):
+        cap = self.make_tiff()
+        built = recipe.exposure_to_recipe(
+            {"levels": (10, 1.4, 240), "sharpen": 1.0, "heal": True},
+            source=recipe.source_from_file(cap),
+        )
+        recipe.save_sidecar(built, cap)
+        got = recipe.load_sidecar(cap)
+        self.assertEqual(got["status"], "loaded")
+        self.assertEqual(got["recipe"].to_dict(), built.to_dict())
+        self.assertEqual(got["hash"], recipe.recipe_hash(built))
+
+    def test_capture_bytes_unchanged_by_save(self):
+        cap = self.make_tiff()
+        before = cap.read_bytes()
+        built = recipe.exposure_to_recipe(
+            {"levels": (10, 1.4, 240)}, source=recipe.source_from_file(cap)
+        )
+        recipe.save_sidecar(built, cap)
+        self.assertEqual(cap.read_bytes(), before)
+
+    def test_adjusted_name_finds_capture_sidecar(self):
+        cap = self.make_tiff()
+        built = recipe.exposure_to_recipe({"levels": (10, 1.4, 240)})
+        recipe.save_sidecar(built, cap)
+        got = recipe.load_sidecar(self.scratch / "cap_adjusted.tiff")
+        self.assertEqual(got["status"], "loaded")
+
+    def test_missing_sidecar_gives_defaults(self):
+        cap = self.make_tiff()
+        got = recipe.load_sidecar(cap)
+        self.assertEqual(got["status"], "missing")
+        self.assertEqual(got["recipe"].ops, [])
+        self.assertIsNone(got["path"])
+
+    def test_corrupt_sidecar_gives_defaults(self):
+        cap = self.make_tiff()
+        sidecar = recipe.sidecar_path(cap)
+        for text in ("{not json", '{"schema":"other/9","ops":[]}', b"\xff\xfe"):
+            with self.subTest(text=text):
+                sidecar.write_bytes(text.encode("utf-8") if isinstance(text, str) else text)
+                got = recipe.load_sidecar(cap)
+                self.assertEqual(got["status"], "corrupt")
+                self.assertEqual(got["recipe"].ops, [])
+                self.assertTrue(got["message"])
+
+    def test_hash_stable_and_sensitive(self):
+        cap = self.make_tiff()
+        built = recipe.exposure_to_recipe({"levels": (10, 1.4, 240), "sharpen": 1.0})
+        recipe.save_sidecar(built, cap)
+        loaded_hash = recipe.load_sidecar(cap)["hash"]
+        self.assertEqual(loaded_hash, recipe.recipe_hash(built))
+        self.assertRegex(loaded_hash, r"^[0-9a-f]{64}$")
+        changed = recipe.exposure_to_recipe({"levels": (10, 1.4, 240), "sharpen": 1.1})
+        self.assertNotEqual(recipe.recipe_hash(changed), recipe.recipe_hash(built))
+
+    def test_recipe_to_exposure_round_trip_matrix(self):
+        cases = [
+            {},
+            {"heal": True, "heal_sensitivity": 62.5},
+            {"wb_gains": (1.15, 0.95, 0.9)},
+            {"profile": "hp5-plus"},
+            {"levels": (10, 1.4, 240)},
+            {"grain": 3},
+            {"sharpen": 1.0},
+            {
+                "heal": True,
+                "wb_gains": (1.15, 0.95, 0.9),
+                "profile": "portra-400",
+                "levels": (5, 1.2, 250),
+                "grain": 3,
+                "sharpen": 1.0,
+            },
+        ]
+        for exposure in cases:
+            with self.subTest(exposure=exposure):
+                built = recipe.exposure_to_recipe(exposure)
+                again = recipe.exposure_to_recipe(recipe.recipe_to_exposure(built))
+                self.assertEqual(again.to_dict(), built.to_dict())
+
+    def test_recipe_to_exposure_defaults(self):
+        self.assertEqual(recipe.recipe_to_exposure(recipe.Recipe()), recipe.EXPOSURE_DEFAULTS)
+
+    def test_recipe_to_exposure_rejects_partial_film_look(self):
+        partial = recipe.Recipe(
+            ops=[
+                {
+                    "op": "film_look",
+                    "v": 1,
+                    "profile": filmprofiles.PROFILES[0]["id"],
+                    "strength": 0.5,
+                }
+            ]
+        )
+        with self.assertRaises(ValueError):
+            recipe.recipe_to_exposure(partial)
+
+    def test_describe_and_image_description(self):
+        built = recipe.exposure_to_recipe({"levels": (10, 1.4, 240), "sharpen": 1.0})
+        self.assertEqual(recipe.describe(built), "levels, sharpen")
+        self.assertEqual(recipe.describe(recipe.Recipe()), "no adjustments")
+        self.assertIn("sha256:" + recipe.recipe_hash(built), recipe.image_description(built))
 
 
 if __name__ == "__main__":
