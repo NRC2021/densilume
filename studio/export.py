@@ -12,6 +12,7 @@ dict rather than raised.
 
 import json
 import os
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -170,28 +171,109 @@ def _environment_info() -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Named batches (issue #105)
+# ---------------------------------------------------------------------------
+
+#: Characters allowed in a batch name; everything else becomes "-".
+_BATCH_DISALLOWED = re.compile(r"[^A-Za-z0-9._-]+")
+
+#: Runs of the dash placeholder collapse into one.
+_BATCH_DASHES = re.compile(r"-{2,}")
+
+#: Hard cap for a batch name (issue #105).
+BATCH_NAME_MAX = 64
+
+
+def sanitize_batch_name(name) -> str:
+    """Make ``name`` safe as ONE folder/file-name component (issue #105).
+
+    Batch names come straight from a text field and end up as path
+    components, so this sanitises rather than raising:
+
+    - surrounding whitespace is trimmed;
+    - runs of characters outside ``[A-Za-z0-9._-]`` (spaces, unicode,
+      path separators, …) become a single ``-``;
+    - repeated ``-`` collapse into one;
+    - leading/trailing ``.`` and ``-`` are stripped, so ``..``,
+      ``.hidden`` and ``-`` never survive;
+    - the result is capped at ``BATCH_NAME_MAX`` characters.
+
+    The result NEVER contains a path separator. When nothing valid
+    remains (or the input is not a string) the result is ``""`` — the
+    caller treats that as "batch naming disabled".
+    """
+    if not isinstance(name, str):
+        return ""
+    cleaned = _BATCH_DISALLOWED.sub("-", name.strip())
+    cleaned = _BATCH_DASHES.sub("-", cleaned)
+    cleaned = cleaned.strip(".-")
+    cleaned = cleaned[:BATCH_NAME_MAX].strip(".-")
+    return cleaned
+
+
+def reserve_batch_index(counters: dict, name: str) -> int:
+    """Reserve the next 1-based output index for a batch (issue #105).
+
+    The single counter-advance implementation: returns
+    ``counters[name] + 1`` (or 1 for a new batch) and stores it back
+    into ``counters``. Callers persist the dict (``Settings.
+    reserve_batch_index`` does) so two runs never share an index.
+
+    Raises ``ValueError`` on genuinely bad parameters (a non-dict
+    ``counters`` or an empty/non-string ``name``).
+    """
+    if not isinstance(counters, dict):
+        raise ValueError("counters must be a dict")
+    if not isinstance(name, str) or not name:
+        raise ValueError("batch name must be a non-empty string")
+    index = int(counters.get(name, 0) or 0) + 1
+    counters[name] = index
+    return index
+
+
+def batch_base_name(name: str, index: int) -> str:
+    """The shared ``<name>_<index:03d>`` base for one batch output.
+
+    Every auxiliary file (capture, passes, adjusted) keeps this base
+    plus its existing suffix. The index format grows naturally past
+    999. Raises ``ValueError`` on genuinely bad parameters.
+    """
+    if not isinstance(name, str) or not name:
+        raise ValueError("batch name must be a non-empty string")
+    if isinstance(index, bool) or not isinstance(index, int):
+        raise ValueError("batch index must be an integer")
+    if index < 1:
+        raise ValueError("batch index must be >= 1")
+    return f"{name}_{index:03d}"
+
+
+# ---------------------------------------------------------------------------
 # export_scan
 # ---------------------------------------------------------------------------
 
 def export_scan(
     original_path: str,
-    selected_output_path: str,
-    output_dir: str,
-    adapter_results,
+    selected_output_path: Optional[str] = None,
+    output_dir: Optional[str] = None,
+    adapter_results=None,
     options: Optional[dict] = None,
     icc_profile_bytes: Optional[bytes] = None,
 ) -> dict:
     """Archive a scan and its chosen converted positive.
 
-    Copies the original scan TIFF and the selected positive into
-    ``output_dir`` (the original is never modified), then writes a
-    human-readable JSON manifest describing both files, the adapter
-    that produced the selected positive, all other adapter results,
-    and the scanner environment.
+    Copies the original scan TIFF (and, when one exists, the selected
+    positive) into ``output_dir`` (the original is never modified),
+    then writes a human-readable JSON manifest describing the files,
+    the adapter that produced the selected positive, all other adapter
+    results, and the scanner environment.
 
     Args:
         original_path: Path to the original scan TIFF (read-only).
-        selected_output_path: Path to the converted positive to archive.
+        selected_output_path: Path to the converted positive to
+            archive. Optional (issue #105): when ``None`` — e.g. the
+            scan was archived without conversion — only the original
+            is copied, the manifest records ``"positive_path": null``,
+            and no positive copy is fabricated.
         output_dir: Destination directory for the archive.
         adapter_results: ConversionResult objects or result dicts,
             as a list or a {adapter_name: result} mapping.
@@ -200,7 +282,7 @@ def export_scan(
             embed into the archived positive copy (issue #4). The
             original scan copy is never touched. Requires a matching
             ``options["icc_profile"]`` entry so the assignment is
-            recorded in the manifest.
+            recorded in the manifest. Ignored without a positive.
 
     Returns:
         dict with keys: success, manifest_path, original_path,
@@ -221,8 +303,10 @@ def export_scan(
 
     if original is None or not original.is_file():
         errors.append(f"Original scan not found: {original_path}")
-    if positive is None or not positive.is_file():
+    if positive is not None and not positive.is_file():
         errors.append(f"Selected positive not found: {selected_output_path}")
+    if not output_dir:
+        errors.append(f"No output directory given: {output_dir}")
     if errors:
         return result
 
@@ -236,24 +320,31 @@ def export_scan(
     # Destination names — disambiguate if both share a basename
     # (e.g. negpy's TIFF output has the same name as the scan).
     original_dest = out_dir / original.name
-    positive_dest = out_dir / positive.name
-    if positive_dest == original_dest:
-        positive_dest = out_dir / f"{positive.stem}_positive{positive.suffix}"
+    positive_dest = None
+    if positive is not None:
+        positive_dest = out_dir / positive.name
+        if positive_dest == original_dest:
+            positive_dest = out_dir / f"{positive.stem}_positive{positive.suffix}"
 
-    # Copy both files and record verified checksums.
+    # Copy the files and record verified checksums.
     original_hash = _archive_copy(original, original_dest, errors)
-    positive_hash = _archive_copy(positive, positive_dest, errors)
-    if original_hash is None or positive_hash is None:
+    if original_hash is None:
         return result
+    positive_hash = None
+    if positive is not None:
+        positive_hash = _archive_copy(positive, positive_dest, errors)
+        if positive_hash is None:
+            return result
 
     result["original_path"] = str(original_dest)
-    result["positive_path"] = str(positive_dest)
+    if positive_dest is not None:
+        result["positive_path"] = str(positive_dest)
 
     # Embed the assigned ICC profile into the archived positive (issue #4).
     # The archived original scan copy stays byte-identical; only the
     # converted positive — a file this archive owns — is rewritten.
     icc_entry = None
-    if isinstance(options, dict) and options.get("icc_profile") is not None:
+    if positive_dest is not None and isinstance(options, dict) and options.get("icc_profile") is not None:
         icc_entry = dict(options["icc_profile"])
     if icc_entry is not None:
         if icc_profile_bytes:
@@ -271,7 +362,11 @@ def export_scan(
 
     # Identify the adapter that produced the selected positive.
     records = _iter_adapter_results(adapter_results)
-    producing = _find_producing_adapter(records, str(positive))
+    producing = (
+        _find_producing_adapter(records, str(positive))
+        if positive is not None
+        else None
+    )
     if producing is None:
         producing_adapter = {
             "name": None,
@@ -301,11 +396,51 @@ def export_scan(
     original_dims, original_format, original_error = _image_info_lazy(original)
     if original_error:
         errors.append(f"Original scan unreadable: {original_error}")
-    positive_info, positive_error = _positive_stats(positive)
-    if positive_error:
-        errors.append(f"Selected positive unreadable: {positive_error}")
+    positive_info, positive_error = None, None
+    if positive is not None:
+        positive_info, positive_error = _positive_stats(positive)
+        if positive_error:
+            errors.append(f"Selected positive unreadable: {positive_error}")
     if original_error or positive_error:
         return result
+
+    if positive is not None:
+        selected_positive_entry = {
+            "path": str(positive),
+            "sha256": positive_hash,
+            "dimensions": positive_info["dimensions"],
+            "format": positive_info["format"],
+            "mode": positive_info["mode"],
+            "mean_rgb": positive_info["mean_rgb"],
+            "archived_as": positive_dest.name,
+            "adapter": producing_adapter,
+            "icc_profile": icc_entry,
+        }
+    else:
+        # No converted positive (issue #105): the archive holds the
+        # original only, and the manifest says so honestly instead of
+        # fabricating a positive entry.
+        selected_positive_entry = {
+            "positive_path": None,
+            "path": None,
+            "sha256": None,
+            "dimensions": None,
+            "format": None,
+            "mode": None,
+            "mean_rgb": None,
+            "archived_as": None,
+            "adapter": {
+                "name": None,
+                "version": None,
+                "command": None,
+                "exit_code": None,
+            },
+            "icc_profile": None,
+            "note": (
+                "No converted positive: the scan was archived "
+                "unconverted, so the archive holds the original only."
+            ),
+        }
 
     manifest = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -316,21 +451,11 @@ def export_scan(
             "format": original_format,
             "archived_as": original_dest.name,
         },
-        "selected_positive": {
-            "path": str(positive),
-            "sha256": positive_hash,
-            "dimensions": positive_info["dimensions"],
-            "format": positive_info["format"],
-            "mode": positive_info["mode"],
-            "mean_rgb": positive_info["mean_rgb"],
-            "archived_as": positive_dest.name,
-            "adapter": producing_adapter,
-            "icc_profile": icc_entry,
-        },
+        "selected_positive": selected_positive_entry,
         "other_adapters": others,
         "environment": _environment_info(),
     }
-    if producing is None:
+    if positive is not None and producing is None:
         manifest["manifest_note"] = (
             "No adapter in adapter_results listed the selected output "
             "in its outputs; adapter provenance is unknown."

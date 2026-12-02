@@ -39,6 +39,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is a ValueError rather than a KeyError. `clamp_levels` moved from
   the histogram widget to `studio/adjust.py` (still importable from
   the widget).
+- **Named batches and one-click scan-and-archive** (GitHub #105,
+  OFR-004): a `Batch name (optional)` field on the Scan page
+  (sanitised into a safe folder name — traversal, separators and
+  unicode can never survive) routes every output into a matching
+  `<name>/` folder, numbered `<name>_001.tiff`, `_002`, … — one
+  persistent index per scan/exposure that continues across runs and
+  app restarts, with auxiliary files keeping the index (`_capture8`,
+  `_p1`/`_p2`, `_adjusted`). The preview window gains `Scan & Archive`
+  with a `Convert with:` engine picker: scan the ticked exposures,
+  optionally convert each finished scan with the chosen converter
+  (results into `converted/`), and archive each scan plus its
+  converted positive into its own `archive/<name>/` folder with the
+  checksum-verified manifest — with no engine the archive holds the
+  original only and the manifest records `"positive_path": null`.
+  Convert or archive failures never lose the scans. With no batch
+  name set, naming and behavior are byte-identical to before.
+
+- **Scan once, split into exposures** (GitHub #107, PAR-57): a
+  `Scan once, split into exposures` option in the preview window
+  governs BOTH `Scan Selected Exposures…` and `Scan & Archive` —
+  exactly ONE capture over the union bounding box of the ticked
+  exposures' mm areas, at the session's resolution/source/film type,
+  then each exposure is cropped out of it (`extract_frame`, mm→px
+  mapping at the capture resolution) into its normal output name:
+  batch `<name>_<idx>.tiff` or legacy `<stem>_exposureNN.tiff`, with
+  the `_capture8`/`_adjusted` seam unchanged and the per-exposure
+  post pipeline (levels, film look, WB, Smart Heal, grain, sharpen)
+  still applied. The shared capture is KEPT as
+  `<first base>_splitsource.tiff` next to the outputs — the original
+  the crops were cut from, never modified (originals are sacred).
+  Honest trade-off, stated in the UI: per-exposure scanner
+  brightness/contrast and multi-pass are **not applied** in this mode
+  (one capture cannot vary scanner settings; multi-pass needs several
+  captures) — those three controls grey out with tooltips explaining
+  why, and the worker hard-ignores stale values. Stop stays honest:
+  before the capture nothing is scanned; during the capture it
+  completes and is split into N files. With the option off, the
+  per-exposure flow is byte-identical to before.
+
+- **Multi-sampling — noise reduction by averaging N passes** (GitHub
+  #106, PAR-56): a per-exposure `Noise reduction by averaging` row
+  (`Off`, `2 passes`, `4 passes`, `8 passes`) in the preview window
+  captures N passes at IDENTICAL settings via `acquire.scan_frames`
+  (pass files `<base>_p1.tiff` … `<base>_pN.tiff`, kept on disk like
+  multi-pass's), aligns every pass to the first with the EXISTING
+  registration (`hdr.align_passes` / the venv script's shared ECC
+  warp — never a new implementation) and merges them per pixel by
+  mean into ONE file through the new `hdr.average_passes` (plus a
+  numpy venv path; median of two == mean in the PIL fallback, median
+  of more needs the venv and says so honestly). Honest label and
+  trade-off, straight from the issue: the noise falls by about √N
+  (about half at 4 passes) and it costs N scanner passes of scan
+  time on the 8-bit capture. The merge report records the mode, the
+  pass count, per-pass alignment (`dx`/`dy`/`method`/`converged`)
+  and a noise estimate (`noise_single_pass` from the aligned pass
+  pairs, `noise_expected_merged` at √N), surfaced per exposure in
+  the session info; the status summarises `noise reduction: averaged
+  4 passes`. Multi-sampling supersedes multi-pass per exposure (its
+  switch and offset grey out and say so; stale values are
+  hard-ignored) and is not available in `Scan once, split into
+  exposures` mode (one capture cannot be multi-sampled). With the
+  row at `Off`, every behavior is byte-identical to before.
+
+- **Saved frame layouts** (GitHub #102, PAR-52): a compact `Layouts:`
+  control in the preview window's toolbar — `Save…` records the
+  current exposure boxes as a named layout under
+  `~/.config/densilume/layouts/` (one JSON file per layout, written
+  atomically; the file name is sanitised like batch names, so
+  traversal can never survive) and `Load` places them back in one
+  click, clamping every box to the source's scan area and resetting
+  the per-exposure settings — layouts persist GEOMETRY only, and the
+  UI says so. `Rename…` and `Delete` manage the saved ones. Each
+  layout records the scan source it was saved under and optional
+  notes. Loading requires a preview, and a missing or broken layout
+  file is reported honestly in the status line — never a crash. The
+  new `studio/layouts.py` is stdlib-only and headless-testable; 46
+  new tests, suite 508 OK.
 
 ### Governance
 

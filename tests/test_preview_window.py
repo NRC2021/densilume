@@ -37,7 +37,52 @@ test may ever touch the real V550):
    Ultra (800 dpi) sends ``quality="ultra"`` and the preview lands in
    the (created-once) preview window.
 
+7. ``BatchNamingTests`` (headless, pure) — issue #105 named batches:
+   ``sanitize_batch_name`` (traversal/separators/unicode/cap/empty),
+   the single ``reserve_batch_index`` counter and the shared
+   ``<name>_<index:03d>`` base.
+
+8. ``BatchSessionTests`` / ``ScanAndArchiveTests`` — batch folder +
+   numbering that continues across runs, auxiliary files sharing the
+   index, and Scan & Archive (stubbed scanner AND stubbed converter:
+   no test may ever touch the real V550 or an installed tool).
+
+9. ``ScanPageBatchTests`` — the Scan page's batch-name field:
+   persistence and single-scan ``<name>_001.tiff`` naming.
+
+10. ``MmBoxToPxTests`` (headless, pure) — issue #107's mm -> px
+    mapping helper: the capture-geometry formula and its
+    ``ValueError`` contract on bad parameters.
+
+11. ``SplitScanSessionTests`` — issue #107 "Scan once, split into
+    exposures": exactly ONE scanner call over the union of the ticked
+    exposures' mm boxes, each crop matching its box within 1 px
+    (coordinate-marker captures), the kept ``_splitsource`` capture
+    never modified, batch AND legacy naming seams (``_capture8`` /
+    ``_adjusted`` included), stale per-exposure capture settings,
+    multi-pass and multi-sampling hard-ignored, the disabled capture
+    controls, honest Stop before/during the capture, and Scan &
+    Archive on the crops.
+
+12. ``MultiSampleSessionTests`` — issue #106 multi-sampling ("noise
+    reduction by averaging N passes"): one ``scan_frames`` call with
+    ``passes=(0,)*N`` per exposure, ``<base>_pN.tiff`` pass files kept
+    (batch + legacy seams), ``hdr.average_passes`` merging into the
+    session's target, the merge report surfaced per exposure in the
+    session info, multi-pass superseded (controls greyed, stale values
+    hard-ignored), the ``Off`` path byte-identical to before.
+
+13. ``LayoutsWiringTests`` — issue #102 saved frame layouts: the
+    toolbar's ``Layouts`` controls wired onto ``studio/layouts.py`` —
+    ``Save…`` records the exposures' mm boxes, ``Load`` replaces them
+    with the clamped frames (per-exposure settings reset), no preview
+    refuses honestly, zero exposures saves nothing, rename/delete
+    refresh the dropdown, and bad layout files never crash the app.
+
 Issue: https://github.com/NRC2021/densilume/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/105
+Issue: https://github.com/NRC2021/densilume/issues/107
+Issue: https://github.com/NRC2021/densilume/issues/102
 
 Run from the repo root:
 
@@ -46,6 +91,7 @@ Run from the repo root:
 
 import hashlib
 import json
+import math
 import os
 import random
 import shutil
@@ -62,6 +108,17 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+# Pure batch-naming helpers (issue #105) are headless-testable: no
+# GTK, no display, no scanner — they run in every environment.
+from studio.export import (  # noqa: E402
+    batch_base_name,
+    reserve_batch_index,
+    sanitize_batch_name,
+)
+
+# The pure mm -> px mapping (issue #107) is headless the same way.
+from studio.framedetect import mm_box_to_px  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -147,6 +204,7 @@ if GTK_AVAILABLE:
     import studio.ui.preview_window as preview_window_module
     import studio.ui.scan_page as scan_module
     from studio.acquire import AcquisitionError
+    from studio.adapters.base import ConversionResult
     from studio.settings import Settings
     from studio.ui.preview_window import (
         PreviewWindow,
@@ -195,6 +253,7 @@ def default_exposure(**overrides):
         "brightness": 0,
         "contrast": 0,
         "multipass": None,
+        "multisample": None,
         "levels": (0, 1.0, 255),
         "profile": None,
         "sharpen": 0.0,
@@ -205,6 +264,43 @@ def default_exposure(**overrides):
     }
     exposure.update(overrides)
     return exposure
+
+
+def write_marker_tiff(path, size) -> Path:
+    """A synthetic capture whose every pixel encodes its own (x, y).
+
+    RGBA: R/G hold x big-endian 16-bit, B/A hold y likewise. The
+    split-crop tests decode a crop's ``(0, 0)`` pixel to prove which
+    region of the capture it was actually cut from (issue #107).
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    width, height = size
+    im = Image.new("RGBA", (width, height))
+    im.putdata(
+        [
+            (x >> 8, x & 0xFF, y >> 8, y & 0xFF)
+            for y in range(height)
+            for x in range(width)
+        ]
+    )
+    im.save(path, format="TIFF")
+    return path
+
+
+def read_marker_crop(path):
+    """(x0, y0, x1, y1) capture coordinates a marker crop came from.
+
+    The crop's ``(0, 0)`` pixel gives its origin inside the capture
+    and its size gives the extent — the ground truth the crop-accuracy
+    assertions compare against (issue #107).
+    """
+    with Image.open(path) as im:
+        width, height = im.size
+        r, g, b, a = im.getpixel((0, 0))
+    x0 = (r << 8) | g
+    y0 = (b << 8) | a
+    return (x0, y0, x0 + width, y0 + height)
 
 
 class _DisplayTestCase(unittest.TestCase):
@@ -1319,6 +1415,438 @@ class ScanSessionTests(_DisplayTestCase):
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class MultiSampleSessionTests(_DisplayTestCase):
+    """Issue #106 multi-sampling: noise reduction by averaging N passes.
+
+    The scanner is always stubbed (``acquire.scan_frames`` records the
+    call and writes real small TIFFs per pass through the real
+    ``acquire._frame_output_path`` naming seam; ``hdr.average_passes``
+    records the merge). No test may ever touch the real V550.
+    """
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.scan_frames_calls = []
+        self.merge_calls = []
+        self.average_calls = []
+        self.convert_calls = []
+        self.routed = []
+        self.session_info = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -- stubs ------------------------------------------------------------
+
+    def install_scan_frames_stub(self, fail=False):
+        def fake_scan_frames(
+            frames_mm,
+            output_pattern,
+            passes=(0,),
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            on_frame_start=None,
+            on_frame_done=None,
+            frame_timeout=600,
+            stop_check=None,
+        ):
+            self.scan_frames_calls.append(
+                {
+                    "frames_mm": [tuple(mm) for mm in frames_mm],
+                    "output_pattern": str(output_pattern),
+                    "passes": tuple(passes),
+                    "resolution": resolution,
+                    "source": source,
+                    "film_type": film_type,
+                }
+            )
+            if fail:
+                raise AcquisitionError("multi-sampling scan exploded (stubbed)")
+            multi_pass = len(tuple(passes)) != 1
+            files = []
+            for index, _area_mm in enumerate(frames_mm, start=1):
+                for pass_no in range(1, len(tuple(passes)) + 1):
+                    path = acquire_module._frame_output_path(
+                        output_pattern, index, pass_no, multi_pass
+                    )
+                    write_frame_tiff(path)
+                    files.append(path)
+            self.scan_frames_calls[-1]["files"] = list(files)
+            self.scan_frames_calls[-1]["md5"] = [
+                hashlib.md5(Path(path).read_bytes()).hexdigest()
+                for path in files
+            ]
+            return {
+                "frames": [
+                    {
+                        "index": 1,
+                        "area_mm": tuple(frames_mm[0]),
+                        "files": files,
+                        "error": None,
+                        "duration": 0.01,
+                    }
+                ],
+                "stopped": False,
+                "total": len(frames_mm),
+                "completed": len(frames_mm),
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frames", fake_scan_frames
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_scan_stub(self):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append(
+                {
+                    "path": str(output_path),
+                    "brightness": brightness,
+                    "contrast": contrast,
+                }
+            )
+            write_frame_tiff(output_path)
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_merge_stub(self):
+        def fake_merge_passes(input_paths, output_path):
+            self.merge_calls.append((list(input_paths), str(output_path)))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {"rms_between_passes": 0.0},
+            }
+
+        patcher = mock.patch.object(hdr_module, "merge_passes", fake_merge_passes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_average_stub(self):
+        def fake_average_passes(input_paths, output_path, mode="mean"):
+            inputs = list(input_paths)
+            self.average_calls.append((inputs, str(output_path), mode))
+            shutil.copyfile(inputs[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {
+                    "mode": mode,
+                    "pass_count": len(inputs),
+                    "alignments": [
+                        {
+                            "index": index,
+                            "dx": 0.0,
+                            "dy": 0.0,
+                            "method": "stub",
+                            "converged": True,
+                        }
+                        for index in range(len(inputs))
+                    ],
+                    "noise_single_pass": 2.5,
+                    "noise_expected_merged": 2.5 / math.sqrt(len(inputs)),
+                },
+            }
+
+        patcher = mock.patch.object(
+            hdr_module, "average_passes", fake_average_passes
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # -- helpers ----------------------------------------------------------
+
+    def make_window(self, output_name="roll.tiff", batch_name=""):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / output_name),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def add_exposure(self, window, px, **values):
+        index = window._canvas.add_exposure_px(px)
+        window._canvas.exposures[index].update(values)
+        return index
+
+    def install_info_recorder(self, window):
+        """Record the session info dict the worker hands to the UI."""
+        original = window._exposure_session_done
+
+        def recording(outputs, errors, info):
+            self.session_info.append(dict(info))
+            return original(outputs, errors, info)
+
+        window._exposure_session_done = recording
+
+    def run_session(self, window):
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed multi-sampling session never completed")
+
+    # -- the tests --------------------------------------------------------
+
+    def test_multisample_scans_n_identical_passes_and_averages(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window()
+        self.install_info_recorder(window)
+        self.add_exposure(window, (0, 0, 100, 100), multisample=4)
+
+        self.run_session(window)
+
+        # Exactly ONE scan_frames call with 4 IDENTICAL passes.
+        self.assertEqual(len(self.scan_frames_calls), 1)
+        call = self.scan_frames_calls[0]
+        self.assertEqual(call["passes"], tuple(0 for _ in range(4)))
+        self.assertEqual(len(call["frames_mm"]), 1)
+
+        # Naming seam: <base>_p1.._pN.tiff kept, merged into <base>.tiff.
+        stem = self.tmp / "roll_exposure01"
+        pass_paths = [f"{stem}_p{i}.tiff" for i in (1, 2, 3, 4)]
+        for path in pass_paths:
+            self.assertTrue(Path(path).is_file(), path)
+        self.assertEqual(
+            self.average_calls,
+            [(pass_paths, f"{stem}.tiff", "mean")],
+        )
+        self.assertTrue(Path(f"{stem}.tiff").is_file())
+
+        # Originals are sacred: the pass files survive byte-identical.
+        for path, md5 in zip(call["files"], call["md5"]):
+            self.assertEqual(
+                hashlib.md5(Path(path).read_bytes()).hexdigest(), md5, path
+            )
+
+        self.assertEqual(self.routed, [[f"{stem}.tiff"]])
+        status = window._status_label.get_text()
+        self.assertIn("noise reduction: averaged 4 passes", status)
+
+        # The merge report surfaces per exposure in the session info.
+        entry = self.session_info[0]["multisample"][0]
+        self.assertEqual(entry["exposure"], 1)
+        self.assertEqual(entry["mode"], "mean")
+        self.assertEqual(entry["pass_count"], 4)
+        self.assertEqual(len(entry["alignments"]), 4)
+        self.assertIn("noise_single_pass", entry)
+        self.assertIn("noise_expected_merged", entry)
+
+    def test_multisample_uses_the_batch_naming_seam(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window(output_name="roll.tiff", batch_name="Gig 2026")
+        self.add_exposure(window, (0, 0, 100, 100), multisample=2)
+
+        self.run_session(window)
+
+        folder = self.tmp / "Gig-2026"
+        pass_paths = [
+            str(folder / f"Gig-2026_001_p{i}.tiff") for i in (1, 2)
+        ]
+        for path in pass_paths:
+            self.assertTrue(Path(path).is_file(), path)
+        self.assertEqual(
+            self.average_calls,
+            [(pass_paths, str(folder / "Gig-2026_001.tiff"), "mean")],
+        )
+        self.assertTrue((folder / "Gig-2026_001.tiff").is_file())
+
+    def test_multisample_plus_depth_uses_the_capture8_convention(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        self.add_exposure(window, (0, 0, 100, 100), multisample=2)
+
+        self.run_session(window)
+
+        stem = self.tmp / "roll_exposure01"
+        self.assertEqual(
+            self.average_calls,
+            [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}_capture8.tiff", "mean")],
+        )
+        self.assertEqual(
+            self.convert_calls,
+            [(f"{stem}_capture8.tiff", f"{stem}.tiff", "16-gray")],
+        )
+        self.assertIn("capture8", window._status_label.get_text())
+
+    def test_multisample_passes_keep_the_exposure_capture_settings(self):
+        """The N passes are identical — at the exposure's OWN settings."""
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window()
+        self.add_exposure(
+            window, (0, 0, 100, 100), brightness=5, contrast=10, multisample=2
+        )
+
+        self.run_session(window)
+
+        call = self.scan_frames_calls[0]
+        self.assertEqual(
+            call["passes"],
+            tuple({"brightness": 5, "contrast": 10} for _ in range(2)),
+        )
+        self.assertIn(
+            "brightness +5, contrast +10",
+            window._status_label.get_text(),
+        )
+
+    def test_multisample_supersedes_multipass_and_greys_its_controls(self):
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        self.install_merge_stub()
+        window = self.make_window()
+        index = self.add_exposure(
+            window, (0, 0, 100, 100), multisample=2, multipass=-40
+        )
+        window._canvas.set_selected(index)
+        window._update_exposure_settings()
+
+        # The multi-pass controls are greyed out and say why.
+        self.assertFalse(window._multi_switch.get_sensitive())
+        self.assertIn("supersedes", window._multi_switch.get_tooltip_text())
+        self.assertFalse(window._offset_row.get_sensitive())
+        self.assertIn("supersedes", window._offset_row.get_tooltip_text())
+
+        self.run_session(window)
+
+        # Stale multipass is hard-ignored: no scan_frame calls, no
+        # merge_passes — scan_frames at IDENTICAL passes, average only.
+        self.assertEqual(self.scan_calls, [])
+        self.assertEqual(self.merge_calls, [])
+        self.assertEqual(self.scan_frames_calls[0]["passes"], (0, 0))
+        self.assertEqual(len(self.average_calls), 1)
+
+        # Back to Off: multi-pass behaves exactly as before again.
+        window._multisample_row.set_selected(0)
+        self.assertIsNone(window._canvas.exposures[index]["multisample"])
+        self.assertTrue(window._multi_switch.get_sensitive())
+        self.assertIsNone(window._multi_switch.get_tooltip_text())
+        self.assertTrue(window._offset_row.get_sensitive())  # stale -40 back
+
+    def test_multisample_row_updates_the_exposure_dict(self):
+        window = self.make_window()
+        index = self.add_exposure(window, (0, 0, 100, 100))
+        window._canvas.set_selected(index)
+        window._update_exposure_settings()
+
+        window._multisample_row.set_selected(2)  # 4 passes
+        self.assertEqual(window._canvas.exposures[index]["multisample"], 4)
+        window._multisample_row.set_selected(3)  # 8 passes
+        self.assertEqual(window._canvas.exposures[index]["multisample"], 8)
+        window._multisample_row.set_selected(1)  # 2 passes
+        self.assertEqual(window._canvas.exposures[index]["multisample"], 2)
+        window._multisample_row.set_selected(0)  # Off
+        self.assertIsNone(window._canvas.exposures[index]["multisample"])
+
+    def test_off_keeps_the_old_flow_and_never_calls_scan_frames(self):
+        self.install_scan_stub()
+        self.install_merge_stub()
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        window = self.make_window()
+        self.add_exposure(window, (0, 0, 100, 100), multipass=-40)
+
+        self.run_session(window)
+
+        # Byte-identical to today: two scan_frame passes + merge_passes.
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assertEqual(self.scan_calls[1]["brightness"], -40)
+        self.assertEqual(len(self.merge_calls), 1)
+        self.assertEqual(self.scan_frames_calls, [])
+        self.assertEqual(self.average_calls, [])
+
+    def test_single_frame_output_pattern_lands_on_the_naming_seam(self):
+        """The {index} field validates scan_frames but renders empty."""
+        pattern = preview_window_module.single_frame_output_pattern(
+            self.tmp, "Gig-2026_003"
+        )
+        self.assertIn("{index", pattern)  # scan_frames' validation
+        self.assertEqual(
+            pattern.format(index=1), str(self.tmp / "Gig-2026_003.tiff")
+        )
+        for pass_no in (1, 2, 8):
+            self.assertEqual(
+                acquire_module._frame_output_path(pattern, 1, pass_no, True),
+                str(self.tmp / f"Gig-2026_003_p{pass_no}.tiff"),
+            )
+        self.assertEqual(
+            acquire_module._frame_output_path(pattern, 1, 1, False),
+            str(self.tmp / "Gig-2026_003.tiff"),
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class ScanPageQualityTests(_DisplayTestCase):
     """The Scan page's Preview Quality combo drives acquire.preview_scan."""
 
@@ -1468,6 +1996,1533 @@ class ScanPageQualityTests(_DisplayTestCase):
         self.assertIn(
             "preview window is scanning", page._status_label.get_text()
         )
+
+
+class BatchNamingTests(unittest.TestCase):
+    """Pure batch-naming helpers (issue #105) — headless, no GTK."""
+
+    def test_traversal_names_never_survive(self):
+        """`..`, separators and absolute paths can never escape."""
+        self.assertEqual(sanitize_batch_name(".."), "")
+        self.assertEqual(sanitize_batch_name("../x"), "x")
+        self.assertEqual(sanitize_batch_name("..\\x"), "x")
+        self.assertEqual(sanitize_batch_name("/etc/passwd"), "etc-passwd")
+        for raw in ("..", "../x", "/etc/passwd", "a\\..\\b", "C:/evil"):
+            name = sanitize_batch_name(raw)
+            self.assertNotIn("/", name, raw)
+            self.assertNotIn("\\", name, raw)
+            self.assertNotIn(os.sep, name, raw)
+            self.assertNotIn(name, ("..", "."), raw)
+
+    def test_separators_and_odd_characters_become_single_dashes(self):
+        self.assertEqual(sanitize_batch_name("a/b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a////b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a\\b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a - b"), "a-b")
+        self.assertEqual(sanitize_batch_name("a--b"), "a-b")
+
+    def test_unicode_and_spaces_become_dashes(self):
+        self.assertEqual(sanitize_batch_name("Björk Gígja"), "Bj-rk-G-gja")
+        self.assertEqual(sanitize_batch_name("café 2026"), "caf-2026")
+        self.assertEqual(sanitize_batch_name("  spaced  "), "spaced")
+
+    def test_empty_results_disable_the_batch(self):
+        for raw in ("", "   ", "-", "--", "..", "...", ".-.-.", "\t\n"):
+            self.assertEqual(sanitize_batch_name(raw), "", repr(raw))
+        # Not a string? Sanitises to "disabled" rather than raising.
+        self.assertEqual(sanitize_batch_name(None), "")
+
+    def test_hidden_and_edge_junk_never_survive(self):
+        self.assertEqual(sanitize_batch_name(".hidden"), "hidden")
+        self.assertEqual(sanitize_batch_name("-leading"), "leading")
+        self.assertEqual(sanitize_batch_name("trailing."), "trailing")
+        self.assertEqual(sanitize_batch_name("trailing-"), "trailing")
+
+    def test_length_cap(self):
+        self.assertEqual(sanitize_batch_name("x" * 100), "x" * 64)
+        # The cap never leaves a trailing '.' or '-' behind.
+        self.assertEqual(sanitize_batch_name("x" * 63 + ".y"), "x" * 63)
+
+    def test_realistic_batch_name(self):
+        """The issue's example: band name + date."""
+        self.assertEqual(
+            sanitize_batch_name("Band 2026-04-12"), "Band-2026-04-12"
+        )
+
+    def test_reserve_batch_index_is_one_small_helper(self):
+        counters = {}
+        self.assertEqual(reserve_batch_index(counters, "Band"), 1)
+        self.assertEqual(reserve_batch_index(counters, "Band"), 2)
+        self.assertEqual(reserve_batch_index(counters, "Other"), 1)
+        self.assertEqual(counters, {"Band": 2, "Other": 1})
+        self.assertEqual(reserve_batch_index({"Band": 5}, "Band"), 6)
+
+    def test_reserve_batch_index_rejects_bad_parameters(self):
+        with self.assertRaises(ValueError):
+            reserve_batch_index({}, "")
+        with self.assertRaises(ValueError):
+            reserve_batch_index("not a dict", "Band")
+        with self.assertRaises(ValueError):
+            reserve_batch_index({}, None)
+
+    def test_batch_base_name_format(self):
+        self.assertEqual(batch_base_name("Band", 3), "Band_003")
+        self.assertEqual(batch_base_name("Band", 999), "Band_999")
+        self.assertEqual(batch_base_name("Band", 1000), "Band_1000")
+        with self.assertRaises(ValueError):
+            batch_base_name("", 1)
+        for bad in (0, -1, "1", 1.5, True):
+            with self.assertRaises(ValueError):
+                batch_base_name("Band", bad)
+
+
+class StubAdapter:
+    """A converter stub for Scan & Archive tests (issue #105).
+
+    Stands in for a real engine: copies the scan into the output dir
+    as ``<stem>_positive.tiff``, or fails like a missing tool. No
+    installed tool is ever touched by these tests.
+    """
+
+    def __init__(self, name="stubconv", fail=False):
+        self.name = name
+        self.description = "stub converter"
+        self.tool_path = "/stub/bin/stubconv"
+        self.fail = fail
+        self.calls = []
+
+    def is_available(self):
+        return True
+
+    def convert(self, input_path, output_dir, options=None):
+        self.calls.append((str(input_path), str(output_dir)))
+        if self.fail:
+            return ConversionResult(
+                adapter_name=self.name,
+                tool_version="0",
+                command="stubconv (stubbed)",
+                exit_code=1,
+                duration_seconds=0.01,
+                warnings=["tool not found: stubconv (stubbed)"],
+            )
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        positive = out / f"{Path(input_path).stem}_positive.tiff"
+        shutil.copyfile(input_path, positive)
+        return ConversionResult(
+            adapter_name=self.name,
+            tool_version="0",
+            command="stubconv (stubbed)",
+            exit_code=0,
+            duration_seconds=0.01,
+            outputs=[str(positive)],
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class BatchSessionTests(_DisplayTestCase):
+    """Named batches (issue #105): folder, numbering, aux suffixes."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.merge_calls = []
+        self.convert_calls = []
+        self.routed = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -- stubs ------------------------------------------------------------
+
+    def install_scan_stub(self):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append({"path": str(output_path)})
+            write_frame_tiff(output_path)
+            self.scan_calls[-1]["md5"] = hashlib.md5(
+                Path(output_path).read_bytes()
+            ).hexdigest()
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_merge_stub(self):
+        def fake_merge_passes(input_paths, output_path):
+            self.merge_calls.append((list(input_paths), str(output_path)))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {"rms_between_passes": 0.0},
+            }
+
+        patcher = mock.patch.object(hdr_module, "merge_passes", fake_merge_passes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # -- helpers ----------------------------------------------------------
+
+    def make_window(self, output_name="roll.tiff", batch_name=""):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / output_name),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def add_exposure(self, window, px, **values):
+        index = window._canvas.add_exposure_px(px)
+        window._canvas.exposures[index].update(values)
+        return index
+
+    def run_session(self, window):
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed exposure session never completed")
+
+    # -- the tests --------------------------------------------------------
+
+    def test_batch_folder_and_numbering_continue_across_two_runs(self):
+        """The issue's acceptance: name a batch, files land numbered
+        in a matching folder, and the counter continues across runs."""
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Band 2026")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_session(window)
+
+        folder = self.tmp / "Band-2026"   # sanitised folder name
+        first = folder / "Band-2026_001.tiff"
+        second = folder / "Band-2026_002.tiff"
+        self.assertTrue(folder.is_dir(), "the batch folder must be created")
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+        self.assertEqual(self.scan_calls[0]["path"], str(first))
+        self.assertEqual(self.scan_calls[1]["path"], str(second))
+        self.assertEqual(self.routed, [[str(first), str(second)]])
+
+        # Originals are never modified — on the new batch paths too.
+        for path, call in (
+            (first, self.scan_calls[0]),
+            (second, self.scan_calls[1]),
+        ):
+            self.assertEqual(
+                hashlib.md5(path.read_bytes()).hexdigest(), call["md5"]
+            )
+
+        # Run two (a fresh window over the same settings) continues.
+        second_window = self.make_window(batch_name="Band 2026")
+        self.add_exposure(second_window, (0, 0, 100, 100))
+        self.run_session(second_window)
+
+        third = folder / "Band-2026_003.tiff"
+        self.assertTrue(third.is_file())
+        self.assertEqual(self.scan_calls[2]["path"], str(third))
+        self.assertEqual(self.routed[1], [str(third)])
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"Band-2026": 3})
+
+    def test_auxiliary_files_share_the_batch_index(self):
+        """Passes, capture8 and adjusted keep the SAME index (issue #105)."""
+        self.install_scan_stub()
+        self.install_merge_stub()
+        self.install_convert_stub()
+        window = self.make_window(batch_name="Gig")
+        window.set_scan_config({"depth_id": "16-gray"})
+        self.add_exposure(window, (0, 0, 100, 100), levels=(0, 0.5, 255))
+        window._canvas.exposures[0]["multipass"] = -40
+
+        self.run_session(window)
+
+        folder = self.tmp / "Gig"
+        for suffix in (
+            "_p1.tiff",
+            "_p2.tiff",
+            "_capture8.tiff",
+            "_adjusted.tiff",
+            ".tiff",
+        ):
+            self.assertTrue(
+                (folder / f"Gig_001{suffix}").is_file(), suffix
+            )
+        self.assertEqual(self.routed, [[str(folder / "Gig_001.tiff")]])
+
+    def test_no_batch_name_keeps_todays_naming(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_session(window)
+
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertTrue((out / "roll_exposure02.tiff").is_file())
+        self.assertEqual(
+            self.scan_calls[0]["path"], str(out / "roll_exposure01.tiff")
+        )
+        self.assertFalse((out / "roll").exists())
+        disk = self.tmp / "settings.json"
+        counters = (
+            json.loads(disk.read_text()).get("batch_counters", {})
+            if disk.exists()
+            else {}
+        )
+        self.assertEqual(counters, {})
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ScanAndArchiveTests(_DisplayTestCase):
+    """Scan & Archive (issue #105): scanner AND converter stubbed."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.routed = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+        # Stub the engine discovery exactly as the contract says —
+        # no real adapter and no installed tool is ever touched.
+        self.engine = StubAdapter()
+        patcher = mock.patch.object(
+            preview_window_module, "get_all_adapters", lambda: [self.engine]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def install_scan_stub(self):
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append({"path": str(output_path)})
+            write_frame_tiff(output_path)
+            self.scan_calls[-1]["md5"] = hashlib.md5(
+                Path(output_path).read_bytes()
+            ).hexdigest()
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_window(self, batch_name="Gig 2026"):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 400,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / "roll.tiff"),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def add_exposure(self, window, px, **values):
+        index = window._canvas.add_exposure_px(px)
+        window._canvas.exposures[index].update(values)
+        return index
+
+    def run_archive(self, window):
+        window._scan_archive_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed scan-and-archive never completed")
+
+    def read_manifest(self, folder, base):
+        path = folder / "archive" / base / "export_manifest.json"
+        self.assertTrue(path.is_file(), f"manifest missing: {path}")
+        return json.loads(path.read_text())
+
+    def test_without_engine_archives_the_original_only(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        first = folder / "Gig-2026_001.tiff"
+        second = folder / "Gig-2026_002.tiff"
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+
+        # Every scan got its own archive folder with a manifest; with
+        # no engine the manifest records NO positive (issue #105) and
+        # no positive copy was fabricated.
+        for base in ("Gig-2026_001", "Gig-2026_002"):
+            manifest = self.read_manifest(folder, base)
+            self.assertIsNone(manifest["selected_positive"]["positive_path"])
+            self.assertIsNone(manifest["selected_positive"]["path"])
+            self.assertIsNone(manifest["selected_positive"]["sha256"])
+            self.assertEqual(
+                sorted(
+                    p.name for p in (folder / "archive" / base).iterdir()
+                ),
+                [f"{base}.tiff", "export_manifest.json"],
+            )
+        # No engine -> no converted/ folder.
+        self.assertFalse((folder / "converted").exists())
+
+        # Originals are never modified (issue #105's new paths too).
+        self.assertEqual(
+            hashlib.md5(first.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+        self.assertEqual(
+            hashlib.md5(second.read_bytes()).hexdigest(),
+            self.scan_calls[1]["md5"],
+        )
+        self.assertIn(
+            "archived 2 scan(s)", window._status_label.get_text()
+        )
+
+    def test_with_engine_converts_and_records_provenance(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        window._engine_dropdown.set_selected(1)   # the stub engine
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        scan = folder / "Gig-2026_001.tiff"
+        positive = folder / "converted" / "Gig-2026_001_positive.tiff"
+        self.assertTrue(scan.is_file())
+        self.assertTrue(positive.is_file(), "conversion lands in converted/")
+
+        manifest = self.read_manifest(folder, "Gig-2026_001")
+        self.assertEqual(
+            manifest["selected_positive"]["adapter"]["name"], "stubconv"
+        )
+        archive = folder / "archive" / "Gig-2026_001"
+        self.assertTrue((archive / "Gig-2026_001.tiff").is_file())
+        self.assertTrue((archive / "Gig-2026_001_positive.tiff").is_file())
+
+        status = window._status_label.get_text()
+        self.assertIn("converted with stubconv", status)
+        self.assertIn("archived 1 scan(s)", status)
+
+    def test_convert_failure_keeps_the_scans_and_reports(self):
+        self.install_scan_stub()
+        self.engine.fail = True
+        window = self.make_window(batch_name="Gig 2026")
+        window._engine_dropdown.set_selected(1)
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        scan = folder / "Gig-2026_001.tiff"
+        # The scan survives untouched — a convert failure never loses it.
+        self.assertTrue(scan.is_file())
+        self.assertEqual(
+            hashlib.md5(scan.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+        status = window._status_label.get_text()
+        self.assertIn("conversion with stubconv failed", status)
+        self.assertIn("tool not found", status)
+
+        # The archive step still ran — original only, honest manifest.
+        manifest = self.read_manifest(folder, "Gig-2026_001")
+        self.assertIsNone(manifest["selected_positive"]["positive_path"])
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ScanPageBatchTests(_DisplayTestCase):
+    """The Scan page's batch-name field (issue #105)."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.convert_calls = []
+        self._windows = []
+        self._pages = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        for page in self._pages:
+            if page._preview_window is not None:
+                page._preview_window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def install_scan_stub(self):
+        def fake_scan_8bit(output_path, **kwargs):
+            self.scan_calls.append(dict(kwargs, output_path=output_path))
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (40, 30), (110, 120, 130)).save(path, format="TIFF")
+            return {
+                "exit_code": 0,
+                "duration": 0.1,
+                "output_path": str(path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": path.stat().st_size,
+            }
+
+        patcher = mock.patch.object(scan_module, "scan_8bit", fake_scan_8bit)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make_page(self):
+        class FakeRoot(self.Gtk.Window):
+            def __init__(self):
+                super().__init__()
+                self.scan_completes = []
+
+            def on_scan_complete(self, scan_path):
+                self.scan_completes.append(scan_path)
+
+        root = FakeRoot()
+        self._windows.append(root)
+        page = ScanPage(settings=Settings(path=self.tmp / "settings.json"))
+        self._pages.append(page)
+        root.set_child(page)
+        page._check_scanner()
+        return page, root
+
+    def test_single_scan_with_batch_names_numbers_the_output(self):
+        self.install_scan_stub()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "roll.tiff")
+        page._batch_row.set_text("Band 2026")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        first = self.tmp / "Band-2026" / "Band-2026_001.tiff"
+        self.assertTrue(first.is_file())
+        self.assertEqual(self.scan_calls[0]["output_path"], str(first))
+        self.assertEqual(root.scan_completes, [str(first)])
+
+        # A second scan continues the numbering (issue #105).
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: len(root.scan_completes) >= 2)
+        self.assertTrue(ok, "the second stubbed scan never completed")
+        second = self.tmp / "Band-2026" / "Band-2026_002.tiff"
+        self.assertTrue(second.is_file())
+        self.assertEqual(self.scan_calls[1]["output_path"], str(second))
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"Band-2026": 2})
+
+    def test_single_scan_depth_keeps_the_batch_capture8_name(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "roll.tiff")
+        page._batch_row.set_text("Band 2026")
+        page._depth_row.set_selected(1)   # 16-bit grayscale
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        folder = self.tmp / "Band-2026"
+        capture = folder / "Band-2026_001_capture8.tiff"
+        final = folder / "Band-2026_001.tiff"
+        self.assertTrue(capture.is_file())
+        self.assertTrue(final.is_file())
+        self.assertEqual(
+            self.convert_calls, [(str(capture), str(final), "16-gray")]
+        )
+        self.assertEqual(root.scan_completes, [str(final)])
+
+    def test_single_scan_without_batch_keeps_todays_naming(self):
+        self.install_scan_stub()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "scan.tiff")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        self.assertEqual(
+            self.scan_calls[0]["output_path"], str(self.tmp / "scan.tiff")
+        )
+        self.assertTrue((self.tmp / "scan.tiff").is_file())
+        self.assertEqual(root.scan_completes, [str(self.tmp / "scan.tiff")])
+
+    def test_batch_name_field_persists_and_restores(self):
+        self.install_scan_stub()
+        page, _root = self.make_page()
+        page._batch_row.set_text("Band 2026")
+        self.assertEqual(
+            json.loads((self.tmp / "settings.json").read_text())["batch_name"],
+            "Band 2026",
+        )
+
+        second, _ = self.make_page()   # fresh page, same settings file
+        self.assertEqual(second._batch_row.get_text(), "Band 2026")
+        self.assertEqual(second._scan_config()["batch_name"], "Band 2026")
+
+
+class MmBoxToPxTests(unittest.TestCase):
+    """The pure mm -> px mapping behind split mode (issue #107)."""
+
+    def test_maps_mm_to_px_at_the_capture_resolution(self):
+        # 25.4 dpi is exactly 1 px per mm.
+        self.assertEqual(
+            mm_box_to_px((0, 0, 25.4, 50.8), (0, 0), 25.4), (0, 0, 25, 51)
+        )
+        self.assertEqual(
+            mm_box_to_px((10, 20, 5, 5), (0, 0), 254), (100, 200, 150, 250)
+        )
+
+    def test_offsets_by_the_capture_origin(self):
+        # The crop lives INSIDE a capture whose origin is (10, 10) mm.
+        self.assertEqual(
+            mm_box_to_px((40.5, 10, 15.5, 15), (10, 10), 254), (305, 0, 460, 150)
+        )
+
+    def test_bad_parameters_raise_value_error(self):
+        for mm_box, origin, dpi in (
+            ((0, 0, 10, "x"), (0, 0), 400),    # non-numeric mm
+            ((0, 0, 10, 10), (0, "y"), 400),   # non-numeric origin
+            ((0, 0, 10, 10), (0, 0), "400"),   # non-numeric dpi
+            ((0, 0, 10, 10), (0, 0), 0),       # zero dpi
+            ((0, 0, 10, 10), (0, 0), -400),    # negative dpi
+            ((0, 0, -1, 10), (0, 0), 400),     # inverted width
+            ((0, 0, 10, 0), (0, 0), 400),      # degenerate height
+            ((0, 0, 10), (0, 0), 400),         # malformed box
+            ((0, 0, 10, 10), (0,), 400),       # malformed origin
+        ):
+            with self.assertRaises(ValueError, msg=(mm_box, origin, dpi)):
+                mm_box_to_px(mm_box, origin, dpi)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SplitScanSessionTests(_DisplayTestCase):
+    """Issue #107: "Scan once, split into exposures".
+
+    Exactly ONE ``acquire.scan_frame`` call covers the union of the
+    ticked exposures' mm boxes; every exposure is then cropped out of
+    the kept capture with ``framedetect.extract_frame``. The scanner
+    is always stubbed — no test may ever touch the real V550.
+    """
+
+    #: Three mm boxes (left, top, width, height) whose union is
+    #: (10, 10, 46, 50) mm. At 254 dpi (10 px/mm) the union capture is
+    #: 460x500 px with origin (10, 10) mm.
+    THREE_BOXES = (
+        (10.0, 10.0, 20.0, 15.0),
+        (40.5, 10.0, 15.5, 15.0),
+        (10.0, 40.25, 30.0, 19.75),
+    )
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan_calls = []
+        self.merge_calls = []
+        self.convert_calls = []
+        self.routed = []
+        self._windows = []
+        stub_scanner_probes(self)  # this class pumps the main loop
+
+    def tearDown(self):
+        wait_until(lambda: False, timeout=0.1)
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    # -- stubs ------------------------------------------------------------
+
+    def install_scan_stub(self, window=None, stop_during_capture=False):
+        """A recording fake whose capture encodes pixel coordinates."""
+
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.scan_calls.append(
+                {
+                    "path": str(output_path),
+                    "area_mm": tuple(area_mm),
+                    "brightness": brightness,
+                    "contrast": contrast,
+                    "resolution": resolution,
+                    "source": source,
+                    "film_type": film_type,
+                }
+            )
+            _left, _top, width, height = area_mm
+            size = (
+                int(round(float(width) * resolution / 25.4)),
+                int(round(float(height) * resolution / 25.4)),
+            )
+            write_marker_tiff(output_path, size)
+            self.scan_calls[-1]["md5"] = hashlib.md5(
+                Path(output_path).read_bytes()
+            ).hexdigest()
+            if stop_during_capture and window is not None:
+                window.request_stop()  # the user pressed Stop mid-capture
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(output_path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": Path(output_path).stat().st_size,
+                "clamped": False,
+            }
+
+        patcher = mock.patch.object(
+            acquire_module, "scan_frame", fake_scan_frame
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_merge_stub(self):
+        def fake_merge_passes(input_paths, output_path):
+            self.merge_calls.append((list(input_paths), str(output_path)))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {"rms_between_passes": 0.0},
+            }
+
+        patcher = mock.patch.object(hdr_module, "merge_passes", fake_merge_passes)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def install_convert_stub(self):
+        def fake_convert_depth(input_path, output_path, depth_id):
+            self.convert_calls.append((str(input_path), str(output_path), depth_id))
+            shutil.copyfile(input_path, output_path)
+            return {
+                "success": True,
+                "error": None,
+                "depth": depth_id,
+                "backend": "stub",
+                "bits_per_sample": 16,
+                "output_path": str(output_path),
+                "input_unchanged": True,
+            }
+
+        patcher = mock.patch.object(
+            depth_module, "convert_depth", fake_convert_depth
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # -- helpers ----------------------------------------------------------
+
+    def make_window(self, output_name="roll.tiff", batch_name=""):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self._windows.append(window)
+        window.set_scan_config(
+            {
+                "resolution": 254,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / output_name),
+                "batch_name": batch_name,
+            }
+        )
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        return window
+
+    def set_exposures(self, window, *mm_boxes):
+        window._canvas.set_exposures(
+            [default_exposure(mm=tuple(mm)) for mm in mm_boxes]
+        )
+
+    def run_session(self, window):
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed split session never completed")
+
+    # -- the tests --------------------------------------------------------
+
+    def test_three_exposures_make_one_scan_over_the_union_box(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+
+        self.run_session(window)
+
+        # Exactly ONE scanner call, over the union of the three mm
+        # boxes, at the session's settings, with capture 0/0.
+        self.assertEqual(len(self.scan_calls), 1)
+        call = self.scan_calls[0]
+        self.assertAlmostEqual(call["area_mm"][0], 10.0)
+        self.assertAlmostEqual(call["area_mm"][1], 10.0)
+        self.assertAlmostEqual(call["area_mm"][2], 46.0)
+        self.assertAlmostEqual(call["area_mm"][3], 50.0)
+        self.assertEqual(call["brightness"], 0)
+        self.assertEqual(call["contrast"], 0)
+        self.assertEqual(call["resolution"], 254)
+
+        # The union capture is KEPT next to the crops, named after the
+        # first exposure's base — and never modified (originals rule).
+        out = self.tmp
+        splitsource = out / "roll_exposure01_splitsource.tiff"
+        self.assertTrue(splitsource.is_file())
+        self.assertEqual(
+            hashlib.md5(splitsource.read_bytes()).hexdigest(), call["md5"]
+        )
+        for name in (
+            "roll_exposure01.tiff",
+            "roll_exposure02.tiff",
+            "roll_exposure03.tiff",
+        ):
+            self.assertTrue((out / name).is_file(), name)
+        self.assertEqual(
+            self.routed,
+            [
+                [
+                    str(out / "roll_exposure01.tiff"),
+                    str(out / "roll_exposure02.tiff"),
+                    str(out / "roll_exposure03.tiff"),
+                ]
+            ],
+        )
+        status = window._status_label.get_text()
+        self.assertIn("one capture was split into 3 files", status)
+        self.assertIn("multi-pass were not applied", status)
+
+    def test_crops_match_their_mm_boxes_within_one_pixel(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+
+        self.run_session(window)
+
+        origin = (10.0, 10.0)   # the union capture's mm origin
+        for nn, (left, top, width, height) in enumerate(
+            self.THREE_BOXES, start=1
+        ):
+            expected = (
+                (left - origin[0]) * 254 / 25.4,
+                (top - origin[1]) * 254 / 25.4,
+                (left + width - origin[0]) * 254 / 25.4,
+                (top + height - origin[1]) * 254 / 25.4,
+            )
+            actual = read_marker_crop(self.tmp / f"roll_exposure{nn:02d}.tiff")
+            for got, want in zip(actual, expected):
+                self.assertLessEqual(
+                    abs(got - want),
+                    1.0,
+                    f"exposure {nn}: crop {actual} vs expected {expected}",
+                )
+
+    def test_split_uses_the_legacy_naming_seam(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="")
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        self.run_session(window)
+
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertTrue((out / "roll_exposure02.tiff").is_file())
+        self.assertTrue((out / "roll_exposure01_splitsource.tiff").is_file())
+        self.assertFalse((out / "roll").exists())
+
+    def test_split_uses_the_batch_naming_seam(self):
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        self.run_session(window)
+
+        folder = self.tmp / "Gig-2026"   # sanitised folder name
+        self.assertTrue((folder / "Gig-2026_001.tiff").is_file())
+        self.assertTrue((folder / "Gig-2026_002.tiff").is_file())
+        self.assertTrue((folder / "Gig-2026_001_splitsource.tiff").is_file())
+        self.assertEqual(
+            self.scan_calls[0]["path"],
+            str(folder / "Gig-2026_001_splitsource.tiff"),
+        )
+
+        # The persistent batch counter continues across sessions.
+        second = self.make_window(batch_name="Gig 2026")
+        second._split_check.set_active(True)
+        self.set_exposures(second, self.THREE_BOXES[0])
+        self.run_session(second)
+        self.assertTrue((folder / "Gig-2026_003.tiff").is_file())
+        self.assertTrue((folder / "Gig-2026_003_splitsource.tiff").is_file())
+
+    def test_split_capture8_and_adjusted_follow_the_seam(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        window._canvas.exposures[0]["levels"] = (0, 0.5, 255)
+
+        self.run_session(window)
+
+        out = self.tmp
+        self.assertTrue((out / "roll_exposure01_capture8.tiff").is_file())
+        self.assertTrue((out / "roll_exposure01_adjusted.tiff").is_file())
+        self.assertTrue((out / "roll_exposure02_capture8.tiff").is_file())
+        self.assertFalse((out / "roll_exposure02_adjusted.tiff").exists())
+        self.assertEqual(
+            self.convert_calls,
+            [
+                (
+                    str(out / "roll_exposure01_adjusted.tiff"),
+                    str(out / "roll_exposure01.tiff"),
+                    "16-gray",
+                ),
+                (
+                    str(out / "roll_exposure02_capture8.tiff"),
+                    str(out / "roll_exposure02.tiff"),
+                    "16-gray",
+                ),
+            ],
+        )
+        self.assertEqual(
+            self.routed,
+            [
+                [
+                    str(out / "roll_exposure01.tiff"),
+                    str(out / "roll_exposure02.tiff"),
+                ]
+            ],
+        )
+
+    def test_split_ignores_stale_capture_settings_and_multipass(self):
+        self.install_scan_stub()
+        self.install_merge_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        for exposure in window._canvas.exposures:
+            exposure["brightness"] = 25
+            exposure["contrast"] = -10
+            exposure["multipass"] = -40
+
+        self.run_session(window)
+
+        # Stale per-exposure values are hard-ignored: the ONE capture
+        # is 0/0 and multi-pass never runs (no pass files, no merge).
+        self.assertEqual(len(self.scan_calls), 1)
+        self.assertEqual(self.scan_calls[0]["brightness"], 0)
+        self.assertEqual(self.scan_calls[0]["contrast"], 0)
+        self.assertEqual(self.merge_calls, [])
+        out = self.tmp
+        for name in (
+            "roll_exposure01_p1.tiff",
+            "roll_exposure01_p2.tiff",
+            "roll_exposure02_p1.tiff",
+            "roll_exposure02_p2.tiff",
+        ):
+            self.assertFalse((out / name).exists(), name)
+        self.assertEqual(len(self.routed[0]), 2)
+
+    def test_split_disables_capture_controls_and_restores_them(self):
+        window = self.make_window()
+        controls = (
+            window._brightness_row,
+            window._contrast_row,
+            window._multi_switch,
+        )
+        # The option ships OFF: the controls are exactly as before.
+        for widget in controls:
+            self.assertTrue(widget.get_sensitive())
+
+        window._split_check.set_active(True)
+        self.assertIn(
+            "cropped per exposure", window._split_check.get_tooltip_text()
+        )
+        self.assertIn("multi-pass", window._split_check.get_tooltip_text())
+        for widget in controls:
+            self.assertFalse(widget.get_sensitive(), widget)
+        self.assertIn(
+            "scanner capture settings",
+            window._brightness_row.get_tooltip_text(),
+        )
+        self.assertIn(
+            "scanner capture settings", window._contrast_row.get_tooltip_text()
+        )
+        self.assertIn(
+            "several captures", window._multi_switch.get_tooltip_text()
+        )
+
+        # Turning the option off restores controls and tooltips.
+        window._split_check.set_active(False)
+        for widget in controls:
+            self.assertTrue(widget.get_sensitive())
+        self.assertEqual(
+            window._brightness_row.get_tooltip_text(),
+            "Brightness shift for this exposure, -100 to 100",
+        )
+        self.assertEqual(
+            window._contrast_row.get_tooltip_text(),
+            "Contrast shift for this exposure, -100 to 100",
+        )
+        self.assertIsNone(window._multi_switch.get_tooltip_text())
+
+    def test_split_disables_the_extra_pass_offset_too(self):
+        """The offset row is a multi-pass control: it greys out too.
+
+        Regression guard for the load path: a stale multi-pass value
+        must not re-enable the control while split mode is on.
+        """
+        window = self.make_window()
+        self.set_exposures(window, self.THREE_BOXES[0])
+        window._canvas.set_selected(0)
+
+        # A multi-pass exposure: the offset row is normally sensitive.
+        exposure = window._selected_exposure()
+        self.assertIsNotNone(exposure)
+        exposure["multipass"] = -55
+        window._update_exposure_settings()
+        self.assertTrue(window._offset_row.get_sensitive())
+
+        window._split_check.set_active(True)
+        self.assertFalse(window._offset_row.get_sensitive())
+        self.assertIn(
+            "several captures", window._offset_row.get_tooltip_text()
+        )
+
+        # Re-selecting the stale multi-pass exposure must not
+        # re-enable the control while split mode is on.
+        window._canvas.set_selected(0)
+        window._update_exposure_settings()
+        self.assertIsNotNone(exposure["multipass"])  # stale but ignored
+        self.assertFalse(window._offset_row.get_sensitive())
+
+        # Off again: the multipass-conditional state comes back.
+        window._split_check.set_active(False)
+        self.assertTrue(window._offset_row.get_sensitive())
+        self.assertEqual(
+            window._offset_row.get_tooltip_text(),
+            "Extra-pass brightness offset, -100 to 100",
+        )
+
+    def test_split_greys_out_the_multisample_row(self):
+        """Multi-sampling needs several captures — greyed in split mode."""
+        window = self.make_window()
+        row = window._multisample_row
+        self.assertTrue(row.get_sensitive())
+
+        window._split_check.set_active(True)
+        self.assertFalse(row.get_sensitive())
+        tooltip = row.get_tooltip_text()
+        self.assertIn("needs several captures", tooltip)
+        self.assertIn("one capture cannot be multi-sampled", tooltip)
+
+        # Turning the option off restores the row and its tooltip.
+        window._split_check.set_active(False)
+        self.assertTrue(row.get_sensitive())
+        self.assertIn("aligned and averaged", row.get_tooltip_text())
+
+    def test_split_ignores_stale_multisample(self):
+        """A stale multi-sampling value is hard-ignored in split mode."""
+        self.install_scan_stub()
+        average_calls = []
+
+        def fake_average_passes(input_paths, output_path, mode="mean"):
+            average_calls.append((list(input_paths), str(output_path), mode))
+            shutil.copyfile(input_paths[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "report": {},
+            }
+
+        patcher = mock.patch.object(
+            hdr_module, "average_passes", fake_average_passes
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, self.THREE_BOXES[0], self.THREE_BOXES[1])
+        for exposure in window._canvas.exposures:
+            exposure["multisample"] = 4
+
+        self.run_session(window)
+
+        # One capture, no pass files, no averaging — multi-sampling is
+        # hard-ignored exactly like stale multi-pass values.
+        self.assertEqual(len(self.scan_calls), 1)
+        self.assertEqual(average_calls, [])
+        out = self.tmp
+        for name in (
+            "roll_exposure01_p1.tiff",
+            "roll_exposure01_p2.tiff",
+            "roll_exposure02_p1.tiff",
+        ):
+            self.assertFalse((out / name).exists(), name)
+        self.assertEqual(len(self.routed[0]), 2)
+
+    def test_stop_before_the_capture_makes_no_scanner_call(self):
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        # The user presses Stop while the session computes the scan
+        # area — i.e. strictly before the capture starts.
+        real = preview_window_module.mm_to_scan_area_v2
+
+        def stop_then_real(mm_box, bounds):
+            window._stop_requested = True
+            return real(mm_box, bounds)
+
+        patcher = mock.patch.object(
+            preview_window_module, "mm_to_scan_area_v2", stop_then_real
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.run_session(window)
+
+        self.assertEqual(self.scan_calls, [])   # not one scanner call
+        self.assertEqual(self.routed, [])
+        self.assertFalse((self.tmp / "roll_exposure01_splitsource.tiff").exists())
+        status = window._status_label.get_text()
+        self.assertIn("No exposures were scanned", status)
+        self.assertIn("stopped before the capture started", status)
+
+    def test_stop_during_the_capture_still_splits_it(self):
+        window = self.make_window()
+        self.install_scan_stub(window=window, stop_during_capture=True)
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+
+        self.run_session(window)
+
+        # The capture finished (hardware honesty) and every crop was
+        # produced from it — crops are free.
+        self.assertEqual(len(self.scan_calls), 1)
+        out = self.tmp
+        for name in (
+            "roll_exposure01.tiff",
+            "roll_exposure02.tiff",
+            "roll_exposure03.tiff",
+        ):
+            self.assertTrue((out / name).is_file(), name)
+        self.assertEqual(len(self.routed[0]), 3)
+        status = window._status_label.get_text()
+        self.assertIn("the capture completed and was split into 3 files", status)
+        self.assertNotIn("stopped early", status)
+
+    def test_the_splitsource_capture_is_never_modified_by_cropping(self):
+        self.install_scan_stub()
+        self.install_convert_stub()
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "16-gray"})
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES)
+        window._canvas.exposures[0]["levels"] = (10, 1.5, 250)
+        window._canvas.exposures[0]["grain"] = 3
+
+        self.run_session(window)
+
+        # Crops + adjustments + depth conversion ran — the kept union
+        # capture is byte-identical to what the scanner wrote.
+        splitsource = self.tmp / "roll_exposure01_splitsource.tiff"
+        self.assertTrue(splitsource.is_file())
+        self.assertEqual(
+            hashlib.md5(splitsource.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+
+    def test_scan_and_archive_splits_once_and_archives_the_crops(self):
+        engine = StubAdapter()
+        patcher = mock.patch.object(
+            preview_window_module, "get_all_adapters", lambda: [engine]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.install_scan_stub()
+        window = self.make_window(batch_name="Gig 2026")
+        window._split_check.set_active(True)
+        window._engine_dropdown.set_selected(1)   # the stub engine
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        window._scan_archive_button.emit("clicked")
+        self.assertTrue(window._session_running)
+        ok = wait_until(lambda: not window._session_running)
+        self.assertTrue(ok, "the stubbed split archive never completed")
+
+        self.assertEqual(len(self.scan_calls), 1)   # still ONE capture
+        folder = self.tmp / "Gig-2026"
+        for base in ("Gig-2026_001", "Gig-2026_002"):
+            self.assertTrue((folder / f"{base}.tiff").is_file())
+            archive = folder / "archive" / base
+            self.assertTrue((archive / f"{base}.tiff").is_file())
+            self.assertTrue((archive / f"{base}_positive.tiff").is_file())
+        # The kept capture is not a scan output: never converted,
+        # never archived.
+        self.assertTrue((folder / "Gig-2026_001_splitsource.tiff").is_file())
+        self.assertFalse((folder / "archive" / "Gig-2026_001_splitsource").exists())
+        self.assertFalse(
+            (folder / "converted" / "Gig-2026_001_splitsource_positive.tiff").exists()
+        )
+        self.assertIn("archived 2 scan(s)", window._status_label.get_text())
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class LayoutsWiringTests(_DisplayTestCase):
+    """Saved frame layouts UI wiring (issue #102 / PAR-52).
+
+    The toolbar's ``Layouts`` controls onto ``studio/layouts.py``:
+    Save… records the exposures' mm boxes, Load replaces the exposures
+    with the clamped frames (per-exposure settings reset by design),
+    rename/delete refresh the dropdown, and every layout error lands
+    in the status line — the app never crashes on a bad layout file.
+    """
+
+    #: 254 dpi is exactly 10 px/mm, and the fake preview (2200x3000 px
+    #: = 220x300 mm) covers the whole flatbed scan area (215.9x297.18
+    #: mm), so the mm<->preview-px mapping is exact and the canvas px
+    #: clamp never interferes with the layout frames.
+    DPI = (254.0, 254.0)
+    PREVIEW_SIZE = (2200, 3000)
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.layout_dir = self.tmp / "layouts"
+        self._windows = []
+
+    def tearDown(self):
+        for window in self._windows:
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json")
+        )
+        # The tests' seam: layouts live in a throwaway dir, never the
+        # real ~/.config/densilume/layouts.
+        window._layout_dir = self.layout_dir
+        window._refresh_layouts_dropdown()
+        self._windows.append(window)
+        return window
+
+    def make_preview(self, window):
+        window._canvas.set_preview(None, self.PREVIEW_SIZE, self.DPI)
+
+    # -- Save… -----------------------------------------------------------
+
+    def test_save_dialog_records_the_exposure_boxes(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._canvas.add_exposure_px((600.0, 100.0, 960.0, 340.0))
+
+        # Build the real dialog (not presented — a presented-but-dead
+        # dialog segfaults GTK's Wayland dispatch in the test harness)
+        # and answer it exactly like the user would.
+        dialog = window._open_layout_dialog("save")
+        window._layout_name_entry.set_text("Holder A")
+        window._layout_notes_entry.set_text("35 mm strip")
+        window._on_layout_dialog_response(dialog, "save")
+
+        path = self.layout_dir / "Holder-A.json"
+        self.assertTrue(path.is_file())
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["source"], "Flatbed")
+        self.assertEqual(payload["notes"], "35 mm strip")
+        self.assertEqual(len(payload["frames"]), 2)
+        for frame, exposure in zip(payload["frames"], window._canvas.exposures):
+            for stored, mm in zip(frame, exposure["mm"]):
+                self.assertAlmostEqual(stored, mm, delta=1e-6)
+        self.assertEqual(
+            window._status_label.get_text(),
+            'Layout "Holder A" saved (2 exposure boxes).',
+        )
+        self.assertEqual(window._selected_layout_name(), "Holder A")
+
+    def test_save_clicked_opens_the_name_dialog(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        opened = []
+
+        def fake_open(mode, initial=""):
+            opened.append((mode, initial))
+            return SimpleNamespace(present=lambda: None)
+
+        window._open_layout_dialog = fake_open
+
+        window._on_layout_save_clicked(None)
+
+        self.assertEqual(opened, [("save", "")])
+
+    def test_save_with_no_exposures_only_reports(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._on_layout_save_clicked(None)
+        self.assertEqual(
+            window._status_label.get_text(),
+            "Nothing to save — draw or detect exposure boxes first.",
+        )
+        self.assertIsNone(window._layout_dialog)
+        self.assertEqual(list(self.layout_dir.glob("*.json")), [])
+
+    # -- Load ------------------------------------------------------------
+
+    def test_load_replaces_the_exposures_with_the_layout_frames(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._canvas.add_exposure_px((600.0, 100.0, 960.0, 340.0))
+        window._save_layout_as("Holder A", "")
+        window._canvas.set_exposures([])
+
+        window._on_layout_load_clicked(None)
+
+        exposures = window._canvas.exposures
+        self.assertEqual(len(exposures), 2)
+        expected = ((10.0, 10.0, 36.0, 24.0), (60.0, 10.0, 36.0, 24.0))
+        for exposure, frame in zip(exposures, expected):
+            for value, want in zip(exposure["mm"], frame):
+                self.assertAlmostEqual(value, want, places=4)
+        # Layouts persist GEOMETRY only: runtime settings reset.
+        self.assertEqual(exposures[0]["brightness"], 0)
+        self.assertIsNone(exposures[0]["multipass"])
+        self.assertEqual(
+            window._status_label.get_text(),
+            'Layout "Holder A" loaded — 2 exposure boxes '
+            "(per-exposure settings reset).",
+        )
+
+    def test_load_without_a_preview_refuses_honestly(self):
+        window = self.make_window()
+        # No preview installed: there is no mm<->px mapping yet.
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._save_layout_as("Holder A", "")
+        before = list(window._canvas.exposures)
+
+        window._on_layout_load_clicked(None)
+
+        self.assertEqual(window._canvas.exposures, before)
+        self.assertIn("Load a preview first", window._status_label.get_text())
+
+    def test_load_with_zero_dpi_refuses_honestly(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._save_layout_as("Holder A", "")
+        window._canvas._dpi = (0.0, 0.0)  # no usable preview dpi
+        before = list(window._canvas.exposures)
+
+        window._on_layout_load_clicked(None)
+
+        self.assertEqual(window._canvas.exposures, before)
+        self.assertIn("Load a preview first", window._status_label.get_text())
+
+    def test_load_clamps_frames_to_the_source_bounds(self):
+        window = self.make_window()
+        self.make_preview(window)
+        # 200..218 mm — 2.1 mm past the flatbed's 215.9 mm edge.
+        window._canvas.add_exposure_px((2000.0, 100.0, 2180.0, 340.0))
+        window._save_layout_as("Wide", "")
+        window._canvas.set_exposures([])
+
+        window._on_layout_load_clicked(None)
+
+        exposures = window._canvas.exposures
+        self.assertEqual(len(exposures), 1)
+        left, _top, width, _height = exposures[0]["mm"]
+        self.assertAlmostEqual(left, 200.0, places=4)
+        self.assertAlmostEqual(width, 15.9, places=4)
+        self.assertLessEqual(
+            left + width, acquire_module.PLATEN_MAX_X_MM + 1e-9
+        )
+        status = window._status_label.get_text()
+        self.assertIn('Layout "Wide" loaded', status)
+        self.assertIn("clamped to the scan area", status)
+
+    # -- Rename… / Delete -------------------------------------------------
+
+    def test_rename_and_delete_refresh_the_dropdown(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._save_layout_as("First", "")
+
+        # The Rename… click asks for the new name (glue check with the
+        # dialog seam stubbed); the real dialog is then answered the
+        # same way WITHOUT presenting it (see the note in
+        # test_save_dialog_records_the_exposure_boxes).
+        opened = []
+
+        def fake_open(mode, initial=""):
+            opened.append((mode, initial))
+            return SimpleNamespace(present=lambda: None)
+
+        real_open = window._open_layout_dialog
+        window._open_layout_dialog = fake_open
+        window._on_layout_rename_clicked(None)
+        window._open_layout_dialog = real_open
+        self.assertEqual(opened, [("rename", "First")])
+
+        dialog = real_open("rename", initial="First")
+        window._layout_name_entry.set_text("Second")
+        window._on_layout_dialog_response(dialog, "rename")
+        self.assertFalse((self.layout_dir / "First.json").exists())
+        self.assertTrue((self.layout_dir / "Second.json").is_file())
+        self.assertEqual(window._selected_layout_name(), "Second")
+        self.assertIn(
+            'Layout "First" renamed to "Second".',
+            window._status_label.get_text(),
+        )
+
+        window._on_layout_delete_clicked(None)
+        self.assertEqual(
+            window._status_label.get_text(), 'Layout "Second" deleted.'
+        )
+        self.assertIsNone(window._selected_layout_name())
+        self.assertEqual(list(self.layout_dir.glob("*.json")), [])
 
 
 if __name__ == "__main__":

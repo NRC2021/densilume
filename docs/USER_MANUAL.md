@@ -29,7 +29,11 @@ backticks appear exactly as shown.
   captured.
   Multi-exposure is available as multi-pass capture: passes at
   shifted brightness, auto-aligned and merged in software
-  (ADR-0007) — not a hardware exposure mode.
+  (ADR-0007) — not a hardware exposure mode. Noise reduction is
+  available as multi-sampling: N identical passes aligned and
+  averaged (the noise falls by about √N — the random part of it; any
+  fixed pattern in the scanner's own response does not average away)
+  — not a hardware noise filter.
 - **Only one application may use the scanner at a time.** Close any
   other scanning app (such as `iscan`) before scanning here. **After
   a failed scan, power-cycle the scanner and wait for a solid green
@@ -181,6 +185,12 @@ for several).
 - **`Save to…`**: click to choose the output TIFF (suggested name
   `densilume_scan.tiff`; the last folder is remembered). Pick a
   real location — the default under `/tmp` is wiped on reboot.
+- **`Batch name (optional)`**: a name for this batch of scans (e.g.
+  band name + date). When set, every output lands in a matching
+  folder, numbered (see [Named batches](#named-batches)); when empty,
+  today's naming is kept. The name is sanitised into a safe folder
+  name — characters outside letters, digits, `.`, `_` and `-` become
+  `-`.
 
 `Start Scan` always covers the full platen (215.9 × 297.2 mm); for
 individual exposures use the preview window (`Preview`, described
@@ -224,6 +234,34 @@ success: `Scan complete: <path> (<size> MiB in <seconds>s)`, and the
 scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
+
+### Named batches
+
+Naming a batch (the `Batch name (optional)` field in Output) is for
+the "one folder per roll/session" workflow — a matching folder, every
+output numbered inside it:
+
+- The name is sanitised into a safe folder name: surrounding
+  whitespace is trimmed, runs of characters outside letters, digits,
+  `.`, `_` and `-` (spaces, accents, `/`, …) become a single `-`,
+  leading/trailing `.` and `-` are dropped, and the name is capped at
+  64 characters. `..` or `.hidden` never survive — the name can never
+  escape its folder — and if nothing valid is left the field counts
+  as empty.
+- The folder `<name>/` is created next to your chosen scan output
+  (`Save to…`), and the outputs are `<name>_001.tiff`,
+  `<name>_002.tiff`, … — one index per scan (per exposure in the
+  preview window), continuing across scans. The counter is remembered
+  across app restarts for the same batch name.
+- A failed scan never reuses or overwrites: its number is simply
+  skipped, so a gap in the numbering means a scan failed (the status
+  bar says why) — it does not mean a file went missing.
+- Auxiliary files keep the same index and their usual suffixes:
+  `<name>_001_capture8.tiff`, `<name>_001_p1.tiff` / `_p2.tiff`,
+  `<name>_001_adjusted.tiff`.
+- With the field empty (or sanitising to nothing), everything behaves
+  exactly as before: `<stem>_exposureNN.tiff` in the folder of your
+  chosen output.
 
 ### The preview window (`Preview`)
 
@@ -282,6 +320,30 @@ between frames are visible, raise the sensitivity, or draw boxes by
 hand` — and hand-drawn boxes remain the reliable path.
 Auto-detection is a helper, not the workflow.
 
+**Saved frame layouts.** The `Layouts:` controls (next to `Detect
+Frames`) save the current exposure boxes as a named layout and load
+them back in one click — handy when the same holder comes back roll
+after roll. `Save…` asks for a name and optional notes and writes one
+small JSON file per layout under `~/.config/densilume/layouts/` (the
+name is sanitised into a safe file name just like batch names); the
+status confirms `Layout "NAME" saved (N exposure boxes).`. `Load`
+replaces the current exposure boxes with the chosen layout and the
+status reads `Layout "NAME" loaded — N exposure boxes (per-exposure
+settings reset).` — boxes outside the scan area are clamped into it
+and the status notes `M boxes clamped to the scan area`. `Rename…`
+and `Delete` act on the chosen layout; delete asks nothing — it is
+only a box list — and the status confirms `Layout "NAME" deleted.`.
+Layouts store GEOMETRY only: the boxes in millimetres plus the scan
+source they were saved under (and your optional notes); per-exposure
+settings — brightness, contrast, multi-pass, levels, film profile,
+sharpen, grain, Smart Heal, white balance — are NOT stored and reset
+to their defaults on load. Loading needs a preview (`Load a preview
+first — layouts are placed in preview millimetres.` otherwise), with
+no boxes to save the status says `Nothing to save — draw or detect
+exposure boxes first.`, and a missing or broken layout file is
+reported in the status line instead of crashing anything. No scan
+file is ever created, read or modified by this feature.
+
 **The exposure list.** Every exposure is listed under "Exposures",
 labeled `Exposure 1 — 36.5 × 24.0 mm` (its measured size at the
 computed per-axis DPI). The group description is the contract:
@@ -300,13 +362,39 @@ adjustments are written to NEW files at scan time — originals are
 never modified:
 
 - `Brightness` and `Contrast` — capture shifts (−100..100) for this
-  exposure only.
+  exposure only (not applied in `Scan once, split into exposures`
+  mode — see below).
 - `Multi-pass capture (auto-align and merge)` — scans a second pass
   at a shifted brightness (`Extra-pass brightness offset`, default
   −40), aligns it with the first — translation and rotation — in
   software, and merges the two into ONE file. Capture stays 8-bit;
   the align and merge are software, and the pass files
-  (`_p1`/`_p2`) are kept on disk, never deleted.
+  (`_p1`/`_p2`) are kept on disk, never deleted (not available in
+  `Scan once, split into exposures` mode — see below).
+- `Noise reduction by averaging` (`Off`, `2 passes`, `4 passes`,
+  `8 passes`) — noise reduction by averaging N passes: the exposure
+  is captured N times at IDENTICAL settings, the passes are aligned
+  to the first — translation and rotation — and averaged into ONE
+  file. The honest law and cost are the row's tooltip: `Noise
+  reduction by averaging N passes: identical passes are aligned and
+  averaged, the noise falls by about √N (about half at 4 passes), and
+  it costs N scanner passes of scan time. Capture stays 8-bit; the
+  align and average are software.` The pass files (`_p1` … `_pN`) are
+  kept on disk like multi-pass's, and the status summarizes what ran
+  (per exposure: `noise reduction: averaged 4 passes`). Measured on
+  the V550 (2026-12-01): the random noise fell by 2.4× at 4 passes
+  (the √N law says 2), while the scanner's fixed pattern — mat
+  texture and fixed-pattern response, which is identical in every
+  pass — stayed put, exactly as averaging should behave. While it is
+  set it **supersedes multi-pass**: `Multi-pass capture (auto-align and
+  merge)` and `Extra-pass brightness offset` grey out and say why
+  (`Multi-sampling supersedes multi-pass here: N identical passes are
+  aligned and averaged instead of brightness-shifted passes.`) and
+  stale multi-pass values are ignored. Not available in `Scan once,
+  split into exposures` mode — the row greys out too (`Not available
+  in "Scan once, split into exposures" mode — multi-sampling needs
+  several captures, and one capture cannot be multi-sampled.`). With
+  the row at `Off`, scanning behaves exactly as before.
 - `Levels — drag the black / mid / white markers` — a live R/G/B
   histogram of this exposure's preview crop; the three markers set
   the black point, mid gamma and white point of a per-channel levels
@@ -351,20 +439,93 @@ exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
 boxes by hand) before scanning.`
 
+**Scan once, split into exposures.** The `Scan once, split into
+exposures` checkbox (off by default, above the scan buttons) governs
+BOTH `Scan Selected Exposures…` and `Scan & Archive`: instead of one
+scanner pass per exposure, the session makes **one capture** over the
+area covering all ticked exposures, at the Scan page's resolution and
+settings, then crops each exposure out of it into its normal output
+file. Fewer scanner passes for the same files. Its tooltip states the
+trade-off honestly: `One capture over the area covering all ticked
+exposures, then cropped per exposure. Scanner brightness/contrast and
+multi-pass are not applied in this mode.` While the option is ticked
+the per-exposure `Brightness`, `Contrast`, `Multi-pass capture` and
+`Noise reduction by averaging` controls grey out and say why
+(`brightness and contrast are scanner capture settings, and one
+capture covers every ticked exposure`; `multi-pass needs several
+captures of the same exposure`; `multi-sampling needs several
+captures, and one capture cannot be multi-sampled`) — one capture
+cannot vary scanner settings per exposure, and multi-pass and
+multi-sampling need several captures. The software adjustments
+(levels, film profile, white balance, Smart Heal, grain reduction,
+sharpen) are **post**-capture steps and still run per exposure,
+exactly as always.
+The shared capture is kept as a real file next to the outputs —
+`<stem>_exposure01_splitsource.tiff`, or `<name>_001_splitsource.tiff`
+with a batch name — because it is the original the crops were cut
+from: it is never modified (the crops are NEW files), and it is not
+converted or archived by `Scan & Archive` (only the crops are). The
+status says `one capture was split into N files — scanner
+brightness/contrast and multi-pass were not applied`. Stop is honest
+here too: pressed **before** the capture starts it ends the session
+with nothing scanned (`stopped before the capture started — nothing
+was scanned`); pressed **during** the capture, the capture finishes
+and every crop is still produced from it (crops are free), and the
+status says `the capture completed and was split into N files`.
+
+**Crop geometry and the scanner's own rounding.** Each crop is placed
+by exact millimetre arithmetic (`mm × dpi / 25.4`, offset by the
+capture's origin) and is pixel-exact against the kept capture. What
+the *scanner* delivers can be slightly smaller than the area it was
+asked for: on this V550/epkowa path the captured width is rounded down
+to the backend's 16-pixel alignment unit and the height is rounded
+down (measured 2026-11-30: a 36 × 24 mm box at 400 dpi delivers
+560 × 377 px where the arithmetic says 567 × 378). The same rounding
+shrinks scans made one-exposure-at-a-time — it is a property of the
+scanner driver, not of this mode. The consequence here: a crop at the
+far edge of the shared capture can lose up to 16 pixels (≈ 1 mm at
+400 dpi) of its right/bottom edge to the truncation, and the file is
+simply that much smaller — everything inside it is still exactly its
+own region of the capture.
+
+**Scan & Archive.** `Scan & Archive` does three things in one action,
+in order: it scans every ticked exposure exactly like `Scan Selected
+Exposures…`; if `Convert with:` names a converter (anything but
+`None` — the list is the converter adapters the app knows) it then
+runs that converter on each finished scan, results into a
+`converted/` folder inside the batch folder; and it archives each
+scan — together with its converted positive when one exists — into
+its own `archive/<name>/` folder, with the usual checksum-verified
+copy and `export_manifest.json` (one folder per scan, so repeated
+runs never overwrite each other). Without a chosen engine the archive
+holds the original scan only, and the manifest honestly records no
+positive (`"positive_path": null`) — no positive copy is fabricated.
+A converter or archive failure never loses the scans: they stay on
+disk and the failure is reported in the status like any other
+per-exposure error. Like every other archive, the originals are only
+ever copied, never modified. `Scan & Archive` converts and archives;
+it does not tag, rename, or clean up your scans.
+
 **Output file naming.** Each exposure lands in the folder of your
 chosen scan output (`Save to…` on the Scan page), one file per
 exposure — `<stem>_exposure01.tiff`, `<stem>_exposure02.tiff`, … —
-merged into that single file when multi-pass is on (the pass files
-`<stem>_exposure01_p1.tiff` / `_p2.tiff` are kept). Software
+merged into that single file when multi-pass or multi-sampling is on
+(the pass files `<stem>_exposure01_p1.tiff` / `_p2.tiff` are kept;
+multi-sampling keeps `_p1.tiff` … `_pN.tiff`). Software
 adjustments are written to a NEW `<stem>_exposureNN_adjusted.tiff`
 which then feeds the rest of the pipeline; the captures are never
 modified. With `Output Bit Depth` deeper than 8-bit, the deep file
 takes the exposure's name and the 8-bit capture is preserved as
-`<stem>_exposure01_capture8.tiff`. The completion status summarizes
+`<stem>_exposure01_capture8.tiff`. With a `Batch name` set, naming
+switches to the batch scheme (see [Named batches](#named-batches)):
+everything lands in the `<name>/` folder as `<name>_001.tiff`,
+`<name>_002.tiff`, … with the same suffixes on the same index. The
+completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
-settings used per exposure, and `multi-pass exposures were
+settings used per exposure, `multi-pass exposures were
 brightness-shifted, auto-aligned and merged in software (pass files
-kept)` when multi-pass ran). Results route by count: **one** result
+kept)` when multi-pass ran, and `noise reduction: averaged 4 passes`
+when multi-sampling ran). Results route by count: **one** result
 is handed to the Convert pane exactly like a completed `Start Scan`;
 **several** results load onto the Queue pane for batch processing —
 the right home for a batch of exposures.
@@ -382,10 +543,11 @@ no infrared channel through this driver path (probed 2026-11-29), so
 hardware dust removal is impossible here — `Smart Heal` is software
 defect detection + repair on pixels only, with no AI involved. No
 hardware multi-exposure (multi-pass is software-aligned, software-
-merged), no manufacturer film data (profiles are "inspired by stock
-characteristics"), and no >8-bit capture (deeper outputs are
-upconversions). And nothing here ever modifies your originals: every
-adjustment produces new files.
+merged) and no hardware noise filter (multi-sampling averages N
+identical passes in software), no manufacturer film data (profiles
+are "inspired by stock characteristics"), and no >8-bit capture
+(deeper outputs are upconversions). And nothing here ever modifies
+your originals: every adjustment produces new files.
 
 ### Scanning limitations
 

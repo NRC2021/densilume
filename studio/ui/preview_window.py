@@ -5,12 +5,15 @@ more user friendly" — replacing the inline Scan-page preview (issue
 #46; ADR-0009 amends ADR-0008). Left: the ``PreviewCanvas`` inside a
 ``Gtk.ScrolledWindow`` so the preview NEVER draws outside its
 container. Top: tool toggle (Draw / Pan / Pick Color), zoom controls,
-and frame detection with a sensitivity scale. Right: the exposure
+frame detection with a sensitivity scale, and saved frame layouts
+(issue #102) — save the current exposure boxes under a name and load
+them back in one click. Right: the exposure
 list with "+ Add Exposure" and the ALWAYS-VISIBLE per-exposure
 settings (brightness/contrast/multi-pass, histogram + levels, film
 profile, sharpen, grain reduction, Smart Heal, white balance), then
-Test Scan / Scan Selected Exposures… / Stop. Bottom: a live RGB + mm
-readout and the exposure count.
+Test Scan / Scan Selected Exposures… / Scan & Archive (issue #105) /
+"Scan once, split into exposures" (issue #107) /
+Stop. Bottom: a live RGB + mm readout and the exposure count.
 
 Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
 
@@ -24,11 +27,25 @@ Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
   manufacturer data (``studio/filmprofiles.py``).
 - The preview TIFF and the ``_test.tiff`` products are DISPOSABLE
   cache files, not original scans.
+- "Scan once, split into exposures" (issue #107) is ONE capture plus
+  plain cropping — no trademark, "AI", "ICE" or infrared claims.
+  Per-exposure scanner brightness/contrast and multi-pass cannot
+  apply in that mode (one capture / several captures needed) and the
+  UI says so; the kept ``_splitsource`` capture is never modified.
+- Multi-sampling (issue #106) is exactly what its label says: noise
+  reduction by averaging N identical passes, aligned and averaged in
+  software (the noise falls by about √N at N passes of scan time).
+  It supersedes multi-pass per exposure and cannot apply in split
+  mode (one capture cannot be multi-sampled).
+- Saved frame layouts (issue #102) persist GEOMETRY only (the
+  exposure boxes in millimetres) as small JSON records in
+  ``~/.config/densilume/layouts/`` — per-exposure scan settings are
+  never stored and no scan file is ever touched.
 
-The scan settings (resolution/source/film-type/depth/output path)
-come from the Scan page via ``set_scan_config``; scan completion is
-reported through the ``on_scan_completed`` callback (the Scan page
-routes outputs to Convert/Queue exactly as before).
+The scan settings (resolution/source/film-type/depth/output path/
+batch name) come from the Scan page via ``set_scan_config``; scan
+completion is reported through the ``on_scan_completed`` callback
+(the Scan page routes outputs to Convert/Queue exactly as before).
 
 Issue: https://github.com/NRC2021/densilume/issues/55
 
@@ -52,7 +69,15 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr, ops, recipe
+from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr, layouts, ops, recipe
+from ..adapters import get_all_adapters
+from ..adapters.recovery import run_with_recovery
+from ..export import (
+    batch_base_name,
+    export_scan,
+    reserve_batch_index,
+    sanitize_batch_name,
+)
 from .histogram_widget import HistogramWidget, clamp_levels
 from .preview_canvas import (
     MM_PER_INCH,
@@ -84,6 +109,68 @@ TEST_SCAN_RESULT = PREVIEW_DIR / "scan_test.tiff"
 
 #: The no-adjustments levels tuple (identity for ``adjust.levels``).
 NO_LEVELS = (0, 1.0, 255)
+
+#: "Scan once, split into exposures" (issue #107) — honest label and
+#: trade-off. NO trademark, "AI", "ICE" or infrared wording.
+SPLIT_SCAN_LABEL = "Scan once, split into exposures"
+SPLIT_SCAN_TOOLTIP = (
+    "One capture over the area covering all ticked exposures, then "
+    "cropped per exposure. Scanner brightness/contrast and multi-pass "
+    "are not applied in this mode."
+)
+#: Why the scanner-capture controls grey out while the option is on.
+SPLIT_CAPTURE_TOOLTIP = (
+    "Not applied in \"Scan once, split into exposures\" mode — "
+    "brightness and contrast are scanner capture settings, and one "
+    "capture covers every ticked exposure."
+)
+SPLIT_MULTIPASS_TOOLTIP = (
+    "Not available in \"Scan once, split into exposures\" mode — "
+    "multi-pass needs several captures of the same exposure."
+)
+
+#: Multi-sampling (issue #106): noise reduction by averaging N passes.
+#: Honest label + trade-off. NO "AI", "ICE", "infrared" or trademark
+#: wording anywhere.
+MULTISAMPLE_TITLE = "Noise reduction by averaging"
+#: Combo items ↔ the exposure dict's ``"multisample"`` value.
+MULTISAMPLE_VALUES = (None, 2, 4, 8)
+MULTISAMPLE_LABELS = ["Off", "2 passes", "4 passes", "8 passes"]
+MULTISAMPLE_TOOLTIP = (
+    "Noise reduction by averaging N passes: identical passes are "
+    "aligned and averaged, the noise falls by about \u221aN (about half "
+    "at 4 passes), and it costs N scanner passes of scan time. "
+    "Capture stays 8-bit; the align and average are software."
+)
+#: Why the multi-pass controls grey out while multi-sampling is on.
+MULTIPASS_SUPERSEDED_TOOLTIP = (
+    "Multi-sampling supersedes multi-pass here: N identical passes are "
+    "aligned and averaged instead of brightness-shifted passes."
+)
+#: Why the multi-sampling row greys out in split mode.
+SPLIT_MULTISAMPLE_TOOLTIP = (
+    "Not available in \"Scan once, split into exposures\" mode — "
+    "multi-sampling needs several captures, and one capture cannot be "
+    "multi-sampled."
+)
+
+
+def single_frame_output_pattern(directory, base):
+    """One-frame ``acquire.scan_frames`` output pattern for a base name.
+
+    ``scan_frames`` validates that its ``output_pattern`` contains an
+    ``{index}`` field — ``acquire._frame_output_path`` formats the frame
+    number into it and inserts the ``_pN`` pass suffix before the
+    extension. One exposure per call means the frame number is always
+    1, while the naming seam (issues #105/#106) fixes the files at
+    ``<base>.tiff`` / ``<base>_pN.tiff`` — so the ``{index}`` field must
+    render to NOTHING. ``{index!s:.0s}`` does exactly that: ``str(1)``
+    truncated to zero characters (a format spec's precision is a
+    string's maximum length). The pattern therefore passes
+    ``scan_frames``' validation and the pass files land precisely on
+    the naming seam, with no renaming step.
+    """
+    return os.path.join(str(directory), "{index!s:.0s}" + f"{base}.tiff")
 
 
 def adjustment_steps(exposure):
@@ -173,6 +260,7 @@ class PreviewWindow(Adw.Window):
             "film_type": None,
             "depth_id": "8",
             "output_path": "/tmp/densilume_scan.tiff",
+            "batch_name": "",
         }
 
         self._preview_image = None   # PIL image for sampling + crops
@@ -186,6 +274,14 @@ class PreviewWindow(Adw.Window):
         self._picked = None          # last picked (r, g, b) sample
         self._default_wb_gains = None  # pipette default for new exposures
         self._test_window = None     # keep the Test Scan result alive
+        # Batch counter fallback when no Settings is wired (issue #105).
+        self._batch_counters = {}
+
+        # Saved frame layouts (issue #102) — tests override this seam.
+        self._layout_dir = layouts.default_layouts_dir()
+        self._layout_dialog = None  # Save…/Rename… name dialog
+        self._layout_name_entry = None
+        self._layout_notes_entry = None
 
         self._offset_default = DEFAULT_OFFSET
         if self._settings is not None:
@@ -368,6 +464,68 @@ class PreviewWindow(Adw.Window):
         self._sensitivity_button.set_popover(popover)
         toolbar.append(self._sensitivity_button)
 
+        # --- saved frame layouts (issue #102) ---------------------------
+        # Compact: the saved-layout dropdown plus Save…/Load/Rename…/
+        # Delete. Layouts store the exposure-box GEOMETRY only.
+        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+
+        layouts_label = Gtk.Label(label="Layouts:")
+        layouts_label.add_css_class("dim-label")
+        toolbar.append(layouts_label)
+
+        self._layout_names = []
+        self._layout_dropdown = Gtk.DropDown()
+        self._layout_dropdown.set_size_request(150, -1)
+        self._layout_dropdown.set_tooltip_text(
+            "Saved exposure-box layouts — geometry only; per-exposure "
+            "settings are not stored"
+        )
+        _set_accessible_label(self._layout_dropdown, "Saved layouts")
+        toolbar.append(self._layout_dropdown)
+        self._refresh_layouts_dropdown()
+
+        self._layout_save_button = Gtk.Button(label="Save…")
+        self._layout_save_button.add_css_class("tool-button")
+        self._layout_save_button.set_tooltip_text(
+            "Save the current exposure boxes as a named layout"
+        )
+        _set_accessible_label(self._layout_save_button, "Save layout")
+        self._layout_save_button.connect("clicked", self._on_layout_save_clicked)
+        toolbar.append(self._layout_save_button)
+
+        self._layout_load_button = Gtk.Button(label="Load")
+        self._layout_load_button.add_css_class("tool-button")
+        self._layout_load_button.set_tooltip_text(
+            "Replace the current exposure boxes with the chosen layout "
+            "(per-exposure settings reset)"
+        )
+        _set_accessible_label(self._layout_load_button, "Load layout")
+        self._layout_load_button.connect("clicked", self._on_layout_load_clicked)
+        toolbar.append(self._layout_load_button)
+
+        self._layout_rename_button = Gtk.Button(label="Rename…")
+        self._layout_rename_button.add_css_class("tool-button")
+        self._layout_rename_button.set_tooltip_text(
+            "Rename the chosen layout"
+        )
+        _set_accessible_label(self._layout_rename_button, "Rename layout")
+        self._layout_rename_button.connect(
+            "clicked", self._on_layout_rename_clicked
+        )
+        toolbar.append(self._layout_rename_button)
+
+        self._layout_delete_button = Gtk.Button(label="Delete")
+        self._layout_delete_button.add_css_class("tool-button")
+        self._layout_delete_button.set_tooltip_text(
+            "Delete the chosen layout (the scans themselves are never "
+            "touched)"
+        )
+        _set_accessible_label(self._layout_delete_button, "Delete layout")
+        self._layout_delete_button.connect(
+            "clicked", self._on_layout_delete_clicked
+        )
+        toolbar.append(self._layout_delete_button)
+
     def _build_sidebar(self, main):
         sidebar_scroll = Gtk.ScrolledWindow()
         sidebar_scroll.set_policy(
@@ -466,6 +624,21 @@ class PreviewWindow(Adw.Window):
         )
         self._offset_row.connect("notify::value", self._on_offset_changed)
         self._settings_group.add(self._offset_row)
+
+        # Noise reduction by averaging N passes (issue #106). Honest
+        # label: what it does, the √N law, and the N-passes cost.
+        self._multisample_row = Adw.ComboRow(title=MULTISAMPLE_TITLE)
+        multisample_model = Gtk.StringList()
+        for label in MULTISAMPLE_LABELS:
+            multisample_model.append(label)
+        self._multisample_row.set_model(multisample_model)
+        self._multisample_row.set_selected(0)
+        self._multisample_row.set_tooltip_text(MULTISAMPLE_TOOLTIP)
+        _set_accessible_label(self._multisample_row, MULTISAMPLE_TITLE)
+        self._multisample_row.connect(
+            "notify::selected", self._on_multisample_changed
+        )
+        self._settings_group.add(self._multisample_row)
 
         # Histogram + levels (markers are the levels sliders).
         levels_box = Gtk.Box(
@@ -586,6 +759,37 @@ class PreviewWindow(Adw.Window):
         self._wb_row.add_suffix(self._wb_reset_button)
         self._settings_group.add(self._wb_row)
 
+        # --- scan once, split (issue #107) -------------------------------
+        # The scanner-capture controls swap their tooltips and grey out
+        # while the option is on (one capture cannot carry per-exposure
+        # brightness/contrast; multi-pass and multi-sampling need
+        # several captures).
+        self._capture_control_tooltips = {
+            self._brightness_row: (
+                self._brightness_row.get_tooltip_text(),
+                SPLIT_CAPTURE_TOOLTIP,
+            ),
+            self._contrast_row: (
+                self._contrast_row.get_tooltip_text(),
+                SPLIT_CAPTURE_TOOLTIP,
+            ),
+            self._multisample_row: (
+                self._multisample_row.get_tooltip_text(),
+                SPLIT_MULTISAMPLE_TOOLTIP,
+            ),
+        }
+        # The multi-pass controls (switch + extra-pass offset) answer to
+        # TWO greying conditions — split mode and multi-sampling
+        # superseding them (issues #107/#106) — so they are composed in
+        # _update_multipass_controls instead of the loop above.
+        self._multi_switch_original_tooltip = self._multi_switch.get_tooltip_text()
+        self._offset_row_original_tooltip = self._offset_row.get_tooltip_text()
+        self._split_check = Gtk.CheckButton(label=SPLIT_SCAN_LABEL)
+        self._split_check.set_tooltip_text(SPLIT_SCAN_TOOLTIP)
+        _set_accessible_label(self._split_check, SPLIT_SCAN_LABEL)
+        self._split_check.connect("toggled", self._on_split_toggled)
+        sidebar.append(self._split_check)
+
         # --- action buttons ----------------------------------------------
         actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sidebar.append(actions)
@@ -620,6 +824,50 @@ class PreviewWindow(Adw.Window):
         _set_accessible_label(self._stop_button, "Stop the exposure scans")
         self._stop_button.connect("clicked", self._on_stop_clicked)
         actions.append(self._stop_button)
+
+        # --- Scan & Archive (issue #105) --------------------------------
+        archive_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sidebar.append(archive_box)
+
+        engine_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        engine_label = Gtk.Label(label="Convert with:")
+        engine_label.add_css_class("dim-label")
+        engine_box.append(engine_label)
+
+        engine_names = ["None"]
+        self._engine_adapters = []
+        try:
+            for adapter in get_all_adapters():
+                self._engine_adapters.append(adapter)
+                engine_names.append(adapter.name)
+        except Exception:
+            # Discovery must never keep the window from opening.
+            self._engine_adapters = []
+            engine_names = ["None"]
+        self._engine_dropdown = Gtk.DropDown.new_from_strings(engine_names)
+        self._engine_dropdown.set_hexpand(True)
+        self._engine_dropdown.set_tooltip_text(
+            "Engine for Scan & Archive: \"None\" archives the scans as "
+            "captured; a chosen converter runs on each finished scan "
+            "(results in converted/) and its positive is archived "
+            "alongside the scan"
+        )
+        _set_accessible_label(
+            self._engine_dropdown, "Convert engine for Scan and Archive"
+        )
+        engine_box.append(self._engine_dropdown)
+        archive_box.append(engine_box)
+
+        self._scan_archive_button = Gtk.Button(label="Scan & Archive")
+        self._scan_archive_button.set_tooltip_text(
+            "Scan every ticked exposure to its own file, optionally "
+            "convert each finished scan with the chosen engine, and "
+            "archive the results into archive/ (originals are never "
+            "modified)"
+        )
+        _set_accessible_label(self._scan_archive_button, "Scan and archive")
+        self._scan_archive_button.connect("clicked", self._on_scan_archive)
+        archive_box.append(self._scan_archive_button)
 
     def _build_status_bar(self, outer):
         bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -671,9 +919,10 @@ class PreviewWindow(Adw.Window):
     def set_scan_config(self, config):
         """Install the Scan page's current settings (issue #55).
 
-        Keys: ``resolution``, ``source``, ``film_type``, ``depth_id``
-        and ``output_path`` — everything Test Scan and the per-exposure
-        session need besides the exposure's own settings.
+        Keys: ``resolution``, ``source``, ``film_type``, ``depth_id``,
+        ``output_path`` and ``batch_name`` (issue #105) — everything
+        Test Scan and the per-exposure session need besides the
+        exposure's own settings.
         """
         if config:
             self._scan_config.update(config)
@@ -829,6 +1078,241 @@ class PreviewWindow(Adw.Window):
         except (TypeError, ValueError):
             return DEFAULT_OFFSET
 
+    # --- saved frame layouts (issue #102 / PAR-52) ----------------------
+
+    def _refresh_layouts_dropdown(self):
+        """Reload the saved-layout names into the dropdown (issue #102)."""
+        previous = self._selected_layout_name()
+        self._layout_names = layouts.list_layouts(self._layout_dir)
+        model = Gtk.StringList()
+        for name in self._layout_names:
+            model.append(name)
+        self._layout_dropdown.set_model(model)
+        if self._layout_names:
+            try:
+                index = self._layout_names.index(previous)
+            except ValueError:
+                index = 0
+            self._layout_dropdown.set_selected(index)
+        else:
+            self._layout_dropdown.set_selected(Gtk.INVALID_LIST_POSITION)
+
+    def _selected_layout_name(self):
+        """Display name chosen in the Layouts dropdown, or None."""
+        index = self._layout_dropdown.get_selected()
+        if 0 <= index < len(self._layout_names):
+            return self._layout_names[index]
+        return None
+
+    def _on_layout_save_clicked(self, button):
+        """"Save…": save the current exposure boxes as a named layout."""
+        if not self._canvas.exposures:
+            self.set_status(
+                "Nothing to save — draw or detect exposure boxes first."
+            )
+            return
+        self._open_layout_dialog("save").present()
+
+    def _on_layout_load_clicked(self, button):
+        """"Load": replace the exposure boxes with the chosen layout."""
+        self._load_selected_layout()
+
+    def _on_layout_rename_clicked(self, button):
+        """"Rename…": ask for a new name for the chosen layout."""
+        name = self._selected_layout_name()
+        if name is None:
+            self.set_status("Select a layout to rename first.")
+            return
+        self._open_layout_dialog("rename", initial=name).present()
+
+    def _on_layout_delete_clicked(self, button):
+        """"Delete": remove the chosen layout (no confirmation needed)."""
+        self._delete_selected_layout()
+
+    def _open_layout_dialog(self, mode, initial=""):
+        """Build the name (+ notes) dialog for Save…/Rename… (issue #102).
+
+        ``mode`` is ``"save"`` or ``"rename"``. Returns the built
+        (not yet presented) dialog; the click handlers present it. The
+        dialog routes its answer through ``_on_layout_dialog_response``
+        to the plain action methods, so the wiring stays
+        headless-testable.
+        """
+        if mode == "save":
+            heading = "Save Layout"
+            body = (
+                "Save the current exposure boxes as a named layout. "
+                "Layouts store geometry only — per-exposure settings "
+                "are not stored."
+            )
+            accept_id, accept_label = "save", "Save"
+        else:
+            heading = "Rename Layout"
+            body = "Choose a new name for this layout."
+            accept_id, accept_label = "rename", "Rename"
+        dialog = Adw.MessageDialog(heading=heading, body=body)
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        name_entry = Gtk.Entry()
+        name_entry.set_text(initial)
+        name_entry.set_placeholder_text("Layout name")
+        _set_accessible_label(name_entry, "Layout name")
+        box.append(name_entry)
+        notes_entry = None
+        if mode == "save":
+            notes_entry = Gtk.Entry()
+            notes_entry.set_placeholder_text("Notes (optional)")
+            _set_accessible_label(notes_entry, "Layout notes")
+            box.append(notes_entry)
+        dialog.set_extra_child(box)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response(accept_id, accept_label)
+        dialog.set_response_appearance(
+            accept_id, Adw.ResponseAppearance.SUGGESTED
+        )
+        dialog.set_default_response(accept_id)
+        self._layout_dialog = dialog
+        self._layout_name_entry = name_entry
+        self._layout_notes_entry = notes_entry
+        dialog.connect("response", self._on_layout_dialog_response)
+        return dialog
+
+    def _on_layout_dialog_response(self, dialog, response):
+        """Route the Save/Rename dialog's answer to the action."""
+        try:
+            if response == "save":
+                notes = self._layout_notes_entry
+                self._save_layout_as(
+                    self._layout_name_entry.get_text(),
+                    notes.get_text() if notes is not None else "",
+                )
+            elif response == "rename":
+                self._rename_layout_to(self._layout_name_entry.get_text())
+        finally:
+            dialog.destroy()
+
+    def _save_layout_as(self, name, notes=""):
+        """Save every exposure's mm box as the named layout (issue #102).
+
+        Geometry only — the layout records ``[left, top, width,
+        height]`` mm per exposure and the scan source it was saved
+        under. Every ``ValueError`` from ``studio.layouts`` is
+        surfaced in the status line; the app never crashes on a bad
+        name.
+        """
+        frames = [tuple(exposure["mm"]) for exposure in self._canvas.exposures]
+        try:
+            layouts.save_layout(
+                self._layout_dir,
+                name,
+                self._scan_config["source"],
+                frames,
+                notes,
+            )
+        except ValueError as exc:
+            self.set_status(f"Could not save the layout: {exc}")
+            return
+        self._refresh_layouts_dropdown()
+        self.set_status(
+            f'Layout "{str(name).strip()}" saved ({len(frames)} exposure boxes).'
+        )
+
+    def _load_selected_layout(self):
+        """Load the chosen layout's frames as fresh exposures.
+
+        Requires a live preview (layouts are placed in preview
+        millimetres). Each frame is clamped to the source's scan area,
+        mapped mm -> preview px at the computed per-axis DPI and made
+        a fresh exposure — per-exposure settings reset to defaults by
+        design (layouts persist GEOMETRY only).
+        """
+        name = self._selected_layout_name()
+        if name is None:
+            self.set_status("Select a layout to load first.")
+            return
+        if (
+            self._canvas.get_preview_px_size() is None
+            or self._canvas.get_dpi()[0] <= 0
+        ):
+            self.set_status(
+                "Load a preview first — layouts are placed in preview "
+                "millimetres."
+            )
+            return
+        try:
+            layout = layouts.load_layout(self._layout_dir, name)
+        except ValueError as exc:
+            self.set_status(f"Could not load the layout: {exc}")
+            return
+        bounds = _source_bounds(self._scan_config["source"])
+        clamped = layouts.clamp_frames(layout["frames"], bounds)
+        changed = sum(
+            1
+            for original, box in zip(layout["frames"], clamped)
+            if original != box
+        )
+        dpi_x, dpi_y = self._canvas.get_dpi()
+
+        def px_box(left, top, width, height):
+            """mm -> preview px: the exact inverse of px_to_mm_v2."""
+            return (
+                left * dpi_x / MM_PER_INCH,
+                top * dpi_y / MM_PER_INCH,
+                (left + width) * dpi_x / MM_PER_INCH,
+                (top + height) * dpi_y / MM_PER_INCH,
+            )
+
+        exposures = [
+            self._canvas.make_exposure(px_box(*box)) for box in clamped
+        ]
+        self._canvas.set_exposures(exposures)
+        status = (
+            f'Layout "{layout["name"]}" loaded — {len(exposures)} exposure '
+            "boxes"
+        )
+        if changed:
+            status += f" ({changed} boxes clamped to the scan area"
+            status += "; per-exposure settings reset)"
+        else:
+            status += " (per-exposure settings reset)"
+        self.set_status(status + ".")
+
+    def _rename_layout_to(self, new_name):
+        """Rename the chosen layout to ``new_name`` (issue #102)."""
+        old = self._selected_layout_name()
+        if old is None:
+            self.set_status("Select a layout to rename first.")
+            return
+        try:
+            layouts.rename_layout(self._layout_dir, old, new_name)
+        except ValueError as exc:
+            self.set_status(f"Could not rename the layout: {exc}")
+            return
+        self._refresh_layouts_dropdown()
+        self.set_status(
+            f'Layout "{old}" renamed to "{str(new_name).strip()}".'
+        )
+
+    def _delete_selected_layout(self):
+        """Delete the chosen layout — never the scans themselves."""
+        name = self._selected_layout_name()
+        if name is None:
+            self.set_status("Select a layout to delete first.")
+            return
+        try:
+            removed = layouts.delete_layout(self._layout_dir, name)
+        except ValueError as exc:
+            self.set_status(f"Could not delete the layout: {exc}")
+            return
+        self._refresh_layouts_dropdown()
+        if removed:
+            self.set_status(f'Layout "{name}" deleted.')
+        else:
+            self.set_status(
+                f'Layout "{name}" was already gone — nothing deleted.'
+            )
+
     # --- exposure list ---------------------------------------------------
 
     def _on_canvas_exposures_changed(self):
@@ -976,6 +1460,12 @@ class PreviewWindow(Adw.Window):
         try:
             self._brightness_row.set_value(int(exposure.get("brightness") or 0))
             self._contrast_row.set_value(int(exposure.get("contrast") or 0))
+            multisample = exposure.get("multisample")
+            self._multisample_row.set_selected(
+                MULTISAMPLE_VALUES.index(multisample)
+                if multisample in MULTISAMPLE_VALUES
+                else 0
+            )
             multipass = exposure.get("multipass")
             self._multi_switch.set_active(multipass is not None)
             self._offset_row.set_value(
@@ -995,7 +1485,7 @@ class PreviewWindow(Adw.Window):
             )
         finally:
             self._loading = False
-        self._offset_row.set_sensitive(multipass is not None)
+        self._update_multipass_controls()
         self._heal_sensitivity_row.set_sensitive(bool(exposure.get("heal")))
         self._refresh_histogram(exposure)
         self._update_wb_row(exposure)
@@ -1034,7 +1524,59 @@ class PreviewWindow(Adw.Window):
             exposure["multipass"] = int(self._offset_row.get_value())
         else:
             exposure["multipass"] = None
-        self._offset_row.set_sensitive(row.get_active())
+        self._update_multipass_controls()
+
+    def _on_multisample_changed(self, row, param):
+        """Store the per-exposure multi-sampling choice (issue #106).
+
+        ``Off``/``2 passes``/``4 passes``/``8 passes`` map to
+        ``None``/``2``/``4``/``8`` on the exposure dict. Setting a pass
+        count supersedes multi-pass (the worker hard-ignores stale
+        multipass values) and greys the multi-pass controls out.
+        """
+        if self._loading:
+            return
+        exposure = self._selected_exposure()
+        if exposure is None:
+            return
+        index = int(row.get_selected())
+        exposure["multisample"] = (
+            MULTISAMPLE_VALUES[index]
+            if 0 <= index < len(MULTISAMPLE_VALUES)
+            else None
+        )
+        self._update_multipass_controls()
+
+    def _update_multipass_controls(self):
+        """Multi-pass controls answer to TWO greying conditions.
+
+        They grey out in split mode (issue #107 — multi-pass needs
+        several captures) AND while the exposure multi-samples (issue
+        #106 — multi-sampling supersedes multi-pass); the tooltips say
+        which applies. The extra-pass offset additionally stays grey
+        until multi-pass is actually switched on.
+        """
+        exposure = self._selected_exposure()
+        multisample = (exposure or {}).get("multisample")
+        split = self._split_check.get_active()
+        superseded = multisample is not None
+        if split:
+            note = SPLIT_MULTIPASS_TOOLTIP
+        elif superseded:
+            note = MULTIPASS_SUPERSEDED_TOOLTIP
+        else:
+            note = None
+        self._multi_switch.set_sensitive(not split and not superseded)
+        self._multi_switch.set_tooltip_text(
+            note if note is not None else self._multi_switch_original_tooltip
+        )
+        multipass = exposure.get("multipass") if exposure is not None else None
+        self._offset_row.set_sensitive(
+            (multipass is not None) and not split and not superseded
+        )
+        self._offset_row.set_tooltip_text(
+            note if note is not None else self._offset_row_original_tooltip
+        )
 
     def _on_offset_changed(self, row, param):
         if self._loading:
@@ -1305,13 +1847,59 @@ class PreviewWindow(Adw.Window):
 
     # --- Scan Selected Exposures (issue #46 flow, moved here in #55) -----
 
+    def _on_split_toggled(self, check):
+        """Toggle "Scan once, split into exposures" (issue #107).
+
+        While the option is on, the per-exposure brightness, contrast,
+        multi-pass and multi-sampling controls are insensitive and
+        explain why: they are scanner capture settings (or need several
+        captures) and cannot apply to one shared capture. Turning the
+        option off restores the controls and their tooltips exactly.
+        The worker path additionally hard-ignores stale values in split
+        mode (capture 0/0, single pass).
+        """
+        split = bool(check.get_active())
+        for widget, (original, note) in self._capture_control_tooltips.items():
+            widget.set_sensitive(not split)
+            widget.set_tooltip_text(note if split else original)
+        # The multi-pass controls answer to split mode AND to
+        # multi-sampling superseding them (issues #107/#106) — composed
+        # here so a stale multipass value can never re-enable them.
+        self._update_multipass_controls()
+
     def _on_scan_exposures(self, button):
         """Scan every ticked exposure to its own file."""
+        selected = self._checked_exposures()
+        if selected is None:
+            return
+        self._begin_exposure_session(selected, post=None)
+
+    def _on_scan_archive(self, button):
+        """Scan & Archive (issue #105): scan, optionally convert, archive.
+
+        Runs the same per-exposure scan flow, then — per finished scan
+        — optionally converts with the engine chosen in "Convert with:"
+        (results into ``converted/``) and archives the scan plus its
+        converted positive (when one exists) into ``archive/``. A
+        convert or archive failure never loses the scans: it lands in
+        the session's errors and the rest continues.
+        """
+        selected = self._checked_exposures()
+        if selected is None:
+            return
+        index = int(self._engine_dropdown.get_selected())
+        adapter = None
+        if 1 <= index <= len(self._engine_adapters):
+            adapter = self._engine_adapters[index - 1]
+        self._begin_exposure_session(selected, post={"adapter": adapter})
+
+    def _checked_exposures(self):
+        """The ticked (index, exposure) pairs, or None + honest status."""
         if self.is_busy():
             self.set_status(
                 "The scanner is busy — stop the running scan first."
             )
-            return
+            return None
         selected = [
             (index, exposure)
             for index, exposure in enumerate(self._canvas.exposures)
@@ -1322,13 +1910,24 @@ class PreviewWindow(Adw.Window):
                 "No exposures selected — tick at least one exposure (or "
                 "draw boxes by hand) before scanning."
             )
-            return
+            return None
+        return selected
 
+    def _begin_exposure_session(self, selected, post=None):
+        """Start the exposure worker for ``selected`` (post optional)."""
         output = Path(
             self._scan_config.get("output_path")
             or "/tmp/densilume_scan.tiff"
         )
-        out_dir = str(output.parent)
+        batch_name = sanitize_batch_name(
+            self._scan_config.get("batch_name") or ""
+        )
+        if batch_name:
+            # Named batch (issue #105): everything lands in a folder
+            # named after the batch, next to the chosen output path.
+            out_dir = str(output.parent / batch_name)
+        else:
+            out_dir = str(output.parent)
         stem = output.stem
         depth_id = self._scan_config.get("depth_id") or "8"
         resolution = int(self._scan_config.get("resolution") or 400)
@@ -1339,19 +1938,34 @@ class PreviewWindow(Adw.Window):
         self._stop_requested = False
         self._set_session_ui(True)
         self._start_progress()
-        self._toast(f"Scanning {len(selected)} exposures — one file each")
+        split = bool(self._split_check.get_active())
+        if split:
+            self._toast(
+                f"Scanning once — splitting into {len(selected)} files"
+                + (" and archiving" if post is not None else "")
+            )
+        elif post is None:
+            self._toast(f"Scanning {len(selected)} exposures — one file each")
+        else:
+            self._toast(
+                f"Scanning and archiving {len(selected)} exposures"
+            )
 
         threading.Thread(
-            target=self._exposure_worker,
+            target=(
+                self._split_exposure_worker if split else self._exposure_worker
+            ),
             args=(
                 selected, out_dir, stem, depth_id,
                 resolution, source, film_type, _source_bounds(source),
+                batch_name, post,
             ),
             daemon=True,
         ).start()
 
     def _exposure_worker(
-        self, selected, out_dir, stem, depth_id, resolution, source, film_type, bounds
+        self, selected, out_dir, stem, depth_id, resolution, source,
+        film_type, bounds, batch_name="", post=None,
     ):
         """Background thread: one ``acquire.scan_frame`` call per pass.
 
@@ -1368,15 +1982,38 @@ class PreviewWindow(Adw.Window):
         run in the fixed order and are written to a NEW
         ``{stem}_exposureNN_adjusted.tiff`` — the captures stay
         untouched and the adjusted file feeds the depth conversion.
+
+        Issue #105 adds named batches: with ``batch_name`` set the
+        files are ``<name>_NNN.tiff`` plus the same suffixes in
+        ``out_dir`` (the batch folder), one persistent counter index
+        per exposure reserved at write time. ``post`` (Scan & Archive)
+        optionally converts and archives the finished scans after the
+        loop — its failures land in ``errors`` and never lose a scan.
+
+        Issue #106 adds multi-sampling: when the exposure sets
+        ``multisample`` (2/4/8) it SUPERSEDES multi-pass (stale
+        multipass values are hard-ignored and their controls greyed
+        out) — one ``acquire.scan_frames`` call captures N passes at
+        IDENTICAL settings into ``<base>_p1.._pN.tiff`` and
+        ``hdr.average_passes`` merges them into the session's
+        ``target_path`` (the same seam multi-pass merges into). The
+        merge report (per-pass alignment + noise estimate) lands in
+        the session info as ``"multisample"`` entries; no sidecar
+        files are written. With ``multisample`` unset every behavior
+        is byte-identical to before.
         """
         outputs = []
+        output_nns = []
         errors = []
         settings_used = []
+        multisample_reports = []
         stopped = False
         multipass_used = False
         total = len(selected)
 
         try:
+            if batch_name:
+                Path(out_dir).mkdir(parents=True, exist_ok=True)
             for nn, (_index, exposure) in enumerate(selected, start=1):
                 if self._stop_requested:
                     stopped = True
@@ -1384,58 +2021,131 @@ class PreviewWindow(Adw.Window):
                 mm = mm_to_scan_area_v2(exposure.get("mm"), bounds)
                 brightness = int(exposure.get("brightness") or 0)
                 contrast = int(exposure.get("contrast") or 0)
-                multipass = exposure.get("multipass")
+                multisample = exposure.get("multisample")
+                if multisample is not None:
+                    # Multi-sampling supersedes multi-pass (issue #106)
+                    # — stale multipass values are hard-ignored.
+                    multipass = None
+                else:
+                    multipass = exposure.get("multipass")
 
-                final_path = os.path.join(
-                    out_dir, f"{stem}_exposure{nn:02d}.tiff"
-                )
+                if batch_name:
+                    # Named batch (issue #105): one persistent index
+                    # per exposure, reserved at write time.
+                    base = batch_base_name(
+                        batch_name, self._reserve_batch_index(batch_name)
+                    )
+                else:
+                    base = f"{stem}_exposure{nn:02d}"
+                final_path = os.path.join(out_dir, f"{base}.tiff")
                 if depth_id != "8":
                     # Same convention as the single-scan flow: the
                     # 8-bit product keeps a _capture8 name and the
                     # deep file takes the exposure's final name.
                     target_path = os.path.join(
-                        out_dir, f"{stem}_exposure{nn:02d}_capture8.tiff"
+                        out_dir, f"{base}_capture8.tiff"
                     )
                 else:
                     target_path = final_path
 
                 try:
-                    if multipass is not None:
-                        pass_paths = (
-                            os.path.join(out_dir, f"{stem}_exposure{nn:02d}_p1.tiff"),
-                            os.path.join(out_dir, f"{stem}_exposure{nn:02d}_p2.tiff"),
+                    if multisample is not None:
+                        # Noise reduction by averaging N identical
+                        # passes (issue #106): ONE scan_frames call
+                        # captures all N passes at identical settings
+                        # (the compact int form when contrast is 0),
+                        # and the naming seam keeps <base>_p1.._pN.tiff.
+                        pass_count = int(multisample)
+                        pass_spec = (
+                            brightness
+                            if contrast == 0
+                            else {"brightness": brightness, "contrast": contrast}
                         )
-                        pass_settings = (
-                            (brightness, contrast),
-                            (brightness + int(multipass), contrast),
-                        )
-                    else:
-                        pass_paths = (target_path,)
-                        pass_settings = ((brightness, contrast),)
-
-                    scanned = []
-                    for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
-                        if self._stop_requested:
-                            stopped = True
-                            break
                         GLib.idle_add(
                             self.set_status,
-                            f"Scanning exposure {nn} of {total}…",
+                            f"Scanning exposure {nn} of {total} — "
+                            f"{pass_count} passes for noise reduction…",
                         )
-                        acquire.scan_frame(
-                            pass_path,
-                            mm,
-                            pass_b,
-                            contrast=pass_c,
+                        outcome = acquire.scan_frames(
+                            [mm],
+                            single_frame_output_pattern(out_dir, base),
+                            passes=tuple(pass_spec for _ in range(pass_count)),
                             resolution=resolution,
                             source=source,
                             film_type=film_type,
+                            stop_check=lambda: self._stop_requested,
                         )
-                        scanned.append(pass_path)
+                        frame = (outcome.get("frames") or [{}])[0]
+                        if frame.get("error"):
+                            if (
+                                frame["error"] == "cancelled"
+                                or outcome.get("stopped")
+                            ):
+                                stopped = True
+                                break
+                            errors.append(
+                                (nn, f"scan failed: {frame.get('error')}")
+                            )
+                            continue
+                        scanned = list(frame.get("files") or [])
+                        if len(scanned) != pass_count:
+                            errors.append(
+                                (
+                                    nn,
+                                    f"scan wrote {len(scanned)} of "
+                                    f"{pass_count} passes",
+                                )
+                            )
+                            continue
+                    else:
+                        if multipass is not None:
+                            pass_paths = (
+                                os.path.join(out_dir, f"{base}_p1.tiff"),
+                                os.path.join(out_dir, f"{base}_p2.tiff"),
+                            )
+                            pass_settings = (
+                                (brightness, contrast),
+                                (brightness + int(multipass), contrast),
+                            )
+                        else:
+                            pass_paths = (target_path,)
+                            pass_settings = ((brightness, contrast),)
+
+                        scanned = []
+                        for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
+                            if self._stop_requested:
+                                stopped = True
+                                break
+                            GLib.idle_add(
+                                self.set_status,
+                                f"Scanning exposure {nn} of {total}…",
+                            )
+                            acquire.scan_frame(
+                                pass_path,
+                                mm,
+                                pass_b,
+                                contrast=pass_c,
+                                resolution=resolution,
+                                source=source,
+                                film_type=film_type,
+                            )
+                            scanned.append(pass_path)
                     if stopped:
                         break
 
-                    if multipass is not None:
+                    if multisample is not None:
+                        average = hdr.average_passes(
+                            scanned, target_path, mode="mean"
+                        )
+                        if not average.get("success"):
+                            errors.append(
+                                (nn, f"merge failed: {average.get('error')}")
+                            )
+                            continue
+                        multisample_reports.append(
+                            {"exposure": nn, **(average.get("report") or {})}
+                        )
+                    elif multipass is not None:
                         merge = hdr.merge_passes(scanned, target_path)
                         if not merge.get("success"):
                             errors.append(
@@ -1455,7 +2165,7 @@ class PreviewWindow(Adw.Window):
                         )
                     if steps:
                         adjusted_path = os.path.join(
-                            out_dir, f"{stem}_exposure{nn:02d}_adjusted.tiff"
+                            out_dir, f"{base}_adjusted.tiff"
                         )
                         adjusted_image.save(adjusted_path, format="TIFF")
                     pipeline_input = adjusted_path or target_path
@@ -1479,11 +2189,16 @@ class PreviewWindow(Adw.Window):
                         outputs.append(final_path)
                     else:
                         outputs.append(pipeline_input)
+                    output_nns.append(nn)
                     summary = (
                         f"exposure {nn}: brightness {brightness:+d}, "
                         f"contrast {contrast:+d}"
                     )
-                    if multipass is not None:
+                    if multisample is not None:
+                        summary += (
+                            f", noise reduction: averaged {pass_count} passes"
+                        )
+                    elif multipass is not None:
                         summary += f", multi-pass offset {int(multipass):+d}"
                     if steps:
                         summary += ", adjustments: " + ", ".join(steps)
@@ -1500,11 +2215,22 @@ class PreviewWindow(Adw.Window):
                     "total": total,
                     "depth_id": depth_id,
                     "multipass_used": multipass_used,
+                    "multisample": multisample_reports,
                     "settings_used": settings_used,
                     "session_error": str(exc),
+                    "post": None,
                 },
             )
             return
+
+        # Scan & Archive (issue #105): convert (optional) + archive
+        # each finished scan. Failures never lose the scans — they are
+        # recorded in errors and the rest continues.
+        post_info = None
+        if post is not None and outputs:
+            post_info = self._archive_scans(
+                output_nns, outputs, post, out_dir, errors
+            )
 
         GLib.idle_add(
             self._exposure_session_done,
@@ -1515,10 +2241,332 @@ class PreviewWindow(Adw.Window):
                 "total": total,
                 "depth_id": depth_id,
                 "multipass_used": multipass_used,
+                "multisample": multisample_reports,
                 "settings_used": settings_used,
                 "session_error": None,
+                "post": post_info,
             },
         )
+
+    def _split_exposure_worker(
+        self, selected, out_dir, stem, depth_id, resolution, source,
+        film_type, bounds, batch_name="", post=None,
+    ):
+        """Background thread: ONE capture, cropped per exposure (#107).
+
+        "Scan once, split into exposures": exactly ONE
+        ``acquire.scan_frame`` call covers the union bounding box of
+        the ticked exposures' mm boxes (each clamped to the source
+        bounds exactly like the per-exposure path) at the session's
+        resolution/source/film type, with brightness 0 and contrast 0
+        — per-exposure scanner settings cannot vary within one
+        capture, and multi-pass and multi-sampling (issue #106) need
+        several captures, so neither applies here (stale values are
+        hard-ignored). The capture is
+        KEPT as ``<first base>_splitsource.tiff`` next to the outputs
+        (originals are sacred) and cropped READ-ONLY via
+        ``framedetect.extract_frame`` into each exposure's normal
+        output name — the SAME naming seam as the per-exposure path
+        (issue #105 batch indices or ``{stem}_exposureNN``, with the
+        ``_capture8`` convention when depth != "8"). The per-exposure
+        software adjustments, ``_adjusted`` file and depth conversion
+        then run unchanged. ``post`` (Scan & Archive) archives the
+        crops exactly as before.
+
+        Stop is honest: before the capture starts it ends the session
+        with nothing scanned; once the capture exists every crop is
+        produced from it (crops are free) and the status says the
+        capture completed and was split into N files.
+        """
+        outputs = []
+        output_nns = []
+        errors = []
+        settings_used = []
+        stopped = False
+        total = len(selected)
+        split_info = {
+            "split": True,
+            "crops": 0,
+            "split_stopped_during_capture": False,
+        }
+
+        try:
+            if self._stop_requested:
+                # Stop before the capture starts: nothing is scanned.
+                stopped = True
+            else:
+                if batch_name:
+                    Path(out_dir).mkdir(parents=True, exist_ok=True)
+
+                # Union bounding box of the ticked exposures' mm
+                # boxes, each clamped to the source bounds by the
+                # same seam the per-exposure path uses.
+                clamped = [
+                    mm_to_scan_area_v2(exposure.get("mm"), bounds)
+                    for _index, exposure in selected
+                ]
+                left = min(box[0] for box in clamped)
+                top = min(box[1] for box in clamped)
+                right = max(box[0] + box[2] for box in clamped)
+                bottom = max(box[1] + box[3] for box in clamped)
+                union_mm = (left, top, right - left, bottom - top)
+
+                if self._stop_requested:
+                    stopped = True
+                else:
+                    # The kept capture carries the naming base
+                    # reserved for the FIRST exposure of the session.
+                    if batch_name:
+                        first_base = batch_base_name(
+                            batch_name, self._reserve_batch_index(batch_name)
+                        )
+                    else:
+                        first_base = f"{stem}_exposure01"
+                    split_path = os.path.join(
+                        out_dir, f"{first_base}_splitsource.tiff"
+                    )
+
+                    GLib.idle_add(
+                        self.set_status,
+                        f"Scanning once over the {total} ticked "
+                        "exposure(s)…",
+                    )
+                    # Exactly ONE capture for the whole session.
+                    acquire.scan_frame(
+                        split_path,
+                        union_mm,
+                        0,
+                        contrast=0,
+                        resolution=resolution,
+                        source=source,
+                        film_type=film_type,
+                    )
+                    split_info["split_stopped_during_capture"] = bool(
+                        self._stop_requested
+                    )
+
+                    with Image.open(split_path) as capture:
+                        capture_width, capture_height = capture.size
+
+                    for nn, ((_index, exposure), mm) in enumerate(
+                        zip(selected, clamped), start=1
+                    ):
+                        # The existing naming seam, exactly.
+                        if batch_name:
+                            base = (
+                                first_base
+                                if nn == 1
+                                else batch_base_name(
+                                    batch_name,
+                                    self._reserve_batch_index(batch_name),
+                                )
+                            )
+                        else:
+                            base = f"{stem}_exposure{nn:02d}"
+                        final_path = os.path.join(out_dir, f"{base}.tiff")
+                        if depth_id != "8":
+                            target_path = os.path.join(
+                                out_dir, f"{base}_capture8.tiff"
+                            )
+                        else:
+                            target_path = final_path
+
+                        try:
+                            x0, y0, x1, y1 = framedetect.mm_box_to_px(
+                                mm, (union_mm[0], union_mm[1]), resolution
+                            )
+                            box = {
+                                "x0": max(0, min(x0, capture_width)),
+                                "y0": max(0, min(y0, capture_height)),
+                                "x1": max(0, min(x1, capture_width)),
+                                "y1": max(0, min(y1, capture_height)),
+                            }
+                            crop = framedetect.extract_frame(
+                                split_path, box, target_path
+                            )
+                            if not crop.get("success"):
+                                errors.append(
+                                    (nn, f"crop failed: {crop.get('error')}")
+                                )
+                                continue
+                            split_info["crops"] += 1
+
+                            # Software adjustments (issue #55) — NEW
+                            # file, the crop is never modified.
+                            adjusted_path = None
+                            steps = []
+                            with Image.open(target_path) as im:
+                                im.load()
+                                adjusted_image, steps = (
+                                    apply_exposure_adjustments(im, exposure)
+                                )
+                            if steps:
+                                adjusted_path = os.path.join(
+                                    out_dir, f"{base}_adjusted.tiff"
+                                )
+                                adjusted_image.save(
+                                    adjusted_path, format="TIFF"
+                                )
+                            pipeline_input = adjusted_path or target_path
+
+                            if depth_id != "8":
+                                conversion = depth.convert_depth(
+                                    pipeline_input, final_path, depth_id
+                                )
+                                if not conversion.get("success"):
+                                    errors.append(
+                                        (
+                                            nn,
+                                            f"depth conversion failed: "
+                                            f"{conversion.get('error')} — "
+                                            f"the 8-bit capture is preserved "
+                                            f"at {target_path}",
+                                        )
+                                    )
+                                    continue
+
+                            if depth_id != "8":
+                                outputs.append(final_path)
+                            else:
+                                outputs.append(pipeline_input)
+                            output_nns.append(nn)
+                            summary = (
+                                f"exposure {nn}: cropped from the single "
+                                "capture (scanner brightness/contrast and "
+                                "multi-pass not applied)"
+                            )
+                            if steps:
+                                summary += ", adjustments: " + ", ".join(steps)
+                            settings_used.append(summary)
+                        except Exception as exc:  # one failure never stops the rest
+                            errors.append((nn, str(exc)))
+        except Exception as exc:  # session-level safety net
+            GLib.idle_add(
+                self._exposure_session_done,
+                outputs,
+                errors,
+                {
+                    "stopped": stopped,
+                    "total": total,
+                    "depth_id": depth_id,
+                    "multipass_used": False,
+                    "settings_used": settings_used,
+                    "session_error": str(exc),
+                    "post": None,
+                    **split_info,
+                },
+            )
+            return
+
+        # Scan & Archive (issue #105): identical post-step on the crops.
+        post_info = None
+        if post is not None and outputs:
+            post_info = self._archive_scans(
+                output_nns, outputs, post, out_dir, errors
+            )
+
+        GLib.idle_add(
+            self._exposure_session_done,
+            outputs,
+            errors,
+            {
+                "stopped": stopped,
+                "total": total,
+                "depth_id": depth_id,
+                "multipass_used": False,
+                "settings_used": settings_used,
+                "session_error": None,
+                "post": post_info,
+                **split_info,
+            },
+        )
+
+    def _reserve_batch_index(self, batch) -> int:
+        """One index per exposure for a named batch (issue #105).
+
+        Persisted through the settings store so numbering continues
+        across scans and app sessions; without settings it falls back
+        to the same single counter implementation in memory.
+        """
+        if self._settings is not None:
+            return self._settings.reserve_batch_index(batch)
+        return reserve_batch_index(self._batch_counters, batch)
+
+    def _archive_scans(self, output_nns, outputs, post, out_dir, errors):
+        """Scan & Archive post-step (issue #105) — worker thread only.
+
+        Per finished scan: optionally convert with the engine chosen
+        in "Convert with:" (``run_with_recovery``; results into
+        ``converted/``), then ``export_scan`` into a fresh
+        ``archive/<scan base>/`` folder — one archive folder per scan
+        so repeated runs never overwrite each other (the Export pane's
+        promise). With no engine (or a failed conversion) only the
+        original is archived and the manifest records no positive.
+        Every failure is appended to ``errors``; the scans themselves
+        stay untouched on disk.
+        """
+        adapter = (post or {}).get("adapter")
+        converted_dir = os.path.join(out_dir, "converted")
+        archive_root = os.path.join(out_dir, "archive")
+        archived = 0
+        converted = 0
+        for nn, scan_path in zip(output_nns, outputs):
+            positive = None
+            adapter_results = {}
+            if adapter is not None:
+                try:
+                    result = run_with_recovery(
+                        adapter, scan_path, converted_dir
+                    )
+                    adapter_results[adapter.name] = result
+                    if result.exit_code == 0 and result.outputs:
+                        positive = result.outputs[0]
+                        converted += 1
+                    else:
+                        errors.append(
+                            (
+                                nn,
+                                f"conversion with {adapter.name} failed: "
+                                + (
+                                    "; ".join(result.warnings)
+                                    or f"exit code {result.exit_code}"
+                                ),
+                            )
+                        )
+                except Exception as exc:
+                    errors.append(
+                        (nn, f"conversion with {adapter.name} failed: {exc}")
+                    )
+            try:
+                result = export_scan(
+                    original_path=scan_path,
+                    selected_output_path=positive,
+                    output_dir=os.path.join(
+                        archive_root, Path(scan_path).stem
+                    ),
+                    adapter_results=adapter_results,
+                )
+                if result.get("success"):
+                    archived += 1
+                else:
+                    errors.append(
+                        (
+                            nn,
+                            "archive failed: "
+                            + "; ".join(
+                                result.get("errors") or ["unknown error"]
+                            ),
+                        )
+                    )
+            except Exception as exc:
+                errors.append((nn, f"archive failed: {exc}"))
+        return {
+            "engine": adapter.name if adapter is not None else None,
+            "converted": converted,
+            "archived": archived,
+            "converted_dir": converted_dir,
+            "archive_root": archive_root,
+        }
 
     def _exposure_session_done(self, outputs, errors, info):
         """Idle callback: the session ended — honest summary + routing."""
@@ -1540,10 +2588,34 @@ class PreviewWindow(Adw.Window):
             settings_used = info.get("settings_used") or []
             if settings_used:
                 parts.append("settings used — " + "; ".join(settings_used))
+            if info.get("split"):
+                crops = int(info.get("crops") or 0)
+                if info.get("split_stopped_during_capture"):
+                    parts.append(
+                        f"the capture completed and was split into {crops} "
+                        "files"
+                    )
+                else:
+                    parts.append(
+                        f"one capture was split into {crops} files — scanner "
+                        "brightness/contrast and multi-pass were not applied"
+                    )
             if info.get("multipass_used"):
                 parts.append(
                     "multi-pass exposures were brightness-shifted, "
                     "auto-aligned and merged in software (pass files kept)"
+                )
+            multisample = info.get("multisample") or []
+            if multisample:
+                distinct = sorted(
+                    {int(entry.get("pass_count") or 0) for entry in multisample}
+                )
+                parts.append(
+                    "multi-sampled exposures: identical passes aligned "
+                    "and averaged in software — the random part of the "
+                    "noise falls by about the square root of "
+                    + "/".join(str(count) for count in distinct)
+                    + " (pass files kept)"
                 )
             if depth_id != "8":
                 parts.append(
@@ -1552,10 +2624,26 @@ class PreviewWindow(Adw.Window):
                 )
         else:
             parts.append("No exposures were scanned")
-        if stopped:
+        post = info.get("post")
+        if post:
+            if post.get("engine"):
+                parts.append(
+                    f"converted with {post['engine']} into "
+                    f"{post['converted_dir']}"
+                )
             parts.append(
-                "stopped early — the scan in progress was allowed to finish"
+                f"archived {post['archived']} scan(s) to "
+                f"{post['archive_root']}"
             )
+        if stopped:
+            if info.get("split"):
+                parts.append(
+                    "stopped before the capture started — nothing was scanned"
+                )
+            else:
+                parts.append(
+                    "stopped early — the scan in progress was allowed to finish"
+                )
         if errors:
             first_nn, first_message = errors[0]
             parts.append(
@@ -1607,6 +2695,9 @@ class PreviewWindow(Adw.Window):
         """Busy state: at most one scanner user at a time."""
         self._test_scan_button.set_sensitive(not running)
         self._scan_exposures_button.set_sensitive(not running)
+        self._scan_archive_button.set_sensitive(not running)
+        self._engine_dropdown.set_sensitive(not running)
+        self._split_check.set_sensitive(not running)
         self._stop_button.set_sensitive(running)
         self._add_button.set_sensitive(not running)
         if running:

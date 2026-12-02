@@ -10,6 +10,8 @@ Command line (see studio/hdr.py for the parent-side contract):
 
     hdr_venv_script.py align REFERENCE MOVING OUTPUT
     hdr_venv_script.py merge OUTPUT [--ref INDEX] INPUT INPUT [INPUT ...]
+    hdr_venv_script.py average OUTPUT [--ref INDEX] [--mode MODE]
+            INPUT INPUT [INPUT ...]
 
 Protocol: the machine-readable JSON report is the LAST non-empty
 STDOUT line; human chatter, cv2 errors and warnings go to STDERR so
@@ -49,6 +51,18 @@ collapse to 0/ε = black — a value no pass measured — so the
 unweighted pass mean is written there instead. ``rms_between_passes``
 in the report is the RMS of the grayscale difference between the
 RAW first two passes BEFORE alignment.
+
+Average (issue #106, noise reduction by averaging N passes): every
+pass is aligned to the reference pass with the SAME
+``align_to_reference`` registration as merge (never a new
+implementation), then merged per pixel by mean (``np.mean``) or
+median (``np.median``) over the pass stack. The JSON report carries
+``mode``, ``pass_count``, ``alignments`` (one record per pass:
+``index``/``dx``/``dy``/``method``/``converged``; the reference pass
+records ``method: "reference"`` and zero shift, aligned passes record
+``method: "venv-ecc"``), ``noise_single_pass`` (mean per-channel
+stddev of ``pass_i − pass_j`` over the aligned pass pairs, divided by
+√2) and ``noise_expected_merged`` (``noise_single_pass / √N``).
 
 Issue: https://github.com/NRC2021/densilume/issues/34
 """
@@ -91,6 +105,8 @@ MIN_WORKING_EDGE = 64
 USAGE = (
     "usage: hdr_venv_script.py align REFERENCE MOVING OUTPUT\n"
     "       hdr_venv_script.py merge OUTPUT [--ref INDEX] "
+    "INPUT INPUT [INPUT ...]\n"
+    "       hdr_venv_script.py average OUTPUT [--ref INDEX] [--mode MODE] "
     "INPUT INPUT [INPUT ...]"
 )
 
@@ -325,6 +341,44 @@ def rms_between_passes(first_rgb, second_rgb):
     return float(np.sqrt(np.mean((first - second) ** 2)))
 
 
+def average_passes(aligned_passes, mode):
+    """Per-pixel mean or median over the aligned pass stack, 8-bit RGB.
+
+    ``mode`` is ``"mean"`` (``np.mean`` over the stack) or ``"median"``
+    (``np.median``); anything else is a usage error (ValueError).
+    """
+    if mode not in ("mean", "median"):
+        raise ValueError(f"unknown average mode {mode!r}")
+    stack = np.stack(aligned_passes).astype(np.float32)
+    if mode == "median":
+        merged = np.median(stack, axis=0)
+    else:
+        merged = stack.mean(axis=0)
+    return np.clip(np.rint(merged), 0, 255).astype(np.uint8)
+
+
+def noise_single_pass(aligned_passes):
+    """Estimated noise σ of one pass from the aligned passes.
+
+    Mean over aligned pass pairs and channels of the stddev of
+    ``pass_i − pass_j``, divided by √2 (two independent passes each
+    carrying noise σ differ with stddev σ·√2).
+    """
+    total = 0.0
+    samples = 0
+    for first in range(len(aligned_passes)):
+        for second in range(first + 1, len(aligned_passes)):
+            difference = (
+                aligned_passes[first].astype(np.float32)
+                - aligned_passes[second].astype(np.float32)
+            )
+            total += float(difference.std(axis=(0, 1)).mean())
+            samples += 1
+    if not samples:
+        return 0.0
+    return (total / samples) / math.sqrt(2.0)
+
+
 # --- commands -----------------------------------------------------------
 
 
@@ -412,6 +466,76 @@ def cmd_merge(output_path, ref_index, input_paths):
     }))
 
 
+def _average_report(index, method, warp, converged):
+    """One ``alignments`` record: shift/rotation + method, rounded."""
+    if warp is None:
+        return {
+            "index": index,
+            "dx": 0.0,
+            "dy": 0.0,
+            "method": "reference",
+            "converged": True,
+        }
+    dx, dy, _alpha = warp_report(warp)
+    return {
+        "index": index,
+        "dx": round(dx, 4),
+        "dy": round(dy, 4),
+        "method": method,
+        "converged": bool(converged),
+    }
+
+
+def cmd_average(output_path, ref_index, input_paths, mode):
+    """Align every pass onto the reference, average by mean/median.
+
+    Reuses ``align_to_reference`` — the SAME registration cmd_merge
+    and cmd_align use (issue #106: alignment reuses the existing code).
+    """
+    passes = [load_rgb(path) for path in input_paths]
+    shape = passes[0].shape
+    if any(p.shape != shape for p in passes):
+        raise ValueError("passes differ in size; merge needs a common frame")
+    if not 0 <= ref_index < len(passes):
+        raise ValueError(f"--ref index {ref_index} out of range")
+    reference = passes[ref_index]
+    height, width = shape[:2]
+
+    aligned = [None] * len(passes)
+    aligned[ref_index] = reference
+    alignment_reports = []
+    for index in range(len(passes)):
+        if index == ref_index:
+            alignment_reports.append(_average_report(index, None, None, True))
+            continue
+        warp, converged = align_to_reference(reference, passes[index])
+        aligned[index] = apply_warp(passes[index], warp, width, height)
+        alignment_reports.append(
+            _average_report(index, "venv-ecc", warp, converged)
+        )
+
+    merged = average_passes(aligned, mode)
+    noise = noise_single_pass(aligned)
+    _ensure_parent(output_path)
+    # metadata=None keeps tifffile's own JSON out of ImageDescription.
+    tifffile.imwrite(
+        str(output_path),
+        merged,
+        description=(
+            f"Averaged from {len(passes)} aligned passes "
+            f"({mode}, Densilume Studio)"
+        ),
+        metadata=None,
+    )
+    print(json.dumps({
+        "mode": mode,
+        "pass_count": len(passes),
+        "alignments": alignment_reports,
+        "noise_single_pass": round(noise, 4),
+        "noise_expected_merged": round(noise / math.sqrt(len(passes)), 4),
+    }))
+
+
 def _ensure_parent(output_path):
     parent = os.path.dirname(os.path.abspath(str(output_path)))
     if parent:
@@ -453,6 +577,37 @@ def main(argv):
                 log(USAGE)
                 return 2
             cmd_merge(output_path, ref_index, inputs)
+            return 0
+        if command == "average":
+            rest = argv[2:]
+            if not rest:
+                log(USAGE)
+                return 2
+            output_path = rest[0]
+            ref_index = 0
+            mode = "mean"
+            inputs = []
+            index = 1
+            while index < len(rest):
+                if rest[index] == "--ref":
+                    if index + 1 >= len(rest):
+                        log("--ref needs an index value")
+                        return 2
+                    ref_index = int(rest[index + 1])
+                    index += 2
+                elif rest[index] == "--mode":
+                    if index + 1 >= len(rest):
+                        log("--mode needs a mean|median value")
+                        return 2
+                    mode = rest[index + 1]
+                    index += 2
+                else:
+                    inputs.append(rest[index])
+                    index += 1
+            if len(inputs) < 2:
+                log(USAGE)
+                return 2
+            cmd_average(output_path, ref_index, inputs, mode)
             return 0
         log(f"unknown command {command!r}")
         log(USAGE)

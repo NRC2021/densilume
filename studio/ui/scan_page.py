@@ -14,8 +14,10 @@ Fast / Detailed (400 dpi) / Ultra (800 dpi) — and hands the result to
 ``studio/ui/preview_window.PreviewWindow`` (created once, reused),
 where the owner draws/moves/resizes exposures, tunes per-exposure
 settings, runs detection and scans each exposure to its own file
-(``{stem}_exposureNN.tiff``). This page keeps Scanner Status, Scan
-Settings, Output and Start Scan.
+(``{stem}_exposureNN.tiff``). With a batch name set (issue #105) the
+outputs instead land in a ``<name>/`` folder numbered
+``<name>_001.tiff``, ``_002``, … — the counter continues across scans.
+This page keeps Scanner Status, Scan Settings, Output and Start Scan.
 
 Single-scanner contract: Start Scan, Preview and the preview window's
 Test Scan / Scan Selected Exposures are mutually exclusive.
@@ -46,6 +48,7 @@ from ..acquire import (
     ScannerNotReady,
     AcquisitionError,
 )
+from ..export import batch_base_name, reserve_batch_index, sanitize_batch_name
 from .preview_canvas import PREVIEW_FILE
 from .preview_window import PreviewWindow
 
@@ -96,6 +99,8 @@ class ScanPage(Gtk.Box):
         self._preview_requested_mm = None  # preview_scan geometry, for reference
         self._pulse_source = None
         self._preview_window = None  # created once, reused (issue #55)
+        # Batch counter fallback when no Settings is wired (issue #105).
+        self._batch_counters = {}
 
         self._build_ui()
         self._apply_settings()
@@ -233,6 +238,20 @@ class ScanPage(Gtk.Box):
         self._output_path_label.add_css_class("dim-label")
         self._output_path_label.set_wrap(True)
         self._output_row.add_suffix(self._output_path_label)
+
+        # Batch name (issue #105) — optional, sanitised at use time.
+        self._batch_row = Adw.EntryRow(title="Batch name (optional)")
+        self._batch_row.set_tooltip_text(
+            "Optional batch name (e.g. band + date). Outputs land in a "
+            "folder named after the batch next to the chosen scan "
+            "output, numbered NAME_001.tiff, NAME_002.tiff, … — the "
+            "counter continues across scans. Characters outside "
+            "letters, digits, '.', '_' and '-' become '-'. Left empty, "
+            "today's naming is kept."
+        )
+        _set_accessible_label(self._batch_row, "Batch name")
+        self._batch_row.connect("changed", self._on_batch_changed)
+        output_frame.add(self._batch_row)
 
         # --- Scan + Preview buttons ---
         button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -378,6 +397,7 @@ class ScanPage(Gtk.Box):
                 self._preview_quality = quality
             else:
                 self._quality_row.set_selected(0)
+            self._batch_row.set_text(str(self._settings.get("batch_name") or ""))
         finally:
             self._loading = False
         self._sync_depth_id()
@@ -423,6 +443,11 @@ class ScanPage(Gtk.Box):
                     _notify(self, f"Scans will be saved as {Path(path).name}")
         dialog.destroy()
 
+    def _on_batch_changed(self, row):
+        """Persist the batch-name field (issue #105)."""
+        if not self._loading and self._settings is not None:
+            self._settings.set("batch_name", row.get_text())
+
     # --- single scan (Start Scan) -----------------------------------------
 
     def _on_scan(self, button):
@@ -453,6 +478,7 @@ class ScanPage(Gtk.Box):
 
         chosen = getattr(self, "_output_path", "/tmp/densilume_scan.tiff")
         depth_id = getattr(self, "_depth_id", "8")
+        batch = sanitize_batch_name(self._batch_row.get_text())
 
         if depth_id == "8":
             # Exactly the legacy behavior: the scan writes straight
@@ -468,9 +494,26 @@ class ScanPage(Gtk.Box):
 
         # Run in a background thread so the GUI doesn't freeze
         def do_scan():
+            scan_target = capture_path
+            final_target = chosen
             try:
+                if batch:
+                    # Named batch (issue #105): outputs land in a
+                    # <batch>/ folder as <batch>_NNN.tiff, one index
+                    # per scan, reserved here in the worker at the
+                    # moment the output is written.
+                    index = self._reserve_batch_index(batch)
+                    base = batch_base_name(batch, index)
+                    folder = Path(chosen).parent / batch
+                    folder.mkdir(parents=True, exist_ok=True)
+                    final_target = str(folder / f"{base}.tiff")
+                    scan_target = (
+                        final_target
+                        if depth_id == "8"
+                        else str(folder / f"{base}_capture8.tiff")
+                    )
                 result = scan_8bit(
-                    output_path=capture_path,
+                    output_path=scan_target,
                     resolution=resolution,
                     source=source,
                     film_type=film_type,
@@ -482,16 +525,27 @@ class ScanPage(Gtk.Box):
                     # Conversion never runs on the UI thread and
                     # convert_depth never raises.
                     conversion = depth.convert_depth(
-                        capture_path, chosen, depth_id
+                        scan_target, final_target, depth_id
                     )
                     GLib.idle_add(
                         self._depth_scan_complete, result, conversion
                     )
-            except (ScannerNotReady, AcquisitionError) as e:
+            except (ScannerNotReady, AcquisitionError, OSError) as e:
                 GLib.idle_add(self._scan_error, str(e))
 
         thread = threading.Thread(target=do_scan, daemon=True)
         thread.start()
+
+    def _reserve_batch_index(self, batch) -> int:
+        """One index per scan for a named batch (issue #105).
+
+        Persisted through the settings store so numbering continues
+        across scans and app sessions; without settings it falls back
+        to the same single counter implementation in memory.
+        """
+        if self._settings is not None:
+            return self._settings.reserve_batch_index(batch)
+        return reserve_batch_index(self._batch_counters, batch)
 
     def _scan_complete(self, result):
         """Handle a successful scan (depth "8" — today's behavior)."""
@@ -585,6 +639,7 @@ class ScanPage(Gtk.Box):
             "output_path": getattr(
                 self, "_output_path", "/tmp/densilume_scan.tiff"
             ),
+            "batch_name": self._batch_row.get_text(),
         }
 
     def _get_preview_window(self):

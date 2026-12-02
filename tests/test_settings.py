@@ -326,5 +326,55 @@ class SettingsGuiWiringTests(unittest.TestCase):
         self.assertNotEqual(library._current_dir, str(self.tmp / "gone"))
 
 
+class BatchSettingsTests(unittest.TestCase):
+    """Named-batch counters (issue #105): ordered, persisted, reloadable."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.path = self.tmp / "settings.json"
+
+    def tearDown(self):
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_batch_keys_default_to_empty(self):
+        settings = Settings(path=self.path)
+        self.assertEqual(settings.get("batch_name"), "")
+        self.assertEqual(settings.get("batch_counters"), {})
+
+    def test_reserve_batch_index_counts_up_and_persists(self):
+        """One index per output; the counter survives a reload."""
+        settings = Settings(path=self.path)
+        self.assertEqual(settings.reserve_batch_index("Band-2026"), 1)
+        self.assertEqual(settings.reserve_batch_index("Band-2026"), 2)
+        self.assertEqual(settings.reserve_batch_index("Other"), 1)
+
+        disk = json.loads(self.path.read_text())
+        self.assertEqual(
+            disk["batch_counters"], {"Band-2026": 2, "Other": 1}
+        )
+
+        # A fresh store over the same file continues at 3 (issue #105:
+        # "the counter that continues across scans in the same batch").
+        reloaded = Settings(path=self.path)
+        self.assertEqual(reloaded.reserve_batch_index("Band-2026"), 3)
+
+    def test_counter_continues_between_instances(self):
+        """Two stores over one file never share an index."""
+        self.assertEqual(
+            Settings(path=self.path).reserve_batch_index("roll"), 1
+        )
+        self.assertEqual(
+            Settings(path=self.path).reserve_batch_index("roll"), 2
+        )
+
+    def test_reserve_rejects_a_bad_name(self):
+        """The counter helper raises ValueError on bad parameters."""
+        settings = Settings(path=self.path)
+        with self.assertRaises(ValueError):
+            settings.reserve_batch_index("")
+
+
 if __name__ == "__main__":
     unittest.main()
