@@ -66,6 +66,16 @@ class LibraryPage(Gtk.Box):
         refresh_button.connect("clicked", lambda *_: self._refresh_listing())
         header_box.append(refresh_button)
 
+        # "Open in Edit" (issue #75): beside Refresh, sensitive only
+        # while a file is selected. Double-click still goes to Convert.
+        self._open_edit_button = Gtk.Button(label="Open in Edit")
+        self._open_edit_button.set_tooltip_text(
+            "Edit the selected file in the Edit pane"
+        )
+        self._open_edit_button.set_sensitive(False)
+        self._open_edit_button.connect("clicked", self._on_open_in_edit)
+        header_box.append(self._open_edit_button)
+
         # --- Directory bar ---
         dir_frame = Adw.PreferencesGroup(
             title="Scan Directory",
@@ -114,6 +124,9 @@ class LibraryPage(Gtk.Box):
         self._flow_box.set_max_children_per_line(6)
         self._flow_box.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self._flow_box.connect("child-activated", self._on_file_activated)
+        self._flow_box.connect(
+            "selected-children-changed", self._on_selection_changed
+        )
         scrolled.set_child(self._flow_box)
         self._stack.set_visible_child_name("empty")
 
@@ -259,6 +272,30 @@ class LibraryPage(Gtk.Box):
             return pixbuf
         except Exception:
             return None
+
+    def _on_selection_changed(self, flow_box):
+        """"Open in Edit" is sensitive only while a file is selected."""
+        self._open_edit_button.set_sensitive(bool(flow_box.get_selected_children()))
+
+    def _selected_file_path(self):
+        """The selected file's path, or None."""
+        selected = self._flow_box.get_selected_children()
+        if not selected:
+            return None
+        index = selected[0].get_index()
+        files = getattr(self, "_visible_files", [])
+        if 0 <= index < len(files):
+            return files[index]
+        return None
+
+    def _on_open_in_edit(self, _button):
+        """Send the selected file to the Edit pane (issue #75)."""
+        path = self._selected_file_path()
+        if not path:
+            return
+        root = self.get_ancestor(Gtk.Window)
+        if root and hasattr(root, "open_in_edit"):
+            root.open_in_edit([path])
 
     def _on_file_activated(self, flow_box, child):
         """Handle double-click on a file — send it to Convert."""

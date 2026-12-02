@@ -21,6 +21,7 @@ from .calibration_page import CalibrationPage
 from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
+from .edit_page import EditPage
 from ..settings import Settings
 
 
@@ -34,6 +35,7 @@ PAGES = [
     ("export", "Export", "document-save-symbolic"),
     ("queue", "Queue", "view-list-symbolic"),
     ("calibration", "Calibration", "color-select-symbolic"),
+    ("edit", "Edit", "document-edit-symbolic"),
 ]
 
 
@@ -53,6 +55,8 @@ SHORTCUT_ACCELS = {
     },
     "win.cancel": ["Escape"],
     "win.help": ["F1"],
+    "win.undo": ["<primary>z"],
+    "win.redo": ["<primary><shift>z"],
 }
 
 SHORTCUT_HELP_TEXT = (
@@ -67,6 +71,9 @@ SHORTCUT_HELP_TEXT = (
     "Ctrl+5 — Switch to the Export pane\n"
     "Ctrl+6 — Switch to the Queue pane\n"
     "Ctrl+7 — Switch to the Calibration pane\n"
+    "Ctrl+8 — Switch to the Edit pane\n"
+    "Ctrl+Z — Undo the last settings change in the Edit pane\n"
+    "Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane\n"
     "Escape — Cancel the running conversion or queue (stops before the "
     "next conversion; the one already running finishes)\n"
     "F1 — Show this shortcut list"
@@ -217,6 +224,8 @@ class StudioWindow(Adw.ApplicationWindow):
             page = QueuePage(settings=settings)
         elif page_id == "compare":
             page = ComparePage()
+        elif page_id == "edit":
+            page = EditPage(settings=settings)
         else:
             page = self._build_placeholder_page(title, page_id)
 
@@ -276,6 +285,8 @@ class StudioWindow(Adw.ApplicationWindow):
             ("export", self._on_action_export),
             ("cancel", self._on_action_cancel),
             ("help", self._on_action_help),
+            ("undo", self._on_action_undo),
+            ("redo", self._on_action_redo),
         ]
         handlers.extend(
             (f"page-{position}", self._on_action_page)
@@ -375,6 +386,16 @@ class StudioWindow(Adw.ApplicationWindow):
         dialog.set_modal(True)
         dialog.present()
 
+    def _on_action_undo(self, action, param):
+        """Ctrl+Z — undo the last settings change, Edit pane only."""
+        if self._stack.get_visible_child_name() == "edit":
+            self._pages["edit"].undo()
+
+    def _on_action_redo(self, action, param):
+        """Ctrl+Shift+Z — redo the settings change, Edit pane only."""
+        if self._stack.get_visible_child_name() == "edit":
+            self._pages["edit"].redo()
+
     # --- Cross-page communication ---
 
     def on_scan_complete(self, scan_path):
@@ -436,6 +457,32 @@ class StudioWindow(Adw.ApplicationWindow):
             for path in tiffs:
                 self._pages["queue"]._add_to_queue(path)
             self._list_box.select_row(self._nav_rows["queue"])
+        return len(tiffs)
+
+    def open_in_edit(self, paths) -> int:
+        """Send TIFFs to the Edit pane and show it (issue #75).
+
+        Non-TIFFs are skipped with the same toasts
+        ``handle_opened_files`` uses (which keeps its own "Open With"
+        routing untouched — decision E7). Returns the number routed.
+        """
+        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
+        skipped = len(paths) - len(tiffs)
+        if skipped:
+            if skipped > 1:
+                title = (
+                    f"{skipped} files skipped — "
+                    "only .tif/.tiff scans can be opened"
+                )
+            else:
+                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
+            self._show_toast(title)
+
+        if not tiffs:
+            return 0
+
+        self._pages["edit"].open_files(tiffs)
+        self._list_box.select_row(self._nav_rows["edit"])
         return len(tiffs)
 
     def _show_toast(self, title):

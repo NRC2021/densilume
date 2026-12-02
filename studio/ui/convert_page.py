@@ -141,6 +141,15 @@ class ConvertPage(Gtk.Box):
         self._input_clear.connect("clicked", self._on_clear_input)
         self._input_row.add_suffix(self._input_clear)
 
+        # "Open in Edit" (issue #75): moves the input file to the Edit
+        # pane. "Open With" keeps routing to Convert (decision E7).
+        self._input_edit = Gtk.Button(label="Open in Edit")
+        self._input_edit.set_valign(Gtk.Align.CENTER)
+        self._input_edit.set_tooltip_text("Edit this scan in the Edit pane")
+        self._input_edit.set_sensitive(False)
+        self._input_edit.connect("clicked", self._on_open_in_edit_input)
+        self._input_row.add_suffix(self._input_edit)
+
         # --- Adapter selection ---
         adapter_frame = Adw.PreferencesGroup(
             title="Converter Adapters",
@@ -253,6 +262,7 @@ class ConvertPage(Gtk.Box):
             self._input_path = path
             self._input_row.set_title(Path(path).name)
             self._input_row.set_subtitle(path)
+            self._input_edit.set_sensitive(True)
             self._show_saved_settings(path)
             if changed:
                 # Frame boxes belong to the scan they were detected
@@ -337,9 +347,18 @@ class ConvertPage(Gtk.Box):
         self._input_row.set_subtitle(
             "Click to choose a TIFF scan, or scan from the Scan pane first"
         )
+        self._input_edit.set_sensitive(False)
         self._recipe_row.set_subtitle("None saved — defaults")
         self._build_detect_row()  # frame boxes are meaningless now (issue #5)
         self._update_convert_state()
+
+    def _on_open_in_edit_input(self, _button):
+        """Send the input file to the Edit pane (issue #75)."""
+        if not self._input_path:
+            return
+        root = self.get_ancestor(Gtk.Window)
+        if root and hasattr(root, "open_in_edit"):
+            root.open_in_edit([self._input_path])
 
     def _on_adapter_toggled(self, check):
         """Update the convert button state when adapters are toggled."""
@@ -815,5 +834,25 @@ class ConvertPage(Gtk.Box):
         row.set_activatable(False)
         status_icon = Gtk.Image.new_from_icon_name(icon)
         row.add_prefix(status_icon)
+        if status == "pass":
+            # "Edit" (issue #75): TIFF outputs of a passing run can go
+            # straight to the Edit pane.
+            tiff_outputs = [
+                output
+                for output in info.get("outputs", [])
+                if Path(str(output)).suffix.lower() in (".tif", ".tiff")
+            ]
+            if tiff_outputs:
+                edit_button = Gtk.Button(label="Edit")
+                edit_button.set_valign(Gtk.Align.CENTER)
+                edit_button.set_tooltip_text("Edit these outputs in the Edit pane")
+                edit_button.connect("clicked", self._on_edit_outputs, tiff_outputs)
+                row.add_suffix(edit_button)
         self._results_frame.add(row)
         self._result_rows.append(row)
+
+    def _on_edit_outputs(self, _button, outputs):
+        """Send one result row's TIFF outputs to the Edit pane (issue #75)."""
+        root = self.get_ancestor(Gtk.Window)
+        if root and hasattr(root, "open_in_edit"):
+            root.open_in_edit(list(outputs))
