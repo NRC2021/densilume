@@ -148,6 +148,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the golden test still pins the output bytes byte-identically.
   42 new tests; suite 680 OK.
 
+- **Guided workflow stepper in the Edit pane** (GitHub #104, PAR-54).
+  The `Guide` toggle in the Edit pane header opens a stepper bar that
+  walks one file through ten editing steps — `Frame the photo`,
+  `Repair defects`, `Invert the negative`, `Balance the colours`,
+  `Shape the tone`, `Adjust the colour`, `Raise local contrast`,
+  `Set the grain`, `Sharpen the image`, `Export the scan` — with
+  `Back` / `Skip` / `Next` and a `Don't show the guide again` check
+  persisted as the `guide_dismissed` setting. The step order is
+  derived from the op registry's canonical order, not hand-written.
+  The guide moves panel focus to each step's first tool and **never
+  changes a setting** — its only write is the dismissal check; a step
+  whose tools are not in the panel yet says `This step's tools aren't available yet — press Skip`. The toggle and the stepper build
+  on the first file open, when the bar also opens itself unless
+  dismissed. New modules: `studio/guide_steps.py` (pure `STEPS` +
+  `GuideState`) and `studio/ui/guide.py`. 26 new tests
+  (`test_guide_steps`, `test_guide`). (#104)
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan

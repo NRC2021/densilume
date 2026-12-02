@@ -891,6 +891,50 @@ for each. The status line counts the work as
 honestly — the file already running finishes — with `Stopped — {ok} of
 {total} files saved; the file already running finished`.
 
+### The guided workflow (`Guide`)
+
+The `Guide` toggle in the pane header walks you through editing one
+file in ten steps. One behaviour to notice first: the toggle and the
+stepper bar appear when you open the first file, not before — the
+guide is about editing a file, so it waits for one. On that first
+file the stepper opens itself, unless you dismissed the guide for
+good (see below).
+
+Each step shows a title and a short instruction, then moves the
+panel's focus to the tool the step is about. **The guide never
+changes a setting** — it only moves focus. Every change stays yours
+to make; the guide points at the tool and waits.
+
+The controls below the step text:
+
+- `Next` advances to the next step. Move past the last step and the
+  bar closes; toggling `Guide` on again starts the walk over.
+- `Back` returns to the previous step, and does nothing at the first
+  step.
+- `Skip` moves past the step without doing it. A step whose tools are
+  not in the panel yet shows `This step's tools aren't available yet — press Skip` instead of moving focus, and `Skip` is the way on.
+- `Don't show the guide again` closes the bar and keeps the guide
+  closed from then on — the check is remembered between runs. Uncheck
+  it to let the guide open itself again.
+
+The ten steps, in order, exactly as the bar shows them:
+
+1. `Frame the photo` — `Set the crop and rotation so the photo fills the frame. Drag the frame handles to trim away the borders and the film edge. Every later step works inside this crop.`
+2. `Repair defects` — `Remove dust, scratches and small blemishes from the scan. Work zoomed in so you can see what each repair changes. Repair a large damaged area in small pieces rather than all at once.`
+3. `Invert the negative` — `Turn the scanned negative into a positive image. Do this before the balance and tone steps, which expect a positive image.`
+4. `Balance the colours` — `Set the white balance so the film base reads as neutral. Then pick a film look if you want one, or leave it off to keep the colours as scanned.`
+5. `Shape the tone` — `Set the black point, the white point and the midtones so the photo has a full range. Use the curves when the levels alone cannot give the contrast you want.`
+6. `Adjust the colour` — `Adjust the saturation and the colour balance once the tone is set. Keep the changes small and check each one against the preview.`
+7. `Raise local contrast` — `Raise the contrast in the midtones so texture and detail stand out. Too much of it draws dark halos around strong edges, so ease it back if the edges look ringed.`
+8. `Set the grain` — `Add grain if you want the image to read as film rather than as a clean scan. Keep the strength low for images that will be viewed large.`
+9. `Sharpen the image` — `Sharpen last, after every other change, so the edges stay clean. Too much sharpening leaves bright halos along high-contrast edges.`
+10. `Export the scan` — `Choose the format, bit depth and colour profile for the finished scan. The export is written as a new file; the original scan is never changed.`
+
+The step order is not a hand-written list: it comes from the edit op
+registry's canonical order — the order editing steps are applied in —
+so the guide walks you through the tools in the same order a recipe
+works through them.
+
 ## Export and archival best practices
 
 *Screenshot: Export pane — TODO (to be captured on a desktop session)*
