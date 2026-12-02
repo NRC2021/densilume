@@ -3,8 +3,10 @@
 Pure, headless tests for the layout file format and API: save/load
 round trip, listing, rename, delete, the full ``ValueError`` contract
 matrix, name sanitising (traversal can never survive), ``clamp_frames``
-and the atomic-write / originals-never-modified guarantees. No scanner,
-no GTK — except the ONE clamp-agreement check against
+and the atomic-write / originals-never-modified guarantees — plus the
+built-in starter layouts (measured fixture values pinned, honest-label
+hard-rule scan, TPU-bounds acceptance). No scanner, no GTK — except
+the ONE clamp-agreement check against
 ``preview_canvas.mm_to_scan_area_v2``, which runs under the house
 GTK skip because that module imports GTK.
 
@@ -17,6 +19,7 @@ Run from the repo root:
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -382,6 +385,125 @@ class LayoutFilenameTests(unittest.TestCase):
             self.assertNotIn(os.sep, filename)
             self.assertEqual(Path(filename).name, filename)
             self.assertFalse(filename.startswith("."))
+
+
+class BuiltInLayoutTests(unittest.TestCase):
+    """Built-in starter layouts (issue #102 / PAR-52).
+
+    The fixture values were MEASURED on the owner's Epson V550 on
+    2026-12-01 and are pinned here exactly so no later "improvement"
+    can silently move them. The labels are honest or the tests fail.
+    """
+
+    #: Measured TPU scan area — the literals from
+    #: ``studio.acquire.TPU_MAX_X_MM`` / ``TPU_MAX_Y_MM`` (68.58 x
+    #: 242.316 mm). Duplicated rather than imported so this module
+    #: stays pure stdlib; ``acquire`` is never imported into
+    #: ``layouts`` either.
+    TPU_MAX_X_MM = 68.58
+    TPU_MAX_Y_MM = 242.316
+
+    def test_eight_built_ins_with_unique_names_and_provenance(self):
+        entries = layouts.built_in_layouts()
+        self.assertEqual(len(entries), 8)
+        names = [entry["name"] for entry in entries]
+        self.assertEqual(len(set(names)), 8)
+        # Pinned order: the dropdown shows them exactly like this.
+        self.assertEqual(
+            names,
+            [
+                "Epson 35mm strip — lane 1",
+                "Epson 35mm strip — lane 2",
+                "Epson 120 6×6 — 3 frames",
+                "Epson 120 6×4.5 — 4 frames",
+                "Epson 120 6×7 — 3 frames",
+                "Epson 120 6×9 — 2 frames",
+                "Lomo 35mm — sprockets (full-bleed)",
+                "Lomo 35mm — clean frames",
+            ],
+        )
+        for entry in entries:
+            self.assertEqual(entry["source"], "Transparency Unit")
+            self.assertTrue(entry["notes"].strip())
+            self.assertEqual(
+                sorted(entry), ["frames", "name", "notes", "source"]
+            )
+
+    def test_every_frame_lies_inside_the_tpu_bounds(self):
+        """Issue AC: built-ins load inside the TPU bounds."""
+        for entry in layouts.built_in_layouts():
+            for frame in entry["frames"]:
+                left, top, width, height = frame
+                context = f"{entry['name']!r} frame {frame!r}"
+                self.assertGreaterEqual(left, 0.0, context)
+                self.assertGreaterEqual(top, 0.0, context)
+                self.assertLessEqual(
+                    left + width, self.TPU_MAX_X_MM + 1e-6, context
+                )
+                self.assertLessEqual(
+                    top + height, self.TPU_MAX_Y_MM + 1e-6, context
+                )
+
+    def test_labels_make_no_enhancement_claims(self):
+        """Hard-rule scan: no AI/ICE/infrared-class claims (ADR-0006).
+
+        Uppercase-sensitive for the acronyms so ordinary words like
+        "said" or "available" never false-positive; case-insensitive
+        for the three trademarked names.
+        """
+        for entry in layouts.built_in_layouts():
+            text = f"{entry['name']} {entry['notes']}"
+            for token in ("AI", "ICE", "GANE", "AACO"):
+                self.assertIsNone(
+                    re.search(rf"\b{token}\b", text),
+                    f"{entry['name']!r} claims {token!r}",
+                )
+            for token in ("infrared", "NegaFix", "SRDx"):
+                self.assertIsNone(
+                    re.search(rf"\b{token}\b", text, re.IGNORECASE),
+                    f"{entry['name']!r} claims {token!r}",
+                )
+
+    def test_measured_fixture_frames_are_pinned(self):
+        entries = layouts.built_in_layouts()
+        self.assertEqual(
+            [len(entry["frames"]) for entry in entries],
+            [6, 6, 3, 4, 3, 2, 6, 6],
+        )
+        # Measured entries 1, 3 and 7 — first/last frames exactly as
+        # measured on the V550 (2026-12-01).
+        fixtures = (
+            (entries[0]["frames"][0], (1.92, 15.12, 24.82, 36.0)),
+            (entries[2]["frames"][2], (4.41, 141.18, 57.19, 56.0)),
+            (entries[6]["frames"][5], (27.9, 199.5, 33.6, 36.0)),
+        )
+        for frame, want in fixtures:
+            for value, expected in zip(frame, want):
+                self.assertAlmostEqual(value, expected, delta=1e-6)
+
+    def test_each_call_returns_fresh_copies(self):
+        first = layouts.built_in_layouts()
+        first[0]["name"] = "mutated"
+        first[0]["notes"] = "mutated"
+        first[0]["frames"][0] = (0.0, 0.0, 1.0, 1.0)
+        first[0]["frames"].append((0.0, 0.0, 1.0, 1.0))
+        del first[-1]
+        second = layouts.built_in_layouts()
+        self.assertEqual(len(second), 8)
+        self.assertEqual(second[0]["name"], "Epson 35mm strip — lane 1")
+        self.assertEqual(len(second[0]["frames"]), 6)
+        self.assertEqual(second[0]["frames"][0], (1.92, 15.12, 24.82, 36.0))
+        self.assertIn("register A", second[0]["notes"])
+
+    def test_built_ins_never_appear_in_list_layouts(self):
+        """Built-ins are data, never files (list_layouts unchanged)."""
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        layouts_dir = tmp / "layouts"
+        self.assertEqual(layouts.list_layouts(layouts_dir), [])
+        layouts.built_in_layouts()  # pure data: writes nothing anywhere
+        self.assertFalse(layouts_dir.exists())
+        self.assertEqual(layouts.list_layouts(layouts_dir), [])
 
 
 class ClampFramesTests(unittest.TestCase):

@@ -3317,6 +3317,10 @@ class LayoutsWiringTests(_DisplayTestCase):
     with the clamped frames (per-exposure settings reset by design),
     rename/delete refresh the dropdown, and every layout error lands
     in the status line — the app never crashes on a bad layout file.
+    The built-in starter layouts share the dropdown (user layouts
+    first, built-ins with a `` (built-in)`` suffix): they load like
+    user layouts but can't be renamed or deleted, and saving under a
+    built-in's name creates a normal user layout alongside it.
     """
 
     #: 254 dpi is exactly 10 px/mm, and the fake preview (2200x3000 px
@@ -3325,6 +3329,18 @@ class LayoutsWiringTests(_DisplayTestCase):
     #: clamp never interferes with the layout frames.
     DPI = (254.0, 254.0)
     PREVIEW_SIZE = (2200, 3000)
+
+    #: The eight built-in display labels, in dropdown order (issue #102).
+    BUILT_IN_DISPLAY = [
+        "Epson 35mm strip — lane 1 (built-in)",
+        "Epson 35mm strip — lane 2 (built-in)",
+        "Epson 120 6×6 — 3 frames (built-in)",
+        "Epson 120 6×4.5 — 4 frames (built-in)",
+        "Epson 120 6×7 — 3 frames (built-in)",
+        "Epson 120 6×9 — 2 frames (built-in)",
+        "Lomo 35mm — sprockets (full-bleed) (built-in)",
+        "Lomo 35mm — clean frames (built-in)",
+    ]
 
     def setUp(self):
         self.tmp = make_scratch_dir()
@@ -3349,6 +3365,15 @@ class LayoutsWiringTests(_DisplayTestCase):
 
     def make_preview(self, window):
         window._canvas.set_preview(None, self.PREVIEW_SIZE, self.DPI)
+
+    def select_layout(self, window, display_name):
+        """Select the dropdown entry displayed as ``display_name``."""
+        model = window._layout_dropdown.get_model()
+        for index in range(model.get_n_items()):
+            if model.get_string(index) == display_name:
+                window._layout_dropdown.set_selected(index)
+                return
+        raise AssertionError(f"no layout displayed as {display_name!r}")
 
     # -- Save… -----------------------------------------------------------
 
@@ -3379,7 +3404,12 @@ class LayoutsWiringTests(_DisplayTestCase):
             window._status_label.get_text(),
             'Layout "Holder A" saved (2 exposure boxes).',
         )
-        self.assertEqual(window._selected_layout_name(), "Holder A")
+        # The refresh keeps the previous selection (the default
+        # built-in) and lists the new user layout first.
+        self.assertEqual(
+            window._selected_layout(), ("built-in", "Epson 35mm strip — lane 1")
+        )
+        self.assertEqual(window._layout_entries[0], ("user", "Holder A"))
 
     def test_save_clicked_opens_the_name_dialog(self):
         window = self.make_window()
@@ -3417,6 +3447,7 @@ class LayoutsWiringTests(_DisplayTestCase):
         window._canvas.add_exposure_px((600.0, 100.0, 960.0, 340.0))
         window._save_layout_as("Holder A", "")
         window._canvas.set_exposures([])
+        self.select_layout(window, "Holder A")
 
         window._on_layout_load_clicked(None)
 
@@ -3467,6 +3498,7 @@ class LayoutsWiringTests(_DisplayTestCase):
         window._canvas.add_exposure_px((2000.0, 100.0, 2180.0, 340.0))
         window._save_layout_as("Wide", "")
         window._canvas.set_exposures([])
+        self.select_layout(window, "Wide")
 
         window._on_layout_load_clicked(None)
 
@@ -3489,6 +3521,7 @@ class LayoutsWiringTests(_DisplayTestCase):
         self.make_preview(window)
         window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
         window._save_layout_as("First", "")
+        self.select_layout(window, "First")
 
         # The Rename… click asks for the new name (glue check with the
         # dialog seam stubbed); the real dialog is then answered the
@@ -3511,7 +3544,7 @@ class LayoutsWiringTests(_DisplayTestCase):
         window._on_layout_dialog_response(dialog, "rename")
         self.assertFalse((self.layout_dir / "First.json").exists())
         self.assertTrue((self.layout_dir / "Second.json").is_file())
-        self.assertEqual(window._selected_layout_name(), "Second")
+        self.assertEqual(window._selected_layout(), ("user", "Second"))
         self.assertIn(
             'Layout "First" renamed to "Second".',
             window._status_label.get_text(),
@@ -3521,8 +3554,90 @@ class LayoutsWiringTests(_DisplayTestCase):
         self.assertEqual(
             window._status_label.get_text(), 'Layout "Second" deleted.'
         )
-        self.assertIsNone(window._selected_layout_name())
+        # With the user layouts gone the dropdown falls back to the
+        # first built-in — the list is never empty now (issue #102).
+        self.assertEqual(
+            window._selected_layout(), ("built-in", "Epson 35mm strip — lane 1")
+        )
         self.assertEqual(list(self.layout_dir.glob("*.json")), [])
+
+    # -- built-in layouts (issue #102 / PAR-52) ---------------------------
+
+    def test_dropdown_lists_user_layouts_then_the_built_ins(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+        window._save_layout_as("Zulu", "")
+        window._save_layout_as("Alpha", "")
+
+        model = window._layout_dropdown.get_model()
+        shown = [model.get_string(i) for i in range(model.get_n_items())]
+        self.assertEqual(shown, ["Alpha", "Zulu"] + self.BUILT_IN_DISPLAY)
+
+    def test_loading_a_built_in_installs_its_exposure_boxes(self):
+        window = self.make_window()
+        self.make_preview(window)
+
+        # A 6-frame strip layout, loaded exactly like a user layout.
+        self.select_layout(window, "Epson 35mm strip — lane 1 (built-in)")
+        window._on_layout_load_clicked(None)
+        exposures = window._canvas.exposures
+        self.assertEqual(len(exposures), 6)
+        for k, exposure in enumerate(exposures):
+            want = (1.92, 15.12 + k * 37.09, 24.82, 36.0)
+            for value, expected in zip(exposure["mm"], want):
+                self.assertAlmostEqual(value, expected, places=2)
+        self.assertIn(
+            'Layout "Epson 35mm strip — lane 1" loaded — 6 exposure boxes',
+            window._status_label.get_text(),
+        )
+
+        # And a 3-frame 120 layout the same way.
+        self.select_layout(window, "Epson 120 6×6 — 3 frames (built-in)")
+        window._on_layout_load_clicked(None)
+        exposures = window._canvas.exposures
+        self.assertEqual(len(exposures), 3)
+        for k, exposure in enumerate(exposures):
+            want = (4.41, 23.18 + k * 59.0, 57.19, 56.0)
+            for value, expected in zip(exposure["mm"], want):
+                self.assertAlmostEqual(value, expected, places=2)
+
+    def test_rename_and_delete_on_a_built_in_touch_nothing(self):
+        window = self.make_window()
+        self.select_layout(window, "Epson 35mm strip — lane 1 (built-in)")
+
+        window._on_layout_rename_clicked(None)
+        self.assertEqual(
+            window._status_label.get_text(),
+            "Built-in layouts can't be renamed or deleted — load it "
+            "and use Save… to keep your own copy.",
+        )
+        self.assertIsNone(window._layout_dialog)
+
+        window._on_layout_delete_clicked(None)
+        self.assertEqual(
+            window._status_label.get_text(),
+            "Built-in layouts can't be renamed or deleted — load it "
+            "and use Save… to keep your own copy.",
+        )
+        # No file ops at all: nothing was written or removed.
+        self.assertEqual(list(self.layout_dir.glob("*")), [])
+
+    def test_saving_under_a_built_in_name_keeps_both_entries(self):
+        window = self.make_window()
+        self.make_preview(window)
+        window._canvas.add_exposure_px((100.0, 100.0, 460.0, 340.0))
+
+        window._save_layout_as("Lomo 35mm — sprockets (full-bleed)", "")
+
+        self.assertTrue(
+            (self.layout_dir / "Lomo-35mm-sprockets-full-bleed.json").is_file()
+        )
+        model = window._layout_dropdown.get_model()
+        shown = [model.get_string(i) for i in range(model.get_n_items())]
+        # The user copy comes first; the built-in keeps its suffix.
+        self.assertEqual(shown[0], "Lomo 35mm — sprockets (full-bleed)")
+        self.assertIn("Lomo 35mm — sprockets (full-bleed) (built-in)", shown)
 
 
 if __name__ == "__main__":

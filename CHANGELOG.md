@@ -89,6 +89,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   new `studio/layouts.py` is stdlib-only and headless-testable; 46
   new tests, suite 508 OK.
 
+- **Built-in starter layouts with honest labels** (GitHub #102,
+  PAR-52): the `Layouts:` dropdown now also lists eight built-in
+  layouts (marked with a ` (built-in)` suffix, after the saved ones)
+  for the holders actually measured on the owner's Epson V550:
+  `Epson 35mm strip — lane 1`/`lane 2`, `Epson 120 6×6 — 3 frames`,
+  `Epson 120 6×4.5 — 4 frames`, `Epson 120 6×7 — 3 frames`,
+  `Epson 120 6×9 — 2 frames`, `Lomo 35mm — sprockets (full-bleed)`
+  and `Lomo 35mm — clean frames`. Each carries honest measured-or-
+  nominal notes (measurement date, holder register, drift numbers;
+  nominal entries say `NOMINAL` and tell the user to nudge the boxes
+  after loading) — no AI/ICE/infrared-class claims anywhere, and the
+  measured fixture values are pinned by tests. Built-ins load through
+  the same clamp → mm → px path as saved layouts but can't be renamed
+  or deleted (the status explains: load it and `Save…` to keep your
+  own copy); `Save…` under a built-in's name is allowed and creates a
+  normal user layout shown first in the dropdown. The user manual
+  gains the measured holder notes: registers A (35 mm holder) / B
+  (120) / C (slides) on the scanner body, engaging the register is
+  0.13 mm repeatability vs 7.4 mm drift (and a wrong register can
+  look closed yet sit 86 mm off), 35 mm strip frames sitting by their
+  leader length (~9 mm spread between strips), and the Lomo magnetic
+  carrier's constant film height (owner finds it visibly sharper than
+  sagging film — user experience, not a spec claim) but no register
+  (~8 × 11 mm scatter per load). 10 new tests (6 pure + 4 GUI
+  wiring), suite 518 OK.
+
 ### Governance
 
 - ADR-0011 accepted (2026-11-30): SilverFast editing parity. It

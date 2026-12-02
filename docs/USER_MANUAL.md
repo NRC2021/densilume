@@ -344,6 +344,54 @@ exposure boxes first.`, and a missing or broken layout file is
 reported in the status line instead of crashing anything. No scan
 file is ever created, read or modified by this feature.
 
+**Built-in starter layouts.** The dropdown also lists eight built-in
+layouts — marked with a ` (built-in)` suffix, after your saved ones —
+for the holders measured on the owner's Epson V550:
+
+- `Epson 35mm strip — lane 1` and `Epson 35mm strip — lane 2` — six
+  24.82 × 36.0 mm boxes per lane for 35 mm strips in the Epson film
+  holder (measured).
+- `Epson 120 6×6 — 3 frames`, `Epson 120 6×4.5 — 4 frames`,
+  `Epson 120 6×7 — 3 frames` and `Epson 120 6×9 — 2 frames` — roll
+  film in the Epson 120 holder (6×6 measured; the other three are
+  nominal format math on the measured 120 aperture — no rolls of
+  those sizes were available to measure).
+- `Lomo 35mm — sprockets (full-bleed)` — the contact-sheet look: the
+  whole strip width including both perforation rails (nominal).
+- `Lomo 35mm — clean frames` — clean crops of the image area only
+  (nominal).
+
+Every built-in carries its honest label in the layout notes: what was
+measured (with the date) and what is nominal. The nominal ones mean
+it — the boxes are a starting grid: nudge the boxes after loading, or
+load, adjust and `Save…` your own copy. Built-ins can't be renamed
+or deleted — the status says `Built-in layouts can't be renamed or
+deleted — load it and use Save… to keep your own copy.` — but
+`Save…` under a built-in's name is allowed and creates your own
+layout file; the dropdown then shows yours first and the built-in
+with its suffix.
+
+**Where the boxes come from — holder notes.** The Epson V550 film
+holder engages one of three registers on the scanner body — A (35 mm
+holder), B (120) and C (slides). Engaging the register is the
+difference between 0.13 mm and 7.4 mm of drift: the same strip
+re-seated at its register repeated to 0.13 mm, while seating without
+one drifted 7.4 mm. And the lid closing does not mean the holder is
+registered — a holder at the wrong register looked closed but was
+measured 86 mm off. 35 mm strip frames sit by their leader length,
+not by the register: different strips were measured about 9 mm apart,
+so the strip layouts' frame grid is nominal (save a layout for your
+own strips — same-strip repeatability was measured at 0.13 mm). The
+Lomo magnetic carrier holds the film at a constant height above the
+glass — the owner finds it visibly sharper on the V550 than the film
+sagging in the Epson holder (user experience, not a spec claim) —
+but the carrier has no register at all: each load scattered the film
+about 8 × 11 mm (threading and placement coupled), so its two
+layouts are nominal starting grids. There is deliberately no 4-up
+mounted-slide built-in: the owner has no slide holder to measure
+(register C geometry is unknown and a placeholder would land nowhere
+honest) — it waits on the task-board backlog.
+
 **The exposure list.** Every exposure is listed under "Exposures",
 labeled `Exposure 1 — 36.5 × 24.0 mm` (its measured size at the
 computed per-axis DPI). The group description is the contract:
