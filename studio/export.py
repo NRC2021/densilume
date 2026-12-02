@@ -521,6 +521,21 @@ def export_scan(
     return result
 
 
+def export_raw_archive(original_path, output_dir) -> dict:
+    """Archive an untouched capture plus its settings (issue #112).
+
+    Thin alias for :func:`studio.raw_archive.export_raw_archive`, so a
+    caller holding :mod:`studio.export` can archive without a second
+    import. The raw-archive core lives in :mod:`studio.raw_archive`
+    (fingerprint, manifest rewrite, verification); this wrapper only
+    delegates. Like the core it never raises and never writes into an
+    existing archive.
+    """
+    from .raw_archive import export_raw_archive as _export_raw_archive
+
+    return _export_raw_archive(original_path, output_dir)
+
+
 # ---------------------------------------------------------------------------
 # Contact sheet
 # ---------------------------------------------------------------------------
