@@ -11,6 +11,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Edit workspace: edit existing files without a scanner** (GitHub
+  #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
+  (`Ctrl+8`) opens TIFFs from its own `Open Files…` button and from
+  Library (`Open in Edit`), Convert (`Open in Edit` on the input row,
+  `Edit` on a passing result row) and Compare (`Edit Selected
+  Output`); `handle_opened_files`/`Open With` routing is unchanged.
+  A live preview (the #73 controller: debounced, generation-checked,
+  rendered on a worker thread) sits beside the reusable
+  `AdjustmentPanel`; `Before`/`After` and zoom controls drive the
+  pan/zoom canvas. `Save Edited Copy` writes a NEW
+  `<stem>_edited.tiff` (the first free `-2`, `-3`, … name — never an
+  overwrite) plus the source's `.densilume.json` settings sidecar;
+  the original file is never modified (byte-compare tests).
+  `Apply Preset to All Files…` batch-saves every open file with an
+  honest `Stop` (the running file finishes). New modules:
+  `studio/edit_io.py` (`edited_output_path`, `open_for_edit`,
+  never-raise `save_edit` / `apply_preset_to_files`) and
+  `studio/ui/edit_page.py`. (#75)
+- **Copy, paste and named setting presets** (GitHub #75). The
+  `RecipeToolbar` — `Copy Settings`, `Copy Selected Settings…`,
+  `Paste Settings`, `Presets` — is shared by the Edit pane and the
+  Preview window and carries one app-wide recipe clipboard; a partial
+  paste or preset only adds or replaces settings, never removes one
+  (whole-recipe paste replaces the set). Presets are named partial
+  recipes, one atomic JSON file each under
+  `~/.config/densilume/presets/` (backlog APP-006) — new pure module
+  `studio/presets.py` with sanitised file names (traversal can never
+  survive). In the Preview window the toolbar copies settings between
+  exposures. (#75)
+- **Undo/redo for settings in the Edit pane** (GitHub #75).
+  `Ctrl+Z` / `Ctrl+Shift+Z` (and the `Undo (Ctrl+Z)` / `Redo
+  (Ctrl+Shift+Z)` toolbar buttons) step through the last 100 settings
+  states per open file — stored as recipe snapshots, so an undo
+  restores a state exactly; a slider drag coalesces into one step and
+  a paste or preset is one undoable step. New pure module
+  `studio/recipe_edit.py` (`pick_ops`, `merge_ops`, `RecipeHistory`,
+  `RecipeClipboard`). (#75)
+
 - **Edit recipe schema v1 and op registry** (GitHub #71, PAR-01, the
   first M0 item of the SilverFast parity work). `studio/recipe.py`
   defines the versioned JSON recipe `densilume.recipe/1`: a source

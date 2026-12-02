@@ -62,7 +62,7 @@ VIEW_AFTER = "After"
 VIEW_BEFORE = "Before"
 LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
 
-# --- minimal extra wording (kept honest; nothing claims AI/ICE/IR) -----
+# --- minimal extra wording (honest labels only, per the standing rules) -
 
 ZOOM_FIT_TOOLTIP = "Fit the image in the view"
 ZOOM_100_TOOLTIP = "Show the image at its pixel size"

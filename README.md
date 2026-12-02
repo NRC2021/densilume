@@ -90,7 +90,7 @@ python3 -m studio
 ~/.local/bin/densilume
 ```
 
-### The 7 panes
+### The 8 panes
 
 | Pane | Function |
 |---|---|
@@ -101,6 +101,7 @@ python3 -m studio
 | **Export** | Archive the original + selected positive with a JSON manifest |
 | **Queue** | Batch-process multiple scan files |
 | **Calibration** | Measure film base (Dmin) from unexposed film; generate a darktable preset |
+| **Edit** | Edit existing TIFFs non-destructively (no scanner needed): live preview, copy/paste settings, presets, undo/redo; `Save Edited Copy` writes `<name>_edited.tiff` plus a settings sidecar and never touches the original |
 
 ### Converter adapters
 
