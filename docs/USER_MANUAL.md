@@ -136,7 +136,10 @@ destination, Library, input). The file is plain JSON and safe to
 delete — see Troubleshooting for a reset. Per-exposure settings
 (brightness, contrast, multi-pass, levels, film profile, sharpening,
 grain, Smart Heal, white balance) live with the exposures and are not
-persisted.
+stored in this file — but they are saved beside a capture as its
+recipe sidecar when the exposure is scanned with adjustments (and on
+demand with `Save Settings to Capture`); see
+[Saved settings (recipes)](#saved-settings-recipes).
 
 ### Opening scans from the file manager ("Open With")
 
@@ -603,6 +606,39 @@ are "inspired by stock characteristics"), and no >8-bit capture
 (deeper outputs are upconversions). And nothing here ever modifies
 your originals: every adjustment produces new files.
 
+#### Saved settings (recipes)
+
+Every exposure's software adjustments can be saved and restored
+(GitHub #74). When an exposure **with adjustments** is scanned, the
+settings are written to a recipe sidecar beside the capture:
+`<capture>.densilume.json` (for example
+`roll_exposure01.tiff.densilume.json`). It is always a **new file** —
+the capture itself is never modified. The sidecar records the
+adjustment steps and their values as plain JSON, and the
+`_adjusted.tiff` file's ImageDescription names the recipe's SHA-256
+hash so an output can be matched to its settings later. A sidecar is
+also rewritten when a file of the same name already carries one, so it
+never describes a previous capture.
+
+The `Saved settings` row in the settings group holds the two buttons:
+
+- `Save Settings to Capture` — writes the selected exposure's current
+  settings beside its last capture (the button is greyed out until
+  that exposure has been scanned in this session; its subtitle reads
+  `Scan this exposure to save its settings` and then
+  `Last capture: <name>`). The confirmation is
+  `Settings saved beside <name>`; a failure toasts
+  `Settings could not be saved: <reason>` — the scan files themselves
+  are never lost either way (a sidecar failure during a scan is
+  reported in the session summary as `settings not saved: <reason>`).
+- `Load Settings from Capture…` — opens a file chooser for a TIFF
+  capture and applies the settings saved beside it to the selected
+  exposure. `Settings loaded from <name>` confirms it. A capture with
+  no sidecar falls back to defaults with
+  `No saved settings for <name> — using defaults`; an unreadable one
+  gives `Saved settings for <name> could not be read — using
+  defaults`. Nothing crashes and the capture is only ever read.
+
 ### Scanning limitations
 
 The same honesty as everywhere else in the app:
@@ -645,6 +681,16 @@ title is the description, the subtitle is the adapter name
 (`(unavailable)` when the tool is missing — it cannot be checked). The
 original scan is only ever **read** by adapters, so run as many as you
 like and compare.
+
+Below the input, the `Saved settings` row shows the recipe saved
+beside the input capture (its `<capture>.densilume.json` sidecar,
+issue #74): `None saved — defaults` when there is none, the saved
+steps with a short recipe hash when there is one, or
+`Unreadable — defaults` (with a toast) when the sidecar cannot be
+read. The settings are **shown, not applied** — adapters always
+receive the untouched file. The row behaves the same whether the file
+was chosen here, handed over by "Open With", or double-clicked in the
+Library (whose status line summarises the saved settings too).
 
 | Adapter | Tool | Speed | Default output | Strengths | Caveats |
 |---|---|---|---|---|---|
@@ -768,6 +814,9 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
 ```
 densilume_<timestamp>/
 ├── <original scan>.tiff     # byte-identical copy, checksum-verified
+├── <original scan>.tiff.densilume.json
+│                            # the capture's recipe sidecar, when it
+│                            # has one (issue #74)
 ├── <positive>              # chosen conversion, ICC profile embedded
 │                            # (named <stem>_positive<ext> on a name clash)
 ├── export_manifest.json
@@ -782,7 +831,12 @@ name); the **selected positive** (source path, SHA-256, dimensions,
 format, pixel mode, mean RGB, archived name, the producing adapter's
 name, tool version, exact command and exit code, and the ICC entry —
 choice, label, source, availability, embedded yes/no); the **other
-adapters** (status, duration, warnings); the **environment** (scanner
+adapters** (status, duration, warnings); the **recipe** (issue #74 —
+`status` (`archived`, or `unreadable` for a sidecar that could not be
+read), `schema`, `sha256` (the canonical recipe hash), `steps`,
+`archived_as`, `file_sha256`; `null` when the capture has no sidecar,
+and an unreadable sidecar is noted but not archived); the
+**environment** (scanner
 model and the 8-bit limitation note — the archive is honest about how
 the scan was made); and the **options** in effect (contact-sheet JPEG
 quality).
