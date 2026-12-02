@@ -108,6 +108,30 @@ on 2026-12-01). The #72–#74 names come from those issues' scope text and
 
 ---
 
+## 1a. Resolved names (B0, 2026-12-02)
+
+Verified on `feat/issue-75-edit-workspace` at `origin/main` `54995b4`.
+Workers use this table over §1 where the two differ.
+
+| §1 assumed | Real name / shape | Where |
+|---|---|---|
+| `render_file` result "success flag and a message" | flag key is **`success`** (bool), message key is **`error`** (str or None). Full keys: `success, error, depth, backend, bits_per_sample, output_path, input_unchanged, steps, recipe_hash`. `edit_io.save_edit`'s own result dict keeps `ok`/`message` per §4.3 (it wraps this one). | `studio/render.py:172` |
+| `recipe.sidecar_path(capture)` | `sidecar_path(capture_path)`; raises ValueError on empty path or a `.densilume.json` path | `studio/recipe.py:345` |
+| `save_sidecar(recipe, capture)` | `save_sidecar(recipe, capture_path) -> Path` | `studio/recipe.py:383` |
+| `load_sidecar(capture)` returns a recipe | `load_sidecar(image_path) -> dict` with `status` (`"loaded"` / `"missing"` / `"corrupt"`), `recipe`, `path`, `hash`, `message`; **never raises**. `open_for_edit` maps `status` to the §3 note. Also `find_sidecar(image_path) -> Path|None` (wider candidate search). | `studio/recipe.py:375,391` |
+| AdjustmentPanel emits `changed` | `changed` fires **only** from user edits (`_on_tool_changed`), never from `set_recipe` (docstring pins it). Keep the §4.5 `_applying` guard anyway. | `studio/ui/adjust_panel.py:31` |
+| `Recipe`, `to_dict()`, `Recipe.from_dict(d)` | real; ops are dicts `{"op": id, "v": version, **params}`; constructor validates via `ops.validate_ops` and raises ValueError; `to_dict()` includes `"schema"` | `studio/recipe.py:147` |
+| `source_from_file(path, kind="unknown")` | real, as assumed | `studio/recipe.py:224` |
+| `render_proxy(image, recipe, max_edge=1200)` | real, as assumed. `render(image, recipe, upto=None) -> (image, steps)` | `studio/render.py:40,91` |
+| #73 before/after toggle key | the `\` key (no conflict with Ctrl+Z / Ctrl+Shift+Z) | `studio/ui/preview_window.py:1029` |
+| `export.sanitize_batch_name(name)` | returns `""` for unusable / non-str input (B2 turns `""` into ValueError) | `studio/export.py:191` |
+
+B0 baseline (untouched branch): **693 tests OK**
+(`python3 -m unittest discover -s tests`). No key in §4.6 was taken
+(`grep -rn "<primary>z\|<primary><shift>z\|<primary>8" studio/` — empty).
+
+---
+
 ## 2. Work blocks and waves
 
 ### 2.1 Dependency graph
