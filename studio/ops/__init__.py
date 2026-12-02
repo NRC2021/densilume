@@ -1,0 +1,140 @@
+"""Edit op registry for the recipe engine (issue #71, PAR-01).
+
+Every edit is an *op*: a module in this package that declares
+
+- ``ID`` (the recipe's ``"op"`` value) and ``VERSION`` (the ``"v"`` value);
+- ``LABEL``, the step name the preview window reports;
+- ``PARAMS``, a tuple of :class:`studio.ops._schema.Param`;
+- ``validate(params)``, which returns normalised params or raises ValueError;
+- ``is_identity(params)``, True when the op is set to change nothing;
+- ``apply_pil(image, params)``, which returns a NEW image and never
+  touches its input;
+- optionally ``lut(params)``, per-channel float LUTs for later fusion
+  (PAR-02).
+
+Ops run in :data:`CANONICAL_ORDER` (plan ``docs/plans/silverfast-parity.md``
+§3.1, ADR-0011). Slots without a module yet are reserved for later
+issues; output settings are the recipe's ``output`` block, not an op.
+
+Version 1 of each op wraps the pre-recipe ``studio/adjust.py`` and
+``studio/filmprofiles.py`` functions with no algorithm change; a golden
+test (``tests/test_exposure_golden.py``) pins the output bytes. The ops
+call those functions through the module attribute at call time, so
+tests can patch ``studio.adjust.X`` as before.
+
+Issue: https://github.com/NRC2021/densilume/issues/71
+"""
+
+from . import defect_repair, film_look, grain, levels, neutral, sharpen
+
+#: The fixed order ops run in. Film looks sit after neutral (white
+#: balance) and before levels (owner decision, 2026-11-30).
+CANONICAL_ORDER = (
+    "geometry",
+    "defect_repair",
+    "invert",
+    "neutral",
+    "film_look",
+    "levels",
+    "curves",
+    "color",
+    "adaptive_contrast",
+    "grain",
+    "sharpen",
+)
+
+#: Implemented ops by ID.
+REGISTRY = {
+    module.ID: module
+    for module in (defect_repair, neutral, film_look, levels, grain, sharpen)
+}
+
+
+def get(op_id):
+    """The op module for ``op_id``; raises ValueError if there is none."""
+    module = REGISTRY.get(op_id) if isinstance(op_id, str) else None
+    if module is not None:
+        return module
+    if op_id in CANONICAL_ORDER:
+        raise ValueError(f"op {op_id!r} is a reserved slot, not implemented yet")
+    raise ValueError(f"unknown op {op_id!r}")
+
+
+def validate_op(op):
+    """Validate one recipe op ``{"op": id, "v": version, **params}``.
+
+    Returns a new normalised dict in the same flat shape, with every
+    param present. Raises ValueError on a non-dict, an unknown or
+    reserved op, a missing or wrong version, or bad params.
+    """
+    if not isinstance(op, dict):
+        raise ValueError(f"an op must be a dict, got {op!r}")
+    if "op" not in op:
+        raise ValueError(f"op is missing its 'op' id: {op!r}")
+    module = get(op["op"])
+    if "v" not in op:
+        raise ValueError(f"op {module.ID!r} is missing its version 'v'")
+    version = op["v"]
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise ValueError(f"op {module.ID!r} version must be an int, got {version!r}")
+    if version != module.VERSION:
+        raise ValueError(
+            f"op {module.ID!r} version {version} is not supported "
+            f"(this build has version {module.VERSION})"
+        )
+    params = {key: value for key, value in op.items() if key not in ("op", "v")}
+    normalised = module.validate(params)
+    return {"op": module.ID, "v": module.VERSION, **normalised}
+
+
+def check_order(op_ids):
+    """Raise ValueError unless ``op_ids`` follow :data:`CANONICAL_ORDER`.
+
+    Each op may appear at most once, so the positions must strictly
+    increase.
+    """
+    previous = None
+    for op_id in op_ids:
+        get(op_id)
+        if previous is not None:
+            if op_id == previous:
+                raise ValueError(f"op {op_id!r} appears more than once")
+            if CANONICAL_ORDER.index(op_id) < CANONICAL_ORDER.index(previous):
+                raise ValueError(
+                    f"op {op_id!r} must come before {previous!r} "
+                    f"(canonical order: {', '.join(CANONICAL_ORDER)})"
+                )
+        previous = op_id
+
+
+def validate_ops(ops):
+    """Validate a whole ops list (each op, then the order); return it normalised."""
+    if not isinstance(ops, (list, tuple)):
+        raise ValueError(f"ops must be a list, got {ops!r}")
+    checked = [validate_op(op) for op in ops]
+    check_order([op["op"] for op in checked])
+    return checked
+
+
+def step_labels(ops):
+    """The step names ``ops`` would report, in order; raises ValueError."""
+    return [get(op["op"]).LABEL for op in validate_ops(ops)]
+
+
+def apply_ops(image, ops):
+    """Run ``ops`` on ``image`` in order; return ``(new_image, steps)``.
+
+    Every op runs, even one set to its identity, and each returns a NEW
+    image; the input is never mutated or closed. Everything is
+    validated before the first op runs. With no ops the input image
+    itself is returned with ``[]``, so callers write no file.
+    """
+    checked = validate_ops(ops)
+    current = image
+    steps = []
+    for op in checked:
+        module = get(op["op"])
+        params = {key: value for key, value in op.items() if key not in ("op", "v")}
+        current = module.apply_pil(current, params)
+        steps.append(module.LABEL)
+    return current, steps

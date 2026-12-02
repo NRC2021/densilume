@@ -53,6 +53,8 @@ densilume/
 │   ├── adjust.py         # Adjustment primitives incl. Smart Heal (issues #52/#66/#68)
 │   ├── filmprofiles.py   # 8 creative film looks — not manufacturer data
 │   ├── inpaint.py        # Content-aware repair via the filmscan venv (issue #68)
+│   ├── recipe.py         # Edit recipe schema densilume.recipe/1 (issue #71)
+│   ├── ops/              # Edit op registry + canonical order; one module per op (issue #71)
 │   ├── *_venv_script.py  # Run BY the filmscan venv as subprocesses; never imported
 │   ├── export.py         # Export/archive module
 │   ├── icc.py            # ICC profile resolution + embedding (issue #4)

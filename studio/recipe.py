@@ -1,0 +1,268 @@
+"""Non-destructive edit recipe, schema v1 (issue #71, PAR-01).
+
+A recipe describes how to render one source image: an ordered list of
+versioned edit ops (``studio/ops``) plus output settings. It is plain
+JSON, so it can live in a sidecar beside the capture (ADR-0011,
+decision 2; persistence beside captures is PAR-04). The original image
+is never written: :func:`save` refuses any path that is not ``.json``.
+
+JSON shape::
+
+    {
+      "schema": "densilume.recipe/1",
+      "source": {"path": "...", "sha256": "<64 hex>", "size": [w, h],
+                 "kind": "unknown" | "positive" | "negative-color" | "negative-bw"},
+      "ops": [{"op": "levels", "v": 1, "black": 10, "mid": 1.4, "white": 240}],
+      "output": {"depth": "8", "icc": null, "size": null},
+      "app": "optional free text (the app that wrote it)"
+    }
+
+``source`` may be null: an exposure's recipe exists before its capture
+does. ``output.depth`` uses ``studio.depth.OUTPUT_DEPTHS``; ``output.icc``
+is null or a ``studio.icc.NAMED_PROFILES`` key. Nothing applies the
+output block yet.
+
+Validation is strict, and every failure raises ValueError: an unknown
+schema, an unknown key at any level, an unknown or reserved op, an op
+version this build does not have, an out-of-range param, or ops out of
+the canonical order (``studio.ops.CANONICAL_ORDER``).
+
+Issue: https://github.com/NRC2021/densilume/issues/71
+"""
+
+import copy
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from PIL import Image
+
+from . import adjust, depth, icc
+from . import ops as oplib
+
+#: The schema id this module reads and writes.
+SCHEMA = "densilume.recipe/1"
+
+#: What the source image holds.
+SOURCE_KINDS = ("unknown", "positive", "negative-color", "negative-bw")
+
+#: Output settings when a recipe does not give them.
+DEFAULT_OUTPUT = {"depth": "8", "icc": None, "size": None}
+
+_TOP_KEYS = ("schema", "source", "ops", "output", "app")
+_SOURCE_KEYS = ("path", "sha256", "size", "kind")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_NO_LEVELS = (0, 1.0, 255)
+_HASH_CHUNK = 1 << 20
+
+
+def _check_keys(name, data, allowed, required=()):
+    if not isinstance(data, dict):
+        raise ValueError(f"{name} must be an object, got {data!r}")
+    unknown = sorted(str(key) for key in data if key not in allowed)
+    if unknown:
+        raise ValueError(f"{name} has unknown key(s): {', '.join(unknown)}")
+    missing = [key for key in required if key not in data]
+    if missing:
+        raise ValueError(f"{name} is missing key(s): {', '.join(missing)}")
+
+
+def _check_size(name, value):
+    if (
+        not isinstance(value, (list, tuple))
+        or len(value) != 2
+        or any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in value)
+    ):
+        raise ValueError(f"{name} must be [width, height] ints >= 1, got {value!r}")
+    return [value[0], value[1]]
+
+
+def _check_source(source):
+    if source is None:
+        return None
+    _check_keys("source", source, _SOURCE_KEYS, _SOURCE_KEYS)
+    path = source["path"]
+    if not isinstance(path, str) or not path:
+        raise ValueError(f"source.path must be a non-empty string, got {path!r}")
+    sha = source["sha256"]
+    if not isinstance(sha, str) or not _SHA256.fullmatch(sha):
+        raise ValueError(f"source.sha256 must be 64 lowercase hex digits, got {sha!r}")
+    kind = source["kind"]
+    if not isinstance(kind, str) or kind not in SOURCE_KINDS:
+        raise ValueError(
+            f"source.kind must be one of {', '.join(SOURCE_KINDS)}; got {kind!r}"
+        )
+    return {
+        "path": path,
+        "sha256": sha,
+        "size": _check_size("source.size", source["size"]),
+        "kind": kind,
+    }
+
+
+def _check_output(output):
+    _check_keys("output", output, tuple(DEFAULT_OUTPUT))
+    merged = {**DEFAULT_OUTPUT, **output}
+    if not isinstance(merged["depth"], str) or merged["depth"] not in depth.OUTPUT_DEPTHS:
+        raise ValueError(
+            f"output.depth must be one of {', '.join(depth.OUTPUT_DEPTHS)}; "
+            f"got {merged['depth']!r}"
+        )
+    profile = merged["icc"]
+    if profile is not None and (
+        not isinstance(profile, str) or profile not in icc.NAMED_PROFILES
+    ):
+        raise ValueError(
+            f"output.icc must be null or one of {', '.join(icc.NAMED_PROFILES)}; "
+            f"got {profile!r}"
+        )
+    size = merged["size"]
+    return {
+        "depth": merged["depth"],
+        "icc": profile,
+        "size": None if size is None else _check_size("output.size", size),
+    }
+
+
+@dataclass
+class Recipe:
+    """One validated, normalised recipe. Construction raises ValueError."""
+
+    ops: list = field(default_factory=list)
+    source: dict = None
+    output: dict = field(default_factory=lambda: dict(DEFAULT_OUTPUT))
+    app: str = None
+
+    def __post_init__(self):
+        self.ops = oplib.validate_ops(self.ops)
+        self.source = _check_source(self.source)
+        self.output = _check_output(self.output)
+        if self.app is not None and not isinstance(self.app, str):
+            raise ValueError(f"app must be a string, got {self.app!r}")
+
+    @classmethod
+    def from_dict(cls, data):
+        """Build from parsed JSON; raises ValueError on anything malformed."""
+        _check_keys("recipe", data, _TOP_KEYS, ("schema", "ops"))
+        if data["schema"] != SCHEMA:
+            raise ValueError(
+                f"unsupported recipe schema {data['schema']!r} (this build reads {SCHEMA!r})"
+            )
+        return cls(
+            ops=data["ops"],
+            source=data.get("source"),
+            output=data.get("output", DEFAULT_OUTPUT),
+            app=data.get("app"),
+        )
+
+    def to_dict(self):
+        """A JSON-ready dict (a deep copy); ``app`` only when set."""
+        data = {
+            "schema": SCHEMA,
+            "source": copy.deepcopy(self.source),
+            "ops": copy.deepcopy(self.ops),
+            "output": copy.deepcopy(self.output),
+        }
+        if self.app is not None:
+            data["app"] = self.app
+        return data
+
+
+def load(path):
+    """Read a recipe JSON file; raises ValueError when it is not a valid recipe."""
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON: {exc}") from None
+    return Recipe.from_dict(data)
+
+
+def save(recipe, path):
+    """Write ``recipe`` as UTF-8 JSON to ``path`` (must end in ``.json``).
+
+    The write is atomic (temporary file, then ``os.replace``), so a
+    failed save never leaves a half-written recipe. The ``.json`` rule
+    keeps a recipe from ever overwriting an image. Returns the Path.
+    """
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"save needs a Recipe, got {recipe!r}")
+    target = Path(path)
+    if target.suffix.lower() != ".json":
+        raise ValueError(f"recipe path must end in .json, got {str(path)!r}")
+    text = json.dumps(recipe.to_dict(), indent=2, ensure_ascii=False) + "\n"
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.replace(tmp, target)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    return target
+
+
+def source_from_file(path, kind="unknown"):
+    """A ``source`` block for an image file, read-only.
+
+    The SHA-256 is streamed in chunks and the size comes from the image
+    header (PIL opens lazily); the file is never written. ``path`` is
+    stored as given. Raises ValueError on a bad ``kind``.
+    """
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            digest.update(chunk)
+    with Image.open(path) as image:
+        width, height = image.size
+    return _check_source(
+        {
+            "path": str(path),
+            "sha256": digest.hexdigest(),
+            "size": [width, height],
+            "kind": kind,
+        }
+    )
+
+
+def exposure_to_recipe(exposure, source=None):
+    """Translate a preview-window exposure dict into a :class:`Recipe`.
+
+    The rules copy the pre-recipe ``apply_exposure_adjustments``
+    exactly (``studio/ui/preview_window.py`` before issue #71), so
+    output bytes and step names do not change:
+
+    - ``heal`` truthy: ``defect_repair`` at ``heal_sensitivity`` (default 50);
+    - ``wb_gains`` truthy: ``neutral`` with those gains;
+    - ``profile`` truthy: ``film_look`` at strength 1.0;
+    - ``levels`` after ``adjust.clamp_levels``, when not ``(0, 1.0, 255)``;
+    - ``int(grain) > 0``: ``grain``;
+    - ``float(sharpen) > 0``: ``sharpen``.
+
+    Every op is written at version 1. Values are validated by the
+    recipe, so invalid settings raise ValueError.
+    """
+    ops = []
+    if exposure.get("heal"):
+        ops.append(
+            {"op": "defect_repair", "v": 1, "sensitivity": exposure.get("heal_sensitivity", 50)}
+        )
+    gains = exposure.get("wb_gains")
+    if gains:
+        ops.append({"op": "neutral", "v": 1, "gains": gains})
+    profile = exposure.get("profile")
+    if profile:
+        ops.append({"op": "film_look", "v": 1, "profile": profile, "strength": 1.0})
+    black, mid, white = adjust.clamp_levels(*tuple(exposure.get("levels") or _NO_LEVELS))
+    if (black, mid, white) != _NO_LEVELS:
+        ops.append({"op": "levels", "v": 1, "black": black, "mid": mid, "white": white})
+    grain = int(exposure.get("grain") or 0)
+    if grain > 0:
+        ops.append({"op": "grain", "v": 1, "strength": grain})
+    sharpen = float(exposure.get("sharpen") or 0.0)
+    if sharpen > 0:
+        ops.append({"op": "sharpen", "v": 1, "amount": sharpen})
+    return Recipe(ops=ops, source=source)

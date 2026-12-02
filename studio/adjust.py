@@ -82,6 +82,10 @@ _DEFECT_MAX_BOX_FRACTION = 0.10
 _INPAINT_MIN_MASK_PIXELS = 48
 _INPAINT_MIN_BOXES = 12
 
+#: Mid (gamma) limits of :func:`levels`, used by :func:`clamp_levels`.
+_LEVELS_MID_MIN = 0.1
+_LEVELS_MID_MAX = 10.0
+
 
 def _number(value, name, lo, hi):
     """Validate a numeric parameter in [lo, hi]; return it as float.
@@ -268,6 +272,39 @@ def levels(image, black=0, mid=1.0, white=255) -> Image:
     rgb = image if image.mode == "RGB" else image.convert("RGB")
     r, g, b = rgb.split()
     return Image.merge("RGB", (r.point(lut), g.point(lut), b.point(lut)))
+
+
+def clamp_levels(black, mid, white):
+    """Clamp levels to the :func:`levels` input contract.
+
+    Returns ``(black, mid, white)`` as ``(int, float, int)`` with
+    black/white ints in 0..255 and ``black < white``, and the mid
+    gamma in 0.1..10.0. Out-of-range values clamp: black into 0..254,
+    white into 1..255 (pulled to ``black + 1`` when it would not stay
+    above black), mid into 0.1..10.0. Raises ValueError on
+    non-numeric or non-finite input.
+
+    Moved here from ``studio/ui/histogram_widget.py`` (issue #71) so
+    headless code (``studio/recipe.py``) can use it without GTK.
+    """
+    try:
+        black_f = float(black)
+        mid_f = float(mid)
+        white_f = float(white)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"levels must be numeric, got ({black!r}, {mid!r}, {white!r})"
+        ) from None
+    for name, value in (("black", black_f), ("mid", mid_f), ("white", white_f)):
+        if not math.isfinite(value):
+            raise ValueError(f"{name} must be finite, got {value!r}")
+
+    black_i = min(max(int(round(black_f)), 0), 254)
+    white_i = min(max(int(round(white_f)), 1), 255)
+    if white_i <= black_i:
+        white_i = black_i + 1
+    mid_v = min(max(mid_f, _LEVELS_MID_MIN), _LEVELS_MID_MAX)
+    return (black_i, mid_v, white_i)
 
 
 def unsharp_mask(image, radius=2.0, amount=1.0, threshold=3) -> Image:

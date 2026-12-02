@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Edit recipe schema v1 and op registry** (GitHub #71, PAR-01, the
+  first M0 item of the SilverFast parity work). `studio/recipe.py`
+  defines the versioned JSON recipe `densilume.recipe/1`: a source
+  block (path, SHA-256, size, kind), an ordered list of versioned edit
+  ops, and an output block. It loads, saves (atomic; only `.json`
+  paths, so a recipe can never overwrite an image) and validates
+  strictly: an unknown schema, op, version or key, an out-of-range
+  parameter, or ops out of order raise ValueError. `studio/ops/`
+  holds the op registry and the canonical op order: geometry → defect
+  repair → invert → neutral/WB → film look → levels → curves → colour
+  → adaptive contrast → grain → sharpen. Film looks sit after white
+  balance and before levels (owner decision, 2026-11-30). The six
+  existing adjustments (smart heal, white balance, film profile,
+  levels, grain reduction, sharpen) are ported as version-1 ops with
+  no algorithm change. 68 new tests (`test_recipe`, `test_ops`,
+  `test_exposure_golden`).
+
+### Changed
+
+- The preview window's exposure adjustments (Test Scan and Scan
+  Selected Exposures) now run through the recipe and op registry
+  (`recipe.exposure_to_recipe` → `ops.apply_ops`). Output is
+  byte-identical to before, which a golden test pins over a matrix of
+  settings; the step names and the UI are unchanged. Invalid settings
+  now raise ValueError before any step runs; an unknown film profile
+  is a ValueError rather than a KeyError. `clamp_levels` moved from
+  the histogram widget to `studio/adjust.py` (still importable from
+  the widget).
 - **Named batches and one-click scan-and-archive** (GitHub #105,
   OFR-004): a `Batch name (optional)` field on the Scan page
   (sanitised into a safe folder name — traversal, separators and

@@ -69,7 +69,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr, layouts
+from .. import acquire, adjust, depth, filmprofiles, framedetect, hdr, layouts, ops, recipe
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -186,33 +186,27 @@ def single_frame_output_pattern(directory, base):
 def adjustment_steps(exposure):
     """Names of the software adjustments ``exposure`` sets, in order.
 
-    The order is fixed (issue #55): smart heal -> white balance ->
-    film profile -> levels -> grain reduction -> sharpen. ``levels``
-    counts only when it differs from the identity ``(0, 1.0, 255)``,
-    so an untouched exposure sets NO adjustments and NO ``_adjusted``
-    file is produced for it.
+    Derived from the exposure's edit recipe
+    (``recipe.exposure_to_recipe``, issue #71), so it always matches
+    :func:`apply_exposure_adjustments`. The order is
+    ``ops.CANONICAL_ORDER``: smart heal -> white balance -> film
+    profile -> levels -> grain reduction -> sharpen. ``levels`` counts
+    only when it differs from the identity ``(0, 1.0, 255)``, so an
+    untouched exposure sets NO adjustments and NO ``_adjusted`` file is
+    produced for it. Raises ValueError on invalid settings.
     """
-    steps = []
-    if exposure.get("heal"):
-        steps.append("smart heal")
-    if exposure.get("wb_gains"):
-        steps.append("white balance")
-    if exposure.get("profile"):
-        steps.append("film profile")
-    if clamp_levels(*tuple(exposure.get("levels") or NO_LEVELS)) != NO_LEVELS:
-        steps.append("levels")
-    if int(exposure.get("grain") or 0) > 0:
-        steps.append("grain reduction")
-    if float(exposure.get("sharpen") or 0.0) > 0:
-        steps.append("sharpen")
-    return steps
+    return ops.step_labels(recipe.exposure_to_recipe(exposure).ops)
 
 
 def apply_exposure_adjustments(image, exposure):
     """Apply an exposure's software adjustments; return (image, steps).
 
-    Each step runs on a NEW image — the input is never mutated or
-    closed (originals are sacred). Order is fixed:
+    The exposure becomes an edit recipe (``recipe.exposure_to_recipe``)
+    whose ops run through the op registry (``ops.apply_ops``, issue
+    #71); the output is byte-identical to the pre-recipe code
+    (``tests/test_exposure_golden.py``). Each step runs on a NEW image
+    — the input is never mutated or closed (originals are sacred).
+    Order is ``ops.CANONICAL_ORDER``:
 
     1. ``adjust.smart_heal`` when ``heal`` (with ``heal_sensitivity``)
     2. ``adjust.apply_white_balance`` when ``wb_gains``
@@ -223,36 +217,10 @@ def apply_exposure_adjustments(image, exposure):
 
     Returns ``(new_image, steps)`` where ``steps`` lists the applied
     steps in order. With NO adjustments set the input image is
-    returned alongside ``[]`` and the caller writes NO file.
+    returned alongside ``[]`` and the caller writes NO file. Invalid
+    settings raise ValueError before any step runs.
     """
-    steps = []
-    current = image
-    if exposure.get("heal"):
-        current = adjust.smart_heal(
-            current, exposure.get("heal_sensitivity", 50)
-        )
-        steps.append("smart heal")
-    gains = exposure.get("wb_gains")
-    if gains:
-        current = adjust.apply_white_balance(current, gains)
-        steps.append("white balance")
-    profile = exposure.get("profile")
-    if profile:
-        current = filmprofiles.apply_profile(current, profile)
-        steps.append("film profile")
-    black, mid, white = clamp_levels(*tuple(exposure.get("levels") or NO_LEVELS))
-    if (black, mid, white) != NO_LEVELS:
-        current = adjust.levels(current, black, mid, white)
-        steps.append("levels")
-    grain = int(exposure.get("grain") or 0)
-    if grain > 0:
-        current = adjust.reduce_grain(current, grain)
-        steps.append("grain reduction")
-    sharpen = float(exposure.get("sharpen") or 0.0)
-    if sharpen > 0:
-        current = adjust.unsharp_mask(current, amount=sharpen)
-        steps.append("sharpen")
-    return current, steps
+    return ops.apply_ops(image, recipe.exposure_to_recipe(exposure).ops)
 
 
 def _source_bounds(source):

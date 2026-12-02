@@ -17,7 +17,8 @@ anywhere.
 Headless-testing seams (covered by tests/test_histogram_widget.py):
 
 - the module-level pure helpers ``histogram_to_points`` and
-  ``clamp_levels`` (no display, no widget);
+  ``clamp_levels`` (no display, no widget; ``clamp_levels`` now lives
+  in ``studio/adjust.py`` and is re-exported here, issue #71);
 - the widget's state methods (``set_source``/``set_levels``/
   ``get_levels``) are plain Python and need no realized window.
 
@@ -42,6 +43,7 @@ gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Graphene, Gtk
 
 from .. import adjust
+from ..adjust import clamp_levels  # moved to adjust (issue #71); re-exported
 
 #: Widget size request (the histogram fills whatever it is given).
 HISTOGRAM_WIDTH = 256
@@ -119,36 +121,6 @@ def histogram_to_points(counts, width, height):
         y = h if peak <= 0.0 else h - (value / peak) * h
         points.append((x, y))
     return points
-
-
-def clamp_levels(black, mid, white):
-    """Clamp levels to the ``adjust.levels`` input contract.
-
-    Returns ``(black, mid, white)`` as ``(int, float, int)`` with
-    black/white ints in 0..255 and ``black < white``, and the mid
-    gamma in 0.1..10.0. Out-of-range values clamp: black into 0..254,
-    white into 1..255 (pulled to ``black + 1`` when it would not stay
-    above black), mid into 0.1..10.0. Raises ValueError on
-    non-numeric or non-finite input.
-    """
-    try:
-        black_f = float(black)
-        mid_f = float(mid)
-        white_f = float(white)
-    except (TypeError, ValueError):
-        raise ValueError(
-            f"levels must be numeric, got ({black!r}, {mid!r}, {white!r})"
-        ) from None
-    for name, value in (("black", black_f), ("mid", mid_f), ("white", white_f)):
-        if not math.isfinite(value):
-            raise ValueError(f"{name} must be finite, got {value!r}")
-
-    black_i = min(max(int(round(black_f)), 0), 254)
-    white_i = min(max(int(round(white_f)), 1), 255)
-    if white_i <= black_i:
-        white_i = black_i + 1
-    mid_v = min(max(mid_f, MID_MIN), MID_MAX)
-    return (black_i, mid_v, white_i)
 
 
 def _mid_to_fraction(mid):

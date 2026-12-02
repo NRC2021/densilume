@@ -108,6 +108,8 @@ already running always finishes. Keep that "honest stop" wording.
 | `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
 | `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
+| `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (PAR-01, #71) |
+| `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
@@ -120,12 +122,14 @@ Each exposure is a plain dict held in memory by the preview window. Its keys are
 (the box), `checked`, the capture-time `brightness`/`contrast`/`multipass`, and the
 software settings `levels`, `profile`, `sharpen`, `grain`, `heal`, `heal_sensitivity` and
 `wb_gains`. They are applied **once, at scan time**, by
-`apply_exposure_adjustments()` in this fixed order: smart heal → white balance → film
-profile → levels → grain → sharpen. The work is 8-bit PIL, and the result is written to
+`apply_exposure_adjustments()`, which turns the dict into an edit recipe
+(`recipe.exposure_to_recipe`) and runs its ops (`ops.apply_ops`) in the canonical order:
+smart heal → white balance → film profile → levels → grain → sharpen (PAR-01, #71). The
+recipe is not persisted yet (PAR-04). The work is 8-bit PIL, and the result is written to
 `<stem>_exposureNN_adjusted.tiff` beside the untouched capture.
 
 Several things don't exist yet:
-- a persisted recipe;
+- a persisted recipe (the schema exists, `studio/recipe.py`; nothing saves it yet);
 - a live preview of adjustments (only Test Scan shows them);
 - re-editing an existing file;
 - per-channel levels (`levels` applies one LUT to R, G and B);
@@ -133,8 +137,10 @@ Several things don't exist yet:
 - in-house inversion (negatives are inverted only by the adapters);
 - 16-bit processing.
 
-`adjustment_steps()` and `apply_exposure_adjustments()` must change together, and tests pin
-the order.
+`adjustment_steps()` and `apply_exposure_adjustments()` both derive from
+`exposure_to_recipe()`, so they cannot drift apart. `tests/test_exposure_golden.py` pins their
+output bytes and steps against a frozen copy of the pre-recipe code: an op change that alters
+output needs a new op version, not an edit to a v1 op.
 
 ## Invariants (tests and review enforce these)
 
