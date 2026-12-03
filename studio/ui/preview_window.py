@@ -836,6 +836,112 @@ class PreviewWindow(Adw.Window):
         self._scan_archive_button.connect("clicked", self._on_scan_archive)
         archive_box.append(self._scan_archive_button)
 
+        # --- Add to Scan Jobs (issue #103) ------------------------------
+        jobs_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sidebar.append(jobs_box)
+
+        self._add_to_scan_jobs_button = Gtk.Button(label="Add to Scan Jobs")
+        self._add_to_scan_jobs_button.set_sensitive(False)
+        self._add_to_scan_jobs_button.set_tooltip_text(
+            "Queue every ticked exposure as one scan job for the job "
+            "manager — nothing is scanned now"
+        )
+        _set_accessible_label(
+            self._add_to_scan_jobs_button, "Add to scan jobs"
+        )
+        self._add_to_scan_jobs_button.connect(
+            "clicked", self._on_add_to_scan_jobs
+        )
+        jobs_box.append(self._add_to_scan_jobs_button)
+
+        # Sensitive only while at least one exposure is ticked (issue
+        # #103). The tick boxes are rebuilt with the exposure rows and
+        # their toggles never reach the canvas, so the button re-binds
+        # each tick box once and re-checks the whole list on every
+        # toggle and every exposure-list change.
+        previous_exposures_changed = self._canvas.on_exposures_changed
+
+        def exposures_changed_with_scan_jobs():
+            if previous_exposures_changed is not None:
+                previous_exposures_changed()
+            self._sync_add_to_scan_jobs_button()
+
+        self._canvas.on_exposures_changed = exposures_changed_with_scan_jobs
+        self._sync_add_to_scan_jobs_button()
+
+    def _sync_add_to_scan_jobs_button(self):
+        """Keep "Add to Scan Jobs" sensitive only while a box is ticked.
+
+        Tick boxes live in rebuilt exposure rows and their toggles
+        never reach the canvas, so each tick box is bound once (a
+        private marker) and the whole list is re-checked on every
+        toggle and every exposure-list change (issue #103).
+        """
+        ticked = False
+        for entry in self._exposure_rows:
+            check = entry["check"]
+            if not getattr(check, "_scan_jobs_toggle_bound", False):
+                check._scan_jobs_toggle_bound = True
+                check.connect(
+                    "toggled",
+                    lambda _check: self._sync_add_to_scan_jobs_button(),
+                )
+            ticked = ticked or bool(check.get_active())
+        self._add_to_scan_jobs_button.set_sensitive(ticked)
+
+    def _on_add_to_scan_jobs(self, button):
+        """Queue the ticked exposures as one scan job (issue #103).
+
+        A SNAPSHOT: the ticked exposure dicts (box, capture settings,
+        adjustments) are deep-copied into one ``studio.jobs.ScanJob``
+        whose output mirrors what "Scan Selected Exposures…" would use
+        now — later edits here never change the queued job. The job is
+        handed to the main window through the root window the Scan page
+        already binds for scan completion (the window this one is
+        transient for — the same root ``ScanPage._route_outputs`` finds
+        for ``on_scan_complete``), duck-typed exactly like that route.
+        Nothing is scanned now.
+        """
+        selected = [
+            exposure
+            for exposure in self._canvas.exposures
+            if exposure.get("checked")
+        ]
+        if not selected:
+            return
+        output_path = Path(
+            str(
+                self._scan_config.get("output_path")
+                or "/tmp/densilume_scan.tiff"
+            )
+        )
+        batch_name = sanitize_batch_name(
+            self._scan_config.get("batch_name") or ""
+        )
+        if batch_name:
+            # Named batch (issue #105): its own folder next to the
+            # chosen output path — same layout as the scan session.
+            out_dir = output_path.parent / batch_name
+        else:
+            out_dir = output_path.parent
+        job = jobs.ScanJob(
+            name=batch_name or output_path.stem or "scan",
+            exposures=selected,
+            output={
+                "dir": str(out_dir),
+                "depth": self._scan_config.get("depth_id") or "8",
+                "batch_name": batch_name,
+                "resolution": int(
+                    self._scan_config.get("resolution") or 400
+                ),
+                "source": self._scan_config.get("source") or "Flatbed",
+                "film_type": self._scan_config.get("film_type"),
+            },
+        )
+        root = self.get_transient_for()
+        if root is not None and hasattr(root, "add_scan_job"):
+            root.add_scan_job(job)
+
     def _build_status_bar(self, outer):
         bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         bottom.add_css_class("status-bar")
