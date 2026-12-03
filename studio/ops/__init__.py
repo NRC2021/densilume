@@ -27,7 +27,17 @@ custom ``validate`` (see ``studio/ops/retouch.py``).
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
-from . import defect_repair, film_look, grain, levels, neutral, retouch, sharpen
+from . import (
+    color_balance,
+    defect_repair,
+    film_look,
+    grain,
+    levels,
+    neutral,
+    retouch,
+    saturation,
+    sharpen,
+)
 
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
@@ -56,10 +66,21 @@ CANONICAL_ORDER = (
     "densitometer",
 )
 
-#: Implemented ops by ID.
+#: Implemented ops by ID, in :data:`CANONICAL_ORDER` (colour balance
+#: after levels, saturation after the colour group, issue #82).
 REGISTRY = {
     module.ID: module
-    for module in (defect_repair, retouch, neutral, film_look, levels, grain, sharpen)
+    for module in (
+        defect_repair,
+        retouch,
+        neutral,
+        film_look,
+        levels,
+        color_balance,
+        saturation,
+        grain,
+        sharpen,
+    )
 }
 
 
