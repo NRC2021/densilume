@@ -207,7 +207,10 @@ output needs a new op version, not an edit to a v1 op.
   test.
 - Commit messages use the form `type: description (issue #N)`, where type is feat, fix,
   docs, refactor, test or chore.
-- On the project host, git is `~/.local/bin/git` and commits are made as
-  `Dmax <dmax@localhost>`.
+- On the project host, git is `~/.local/bin/git`. Commits are **authored by the GitHub
+  user**, `Luz <47083086+LRobles917@users.noreply.github.com>` — never under a persona name
+  such as `Dmax` or `Big Pickle`, which carry no provenance. Each commit carries a
+  `Model: <provider>/<model>` trailer naming the agent that wrote it (and `Effort: <level>`
+  when known), so the work is traceable. See `AGENTS.md` → Git conventions.
 - Test files open with a docstring naming the issue and the command to run them. Follow
   that convention.

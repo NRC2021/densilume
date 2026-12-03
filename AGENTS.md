@@ -17,7 +17,7 @@
 | Role | Who | Authority |
 |---|---|---|
 | **River / Luz** | Account owner (human) | Ultimate authority; owns the repo and the GitHub account |
-| **Dmax** | Project agent (AI coordinator) | Day-to-day implementation, task board, commits, review, merges |
+| **Dmax** | Project agent (AI coordinator) | Day-to-day implementation, task board, review, merges. Writes commits, but **every commit is authored by the human** — see Git conventions |
 | **Specialist agents** | Subagents | Research, testing, specific deliverables |
 
 Role charters live in `AGENTS/`: `AGENTS/dmax.md` (Dmax),
@@ -215,7 +215,25 @@ the GUI to defaults.
 ## Git conventions
 
 - Git is at `~/.local/bin/git`
-- Commit as: `Dmax <dmax@localhost>`
+- **Commit as the actual GitHub user — never as a persona.** Author is
+  `Luz <47083086+LRobles917@users.noreply.github.com>`, the account's
+  verified noreply address, so GitHub links the commit to the account.
+  Agent names (`Dmax`, `Boss Pickle`, `Big Pickle`) were an early
+  mistake: they carry no provenance and cannot be traced to a model or
+  a session. They appear in older history and must not be added to.
+  Older plans under `docs/plans/` still name a persona in their Git
+  section — **this section supersedes them**; follow this one.
+- **Record which model produced the work** as a commit trailer, so every
+  commit is traceable to the agent that wrote it:
+
+  ```
+  Model: <provider>/<model>       e.g. Model: opencode-go/mimo-v2.6-pro
+  ```
+
+  Commit with `git commit --trailer "Model: <provider>/<model>"`. Add
+  `Effort: <level>` the same way when a level is actually known and
+  meaningful, and omit it when it cannot be determined — do not invent
+  one. The trailers are informational; the author is always the human.
 - Message format: `type: description` (feat, docs, fix, refactor, test)
 - Always commit with `PATH="$HOME/.local/bin:$PATH" git ...`
 - GitHub auth (since #13): the default `gh` token — the fine-grained PAT
