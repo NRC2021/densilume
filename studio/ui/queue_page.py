@@ -1,7 +1,33 @@
-"""Queue pane — batch conversion of multiple scan files.
+"""Queue pane — batch conversion, preset apply and scan jobs (issue #103).
 
-Lets the user add multiple scan files, select adapters, and run
-all conversions sequentially with progress feedback.
+The pane holds a mode switcher after the header — ``Convert`` |
+``Apply Preset`` | ``Scan Jobs``, persisted in the ``queue_mode``
+setting — and one body per mode:
+
+- **Convert** is the batch-conversion UI this pane always had,
+  unchanged: every queued file runs through every checked adapter;
+- **Apply Preset** saves every TIFF in its list with a preset from
+  ``presets.list_presets`` (ops MERGED — decision D7) or with a whole
+  recipe file picked through ``Settings File…`` (``replace_all=True``,
+  decision D7). Files that are not TIFF appear in the list as
+  ``Not a TIFF — skipped``. The apply runs
+  ``edit_io.apply_preset_to_files`` on a daemon thread with an honest
+  stop between files and per-file progress;
+- **Scan Jobs** hosts :class:`studio.ui.scan_jobs_view.ScanJobsView`
+  on the shared :class:`studio.jobs.JobQueue`.
+
+Every mode honours the Escape seam of ``window._on_action_cancel``:
+:meth:`QueuePage.request_stop` is the one stop for the pane (a plain
+flag the workers check between items — a conversion or file already
+running finishes — plus the scan-jobs view's own thread-safe flag),
+and ``_running`` is true while ANY mode works. Every widget update
+from a worker thread goes through ``GLib.idle_add``.
+
+Issue: https://github.com/NRC2021/densilume/issues/103
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_queue_page -v
 """
 
 import gi
@@ -15,9 +41,38 @@ import os
 import threading
 from pathlib import Path
 
+from .. import edit_io, presets, recipe
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from .recovery_options import make_recovery_group
+from .scan_jobs_view import ScanJobsView
+
+# --- the mode switcher (issue #103) --------------------------------------
+
+#: The three modes of the pane; the first is the fallback.
+MODE_CONVERT = "convert"
+MODE_PRESET = "preset"
+MODE_SCAN = "scan"
+MODES = (MODE_CONVERT, MODE_PRESET, MODE_SCAN)
+
+#: Switcher labels, in order (also the docs strings).
+MODE_LABELS = {
+    MODE_CONVERT: "Convert",
+    MODE_PRESET: "Apply Preset",
+    MODE_SCAN: "Scan Jobs",
+}
+
+# --- Apply Preset wording -----------------------------------------------
+
+PRESET_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
+PRESET_STOPPED_TEXT = (
+    "Stopped — {ok} of {total} files saved; the file already running finished"
+)
+NOT_TIFF_TEXT = "Not a TIFF — skipped"
+SETTINGS_FILE_LABEL = "Settings File…"
+
+#: Extensions the preset apply accepts; everything else is skipped.
+_TIFF_SUFFIXES = (".tif", ".tiff")
 
 
 def _set_accessible_label(widget, label):
@@ -45,10 +100,18 @@ def _notify(widget, title):
 
 
 class QueuePage(Gtk.Box):
-    """Queue pane for batch processing multiple scans."""
+    """Queue pane: Convert, Apply Preset and Scan Jobs (issue #103).
 
-    def __init__(self, settings=None, **kwargs):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
+    Built as ``QueuePage(settings, job_queue)`` — the main window
+    passes its shared :class:`studio.jobs.JobQueue` as ``job_queue``
+    (the Scan Jobs mode runs it; a missing queue falls back to the
+    view's private one). The contract every mode keeps: ``_running``
+    is true while the pane works and :meth:`request_stop` stops it
+    honestly — between conversions, between files, between exposures.
+    """
+
+    def __init__(self, settings=None, job_queue=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16)
         self.set_margin_top(24)
         self.set_margin_bottom(24)
         self.set_margin_start(24)
@@ -57,12 +120,32 @@ class QueuePage(Gtk.Box):
         self._settings = settings
         self._loading = False  # suppress save-on-restore
         self._queue = []  # list of {"path": str, "status": str, "result": dict}
-        self._running = False
+        self._running_own = False  # a Convert/Apply Preset batch runs
         self._stop_requested = False  # Escape sets this (issue #8)
         self._adapters = {}
+        # Apply Preset mode (issue #103).
+        self._preset_queue = []  # list of {"path", "tiff", "row"}
+        self._preset_names = []
+        self._scan_jobs_view = None
+        self._job_queue = job_queue
 
         self._build_ui()
         self._populate_adapters()
+
+    # --- the running flag (window._on_action_cancel's seam) ---------------
+
+    @property
+    def _running(self):
+        """True while ANY mode works: a Convert/Apply Preset batch or
+        the Scan Jobs batch (issue #103). ``window._on_action_cancel``
+        reads this to know Escape has something to stop."""
+        return self._running_own or bool(
+            self._scan_jobs_view is not None and self._scan_jobs_view.is_running()
+        )
+
+    @_running.setter
+    def _running(self, value):
+        self._running_own = bool(value)
 
     def _build_ui(self):
         # --- Header ---
@@ -79,12 +162,57 @@ class QueuePage(Gtk.Box):
         title.set_halign(Gtk.Align.START)
         header_box.append(title)
 
+        # --- Mode switcher (issue #103) ---
+        switcher_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        switcher_box.add_css_class("linked")
+        switcher_box.set_halign(Gtk.Align.CENTER)
+        self.append(switcher_box)
+
+        self._mode_buttons = {}
+        for mode in MODES:
+            button = Gtk.ToggleButton(label=MODE_LABELS[mode])
+            button.set_tooltip_text(f"Switch to {MODE_LABELS[mode]}")
+            _set_accessible_label(button, f"Switch to {MODE_LABELS[mode]}")
+            if self._mode_buttons:
+                button.set_group(self._mode_buttons[MODE_CONVERT])
+            button.connect("toggled", self._on_mode_toggled, mode)
+            switcher_box.append(button)
+            self._mode_buttons[mode] = button
+
+        # --- One body per mode ---
+        self._mode_stack = Gtk.Stack()
+        self._mode_stack.set_vexpand(True)
+        self._mode_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.append(self._mode_stack)
+
+        convert_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        self._mode_stack.add_named(convert_body, MODE_CONVERT)
+        self._build_convert_body(convert_body)
+
+        preset_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        self._mode_stack.add_named(preset_body, MODE_PRESET)
+        self._build_preset_body(preset_body)
+
+        self._scan_jobs_view = ScanJobsView(
+            settings=self._settings, job_queue=self._job_queue
+        )
+        self._mode_stack.add_named(self._scan_jobs_view, MODE_SCAN)
+
+        self._restore_mode()
+
+    def _build_convert_body(self, body):
+        """Today's batch-conversion body, unchanged (issue #103).
+
+        Same widgets, same order, same strings and handlers as before
+        the mode switcher existed — it just lives in the Convert page
+        of the mode stack now.
+        """
         # --- File management ---
         file_frame = Adw.PreferencesGroup(
             title="Scan Files",
             description="Every queued file runs through every checked adapter.",
         )
-        self.append(file_frame)
+        body.append(file_frame)
 
         add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         add_box.set_margin_top(4)
@@ -124,7 +252,7 @@ class QueuePage(Gtk.Box):
         scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_min_content_height(200)
         self._list_stack.add_named(scrolled, "list")
-        self.append(self._list_stack)
+        body.append(self._list_stack)
 
         self._file_list = Gtk.ListBox()
         self._file_list.add_css_class("boxed-list")
@@ -136,19 +264,19 @@ class QueuePage(Gtk.Box):
             title="Adapters",
             description="Pick the converters every queued file runs through.",
         )
-        self.append(adapter_frame)
+        body.append(adapter_frame)
         self._adapter_frame = adapter_frame
         self._adapter_checks = {}
 
         # --- Recovery options (issue #2) ---
         self._recovery_group, self._get_recovery_options = make_recovery_group()
-        self.append(self._recovery_group)
+        body.append(self._recovery_group)
 
         # --- Controls ---
         controls_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         controls_box.set_halign(Gtk.Align.CENTER)
         controls_box.set_margin_top(8)
-        self.append(controls_box)
+        body.append(controls_box)
 
         self._run_button = Gtk.Button(label="Run Queue")
         self._run_button.add_css_class("suggested-action")
@@ -163,11 +291,425 @@ class QueuePage(Gtk.Box):
         # --- Progress ---
         self._progress_label = Gtk.Label(label="")
         self._progress_label.set_halign(Gtk.Align.START)
-        self.append(self._progress_label)
+        body.append(self._progress_label)
 
         self._progress_bar = Gtk.ProgressBar()
         self._progress_bar.set_visible(False)
-        self.append(self._progress_bar)
+        body.append(self._progress_bar)
+
+    def _build_preset_body(self, body):
+        """The Apply Preset body (issue #103, decision D7)."""
+        # --- File management ---
+        file_frame = Adw.PreferencesGroup(
+            title="Preset Files",
+            description=(
+                "Apply a preset or a settings file to every TIFF in the list."
+            ),
+        )
+        body.append(file_frame)
+
+        add_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        add_box.set_margin_top(4)
+        add_box.set_margin_bottom(4)
+
+        self._preset_add_button = Gtk.Button(label="Add Files…")
+        self._preset_add_button.set_tooltip_text(
+            "Add scan files to the preset list"
+        )
+        self._preset_add_button.connect("clicked", self._on_preset_add_files)
+        add_box.append(self._preset_add_button)
+
+        self._preset_clear_button = Gtk.Button(label="Clear Queue")
+        self._preset_clear_button.set_tooltip_text(
+            "Remove all files from the preset list"
+        )
+        self._preset_clear_button.connect("clicked", self._on_preset_clear)
+        add_box.append(self._preset_clear_button)
+
+        add_row = Adw.ActionRow(title="Batch files")
+        add_row.set_activatable(False)
+        add_box.set_valign(Gtk.Align.CENTER)
+        add_row.add_suffix(add_box)
+        file_frame.add(add_row)
+
+        # --- File list, with a friendly empty state ---
+        self._preset_list_stack = Gtk.Stack()
+        self._preset_list_stack.set_vexpand(True)
+        self._preset_list_stack.set_transition_type(
+            Gtk.StackTransitionType.CROSSFADE
+        )
+
+        self._preset_empty_page = Adw.StatusPage(
+            icon_name="view-list-symbolic",
+            title="Queue is empty",
+            description="Add scan files to apply the preset to.",
+        )
+        self._preset_list_stack.add_named(self._preset_empty_page, "empty")
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_min_content_height(200)
+        self._preset_list_stack.add_named(scrolled, "list")
+        body.append(self._preset_list_stack)
+
+        self._preset_file_list = Gtk.ListBox()
+        self._preset_file_list.add_css_class("boxed-list")
+        scrolled.set_child(self._preset_file_list)
+        self._preset_list_stack.set_visible_child_name("empty")
+
+        # --- Preset picker (decision D7) ---
+        picker_frame = Adw.PreferencesGroup(title="Preset")
+        body.append(picker_frame)
+
+        picker_row = Adw.ActionRow(title="Preset")
+        picker_row.set_activatable(False)
+
+        picker_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        picker_box.set_valign(Gtk.Align.CENTER)
+
+        self._preset_dropdown = Gtk.DropDown.new_from_strings([])
+        self._preset_dropdown.set_tooltip_text("The preset to apply")
+        picker_box.append(self._preset_dropdown)
+
+        self._preset_settings_button = Gtk.Button(label=SETTINGS_FILE_LABEL)
+        self._preset_settings_button.set_tooltip_text(
+            "Apply a whole recipe file to every TIFF in the list"
+        )
+        _set_accessible_label(
+            self._preset_settings_button, "Apply a settings file"
+        )
+        self._preset_settings_button.connect(
+            "clicked", self._on_settings_file
+        )
+        picker_box.append(self._preset_settings_button)
+
+        picker_row.add_suffix(picker_box)
+        picker_frame.add(picker_row)
+        self._preset_body = body
+        self._preset_body.connect("map", lambda *_args: self._refresh_preset_choices())
+
+        # --- Controls ---
+        controls_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        controls_box.set_halign(Gtk.Align.CENTER)
+        controls_box.set_margin_top(8)
+        body.append(controls_box)
+
+        self._preset_apply_button = Gtk.Button(label="Apply Preset")
+        self._preset_apply_button.add_css_class("suggested-action")
+        self._preset_apply_button.add_css_class("pill")
+        self._preset_apply_button.set_size_request(200, 48)
+        self._preset_apply_button.set_tooltip_text(
+            "Apply the selected preset to every TIFF in the list"
+        )
+        _set_accessible_label(self._preset_apply_button, "Apply preset")
+        self._preset_apply_button.connect("clicked", self._on_apply_preset)
+        controls_box.append(self._preset_apply_button)
+
+        self._preset_stop_button = Gtk.Button(label="Stop")
+        self._preset_stop_button.set_tooltip_text(
+            "Stop after the file in progress (it finishes honestly)"
+        )
+        _set_accessible_label(self._preset_stop_button, "Stop applying")
+        self._preset_stop_button.connect("clicked", self._on_preset_stop)
+        controls_box.append(self._preset_stop_button)
+
+        # --- Progress ---
+        self._preset_progress_bar = Gtk.ProgressBar()
+        self._preset_progress_bar.set_visible(False)
+        body.append(self._preset_progress_bar)
+
+        self._preset_summary_label = Gtk.Label(label="")
+        self._preset_summary_label.set_halign(Gtk.Align.START)
+        self._preset_summary_label.set_wrap(True)
+        self._preset_summary_label.set_xalign(0.0)
+        body.append(self._preset_summary_label)
+
+        self._update_preset_controls()
+
+    # --- the mode switcher ----------------------------------------------
+
+    def _on_mode_toggled(self, button, mode):
+        """One mode button armed: show its body and persist the mode."""
+        if not button.get_active():
+            return
+        self._mode_stack.set_visible_child_name(mode)
+        if not self._loading and self._settings is not None:
+            self._settings.set("queue_mode", mode)
+
+    def set_mode(self, mode):
+        """Show ``mode`` (``convert``/``preset``/``scan``) and persist it.
+
+        A mode outside :data:`MODES` falls back to ``convert``, the
+        same fallback a corrupt ``queue_mode`` setting gets.
+        """
+        if mode not in self._mode_buttons:
+            mode = MODE_CONVERT
+        self._mode_buttons[mode].set_active(True)
+        self._mode_stack.set_visible_child_name(mode)
+
+    def get_mode(self):
+        """The mode shown now, one of :data:`MODES`."""
+        return self._mode_stack.get_visible_child_name()
+
+    def _restore_mode(self):
+        """Restore the persisted ``queue_mode`` setting (issue #103)."""
+        saved = self._settings.get("queue_mode") if self._settings else None
+        self._loading = True
+        try:
+            self.set_mode(saved if saved in MODES else MODE_CONVERT)
+        finally:
+            self._loading = False
+
+    # --- Apply Preset: the file list ------------------------------------
+
+    def _on_preset_add_files(self, button):
+        """Open a file chooser to add files to the preset list."""
+        dialog = Gtk.FileChooserNative(
+            title="Choose scan files",
+            action=Gtk.FileChooserAction.OPEN,
+            select_multiple=True,
+        )
+        if self._settings is not None:
+            folder = self._settings.get("last_input_dir")
+            if folder and os.path.isdir(str(folder)):
+                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
+        filter_img = Gtk.FileFilter()
+        filter_img.set_name("Image files")
+        for ext in ["*.tiff", "*.tif", "*.ppm", "*.jpg", "*.jpeg", "*.png"]:
+            filter_img.add_pattern(ext)
+        dialog.add_filter(filter_img)
+        dialog.connect("response", self._on_preset_files_chosen)
+        dialog.show()
+
+    def _on_preset_files_chosen(self, dialog, response):
+        """Handle file selection for the preset list."""
+        added = 0
+        if response == Gtk.ResponseType.ACCEPT:
+            files = dialog.get_files()
+            for file in files:
+                path = file.get_path()
+                if path and Path(path).exists():
+                    self._add_preset_file(path)
+                    added += 1
+                    if self._settings is not None:
+                        self._settings.set(
+                            "last_input_dir", str(Path(path).parent)
+                        )
+        dialog.destroy()
+        if added:
+            plural = "s" if added != 1 else ""
+            _notify(self, f"Added {added} file{plural} to the queue")
+        self._update_preset_controls()
+
+    def _add_preset_file(self, path):
+        """Add one file to the preset list (issue #103).
+
+        TIFF files are queued for the apply; everything else appears
+        in the list as ``Not a TIFF — skipped`` and is never passed to
+        ``edit_io.apply_preset_to_files``.
+        """
+        tiff = Path(path).suffix.lower() in _TIFF_SUFFIXES
+        entry = {"path": path, "tiff": tiff, "row": None}
+        self._preset_queue.append(entry)
+
+        row = Adw.ActionRow(
+            title=Path(path).name,
+            subtitle=path if tiff else NOT_TIFF_TEXT,
+        )
+        row.set_activatable(False)
+        entry["row"] = row
+        self._preset_file_list.append(row)
+        self._preset_list_stack.set_visible_child_name("list")
+        self._update_preset_controls()
+
+    def _on_preset_clear(self, button):
+        """Clear all files from the preset list."""
+        self._preset_queue.clear()
+        child = self._preset_file_list.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            self._preset_file_list.remove(child)
+            child = next_child
+        self._preset_list_stack.set_visible_child_name("empty")
+        self._update_preset_controls()
+
+    # --- Apply Preset: the preset picker --------------------------------
+
+    def _refresh_preset_choices(self):
+        """Rebuild the preset dropdown from ``presets.list_presets``."""
+        try:
+            names = presets.list_presets(self._preset_directory())
+        except (ValueError, OSError):
+            names = []
+        self._preset_names = list(names)
+        self._preset_dropdown.set_model(
+            Gtk.StringList.new(self._preset_names)
+        )
+        self._update_preset_controls()
+
+    def _preset_directory(self):
+        """The presets directory (one seam, so tests never touch ~/.config)."""
+        return presets.default_presets_dir()
+
+    def _on_settings_file(self, button):
+        """``Settings File…``: pick a recipe .json or sidecar (decision D7)."""
+        dialog = Gtk.FileChooserNative(
+            title="Choose a settings file",
+            action=Gtk.FileChooserAction.OPEN,
+            select_multiple=False,
+        )
+        filter_json = Gtk.FileFilter()
+        filter_json.set_name("Recipe files")
+        filter_json.add_pattern("*.json")
+        dialog.add_filter(filter_json)
+        dialog.connect("response", self._on_settings_file_chosen)
+        dialog.show()
+
+    def _on_settings_file_chosen(self, dialog, response):
+        """Apply the chosen recipe file with ``replace_all=True`` (D7)."""
+        path = None
+        if response == Gtk.ResponseType.ACCEPT:
+            file = dialog.get_file()
+            if file is not None:
+                path = file.get_path()
+        dialog.destroy()
+        if path:
+            self.apply_settings_file(path)
+
+    def _on_apply_preset(self, button):
+        """``Apply Preset``: merge the selected preset (decision D7)."""
+        index = self._preset_dropdown.get_selected()
+        if 0 <= index < len(self._preset_names):
+            self.apply_preset(self._preset_names[index])
+
+    def _on_preset_stop(self, button):
+        self.request_stop()
+
+    def _update_preset_controls(self):
+        """Apply/Settings File/Stop sensibility — one place, always honest."""
+        running = self._running
+        has_tiff = any(entry["tiff"] for entry in self._preset_queue)
+        self._preset_apply_button.set_sensitive(
+            has_tiff and bool(self._preset_names) and not running
+        )
+        self._preset_settings_button.set_sensitive(not running)
+        self._preset_stop_button.set_sensitive(running)
+
+    # --- Apply Preset: running ------------------------------------------
+
+    def apply_preset(self, name, run_sync=False) -> list:
+        """Merge preset ``name`` into every TIFF's saved settings and save.
+
+        The preset's ops are MERGED into each file's saved settings
+        (a partial merge adds or replaces, never removes; decision D7
+        keeps ``replace_all`` off here). With ``run_sync=True`` everything
+        runs inline and the result list is returned (tests use this);
+        otherwise it runs on a worker thread and ``[]`` is returned.
+        """
+        try:
+            ops = presets.load_preset(self._preset_directory(), name)["ops"]
+        except (ValueError, OSError) as exc:
+            self._set_preset_summary(str(exc))
+            return []
+        return self._run_preset(
+            str(name).strip(), ops, replace_all=False, run_sync=run_sync
+        )
+
+    def apply_settings_file(self, path, run_sync=False) -> list:
+        """Apply a whole recipe file to every TIFF (``replace_all=True``).
+
+        ``Settings File…`` (decision D7): a recipe ``.json`` or a
+        sidecar applied as a whole recipe — the file's ops REPLACE
+        each file's saved op set. Bad input never raises: the reason
+        lands in the summary line. Same ``run_sync`` contract as
+        :meth:`apply_preset`.
+        """
+        try:
+            loaded = recipe.load(path)
+        except (ValueError, OSError) as exc:
+            self._set_preset_summary(str(exc))
+            return []
+        return self._run_preset(
+            Path(path).name, loaded.ops, replace_all=True, run_sync=run_sync
+        )
+
+    def _run_preset(self, display, ops, replace_all, run_sync) -> list:
+        """One apply batch over the list's TIFFs (issue #103).
+
+        Runs ``edit_io.apply_preset_to_files`` with the stop flag and
+        per-file progress. The stop is honest and lands between files
+        (the file already running finishes); one file's failure is
+        recorded and the rest continue. ``replace_all`` is the D7
+        seam: False merges, True replaces.
+        """
+        if self._running:
+            return []
+        paths = [entry["path"] for entry in self._preset_queue if entry["tiff"]]
+        if not paths:
+            return []
+        total = len(paths)
+        self._stop_requested = False
+        self._running = True
+        self._preset_progress_bar.set_fraction(0.0)
+        self._preset_progress_bar.set_visible(True)
+        self._update_preset_controls()
+
+        def progress(index, _total, _result):
+            # The summary wording with the running counts while it works.
+            GLib.idle_add(
+                self._set_preset_progress,
+                index,
+                total,
+                PRESET_STATUS_TEXT.format(name=display, ok=index, total=total),
+            )
+
+        def work():
+            results = edit_io.apply_preset_to_files(
+                paths,
+                ops,
+                stop_check=lambda: self._stop_requested,
+                progress=progress,
+                replace_all=replace_all,
+            )
+            if run_sync:
+                self._finish_preset(display, results, total)
+                return results
+            GLib.idle_add(self._finish_preset, display, results, total)
+            return None
+
+        if run_sync:
+            return work()
+        threading.Thread(target=work, daemon=True).start()
+        return []
+
+    def _set_preset_progress(self, index, total, text):
+        """Idle callback: one file landed."""
+        self._preset_progress_bar.set_fraction(index / total if total else 1.0)
+        self._set_preset_summary(text)
+        return GLib.SOURCE_REMOVE
+
+    def _set_preset_summary(self, text):
+        """Set the summary line (idle callback and direct call)."""
+        self._preset_summary_label.set_text(str(text))
+        return GLib.SOURCE_REMOVE
+
+    def _finish_preset(self, display, results, total):
+        """Idle callback: the apply ended — honest summary (issue #103)."""
+        ok = sum(1 for item in results if item.get("ok"))
+        stopped = self._stop_requested and len(results) < total
+        if stopped:
+            summary = PRESET_STOPPED_TEXT.format(ok=ok, total=total)
+        else:
+            summary = PRESET_STATUS_TEXT.format(
+                name=display, ok=ok, total=total
+            )
+        self._set_preset_summary(summary)
+        self._running = False
+        self._preset_progress_bar.set_visible(False)
+        self._update_preset_controls()
+        return GLib.SOURCE_REMOVE
+
+    # --- Convert body: today's behaviour, unchanged ----------------------
 
     def _populate_adapters(self):
         """Create checkboxes for each available adapter."""
@@ -301,12 +843,17 @@ class QueuePage(Gtk.Box):
     def request_stop(self):
         """Ask a running queue to stop (Escape, issue #8).
 
-        Sets the flag checked between conversions and hides the
-        progress bar. A conversion already in flight is not killed —
-        it finishes; the stop takes effect before the next one.
+        Sets the flag checked between conversions and between preset
+        files, hides the progress bars and forwards to the scan-jobs
+        view's own thread-safe flag — one stop for every mode. A
+        conversion or file already in flight is not killed — it
+        finishes; the stop takes effect before the next one.
         """
         self._stop_requested = True
         self._progress_bar.set_visible(False)
+        self._preset_progress_bar.set_visible(False)
+        if self._scan_jobs_view is not None:
+            self._scan_jobs_view.request_stop()
 
     def _on_run(self, button):
         """Run all queued files through the selected adapters."""

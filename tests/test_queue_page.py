@@ -1,0 +1,545 @@
+"""The Queue pane's modes — ``studio/ui/queue_page.py`` (issue #103).
+
+GUI tests, skipped without a display (the ``tests/test_edit_page.py``
+skip pattern). Covered here:
+
+1. the mode switcher ``Convert`` | ``Apply Preset`` | ``Scan Jobs``
+   persists in the ``queue_mode`` setting across a QueuePage rebuild;
+2. Apply Preset: N TIFFs give N renders and N sidecars, the stop
+   between files is honest (it stops, it does not fake a result), one
+   file's failure does not stop the rest, non-TIFFs appear in the list
+   as ``Not a TIFF — skipped``, and decision D7 holds — a preset
+   MERGES its ops while ``Settings File…`` REPLACES the op set;
+3. Convert mode is unchanged: today's widgets and the run/stop
+   summaries are pinned;
+4. the Escape seam of ``window._on_action_cancel`` — ``_running`` and
+   ``request_stop()`` — keeps its meaning in every mode.
+
+Adapters and saves are stubbed, the scanner is never touched, and
+every test byte-compares its sources afterwards (originals are
+sacred).
+
+Issue: https://github.com/NRC2021/densilume/issues/103
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_queue_page -v
+"""
+
+import inspect
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
+GRAIN = {"op": "grain", "v": 1, "strength": 2}
+
+
+def make_scratch_dir() -> Path:
+    """A private throwaway directory for one test."""
+    return Path(
+        tempfile.mkdtemp(prefix="pn-queue-page-", dir=_SCRATCH_BASE)
+    ).resolve()
+
+
+def fake_adapters():
+    """Adapter stand-ins — the installed converter tools are never read."""
+    return [
+        SimpleNamespace(
+            name="negpy",
+            description="NegPy converter",
+            is_available=lambda: True,
+        ),
+        SimpleNamespace(
+            name="darktable",
+            description="darktable converter",
+            is_available=lambda: True,
+        ),
+        SimpleNamespace(
+            name="minilab",
+            description="minilab converter",
+            is_available=lambda: True,
+        ),
+    ]
+
+
+def wait_until(predicate, timeout=10.0):
+    """Pump the main loop (non-blocking) until predicate() is true."""
+    from gi.repository import GLib
+
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.001)
+    return True
+
+
+def stub_scanner_probes(test_case):
+    """House rule: every test that pumps the main loop stubs the probe.
+
+    Pumping dispatches leftover idle device probes from OTHER tests'
+    ScanPages — they must hit a stub here, never the real
+    ``scanimage -L``.
+    """
+    import studio.ui.scan_page as scan_module
+
+    for name, stub in (
+        ("list_scanners", lambda timeout=30: []),
+        ("is_scanner_healthy", lambda timeout=30: True),
+    ):
+        probe = mock.patch.object(scan_module, name, stub)
+        probe.start()
+        test_case.addCleanup(probe.stop)
+
+
+class _QueuePageTestCase(unittest.TestCase):
+    """Display canary plus the shared fixture (skips without a display)."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Adw, Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()  # canary: some setups pass init_check but fail here
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"display unusable: {exc}")
+        cls.Adw = Adw
+        cls.Gtk = Gtk
+
+    def setUp(self):
+        from PIL import Image
+
+        from studio.settings import Settings
+        import studio.ui.queue_page as queue_module
+
+        self.queue_module = queue_module
+        self.tmp = make_scratch_dir()
+        self.preset_dir = self.tmp / "presets"
+        self.preset_dir.mkdir(parents=True)
+        self.settings_path = self.tmp / "settings.json"
+        self.src = self.tmp / "a.tiff"
+        self.src2 = self.tmp / "b.tiff"
+        self.src3 = self.tmp / "c.tiff"
+        self.png = self.tmp / "x.png"
+        Image.new("RGB", (64, 48), (120, 90, 60)).save(self.src)
+        Image.new("RGB", (32, 32), (10, 20, 30)).save(self.src2)
+        Image.new("RGB", (40, 30), (5, 6, 7)).save(self.src3)
+        Image.new("RGB", (8, 8), (1, 2, 3)).save(self.png)
+        self.bytes_before = {
+            path: path.read_bytes()
+            for path in (self.src, self.src2, self.src3, self.png)
+        }
+        self.patches = [
+            mock.patch.object(
+                queue_module, "get_all_adapters", fake_adapters
+            ),
+            mock.patch(
+                "studio.presets.default_presets_dir",
+                lambda: self.preset_dir,
+            ),
+            mock.patch(
+                "studio.render.render_proxy",
+                side_effect=lambda image, recipe: image,
+            ),
+        ]
+        for patcher in self.patches:
+            patcher.start()
+        stub_scanner_probes(self)
+        self.settings = Settings(path=self.settings_path)
+        self.page = self.make_page()
+
+    def tearDown(self):
+        for patcher in self.patches:
+            patcher.stop()
+        for path, data in self.bytes_before.items():
+            self.assertEqual(path.read_bytes(), data, f"{path.name} was modified")
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_page(self, settings=None, job_queue=None):
+        return self.queue_module.QueuePage(
+            settings=settings if settings is not None else self.settings,
+            job_queue=job_queue,
+        )
+
+
+class ModeSwitcherTests(_QueuePageTestCase):
+    """The ``Convert`` | ``Apply Preset`` | ``Scan Jobs`` switcher."""
+
+    def test_switcher_labels_and_the_scan_jobs_host(self):
+        """Three modes in order; the scan page hosts ScanJobsView."""
+        page = self.page
+        self.assertEqual(
+            [
+                page._mode_buttons[mode].get_label()
+                for mode in self.queue_module.MODES
+            ],
+            ["Convert", "Apply Preset", "Scan Jobs"],
+        )
+        self.assertIs(
+            page._mode_stack.get_child_by_name("scan"), page._scan_jobs_view
+        )
+
+    def test_constructor_takes_job_queue(self):
+        """window.py probes for the ``job_queue`` parameter (issue #103)."""
+        parameters = inspect.signature(
+            self.queue_module.QueuePage.__init__
+        ).parameters
+        self.assertIn("job_queue", parameters)
+        self.assertIn("settings", parameters)
+
+    def test_job_queue_reaches_the_scan_jobs_view(self):
+        """The shared queue is the view's queue, not a private one."""
+        from studio import jobs
+
+        queue = jobs.JobQueue()
+        page = self.make_page(job_queue=queue)
+        self.assertIs(page._scan_jobs_view._job_queue, queue)
+
+    def test_mode_persists_across_a_rebuild(self):
+        """queue_mode survives a QueuePage rebuild (a fresh Settings)."""
+        from studio.settings import Settings
+
+        self.page.set_mode("preset")
+        self.assertEqual(self.settings.get("queue_mode"), "preset")
+        rebuilt = self.make_page(settings=Settings(path=self.settings_path))
+        self.assertEqual(rebuilt.get_mode(), "preset")
+        self.assertTrue(rebuilt._mode_buttons["preset"].get_active())
+
+    def test_unknown_saved_mode_falls_back_to_convert(self):
+        """A corrupt queue_mode never leaves the pane without a body."""
+        from studio.settings import Settings
+
+        self.settings.set("queue_mode", "banana")
+        rebuilt = self.make_page(settings=Settings(path=self.settings_path))
+        self.assertEqual(rebuilt.get_mode(), "convert")
+        self.assertTrue(rebuilt._mode_buttons["convert"].get_active())
+
+
+class ApplyPresetTests(_QueuePageTestCase):
+    """The Apply Preset body (issue #103, decision D7)."""
+
+    def setUp(self):
+        super().setUp()
+        from studio import presets
+
+        presets.save_preset(self.preset_dir, "Warm", [LEVELS])
+        self.page.set_mode("preset")
+
+    def test_n_files_give_n_renders_and_n_sidecars(self):
+        """Three TIFFs in: three renders and three sidecars out."""
+        from studio.recipe import sidecar_path
+
+        for source in (self.src, self.src2, self.src3):
+            self.page._add_preset_file(str(source))
+        results = self.page.apply_preset("Warm", run_sync=True)
+        self.assertEqual(len(results), 3)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(
+            self.page._preset_summary_label.get_text(),
+            'Preset "Warm": 3 of 3 files saved',
+        )
+        for source in (self.src, self.src2, self.src3):
+            edited = self.tmp / f"{source.stem}_edited.tiff"
+            self.assertTrue(edited.is_file())
+            self.assertTrue(sidecar_path(source).is_file())
+        self.assertEqual(len(list(self.tmp.glob("*_edited.tiff"))), 3)
+
+    def test_stop_between_items_is_honest(self):
+        """A stop stops — one real result, the rest never faked."""
+        from studio import edit_io
+        from studio.recipe import sidecar_path
+
+        real_save = edit_io.save_edit
+
+        def save_then_stop(src, recipe, render_file=None):
+            result = real_save(src, recipe, render_file)
+            # The user presses Stop as the first file lands: the stop
+            # must land between files, never mid-file.
+            self.page.request_stop()
+            return result
+
+        for source in (self.src, self.src2, self.src3):
+            self.page._add_preset_file(str(source))
+        with mock.patch("studio.edit_io.save_edit", save_then_stop):
+            results = self.page.apply_preset("Warm", run_sync=True)
+
+        self.assertEqual(len(results), 1, "the stop must not fake results")
+        self.assertTrue(results[0]["ok"], results[0])
+        self.assertEqual(Path(results[0]["path"]), self.src)
+        self.assertEqual(
+            self.page._preset_summary_label.get_text(),
+            "Stopped — 1 of 3 files saved; the file already running finished",
+        )
+        # File one really landed; files two and three were never touched.
+        self.assertTrue((self.tmp / "a_edited.tiff").is_file())
+        self.assertTrue(sidecar_path(self.src).is_file())
+        self.assertFalse((self.tmp / "b_edited.tiff").exists())
+        self.assertFalse(sidecar_path(self.src2).exists())
+        self.assertFalse((self.tmp / "c_edited.tiff").exists())
+        self.assertFalse(sidecar_path(self.src3).exists())
+
+    def test_one_failure_does_not_stop_the_rest(self):
+        """A failure on file two is recorded; files one and three save."""
+        from studio import edit_io
+        from studio.recipe import sidecar_path
+
+        real_save = edit_io.save_edit
+
+        def flaky_save(src, recipe, render_file=None):
+            if Path(src) == self.src2:
+                return {
+                    "ok": False,
+                    "render": None,
+                    "sidecar": None,
+                    "message": "stubbed failure",
+                }
+            return real_save(src, recipe, render_file)
+
+        for source in (self.src, self.src2, self.src3):
+            self.page._add_preset_file(str(source))
+        with mock.patch("studio.edit_io.save_edit", flaky_save):
+            results = self.page.apply_preset("Warm", run_sync=True)
+
+        self.assertEqual(len(results), 3)
+        self.assertEqual(
+            [item["ok"] for item in results], [True, False, True]
+        )
+        self.assertEqual(
+            self.page._preset_summary_label.get_text(),
+            'Preset "Warm": 2 of 3 files saved',
+        )
+        self.assertTrue((self.tmp / "a_edited.tiff").is_file())
+        self.assertTrue((self.tmp / "c_edited.tiff").is_file())
+        self.assertFalse((self.tmp / "b_edited.tiff").exists())
+        self.assertTrue(sidecar_path(self.src).is_file())
+        self.assertFalse(sidecar_path(self.src2).exists())
+
+    def test_non_tiffs_appear_as_skipped(self):
+        """Other files appear in the list as ``Not a TIFF — skipped``."""
+        self.page._add_preset_file(str(self.png))
+        self.page._add_preset_file(str(self.src))
+        self.assertEqual(self.page._preset_queue[0]["tiff"], False)
+        self.assertEqual(
+            self.page._preset_queue[0]["row"].get_subtitle(),
+            "Not a TIFF — skipped",
+        )
+        results = self.page.apply_preset("Warm", run_sync=True)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(
+            self.page._preset_summary_label.get_text(),
+            'Preset "Warm": 1 of 1 files saved',
+        )
+        self.assertFalse((self.tmp / "x_edited.tiff").exists())
+        self.assertTrue((self.tmp / "a_edited.tiff").exists())
+
+    def test_preset_merges_and_settings_file_replaces(self):
+        """Decision D7: a preset merges ops; Settings File… replaces."""
+        from studio import presets
+        from studio.recipe import (
+            Recipe,
+            load_sidecar,
+            save as save_recipe,
+            save_sidecar,
+        )
+
+        presets.save_preset(self.preset_dir, "Warm2", [GRAIN])
+        # A preset MERGES: the file keeps its levels and gains grain.
+        save_sidecar(Recipe(ops=[LEVELS]), self.src)
+        self.page._add_preset_file(str(self.src))
+        results = self.page.apply_preset("Warm2", run_sync=True)
+        self.assertTrue(results[0]["ok"], results[0])
+        self.assertEqual(load_sidecar(self.src)["recipe"].ops, [LEVELS, GRAIN])
+
+        # A settings file REPLACES the whole op set (decision D7).
+        self.page._on_preset_clear(None)
+        save_sidecar(Recipe(ops=[LEVELS]), self.src2)
+        settings_file = self.tmp / "settings_recipe.json"
+        save_recipe(Recipe(ops=[GRAIN]), settings_file)
+        self.page._add_preset_file(str(self.src2))
+        results = self.page.apply_settings_file(
+            str(settings_file), run_sync=True
+        )
+        self.assertTrue(results[0]["ok"], results[0])
+        self.assertEqual(load_sidecar(self.src2)["recipe"].ops, [GRAIN])
+        self.assertEqual(
+            self.page._preset_summary_label.get_text(),
+            'Preset "settings_recipe.json": 1 of 1 files saved',
+        )
+
+    def test_apply_unknown_preset_reports(self):
+        """A missing preset fails in the summary line, never a crash."""
+        self.page._add_preset_file(str(self.src))
+        self.assertEqual(self.page.apply_preset("Gone", run_sync=True), [])
+        self.assertIn("not found", self.page._preset_summary_label.get_text())
+
+
+class ConvertModeTests(_QueuePageTestCase):
+    """Convert mode is today's behaviour, pinned (issue #103)."""
+
+    def test_todays_widgets_and_labels_are_unchanged(self):
+        """The Convert body keeps its pre-switcher widgets and strings."""
+        page = self.page
+        self.assertEqual(page.get_mode(), "convert")
+        self.assertEqual(page._run_button.get_label(), "Run Queue")
+        self.assertEqual(page._list_stack.get_visible_child_name(), "empty")
+        self.assertEqual(page._empty_page.props.title, "Queue is empty")
+        self.assertEqual(
+            sorted(page._adapter_checks), ["darktable", "minilab", "negpy"]
+        )
+        self.assertTrue(page._adapter_checks["negpy"].get_active())
+        self.assertTrue(page._adapter_checks["darktable"].get_active())
+        self.assertFalse(page._run_button.get_sensitive())
+        self.assertTrue(page._run_button.get_tooltip_text())
+
+    def test_queue_entry_shape_is_unchanged(self):
+        """_add_to_queue keeps the {"path", "status", "result"} contract."""
+        self.page._add_to_queue(str(self.src))
+        entry = self.page._queue[0]
+        self.assertEqual(entry["path"], str(self.src))
+        self.assertEqual(entry["status"], "pending")
+        self.assertIsNone(entry["result"])
+        self.assertIn("row", entry)
+        self.assertIn("icon", entry)
+        self.assertEqual(self.page._list_stack.get_visible_child_name(), "list")
+
+    def test_run_queue_behaviour_is_unchanged(self):
+        """Two files through both default adapters: 4/4 succeeded."""
+        calls = []
+
+        def fake_run(adapter, input_path, out_dir, options):
+            calls.append((adapter.name, input_path))
+            return SimpleNamespace(exit_code=0, outputs=[], warnings=[])
+
+        self.page._add_to_queue(str(self.src))
+        self.page._add_to_queue(str(self.src2))
+        self.page._update_run_state()
+        self.assertTrue(self.page._run_button.get_sensitive())
+        with mock.patch.object(
+            self.queue_module, "run_with_recovery", fake_run
+        ):
+            self.page._run_button.emit("clicked")
+            self.assertTrue(wait_until(lambda: not self.page._running))
+        self.assertEqual(len(calls), 4)
+        self.assertEqual(
+            self.page._progress_label.get_text(),
+            "Queue complete: 4/4 conversions succeeded",
+        )
+        for entry in self.page._queue:
+            self.assertEqual(entry["status"], "done")
+            self.assertEqual(
+                sorted(entry["result"]), ["darktable", "negpy"]
+            )
+            for info in entry["result"].values():
+                self.assertEqual(info["status"], "pass")
+                self.assertEqual(info["outputs"], [])
+                self.assertEqual(info["warnings"], [])
+
+    def test_escape_stops_between_conversions(self):
+        """Escape: the conversion in flight finishes, the rest waits."""
+        calls = []
+
+        def fake_run(adapter, input_path, out_dir, options):
+            calls.append(input_path)
+            if len(calls) == 1:
+                self.page.request_stop()  # Escape lands mid-batch
+            return SimpleNamespace(exit_code=0, outputs=[], warnings=[])
+
+        self.page._adapter_checks["darktable"].set_active(False)
+        self.page._add_to_queue(str(self.src))
+        self.page._add_to_queue(str(self.src2))
+        self.page._update_run_state()
+        with mock.patch.object(
+            self.queue_module, "run_with_recovery", fake_run
+        ):
+            self.page._run_button.emit("clicked")
+            self.assertTrue(wait_until(lambda: not self.page._running))
+        self.assertEqual(calls, [str(self.src)])
+        self.assertEqual(
+            self.page._progress_label.get_text(),
+            "Queue stopped — 1/2 conversions ran",
+        )
+        self.assertEqual(self.page._queue[0]["status"], "done")
+        self.assertEqual(self.page._queue[1]["status"], "pending")
+
+
+class EscapeContractTests(_QueuePageTestCase):
+    """``_running`` / ``request_stop()`` keep their meaning (window.py)."""
+
+    def test_request_stop_is_the_panes_one_stop(self):
+        """The flag window._on_action_cancel relies on, and no widgets."""
+        page = self.page
+        page.request_stop()
+        self.assertTrue(page._stop_requested)
+        self.assertFalse(page._progress_bar.get_visible())
+        self.assertFalse(page._preset_progress_bar.get_visible())
+        self.assertFalse(page._running)
+
+    def test_running_and_stop_cover_scan_jobs_mode(self):
+        """Scan Jobs runs count as running; Escape reaches the view."""
+        from studio import jobs
+
+        queue = jobs.JobQueue()
+        queue.add(
+            jobs.ScanJob(
+                name="roll", exposures=[{}], output={"dir": str(self.tmp)}
+            )
+        )
+        page = self.make_page(job_queue=queue)
+        page.set_mode("scan")
+        view = page._scan_jobs_view
+        view.refresh()
+
+        started = threading.Event()
+        release = threading.Event()  # never set: a plain 10 ms poll
+        seen = []
+
+        def fake_run_jobs(queued, stop_check=None, progress=None):
+            started.set()
+            while not (stop_check is not None and stop_check()):
+                release.wait(0.01)
+            seen.append(stop_check is not None and stop_check())
+            return [{"ok": False, "stopped": True, "error": None}]
+
+        with mock.patch.object(jobs, "run_jobs", fake_run_jobs):
+            view._run_button.emit("clicked")
+            self.assertTrue(started.wait(5.0))
+            # window._on_action_cancel's was_running sees this.
+            self.assertTrue(page._running)
+            self.assertTrue(view.is_running())
+            page.request_stop()
+            self.assertTrue(wait_until(lambda: not page._running))
+
+        self.assertEqual(seen, [True], "the stop must reach the batch")
+        self.assertTrue(page._stop_requested)
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Scan jobs stopped — 0 of 1 exposures scanned",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
