@@ -5,6 +5,7 @@ content pages. Scan, Convert, and Export pages are functional;
 Compare is wired to accept results; other pages are placeholders.
 """
 
+import inspect
 from pathlib import Path
 
 import gi
@@ -22,6 +23,7 @@ from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
 from .edit_page import EditPage
+from .. import jobs
 from ..settings import Settings
 
 
@@ -106,6 +108,10 @@ class StudioWindow(Adw.ApplicationWindow):
         self._pages = {}
         self._last_scan_path = None
         self._last_convert_results = None
+        #: One shared queue of scan jobs (issue #103): the Preview
+        #: window's "Add to Scan Jobs" lands here and the Queue pane
+        #: runs it through ``studio.jobs.run_jobs``.
+        self.scan_jobs = jobs.JobQueue()
         self._build_ui()
 
     def _build_ui(self):
@@ -221,7 +227,14 @@ class StudioWindow(Adw.ApplicationWindow):
         elif page_id == "library":
             page = LibraryPage(settings=settings)
         elif page_id == "queue":
-            page = QueuePage(settings=settings)
+            # The Queue pane runs the shared scan-job queue (issue
+            # #103); its job-manager seam takes the queue as
+            # ``job_queue`` (QueuePage's contract). A pane built before
+            # that seam still builds, without the parameter.
+            if "job_queue" in inspect.signature(QueuePage.__init__).parameters:
+                page = QueuePage(settings=settings, job_queue=self.scan_jobs)
+            else:
+                page = QueuePage(settings=settings)
         elif page_id == "compare":
             page = ComparePage()
         elif page_id == "edit":
@@ -404,6 +417,18 @@ class StudioWindow(Adw.ApplicationWindow):
         convert_page = self._pages.get("convert")
         if convert_page and isinstance(convert_page, ConvertPage):
             convert_page.set_input_path(scan_path)
+
+    def add_scan_job(self, job):
+        """Queue one scan job from the Preview window (issue #103).
+
+        The Preview window's "Add to Scan Jobs" button hands over one
+        ``studio.jobs.ScanJob`` snapshot of its ticked exposures; the
+        queue is shared with the Queue pane's scan-jobs mode. The
+        confirmation is a toast on the main overlay, like every other
+        cross-pane notice (issue #56).
+        """
+        self.scan_jobs.add(job)
+        self._show_toast(f'Added "{job.name}" to Scan Jobs')
 
     def on_convert_complete(self, results):
         """Called by ConvertPage — feeds the Compare and Export pages."""

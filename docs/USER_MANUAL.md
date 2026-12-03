@@ -587,6 +587,19 @@ per-exposure error. Like every other archive, the originals are only
 ever copied, never modified. `Scan & Archive` converts and archives;
 it does not tag, rename, or clean up your scans.
 
+**Scan jobs.** `Add to Scan Jobs` queues every ticked exposure as one
+scan job for the job manager — nothing is scanned now. Its tooltip
+says exactly that (`Queue every ticked exposure as one scan job for
+the job manager — nothing is scanned now`) and its screen-reader
+label is `Add to scan jobs`; the button is enabled only while at
+least one exposure is ticked. Queuing takes a SNAPSHOT: the boxes
+and settings are copied into the job, so later edits here never
+change what was queued. The confirmation is the toast `Added
+"{name}" to Scan Jobs`, and the jobs run later in the Queue pane's
+`Scan Jobs` mode (see [Queued scan jobs (the job
+manager)](#queued-scan-jobs-the-job-manager)). Nothing is scanned at
+queue time, and the original scans are never modified.
+
 **Output file naming.** Each exposure lands in the folder of your
 chosen scan output (`Save to…` on the Scan page), one file per
 exposure — `<stem>_exposure01.tiff`, `<stem>_exposure02.tiff`, … —
@@ -768,6 +781,105 @@ pre-checked when available), then `Run Queue`. Files process
 sequentially, each into its own `<scanname>_converted/<adapter>/`
 folder, ending with `Queue complete: X/Y conversions succeeded`. The
 same Recovery settings apply; `Clear Queue` empties the list.
+
+### The Queue pane's three modes
+
+The `Queue` pane starts with a mode switcher under its title:
+`Convert` | `Apply Preset` | `Scan Jobs`. Each button's tooltip —
+also its screen-reader label — is `Switch to Convert`, `Switch to
+Apply Preset` or `Switch to Scan Jobs`. The mode you leave the pane
+in is remembered between sessions (in
+`~/.config/densilume/settings.json`, like the other choices);
+`Convert` is the fallback.
+
+- **`Convert`** is the batch conversion described above, unchanged.
+- **`Apply Preset`** saves every TIFF in its list with one preset or
+  one whole settings file (below).
+- **`Scan Jobs`** runs the scan jobs queued from the Preview window's
+  `Add to Scan Jobs` button (below).
+
+`Stop` works in every mode — and so does `Escape`. Both stop the
+mode that is working, honestly and between items.
+
+### Apply Preset: one recipe for many files
+
+The `Apply Preset` mode saves every TIFF in its list with the same
+settings, without opening the files one by one. The `Preset Files`
+group states the contract: `Apply a preset or a settings file to
+every TIFF in the list.` `Add Files…` (tooltip `Add scan files to the
+preset list`) adds scans to the list and `Clear Queue` (tooltip
+`Remove all files from the preset list`) empties it again; an empty
+list says `Queue is empty` and `Add scan files to apply the preset
+to.` Anything that is not a TIFF is listed with the subtitle `Not a
+TIFF — skipped` and is never applied — only `.tif` and `.tiff`
+files are.
+
+The `Preset` group picks what to apply, and the two choices mean two
+different things:
+
+- The **preset dropdown** (`The preset to apply`) holds your named
+  presets. `Apply Preset` (tooltip `Apply the selected preset to
+  every TIFF in the list`; screen-reader label `Apply preset`)
+  **merges** the preset's ops into each file's saved settings — it
+  adds or replaces, never removes.
+- **`Settings File…`** (tooltip `Apply a whole recipe file to every
+  TIFF in the list`; screen-reader label `Apply a settings file`)
+  opens the `Choose a settings file` dialog (`Recipe files` filter)
+  and applies the picked recipe file as a whole: its ops **replace**
+  the file's entire saved set, dropping the ops the file did not
+  carry.
+
+Either way every TIFF is saved as a new edited copy beside the
+original — never over it — with its settings sidecar, and one file's
+failure is recorded while the rest continue. The status line counts
+the work as `Preset "{name}": {ok} of {total} files saved`. `Stop`
+(tooltip `Stop after the file in progress (it finishes honestly)`;
+screen-reader label `Stop applying`) is honest: the file already
+running finishes, and the summary wording is pinned — every finished
+run reports `Preset "{name}": {ok} of {total} files saved`, while a
+run that stops early reports `Stopped — {ok} of {total} files saved;
+the file already running finished` instead. A stop must say it
+stopped.
+
+### Queued scan jobs (the job manager)
+
+The `Scan Jobs` mode is the home of the jobs queued in the Preview
+window with `Add to Scan Jobs` (see [the preview
+window](#the-preview-window-preview)). Nothing is scanned when you
+queue — the button's tooltip says `Queue every ticked exposure as one
+scan job for the job manager — nothing is scanned now` — and the
+toast `Added "{name}" to Scan Jobs` confirms each job.
+
+The pane lists one row per job: the job's name, subtitled `{n}
+exposure` or `{n} exposures`. With nothing queued it says `No scan
+jobs queued` and `Add ticked exposures from the Preview window to
+queue them here.` `Remove` (tooltip `Remove the highlighted job`;
+screen-reader label `Remove job`) drops the highlighted job, and
+`Run Scan Jobs` (tooltip `Run the queued scan jobs`; screen-reader
+label `Run scan jobs`) runs every queued job in order, exposure by
+exposure.
+
+**Output names never overwrite.** A queued job writes the same
+output names a live scan session writes (see [Named
+batches](#named-batches)), and the numbering never starts over: with
+a batch name it continues after the highest index already on disk —
+a second run never restarts at 001 — and without one, the exposure
+numbers take the first name with no output files. Running the same
+jobs again writes new files and leaves the first run's files
+untouched; the original scans are never modified.
+
+**Stop is honest.** `Stop` (tooltip `Stop after the exposure in
+progress (it finishes honestly)`; screen-reader label `Stop scan
+jobs`) — like `Escape` — lands between exposures: the exposure in
+progress finishes and its files are written. The progress line counts
+`{done} of {total} exposures scanned`, and the summary reports what
+happened: `Scan jobs finished — {ok} of {total} exposures scanned`
+(with `, {failed} failed` added when some failed), `Scan jobs stopped
+— {ok} of {total} exposures scanned` when you stopped it, or `Scan
+jobs failed — {error}`. One exposure's failure is recorded and the
+rest continue. When another scan already owns the scanner, nothing is
+scanned and the summary says `The scanner is busy with another scan`
+— one scanner, one session at a time.
 
 ## Understanding the Compare pane stats
 

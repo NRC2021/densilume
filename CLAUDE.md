@@ -124,6 +124,8 @@ already running always finishes. Keep that "honest stop" wording.
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (PAR-05, #75) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (PAR-05, #75) |
 | `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (PAR-41, #96) |
+| `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (PAR-53, #103) |
+| `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (PAR-53, #103) |
 | `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (PAR-54, #104) |
 
 ### How adjustments work today (the main limitation for parity)

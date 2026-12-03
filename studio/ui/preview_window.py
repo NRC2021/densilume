@@ -71,8 +71,8 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, hdr, layouts, ops, presets, recipe
-from .. import render
+from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
+from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -195,102 +195,11 @@ VIEW_SPLIT_TOOLTIP = "Left half without adjustments, right half with them"
 VIEW_SPLIT_ACCESSIBLE = "Show before and after side by side"
 
 
-def single_frame_output_pattern(directory, base):
-    """One-frame ``acquire.scan_frames`` output pattern for a base name.
-
-    ``scan_frames`` validates that its ``output_pattern`` contains an
-    ``{index}`` field — ``acquire._frame_output_path`` formats the frame
-    number into it and inserts the ``_pN`` pass suffix before the
-    extension. One exposure per call means the frame number is always
-    1, while the naming seam (issues #105/#106) fixes the files at
-    ``<base>.tiff`` / ``<base>_pN.tiff`` — so the ``{index}`` field must
-    render to NOTHING. ``{index!s:.0s}`` does exactly that: ``str(1)``
-    truncated to zero characters (a format spec's precision is a
-    string's maximum length). The pattern therefore passes
-    ``scan_frames``' validation and the pass files land precisely on
-    the naming seam, with no renaming step.
-    """
-    return os.path.join(str(directory), "{index!s:.0s}" + f"{base}.tiff")
-
-
-def adjustment_steps(exposure):
-    """Names of the software adjustments ``exposure`` sets, in order.
-
-    Derived from the exposure's edit recipe
-    (``recipe.exposure_to_recipe``, issue #71), so it always matches
-    :func:`apply_exposure_adjustments`. The order is
-    ``ops.CANONICAL_ORDER``: smart heal -> white balance -> film
-    profile -> levels -> grain reduction -> sharpen. ``levels`` counts
-    only when it differs from the identity ``(0, 1.0, 255)``, so an
-    untouched exposure sets NO adjustments and NO ``_adjusted`` file is
-    produced for it. Raises ValueError on invalid settings.
-    """
-    return ops.step_labels(recipe.exposure_to_recipe(exposure).ops)
-
-
-def apply_exposure_adjustments(image, exposure):
-    """Apply an exposure's software adjustments; return (image, steps).
-
-    The exposure becomes an edit recipe (``recipe.exposure_to_recipe``)
-    whose ops run through ``studio.render.render`` (issue #72). One op is
-    rendered at a time here so this legacy scan path keeps its historical
-    rounding between 8-bit steps; new whole-recipe consumers use LUT fusion.
-    Output remains byte-identical to the pre-recipe code
-    (``tests/test_exposure_golden.py``). Each step runs on a NEW image
-    — the input is never mutated or closed (originals are sacred).
-    Order is ``ops.CANONICAL_ORDER``:
-
-    1. ``adjust.smart_heal`` when ``heal`` (with ``heal_sensitivity``)
-    2. ``adjust.apply_white_balance`` when ``wb_gains``
-    3. ``filmprofiles.apply_profile`` when ``profile``
-    4. ``adjust.levels`` when ``levels`` differs from ``(0, 1.0, 255)``
-    5. ``adjust.reduce_grain`` when ``grain > 0``
-    6. ``adjust.unsharp_mask`` when ``sharpen > 0``
-
-    Returns ``(new_image, steps)`` where ``steps`` lists the applied
-    steps in order. With NO adjustments set the input image is
-    returned alongside ``[]`` and the caller writes NO file. Invalid
-    settings raise ValueError before any step runs.
-    """
-    exposure_recipe = recipe.exposure_to_recipe(exposure)
-    current = image
-    steps = []
-    for op in exposure_recipe.ops:
-        current, applied = render.render(current, recipe.Recipe(ops=[op]))
-        steps.extend(applied)
-    return current, steps
-
-
-def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path, steps):
-    """Write the capture's recipe sidecar and the ``_adjusted`` TIFF (issue #74).
-
-    The sidecar ``<capture>.densilume.json`` is a NEW file; the capture
-    is only read (to hash it). It is written when ``steps`` is non-empty,
-    or when a sidecar from an earlier capture of the same name exists
-    (rewritten so it never describes a previous capture). With steps,
-    ``adjusted_path`` is written with an ImageDescription naming the
-    recipe hash. Returns ``(sidecar_path_or_None, error_or_None)``; a
-    sidecar failure never stops the adjusted file.
-    """
-    existing = recipe.sidecar_path(capture_path)
-    if not steps and not existing.is_file():
-        return None, None
-    sidecar, error = None, None
-    try:
-        rec = recipe.exposure_to_recipe(
-            exposure, source=recipe.source_from_file(capture_path)
-        )
-        sidecar = recipe.save_sidecar(rec, capture_path)
-    except OSError as exc:
-        # Unreadable capture or unwritable folder: keep the adjusted
-        # file; its description still names the settings' hash.
-        rec = recipe.exposure_to_recipe(exposure)
-        error = f"settings not saved: {exc}"
-    if steps:
-        adjusted_image.save(
-            adjusted_path, format="TIFF", description=recipe.image_description(rec)
-        )
-    return sidecar, error
+# The per-exposure pipeline moved to :mod:`studio.jobs` (issue #103).
+# These two names stay here under their historical seam because the
+# golden tests address them on this module.
+adjustment_steps = jobs.adjustment_steps
+single_frame_output_pattern = jobs.single_frame_output_pattern
 
 
 def _source_bounds(source):
@@ -926,6 +835,112 @@ class PreviewWindow(Adw.Window):
         _set_accessible_label(self._scan_archive_button, "Scan and archive")
         self._scan_archive_button.connect("clicked", self._on_scan_archive)
         archive_box.append(self._scan_archive_button)
+
+        # --- Add to Scan Jobs (issue #103) ------------------------------
+        jobs_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sidebar.append(jobs_box)
+
+        self._add_to_scan_jobs_button = Gtk.Button(label="Add to Scan Jobs")
+        self._add_to_scan_jobs_button.set_sensitive(False)
+        self._add_to_scan_jobs_button.set_tooltip_text(
+            "Queue every ticked exposure as one scan job for the job "
+            "manager — nothing is scanned now"
+        )
+        _set_accessible_label(
+            self._add_to_scan_jobs_button, "Add to scan jobs"
+        )
+        self._add_to_scan_jobs_button.connect(
+            "clicked", self._on_add_to_scan_jobs
+        )
+        jobs_box.append(self._add_to_scan_jobs_button)
+
+        # Sensitive only while at least one exposure is ticked (issue
+        # #103). The tick boxes are rebuilt with the exposure rows and
+        # their toggles never reach the canvas, so the button re-binds
+        # each tick box once and re-checks the whole list on every
+        # toggle and every exposure-list change.
+        previous_exposures_changed = self._canvas.on_exposures_changed
+
+        def exposures_changed_with_scan_jobs():
+            if previous_exposures_changed is not None:
+                previous_exposures_changed()
+            self._sync_add_to_scan_jobs_button()
+
+        self._canvas.on_exposures_changed = exposures_changed_with_scan_jobs
+        self._sync_add_to_scan_jobs_button()
+
+    def _sync_add_to_scan_jobs_button(self):
+        """Keep "Add to Scan Jobs" sensitive only while a box is ticked.
+
+        Tick boxes live in rebuilt exposure rows and their toggles
+        never reach the canvas, so each tick box is bound once (a
+        private marker) and the whole list is re-checked on every
+        toggle and every exposure-list change (issue #103).
+        """
+        ticked = False
+        for entry in self._exposure_rows:
+            check = entry["check"]
+            if not getattr(check, "_scan_jobs_toggle_bound", False):
+                check._scan_jobs_toggle_bound = True
+                check.connect(
+                    "toggled",
+                    lambda _check: self._sync_add_to_scan_jobs_button(),
+                )
+            ticked = ticked or bool(check.get_active())
+        self._add_to_scan_jobs_button.set_sensitive(ticked)
+
+    def _on_add_to_scan_jobs(self, button):
+        """Queue the ticked exposures as one scan job (issue #103).
+
+        A SNAPSHOT: the ticked exposure dicts (box, capture settings,
+        adjustments) are deep-copied into one ``studio.jobs.ScanJob``
+        whose output mirrors what "Scan Selected Exposures…" would use
+        now — later edits here never change the queued job. The job is
+        handed to the main window through the root window the Scan page
+        already binds for scan completion (the window this one is
+        transient for — the same root ``ScanPage._route_outputs`` finds
+        for ``on_scan_complete``), duck-typed exactly like that route.
+        Nothing is scanned now.
+        """
+        selected = [
+            exposure
+            for exposure in self._canvas.exposures
+            if exposure.get("checked")
+        ]
+        if not selected:
+            return
+        output_path = Path(
+            str(
+                self._scan_config.get("output_path")
+                or "/tmp/densilume_scan.tiff"
+            )
+        )
+        batch_name = sanitize_batch_name(
+            self._scan_config.get("batch_name") or ""
+        )
+        if batch_name:
+            # Named batch (issue #105): its own folder next to the
+            # chosen output path — same layout as the scan session.
+            out_dir = output_path.parent / batch_name
+        else:
+            out_dir = output_path.parent
+        job = jobs.ScanJob(
+            name=batch_name or output_path.stem or "scan",
+            exposures=selected,
+            output={
+                "dir": str(out_dir),
+                "depth": self._scan_config.get("depth_id") or "8",
+                "batch_name": batch_name,
+                "resolution": int(
+                    self._scan_config.get("resolution") or 400
+                ),
+                "source": self._scan_config.get("source") or "Flatbed",
+                "film_type": self._scan_config.get("film_type"),
+            },
+        )
+        root = self.get_transient_for()
+        if root is not None and hasattr(root, "add_scan_job"):
+            root.add_scan_job(job)
 
     def _build_status_bar(self, outer):
         bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -2123,40 +2138,26 @@ class PreviewWindow(Adw.Window):
         self, selected, out_dir, stem, depth_id, resolution, source,
         film_type, bounds, batch_name="", post=None,
     ):
-        """Background thread: one ``acquire.scan_frame`` call per pass.
+        """Background thread: one ``studio.jobs.run_exposure`` per item.
 
-        Per the plan correction for issue #46 the loop drives
-        ``acquire.scan_frame`` per exposure per pass so every exposure
-        carries its own brightness/contrast; naming, ``_pN`` pass
-        suffixes, the stop check and progress are managed here. The
-        stop flag is checked before every pass/exposure: the scan in
-        progress finishes, the stop lands between items. One
+        The per-exposure body (capture per pass, multi-pass merge,
+        multi-sampling, software adjustments and depth conversion)
+        moved to :mod:`studio.jobs` (issue #103) so the job manager can
+        reuse it. This worker keeps the session: the naming seam
+        (issue #105 batches or ``{stem}_exposureNN``), the honest stop
+        between items (the scan in progress finishes, the stop lands
+        between items), the per-exposure records, and — for
+        Scan & Archive (issue #105) — the ``post`` step. One
         exposure's failure is recorded and the rest continue.
 
-        Issue #55 adds the per-exposure software adjustments: after
-        the capture (or multi-pass merge) each exposure's adjustments
-        run in the fixed order and are written to a NEW
-        ``{stem}_exposureNN_adjusted.tiff`` — the captures stay
-        untouched and the adjusted file feeds the depth conversion.
+        The scanner is a SESSION lock (issue #103): the whole loop
+        holds ``jobs.SCANNER_LOCK``, gaps between exposures included,
+        exactly as ``jobs.run_jobs`` holds it for a batch — so no other
+        scan slips in mid-session. A session that finds it held scans
+        NOTHING and every item reports ``jobs.SCANNER_BUSY_ERROR``.
 
-        Issue #105 adds named batches: with ``batch_name`` set the
-        files are ``<name>_NNN.tiff`` plus the same suffixes in
-        ``out_dir`` (the batch folder), one persistent counter index
-        per exposure reserved at write time. ``post`` (Scan & Archive)
-        optionally converts and archives the finished scans after the
-        loop — its failures land in ``errors`` and never lose a scan.
-
-        Issue #106 adds multi-sampling: when the exposure sets
-        ``multisample`` (2/4/8) it SUPERSEDES multi-pass (stale
-        multipass values are hard-ignored and their controls greyed
-        out) — one ``acquire.scan_frames`` call captures N passes at
-        IDENTICAL settings into ``<base>_p1.._pN.tiff`` and
-        ``hdr.average_passes`` merges them into the session's
-        ``target_path`` (the same seam multi-pass merges into). The
-        merge report (per-pass alignment + noise estimate) lands in
-        the session info as ``"multisample"`` entries; no sidecar
-        files are written. With ``multisample`` unset every behavior
-        is byte-identical to before.
+        Issue: https://github.com/NRC2021/densilume/issues/55
+        Issue: https://github.com/NRC2021/densilume/issues/103
         """
         outputs = []
         output_nns = []
@@ -2168,6 +2169,11 @@ class PreviewWindow(Adw.Window):
         multipass_used = False
         total = len(selected)
 
+        # Session lock (issue #103): held for the WHOLE loop — the
+        # gaps between exposures included — so a concurrent scan cannot
+        # slip in mid-session. Taken before the first item and released
+        # after the last one (the post step touches no scanner).
+        acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2175,202 +2181,52 @@ class PreviewWindow(Adw.Window):
                 if self._stop_requested:
                     stopped = True
                     break
-                mm = mm_to_scan_area_v2(exposure.get("mm"), bounds)
-                brightness = int(exposure.get("brightness") or 0)
-                contrast = int(exposure.get("contrast") or 0)
-                multisample = exposure.get("multisample")
-                if multisample is not None:
-                    # Multi-sampling supersedes multi-pass (issue #106)
-                    # — stale multipass values are hard-ignored.
-                    multipass = None
-                else:
-                    multipass = exposure.get("multipass")
-
-                if batch_name:
-                    # Named batch (issue #105): one persistent index
-                    # per exposure, reserved at write time.
-                    base = batch_base_name(
-                        batch_name, self._reserve_batch_index(batch_name)
-                    )
-                else:
-                    base = f"{stem}_exposure{nn:02d}"
-                final_path = os.path.join(out_dir, f"{base}.tiff")
-                if depth_id != "8":
-                    # Same convention as the single-scan flow: the
-                    # 8-bit product keeps a _capture8 name and the
-                    # deep file takes the exposure's final name.
-                    target_path = os.path.join(
-                        out_dir, f"{base}_capture8.tiff"
-                    )
-                else:
-                    target_path = final_path
-
-                try:
-                    if multisample is not None:
-                        # Noise reduction by averaging N identical
-                        # passes (issue #106): ONE scan_frames call
-                        # captures all N passes at identical settings
-                        # (the compact int form when contrast is 0),
-                        # and the naming seam keeps <base>_p1.._pN.tiff.
-                        pass_count = int(multisample)
-                        pass_spec = (
-                            brightness
-                            if contrast == 0
-                            else {"brightness": brightness, "contrast": contrast}
+                if acquired:
+                    if batch_name:
+                        # Named batch (issue #105): one persistent index
+                        # per exposure, reserved at write time.
+                        base = batch_base_name(
+                            batch_name, self._reserve_batch_index(batch_name)
                         )
-                        GLib.idle_add(
-                            self.set_status,
-                            f"Scanning exposure {nn} of {total} — "
-                            f"{pass_count} passes for noise reduction…",
-                        )
-                        outcome = acquire.scan_frames(
-                            [mm],
-                            single_frame_output_pattern(out_dir, base),
-                            passes=tuple(pass_spec for _ in range(pass_count)),
-                            resolution=resolution,
-                            source=source,
-                            film_type=film_type,
-                            stop_check=lambda: self._stop_requested,
-                        )
-                        frame = (outcome.get("frames") or [{}])[0]
-                        if frame.get("error"):
-                            if (
-                                frame["error"] == "cancelled"
-                                or outcome.get("stopped")
-                            ):
-                                stopped = True
-                                break
-                            errors.append(
-                                (nn, f"scan failed: {frame.get('error')}")
-                            )
-                            continue
-                        scanned = list(frame.get("files") or [])
-                        if len(scanned) != pass_count:
-                            errors.append(
-                                (
-                                    nn,
-                                    f"scan wrote {len(scanned)} of "
-                                    f"{pass_count} passes",
-                                )
-                            )
-                            continue
                     else:
-                        if multipass is not None:
-                            pass_paths = (
-                                os.path.join(out_dir, f"{base}_p1.tiff"),
-                                os.path.join(out_dir, f"{base}_p2.tiff"),
-                            )
-                            pass_settings = (
-                                (brightness, contrast),
-                                (brightness + int(multipass), contrast),
-                            )
-                        else:
-                            pass_paths = (target_path,)
-                            pass_settings = ((brightness, contrast),)
-
-                        scanned = []
-                        for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
-                            if self._stop_requested:
-                                stopped = True
-                                break
-                            GLib.idle_add(
-                                self.set_status,
-                                f"Scanning exposure {nn} of {total}…",
-                            )
-                            acquire.scan_frame(
-                                pass_path,
-                                mm,
-                                pass_b,
-                                contrast=pass_c,
-                                resolution=resolution,
-                                source=source,
-                                film_type=film_type,
-                            )
-                            scanned.append(pass_path)
-                    if stopped:
-                        break
-
-                    if multisample is not None:
-                        average = hdr.average_passes(
-                            scanned, target_path, mode="mean"
-                        )
-                        if not average.get("success"):
-                            errors.append(
-                                (nn, f"merge failed: {average.get('error')}")
-                            )
-                            continue
-                        multisample_reports.append(
-                            {"exposure": nn, **(average.get("report") or {})}
-                        )
-                    elif multipass is not None:
-                        merge = hdr.merge_passes(scanned, target_path)
-                        if not merge.get("success"):
-                            errors.append(
-                                (nn, f"merge failed: {merge.get('error')}")
-                            )
-                            continue
-                        multipass_used = True
-
-                    # Software adjustments (issue #55) — NEW file, the
-                    # capture is never modified.
-                    adjusted_path = None
-                    steps = []
-                    with Image.open(target_path) as im:
-                        im.load()
-                        adjusted_image, steps = apply_exposure_adjustments(
-                            im, exposure
-                        )
-                    if steps:
-                        adjusted_path = os.path.join(
-                            out_dir, f"{base}_adjusted.tiff"
-                        )
-                    _sidecar, sidecar_error = write_adjusted_outputs(
+                        base = f"{stem}_exposure{nn:02d}"
+                    result = jobs._run_exposure(
                         exposure,
-                        target_path,
-                        adjusted_image,
-                        adjusted_path or os.path.join(out_dir, f"{base}_adjusted.tiff"),
-                        steps,
+                        out_dir,
+                        base,
+                        {
+                            "depth": depth_id,
+                            "resolution": resolution,
+                            "source": source,
+                            "film_type": film_type,
+                            "index": nn,
+                            "total": total,
+                        },
+                        lambda: self._stop_requested,
+                        lambda text: GLib.idle_add(self.set_status, text),
                     )
-                    if sidecar_error:
-                        errors.append((nn, sidecar_error))
-                    captures.append((exposure, target_path))
-                    pipeline_input = adjusted_path or target_path
-
-                    if depth_id != "8":
-                        conversion = depth.convert_depth(
-                            pipeline_input, final_path, depth_id
-                        )
-                        if not conversion.get("success"):
-                            errors.append(
-                                (
-                                    nn,
-                                    f"depth conversion failed: "
-                                    f"{conversion.get('error')} — the 8-bit "
-                                    f"capture is preserved at {target_path}",
-                                )
-                            )
-                            continue
-
-                    if depth_id != "8":
-                        outputs.append(final_path)
-                    else:
-                        outputs.append(pipeline_input)
+                else:
+                    # Another session holds the scanner: this session
+                    # scans NOTHING and every item reports the same
+                    # honest busy error.
+                    result = jobs.busy_result()
+                if result.get("stopped"):
+                    stopped = True
+                    break
+                if result.get("capture"):
+                    captures.append((exposure, result["capture"]))
+                if result.get("multisample") is not None:
+                    multisample_reports.append(result["multisample"])
+                if result.get("multipass"):
+                    multipass_used = True
+                if result.get("sidecar_error"):
+                    errors.append((nn, result["sidecar_error"]))
+                if result.get("error"):
+                    errors.append((nn, result["error"]))
+                if result.get("ok"):
+                    outputs.append(result["files"][0])
                     output_nns.append(nn)
-                    summary = (
-                        f"exposure {nn}: brightness {brightness:+d}, "
-                        f"contrast {contrast:+d}"
-                    )
-                    if multisample is not None:
-                        summary += (
-                            f", noise reduction: averaged {pass_count} passes"
-                        )
-                    elif multipass is not None:
-                        summary += f", multi-pass offset {int(multipass):+d}"
-                    if steps:
-                        summary += ", adjustments: " + ", ".join(steps)
-                    settings_used.append(summary)
-                except Exception as exc:  # one failure never stops the rest
-                    errors.append((nn, str(exc)))
+                    settings_used.append(result["summary"])
         except Exception as exc:  # session-level safety net
             GLib.idle_add(
                 self._exposure_session_done,
@@ -2389,6 +2245,9 @@ class PreviewWindow(Adw.Window):
                 },
             )
             return
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): convert (optional) + archive
         # each finished scan. Failures never lose the scans — they are

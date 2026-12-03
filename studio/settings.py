@@ -47,7 +47,7 @@ DEFAULTS = {
     "batch_counters": {},     # batch name -> last reserved index
     # Edit/Queue page seams (issue #75).
     "guide_dismissed": False,  # the one-time guide was dismissed for good
-    "queue_mode": "convert",   # queue processing mode ("convert" today)
+    "queue_mode": "convert",   # queue pane mode: convert | preset | scan
 }
 
 

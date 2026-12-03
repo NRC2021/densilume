@@ -59,6 +59,7 @@ densilume/
 │   ├── recipe_edit.py    # Recipe history/clipboard + op merge for the Edit pane (issue #75)
 │   ├── presets.py        # Named setting presets (~/.config/densilume/presets; issue #75)
 │   ├── edit_io.py        # Edit-pane open/save/batch; never overwrites (issue #75)
+│   ├── jobs.py           # Scan-job core: ScanJob, JobQueue, run_jobs + SCANNER_LOCK (issue #103)
 │   ├── guide_steps.py    # Guided-edit step model: STEPS + GuideState (issue #104)
 │   ├── *_venv_script.py  # Run BY the filmscan venv as subprocesses; never imported
 │   ├── export.py         # Export/archive module
@@ -82,6 +83,7 @@ densilume/
 │       ├── compare_page.py
 │       ├── export_page.py
 │       ├── queue_page.py
+│       ├── scan_jobs_view.py    # Scan Jobs pane body: run/stop queued scan jobs (issue #103)
 │       ├── calibration_page.py
 │       ├── edit_page.py          # Edit pane: existing TIFFs, undo/redo (issue #75)
 │       ├── recipe_toolbar.py    # Copy/paste/presets toolbar (issue #75)
