@@ -380,7 +380,15 @@ class RecipePathGoldenTests(_GoldenMixin, unittest.TestCase):
     steps = staticmethod(recipe_path_steps)
 
     def test_matrix_covers_every_step_and_changes_pixels(self):
-        """Guards the guard: the matrix exercises all six ops for real."""
+        """Guards the guard: the matrix exercises all six legacy ops.
+
+        Owner-authorized improv (2026-12-03, prep for PAR-10..36): the
+        expectation used to be EVERY ``ops.REGISTRY`` label. That is
+        impossible once the tone/colour/negative round registers more
+        ops -- the frozen legacy path above can only ever emit the six
+        pre-recipe steps. The oracle bytes are untouched; only this
+        coverage guard changed, and it now pins the legacy six.
+        """
         image = scene_rgb()
         seen = set()
         for _label, exposure in MATRIX:
