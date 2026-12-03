@@ -120,6 +120,8 @@ already running always finishes. Keep that "honest stop" wording.
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (PAR-05, #75) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (PAR-05, #75) |
+| `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (PAR-53, #103) |
+| `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (PAR-53, #103) |
 
 ### How adjustments work today (the main limitation for parity)
 
