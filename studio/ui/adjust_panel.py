@@ -152,8 +152,13 @@ class AdjustmentPanel(Gtk.Box):
         return True
 
     def set_source_image(self, image):
-        """Feed the levels histogram (a PIL image or None); never emits."""
-        self.tools["levels"].set_source_image(image)
+        """Feed every tool that measures the source (the levels
+        histogram, the adaptive-contrast Auto suggestion); never
+        emits."""
+        for tool in self.tools.values():
+            setter = getattr(tool, "set_source_image", None)
+            if setter is not None:
+                setter(image)
 
     def set_description(self, text):
         """The group's description line."""

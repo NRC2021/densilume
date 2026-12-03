@@ -1,0 +1,201 @@
+"""Adaptive contrast tool: shadow lift, highlight compression, local
+contrast (issue #85, PAR-18).
+
+The ``Auto`` suggestion button (decision P3) measures the preview's
+luma percentiles through ``studio.ops.adaptive_contrast.suggest_params``
+and writes the resulting explicit numbers into the rows — an
+informational ``auto_clip_pct`` records the clip percentage it used.
+Nothing analyses an image at render time.
+
+The ``Local contrast`` note names the path that runs: CLAHE in the
+filmscan venv when it is available, otherwise the labelled in-process
+PIL fallback — the fallback is never silent (issue #85).
+
+Issue: https://github.com/NRC2021/densilume/issues/85
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
+
+from ... import venv_worker  # noqa: E402
+from ...ops import adaptive_contrast  # noqa: E402
+from ._common import Tool, set_accessible_label  # noqa: E402
+
+#: Which local-contrast path runs, by filmscan-venv availability.
+VENV_NOTE = "Local contrast runs as CLAHE in the filmscan venv."
+FALLBACK_NOTE = (
+    "Local contrast: PIL fallback — the filmscan venv is unavailable."
+)
+
+#: The Auto row before a source image has been measured.
+AUTO_IDLE_SUBTITLE = "From the preview's luma percentiles — writes explicit values"
+
+
+class AdaptiveContrastTool(Tool):
+    OP_ID = "adaptive_contrast"
+
+    def __init__(self, on_changed):
+        super().__init__(on_changed)
+        self._source = None
+        self._auto_clip_pct = 0.0
+
+        self.auto_row = Adw.ActionRow(title="Auto suggestion")
+        self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
+        self.auto_row.set_tooltip_text(
+            "Suggest shadow lift and highlight compression from this "
+            "preview's luma percentiles"
+        )
+        self.auto_button = Gtk.Button(label="Auto")
+        self.auto_button.set_valign(Gtk.Align.CENTER)
+        self.auto_button.set_tooltip_text(
+            "Measure the preview's luma percentiles and write explicit values"
+        )
+        set_accessible_label(self.auto_button, "Auto contrast suggestion")
+        self.auto_button.connect("clicked", self._on_auto)
+        self.auto_button.set_sensitive(False)
+        self.auto_row.add_suffix(self.auto_button)
+
+        self.shadow_row = Adw.SpinRow(title="Shadow lift")
+        self.shadow_row.set_adjustment(
+            Gtk.Adjustment(
+                value=0, lower=0, upper=1,
+                step_increment=0.05, page_increment=0.2, page_size=0,
+            )
+        )
+        self.shadow_row.set_digits(2)
+        self.shadow_row.set_subtitle("Raise dark areas (0 = off)")
+        self.shadow_row.set_tooltip_text("Shadow lift, 0 to 1")
+        set_accessible_label(self.shadow_row, "Shadow lift")
+        self.shadow_row.connect("notify::value", lambda row, param: self._emit())
+
+        self.highlight_row = Adw.SpinRow(title="Highlight compression")
+        self.highlight_row.set_adjustment(
+            Gtk.Adjustment(
+                value=0, lower=0, upper=1,
+                step_increment=0.05, page_increment=0.2, page_size=0,
+            )
+        )
+        self.highlight_row.set_digits(2)
+        self.highlight_row.set_subtitle("Hold back bright areas (0 = off)")
+        self.highlight_row.set_tooltip_text("Highlight compression, 0 to 1")
+        set_accessible_label(self.highlight_row, "Highlight compression")
+        self.highlight_row.connect(
+            "notify::value", lambda row, param: self._emit()
+        )
+
+        self.radius_row = Adw.SpinRow(title="Mask radius")
+        self.radius_row.set_adjustment(
+            Gtk.Adjustment(
+                value=64, lower=1, upper=500,
+                step_increment=8, page_increment=64, page_size=0,
+            )
+        )
+        self.radius_row.set_digits(0)
+        self.radius_row.set_subtitle("Blurred-luminance mask radius in pixels")
+        self.radius_row.set_tooltip_text(
+            "Radius of the blurred luminance mask, 1 to 500 pixels"
+        )
+        set_accessible_label(self.radius_row, "Mask radius")
+        self.radius_row.connect("notify::value", lambda row, param: self._emit())
+
+        self.local_row = Adw.SpinRow(title="Local contrast")
+        self.local_row.set_adjustment(
+            Gtk.Adjustment(
+                value=0, lower=0, upper=1,
+                step_increment=0.05, page_increment=0.2, page_size=0,
+            )
+        )
+        self.local_row.set_digits(2)
+        self.local_row.set_subtitle("Local-contrast strength (0 = off)")
+        self.local_row.set_tooltip_text("Local contrast, 0 to 1")
+        set_accessible_label(self.local_row, "Local contrast")
+        self.local_row.connect("notify::value", self._on_local_changed)
+
+        self.note_label = Gtk.Label(
+            label=VENV_NOTE if venv_worker.available() else FALLBACK_NOTE
+        )
+        self.note_label.add_css_class("dim-label")
+        self.note_label.set_wrap(True)
+        self.note_label.set_halign(Gtk.Align.START)
+        self.note_label.set_visible(False)
+
+        self.rows = [
+            self.auto_row,
+            self.shadow_row,
+            self.highlight_row,
+            self.radius_row,
+            self.local_row,
+            self.note_label,
+        ]
+
+    # --- source image (the Auto button's input) --------------------------
+
+    def set_source_image(self, image):
+        """Store the preview crop ``Auto`` measures; never emits."""
+        self._source = image
+        self.auto_button.set_sensitive(image is not None)
+
+    def _on_auto(self, button):
+        if self._source is None:
+            return
+        try:
+            suggested = adaptive_contrast.suggest_params(self._source)
+        except ValueError:
+            return
+        self._loading = True
+        try:
+            self.shadow_row.set_value(suggested["shadow_lift"])
+            self.highlight_row.set_value(suggested["highlight_comp"])
+            self.radius_row.set_value(suggested["mask_radius"])
+            self._auto_clip_pct = suggested["auto_clip_pct"]
+            self._refresh_auto_subtitle()
+        finally:
+            self._loading = False
+        self._emit()
+
+    def _refresh_auto_subtitle(self):
+        if self._auto_clip_pct > 0.0:
+            self.auto_row.set_subtitle(
+                f"Clip {self._auto_clip_pct:g}% — wrote explicit values"
+            )
+        else:
+            self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
+
+    def _on_local_changed(self, row, param):
+        self.note_label.set_visible(float(row.get_value()) > 0.0)
+        self._emit()
+
+    # --- recipe I/O -------------------------------------------------------
+
+    def set_params(self, params):
+        self._loading = True
+        try:
+            values = params or {}
+            self.shadow_row.set_value(float(values.get("shadow_lift", 0.0)))
+            self.highlight_row.set_value(float(values.get("highlight_comp", 0.0)))
+            self.radius_row.set_value(float(values.get("mask_radius", 64)))
+            self.local_row.set_value(float(values.get("local_contrast", 0.0)))
+            self._auto_clip_pct = float(values.get("auto_clip_pct", 0.0))
+            self._refresh_auto_subtitle()
+            self.note_label.set_visible(float(self.local_row.get_value()) > 0.0)
+        finally:
+            self._loading = False
+
+    def _params(self):
+        shadow = float(self.shadow_row.get_value())
+        highlight = float(self.highlight_row.get_value())
+        local = float(self.local_row.get_value())
+        if shadow == 0.0 and highlight == 0.0 and local == 0.0:
+            return None
+        params = {
+            "shadow_lift": shadow,
+            "highlight_comp": highlight,
+            "mask_radius": int(round(self.radius_row.get_value())),
+            "local_contrast": local,
+        }
+        if self._auto_clip_pct > 0.0:
+            params["auto_clip_pct"] = self._auto_clip_pct
+        return params

@@ -1,0 +1,562 @@
+"""Issue #85 (PAR-18): adaptive contrast — shadow lift, highlight
+compression, local contrast.
+
+Headless and scanner-free. The op contract, the issue's acceptance
+criterion (shadow mean rises, clipped highlights do not increase,
+midtone neutrality preserved) and the Auto suggestion (decision P3) run
+everywhere; the venv parity and CLAHE tests are guarded with
+``@unittest.skipUnless(venv_worker.available(), ...)``; the panel tests
+use the display canary of ``tests/test_adjust_panel.py``.
+
+Parity tolerance, stated: the two tone implementations use independent
+box approximations of the same Gaussian blur and independent luma
+roundings, so they agree to within ``PARITY_TOLERANCE`` levels per
+channel. Measured worst case across hard-edge, noise and gradient
+fixtures is 1; the tolerance keeps one level of headroom. The local
+``local_contrast > 0`` stage is deliberately NOT part of the parity
+claim: the venv runs CLAHE, the fallback runs an unsharp — two
+different algorithms, and the UI labels which one ran.
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_adaptive_contrast -v
+"""
+
+import hashlib
+import random
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image, ImageDraw
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import studio.ops as ops
+import studio.ops.adaptive_contrast as ac
+import studio.render as render_module
+import studio.venv_worker as venv_worker
+from studio.recipe import Recipe
+
+NEEDS_VENV = unittest.skipUnless(
+    venv_worker.available(), "filmscan venv unavailable"
+)
+
+#: Non-identity, tone-only params shared by the tests.
+ACTIVE = {
+    "shadow_lift": 0.6,
+    "highlight_comp": 0.6,
+    "mask_radius": 24,
+    "local_contrast": 0.0,
+}
+
+#: Stated per-channel parity tolerance between the PIL op and the venv
+#: worker's ``adaptive_contrast`` operation (see the module docstring).
+PARITY_TOLERANCE = 2
+
+#: Stated tolerance for midtone neutrality: the squared gates keep the
+#: drift of a 110..165 band to a few levels even at full strength.
+MIDTONE_TOLERANCE = 4.0
+
+
+def tone_fixture(width=160, height=120):
+    """Dark / midtone / bright thirds with a clipped patch.
+
+    Large uniform blocks so the blurred mask follows the region rather
+    than the noise: the shadows sit in a dark neighbourhood (they
+    lift), the clipped patch sits in a bright neighbourhood (it
+    compresses), and the middle band sits among midtones (it stays
+    neutral). Grey pixels keep r == g == b so one channel reads the
+    whole story.
+    """
+    image = Image.new("RGB", (width, height))
+    px = image.load()
+    for y in range(height):
+        for x in range(width):
+            if x < width // 3:
+                value = 14 + (x * 20) // (width // 3)
+            elif x < 2 * width // 3:
+                value = 118 + ((x - width // 3) * 40) // (width // 3)
+            else:
+                value = 205 + ((x - 2 * width // 3) * 35) // (
+                    width - 2 * width // 3
+                )
+                if y < height // 4 and x >= 5 * width // 6:
+                    value = 255
+            px[x, y] = (value, value, value)
+    return image
+
+
+def checker_fixture(size=(128, 96)):
+    """Hard black/white blocks — the worst case for blur mismatches."""
+    image = Image.new("RGB", size, (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, size[0] // 2 - 1, size[1] // 2 - 1], fill=(0, 0, 0))
+    draw.rectangle(
+        [size[0] // 2, size[1] // 2, size[0] - 1, size[1] - 1], fill=(0, 0, 0)
+    )
+    return image
+
+
+def noise_fixture(size=(96, 72), seed=7):
+    """Seeded RGB noise."""
+    rng = random.Random(seed)
+    image = Image.new("RGB", size)
+    image.putdata(
+        [
+            (rng.randrange(256), rng.randrange(256), rng.randrange(256))
+            for _ in range(size[0] * size[1])
+        ]
+    )
+    return image
+
+
+def max_channel_diff(left, right):
+    """Largest per-sample difference between two same-sized images."""
+    return max(abs(a - b) for a, b in zip(left.tobytes(), right.tobytes()))
+
+
+class OpContractTests(unittest.TestCase):
+    """The registry contract every op must honour (P4: version 1)."""
+
+    def test_defaults_are_valid_and_identity(self):
+        params = ac.validate({})
+        self.assertEqual(list(params), [p.name for p in ac.PARAMS])
+        self.assertTrue(ac.is_identity({}))
+        for image in (tone_fixture(), tone_fixture().convert("L")):
+            with self.subTest(mode=image.mode):
+                before = image.tobytes()
+                out = ac.apply_pil(image, params)
+                self.assertIsNot(out, image)
+                self.assertEqual(out.mode, image.mode)
+                self.assertEqual(out.size, image.size)
+                self.assertEqual(out.tobytes(), before)
+                self.assertEqual(image.tobytes(), before)
+
+    def test_bad_params_raise_value_error(self):
+        image = tone_fixture()
+        cases = [
+            [],
+            None,
+            {"bogus": 1},
+            {"shadow_lift": 1.5},
+            {"shadow_lift": -0.1},
+            {"shadow_lift": True},
+            {"shadow_lift": "x"},
+            {"highlight_comp": 2.0},
+            {"mask_radius": 0},
+            {"mask_radius": 501},
+            {"mask_radius": 1.5},
+            {"mask_radius": True},
+            {"local_contrast": -1},
+            {"auto_clip_pct": 11},
+        ]
+        for params in cases:
+            with self.subTest(params=params):
+                with self.assertRaises(ValueError):
+                    ac.validate(params)
+                with self.assertRaises(ValueError):
+                    ac.apply_pil(image, params)
+                with self.assertRaises(ValueError):
+                    ac.is_identity(params)
+
+    def test_registered_spatial_op_without_a_lut(self):
+        """Spatial by design: no ``lut()``, canonical slot, order-checked."""
+        self.assertIs(ops.get("adaptive_contrast"), ac)
+        self.assertFalse(hasattr(ac, "lut"))
+        self.assertEqual(ac.VERSION, 1)
+        ops.check_order(["levels", "adaptive_contrast", "grain"])
+        with self.assertRaises(ValueError):
+            ops.check_order(["adaptive_contrast", "levels"])
+        self.assertEqual(
+            ops.step_labels([{"op": "adaptive_contrast", "v": 1}]),
+            ["adaptive contrast"],
+        )
+
+    def test_active_params_change_pixels_and_inputs_stay_intact(self):
+        image = tone_fixture()
+        before = image.tobytes()
+        out = ac.apply_pil(image, ACTIVE)
+        self.assertIsNot(out, image)
+        self.assertNotEqual(out.tobytes(), before)
+        self.assertEqual(image.tobytes(), before)
+
+    def test_original_file_on_disk_is_byte_identical(self):
+        scratch = Path(tempfile.mkdtemp(prefix="ac-tests-"))
+        self.addCleanup(shutil.rmtree, scratch, True)
+        path = scratch / "original.tiff"
+        tone_fixture().save(path, format="TIFF")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        with Image.open(path) as image:
+            out = ac.apply_pil(image, ACTIVE)
+        self.assertIsNotNone(out)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_render_runs_it_as_a_spatial_step(self):
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **ACTIVE}])
+        out, steps = render_module.render(tone_fixture(), recipe)
+        self.assertEqual(steps, ["adaptive contrast"])
+        identity, identity_steps = render_module.render(
+            tone_fixture(), Recipe(ops=[])
+        )
+        self.assertEqual(identity_steps, [])
+
+
+class AcceptanceTests(unittest.TestCase):
+    """Issue #85 criterion 1, with every tolerance stated."""
+
+    def setUp(self):
+        self.image = tone_fixture()
+        self.before = list(self.image.getdata())
+        self.after = list(ac.apply_pil(self.image, ACTIVE).getdata())
+        self.shadow_idx = [
+            i for i, pixel in enumerate(self.before) if pixel[0] < 64
+        ]
+        self.mid_idx = [
+            i for i, pixel in enumerate(self.before) if 110 <= pixel[0] <= 165
+        ]
+        self.clipped_before = sum(1 for p in self.before if p[0] == 255)
+        self.clipped_after = sum(1 for p in self.after if p[0] == 255)
+
+    def _mean(self, values, positions):
+        return sum(values[i][0] for i in positions) / len(positions)
+
+    def test_fixture_has_all_three_regions(self):
+        """Guards the fixture itself: every claim below needs pixels."""
+        self.assertTrue(self.shadow_idx)
+        self.assertTrue(self.mid_idx)
+        self.assertGreater(self.clipped_before, 0)
+
+    def test_shadow_mean_rises(self):
+        before = self._mean(self.before, self.shadow_idx)
+        after = self._mean(self.after, self.shadow_idx)
+        # Measured +30 on this fixture; the margin keeps the claim real.
+        self.assertGreater(after, before + 5.0, (before, after))
+
+    def test_clipped_highlights_do_not_increase(self):
+        self.assertLessEqual(self.clipped_after, self.clipped_before)
+
+    def test_midtone_neutrality_within_the_stated_tolerance(self):
+        before = self._mean(self.before, self.mid_idx)
+        after = self._mean(self.after, self.mid_idx)
+        self.assertLessEqual(
+            abs(after - before),
+            MIDTONE_TOLERANCE,
+            f"midtone mean drifted {after - before:+.3f} "
+            f"(stated tolerance ±{MIDTONE_TOLERANCE})",
+        )
+
+
+class AutoSuggestionTests(unittest.TestCase):
+    """Decision P3: auto writes explicit numbers, never hidden state."""
+
+    def test_dark_fixture_suggests_a_lift_as_explicit_numbers(self):
+        suggested = ac.suggest_params(tone_fixture())
+        self.assertEqual(
+            set(suggested),
+            {"shadow_lift", "highlight_comp", "mask_radius", "auto_clip_pct"},
+        )
+        for key, value in suggested.items():
+            with self.subTest(key=key):
+                self.assertIsInstance(value, (int, float))
+                self.assertNotIsInstance(value, bool)
+        self.assertGreater(suggested["shadow_lift"], 0.0)
+        # the suggestion is recipe-ready; only the default
+        # local_contrast row is filled in by validate
+        self.assertEqual(
+            ac.validate(suggested), {**suggested, "local_contrast": 0.0}
+        )
+
+    def test_bright_fixture_suggests_compression(self):
+        suggested = ac.suggest_params(Image.new("RGB", (64, 64), (240,) * 3))
+        self.assertGreater(suggested["highlight_comp"], 0.0)
+        self.assertEqual(suggested["shadow_lift"], 0.0)
+
+    def test_flat_mid_grey_suggests_nothing(self):
+        suggested = ac.suggest_params(Image.new("RGB", (64, 64), (128,) * 3))
+        self.assertEqual(suggested["shadow_lift"], 0.0)
+        self.assertEqual(suggested["highlight_comp"], 0.0)
+
+    def test_the_clip_percent_it_used_is_stored_explicitly(self):
+        suggested = ac.suggest_params(tone_fixture(), clip_pct=1.0)
+        self.assertEqual(suggested["auto_clip_pct"], 1.0)
+        self.assertEqual(ac.validate(suggested)["auto_clip_pct"], 1.0)
+        default_clip = ac.suggest_params(tone_fixture())
+        self.assertEqual(default_clip["auto_clip_pct"], 0.5)
+
+    def test_bad_arguments_raise_value_error(self):
+        with self.assertRaises(ValueError):
+            ac.suggest_params(None)
+        with self.assertRaises(ValueError):
+            ac.suggest_params(tone_fixture(), clip_pct=11)
+        with self.assertRaises(ValueError):
+            ac.suggest_params(tone_fixture(), clip_pct=-1)
+        with self.assertRaises(ValueError):
+            ac.suggest_params(tone_fixture(), clip_pct=True)
+
+
+class VenvParityTests(unittest.TestCase):
+    """Issue #85 criterion 2: where both paths apply, they agree."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ac-venv-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _venv_apply(self, image, params, name="out.tiff"):
+        """The worker op run directly on ``image``; returns the result."""
+        source = self.tmp / "in.tiff"
+        target = self.tmp / name
+        image.save(source, format="TIFF")
+        result = venv_worker.request(
+            "adaptive_contrast",
+            input=str(source),
+            output=str(target),
+            shadow_lift=params["shadow_lift"],
+            highlight_comp=params["highlight_comp"],
+            mask_radius=params["mask_radius"],
+            local_contrast=params["local_contrast"],
+        )
+        out = Image.open(target)
+        out.load()
+        self.addCleanup(out.close)
+        return result, out
+
+    @NEEDS_VENV
+    def test_tone_paths_agree_within_the_stated_tolerance(self):
+        """Both paths apply the same tone math; the blurs are different
+        box approximations, so the agreement is stated, not exact."""
+        fixtures = (
+            ("tone", tone_fixture()),
+            ("hard-edge", checker_fixture()),
+            ("noise", noise_fixture()),
+            ("L-mode", tone_fixture().convert("L")),
+        )
+        for label, fixture in fixtures:
+            with self.subTest(fixture=label):
+                pil_out = ac.apply_pil(fixture, ACTIVE)
+                _, remote = self._venv_apply(fixture, ACTIVE, f"{label}.tiff")
+                self.assertEqual(pil_out.mode, remote.mode)
+                self.assertEqual(pil_out.size, remote.size)
+                diff = max_channel_diff(pil_out, remote)
+                self.assertLessEqual(
+                    diff,
+                    PARITY_TOLERANCE,
+                    f"{label}: PIL vs venv differ by {diff} levels "
+                    f"(stated tolerance {PARITY_TOLERANCE})",
+                )
+
+    @NEEDS_VENV
+    def test_venv_clahe_path_runs_and_reports_itself(self):
+        image = tone_fixture()
+        mask_result, mask_out = self._venv_apply(image, ACTIVE, "mask.tiff")
+        self.assertEqual(mask_result["backend"], "mask")
+        clahe_params = dict(ACTIVE, local_contrast=0.7)
+        clahe_result, clahe_out = self._venv_apply(
+            image, clahe_params, "clahe.tiff"
+        )
+        self.assertEqual(clahe_result["backend"], "clahe")
+        # CLAHE actually did something beyond the tone stage
+        self.assertGreater(max_channel_diff(mask_out, clahe_out), 0)
+
+    @NEEDS_VENV
+    def test_apply_pil_local_contrast_delegates_to_the_venv(self):
+        """With a working venv the op's local contrast IS the CLAHE
+        path, byte for byte."""
+        image = tone_fixture()
+        clahe_params = dict(ACTIVE, local_contrast=0.7)
+        _, remote = self._venv_apply(image, clahe_params, "delegate.tiff")
+        via_op = ac.apply_pil(image, clahe_params)
+        self.assertEqual(max_channel_diff(via_op, remote), 0)
+
+
+class FallbackTests(unittest.TestCase):
+    """Any worker failure falls back to the in-process path (labelled)."""
+
+    def test_local_contrast_falls_back_when_the_worker_fails(self):
+        image = tone_fixture()
+        before = image.tobytes()
+        with mock.patch.object(
+            venv_worker,
+            "request",
+            side_effect=venv_worker.VenvWorkerError("venv python not found"),
+        ) as request:
+            out = ac.apply_pil(image, dict(ACTIVE, local_contrast=0.7))
+            self.assertTrue(request.called, "the venv path must be tried first")
+        self.assertEqual(out.mode, image.mode)
+        self.assertEqual(out.size, image.size)
+        self.assertEqual(image.tobytes(), before)
+        # the fallback really applied local contrast (unsharp), not a no-op
+        tone_only = ac.apply_pil(image, ACTIVE)
+        self.assertNotEqual(out.tobytes(), tone_only.tobytes())
+
+    def test_tone_only_never_touches_the_worker(self):
+        with mock.patch.object(venv_worker, "request") as request:
+            ac.apply_pil(tone_fixture(), ACTIVE)
+            request.assert_not_called()
+
+    def test_identity_never_touches_the_worker(self):
+        with mock.patch.object(venv_worker, "request") as request:
+            ac.apply_pil(tone_fixture(), {})
+            request.assert_not_called()
+
+
+def _gtk_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        return True
+    except Exception:
+        return False
+
+
+GTK_AVAILABLE = _gtk_available()
+
+
+if GTK_AVAILABLE:
+    from studio.ui.adjust_panel import AdjustmentPanel
+    from studio.ui.tools.adaptive_contrast_panel import (
+        FALLBACK_NOTE,
+        VENV_NOTE,
+        AdaptiveContrastTool,
+    )
+
+
+class _DisplayTestCase(unittest.TestCase):
+    """Shared display canary for widget-building test classes."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"no usable display for GUI wiring tests: {exc}")
+        cls.Gtk = Gtk
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class AdaptiveContrastToolTests(_DisplayTestCase):
+    """The panel tool: round trip, the Auto button, the path label."""
+
+    def setUp(self):
+        self.changes = []
+        self.tool = AdaptiveContrastTool(lambda: self.changes.append(1))
+
+    def test_identity_round_trip(self):
+        self.tool.set_params(None)
+        self.assertIsNone(self.tool.get_op())
+        self.tool.set_params(
+            {
+                "shadow_lift": 0.4,
+                "highlight_comp": 0.2,
+                "mask_radius": 40,
+                "local_contrast": 0.3,
+                "auto_clip_pct": 1.5,
+            }
+        )
+        self.assertEqual(
+            self.tool.get_op(),
+            {
+                "op": "adaptive_contrast",
+                "v": 1,
+                "shadow_lift": 0.4,
+                "highlight_comp": 0.2,
+                "mask_radius": 40,
+                "local_contrast": 0.3,
+                "auto_clip_pct": 1.5,
+            },
+        )
+        # tone off but local contrast on keeps the op alive
+        self.tool.set_params({"local_contrast": 0.5})
+        self.assertEqual(self.tool.get_op()["local_contrast"], 0.5)
+
+    def test_auto_writes_explicit_values_from_the_source(self):
+        self.tool.set_source_image(tone_fixture())
+        self.assertTrue(self.tool.auto_button.get_sensitive())
+        expected = ac.suggest_params(self.tool._source)
+        self.tool.auto_button.emit("clicked")
+        self.assertEqual(len(self.changes), 1)
+        op = self.tool.get_op()
+        self.assertEqual(op["shadow_lift"], expected["shadow_lift"])
+        self.assertEqual(op["highlight_comp"], expected["highlight_comp"])
+        self.assertEqual(op["mask_radius"], expected["mask_radius"])
+        # P3: the clip % it used rides along as an informational param
+        self.assertEqual(op["auto_clip_pct"], 0.5)
+        self.assertIn("Clip 0.5%", self.tool.auto_row.get_subtitle())
+
+    def test_auto_is_disabled_without_a_source_image(self):
+        self.assertFalse(self.tool.auto_button.get_sensitive())
+        self.tool.set_source_image(tone_fixture())
+        self.assertTrue(self.tool.auto_button.get_sensitive())
+        self.tool.set_source_image(None)
+        self.assertFalse(self.tool.auto_button.get_sensitive())
+
+    def test_set_source_image_never_emits(self):
+        before = list(self.changes)
+        self.tool.set_source_image(tone_fixture())
+        self.tool.set_source_image(None)
+        self.assertEqual(self.changes, before)
+
+    def test_note_names_the_local_contrast_path(self):
+        # Hidden while local contrast is off.
+        self.assertFalse(self.tool.note_label.get_visible())
+        self.tool.local_row.set_value(0.5)
+        self.assertTrue(self.tool.note_label.get_visible())
+        expected = VENV_NOTE if venv_worker.available() else FALLBACK_NOTE
+        self.assertEqual(self.tool.note_label.get_text(), expected)
+        self.tool.local_row.set_value(0.0)
+        self.assertFalse(self.tool.note_label.get_visible())
+
+    def test_set_params_restores_the_note_visibility(self):
+        self.tool.set_params({"local_contrast": 0.5})
+        self.assertTrue(self.tool.note_label.get_visible())
+        self.tool.set_params(None)
+        self.assertFalse(self.tool.note_label.get_visible())
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class AdjustmentPanelSourceFeedTests(_DisplayTestCase):
+    """``AdjustmentPanel.set_source_image`` reaches every measuring tool."""
+
+    def test_panel_feeds_the_source_to_the_auto_tool(self):
+        panel = AdjustmentPanel()
+        changes = []
+        panel.connect("changed", lambda p: changes.append(1))
+        image = tone_fixture()
+        panel.set_source_image(image)
+        self.assertIs(panel.tools["adaptive_contrast"]._source, image)
+        panel.set_source_image(None)
+        self.assertIsNone(panel.tools["adaptive_contrast"]._source)
+        # feeding a source is not a recipe edit
+        self.assertEqual(changes, [])
+
+    def test_panel_get_recipe_carries_auto_values(self):
+        panel = AdjustmentPanel()
+        panel.set_recipe(Recipe(ops=[]))
+        tool = panel.tools["adaptive_contrast"]
+        tool.set_source_image(tone_fixture())
+        tool.auto_button.emit("clicked")
+        ops_out = panel.get_recipe().ops
+        self.assertEqual(len(ops_out), 1)
+        self.assertEqual(ops_out[0]["op"], "adaptive_contrast")
+        self.assertGreater(ops_out[0]["shadow_lift"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
