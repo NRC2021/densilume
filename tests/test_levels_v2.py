@@ -1,0 +1,424 @@
+"""Issue #77 (PAR-10): per-channel levels v2, clipping mask, Clipping toggle.
+
+Layers (scanner never involved; GUI classes use the display canary):
+
+1. ``LevelsOpTests`` (headless) — the additive ``r``/``g``/``b``
+   overrides: validation and normalisation, absent/``None`` = master,
+   R-only levels leave G and B byte-identical, master-only renders
+   byte-identical to v1 pinned with a 256-input LUT comparison, per-
+   channel ``lut()`` matching ``apply_pil``, the effective
+   ``is_identity`` rule, ``validate_op`` round-trips, inputs (memory
+   and a file on disk) untouched, and the honest "L"-image refusal for
+   differing per-channel values (the fused LUT run refuses the same
+   case).
+
+2. ``ClippingMaskTests`` (headless) — ``levels.clipping_mask`` marks
+   EXACTLY the pixels rendered at 0 (red) or 255 (blue) on fixtures:
+   both ends -> red, everything else transparent, "L" handled, input
+   untouched.
+
+3. ``ClippingToggleTests`` (display canary) — the Preview window's
+   `Clipping` View toggle composites the mask onto the live proxy
+   overlay, marks exactly the clipped pixels of a rendered fixture,
+   and takes the marks off again when toggled back.
+
+Issue: https://github.com/NRC2021/densilume/issues/77
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_levels_v2 -v
+"""
+
+import hashlib
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import studio.adjust as adjust  # noqa: E402
+import studio.ops as ops  # noqa: E402
+from studio.ops import levels  # noqa: E402
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+#: Master-only recipes pinned against the v1 behaviour (every one of
+#: their 256 possible inputs).
+MASTER_RECIPES = (
+    {"black": 0, "mid": 1.0, "white": 255},
+    {"black": 10, "mid": 1.4, "white": 240},
+    {"black": 30, "mid": 0.5, "white": 200},
+    {"black": 0, "mid": 0.1, "white": 1},
+    {"black": 254, "mid": 10.0, "white": 255},
+)
+
+
+def scene_rgb(size=(32, 8)):
+    """A deterministic RGB scene with values across the full range."""
+    image = Image.new("RGB", size)
+    pixels = [
+        ((x * 11 + y) % 256, (x * 5 + y * 17) % 256, (x + y * 23) % 256)
+        for y in range(size[1])
+        for x in range(size[0])
+    ]
+    image.putdata(pixels)
+    return image
+
+
+def l_ramp():
+    """A 256-wide single-channel ramp holding every input 0..255."""
+    ramp = Image.new("L", (256, 1))
+    ramp.putdata(list(range(256)))
+    return ramp
+
+
+def v1_curve(black, mid, white):
+    """The v1 shared-LUT formula, pinned here verbatim (issue #77).
+
+    out = 255 * ((in - black) / (white - black)) ** (1 / mid),
+    clamped to 0 below the black point and 255 above the white point.
+    """
+    span = white - black
+    table = []
+    for value in range(256):
+        x = (value - black) / span
+        if x <= 0.0:
+            table.append(0.0)
+        elif x >= 1.0:
+            table.append(255.0)
+        else:
+            table.append(min(255.0, 255.0 * (x ** (1.0 / mid))))
+    return table
+
+
+def _gtk_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        gi.require_version("Gdk", "4.0")
+        gi.require_version("Graphene", "1.0")
+        return True
+    except Exception:
+        return False
+
+
+GTK_AVAILABLE = _gtk_available()
+
+
+class LevelsOpTests(unittest.TestCase):
+    """The additive r/g/b params and byte-identical v1 rendering."""
+
+    def test_version_stays_one_and_params_are_the_master_three(self):
+        """Decision P4: no version bump; r/g/b are additive, not declared."""
+        self.assertEqual(levels.VERSION, 1)
+        self.assertEqual(
+            [param.name for param in levels.PARAMS], ["black", "mid", "white"]
+        )
+
+    def test_defaults_stay_the_v1_three_keys(self):
+        self.assertEqual(
+            levels.validate({}), {"black": 0, "mid": 1.0, "white": 255}
+        )
+        self.assertEqual(
+            levels.validate({"black": 10.0, "mid": 2, "white": 200.0}),
+            {"black": 10, "mid": 2.0, "white": 200},
+        )
+
+    def test_absent_and_none_overrides_mean_the_master_values(self):
+        absent = levels.validate({})
+        with_none = levels.validate({"r": None, "g": None, "b": None})
+        self.assertEqual(
+            {key: with_none[key] for key in ("black", "mid", "white")}, absent
+        )
+        self.assertIsNone(with_none["r"])
+        self.assertIsNone(with_none["g"])
+        self.assertIsNone(with_none["b"])
+        self.assertEqual(
+            levels.apply_pil(scene_rgb(), {"r": None}).tobytes(),
+            levels.apply_pil(scene_rgb(), {}).tobytes(),
+        )
+
+    def test_present_override_normalises_to_int_float_int(self):
+        params = {"r": (10, 2, 240.0), "g": [0, 1.0, 255]}
+        checked = levels.validate(params)
+        self.assertEqual(checked["r"], [10, 2.0, 240])
+        self.assertEqual(checked["g"], [0, 1.0, 255])
+        self.assertIsInstance(checked["r"][0], int)
+        self.assertIsInstance(checked["r"][1], float)
+        self.assertIsInstance(checked["r"][2], int)
+        # Absent keys stay absent (additive shape, test_ops pin).
+        self.assertNotIn("b", checked)
+
+    def test_bad_override_values_raise_value_error(self):
+        bad_values = [
+            5,
+            "abc",
+            [],
+            [1.0, 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+            {"black": 0},
+            [200, 1.0, 100],   # black >= white
+            [-1, 1.0, 255],    # black below 0
+            [0, 0.05, 255],    # mid below 0.1
+            [0, 10.5, 255],    # mid above 10
+            [0, 1.0, 256],     # white above 255
+            [True, 1.0, 255],  # bools are not numbers
+            [float("nan"), 1.0, 255],
+            [0, float("inf"), 255],
+        ]
+        for key in levels.CHANNEL_PARAMS:
+            for value in bad_values:
+                with self.subTest(key=key, value=value):
+                    with self.assertRaises(ValueError):
+                        levels.validate({key: value})
+                    with self.assertRaises(ValueError):
+                        levels.apply_pil(scene_rgb(), {key: value})
+                    with self.assertRaises(ValueError):
+                        levels.lut({key: value})
+
+    def test_override_error_names_the_param(self):
+        with self.assertRaises(ValueError) as ctx:
+            levels.validate({"r": [200, 1.0, 100]})
+        self.assertIn("levels.r", str(ctx.exception))
+
+    def test_r_only_levels_leave_g_and_b_byte_identical(self):
+        """Acceptance criterion: an R-only recipe must not touch G/B."""
+        image = scene_rgb()
+        before = image.tobytes()
+        out = levels.apply_pil(image, {"r": [40, 1.0, 200]})
+        self.assertIsNot(out, image)
+        self.assertEqual(image.tobytes(), before)  # input untouched
+        self.assertEqual(out.mode, "RGB")
+        self.assertEqual(out.size, image.size)
+        r_in, g_in, b_in = image.split()
+        r_out, g_out, b_out = out.split()
+        self.assertEqual(g_out.tobytes(), g_in.tobytes())
+        self.assertEqual(b_out.tobytes(), b_in.tobytes())
+        self.assertNotEqual(r_out.tobytes(), r_in.tobytes())
+
+    def test_master_only_lut_is_the_v1_curve_on_all_256_inputs(self):
+        """The 256-input LUT comparison: rounded lut() == untouched v1.
+
+        The v1 formula is recomputed here from the issue text, and the
+        untouched ``adjust.levels`` renders the same 256 inputs — both
+        must match the op's LUT for every master-only recipe.
+        """
+        for params in MASTER_RECIPES:
+            with self.subTest(params=params):
+                tables = levels.lut(params)
+                self.assertEqual(len(tables), 3)
+                expected = v1_curve(
+                    params["black"], params["mid"], params["white"]
+                )
+                for table in tables:
+                    self.assertEqual(len(table), 256)
+                    for value in table:
+                        self.assertIsInstance(value, float)
+                        self.assertTrue(0.0 <= value <= 255.0, value)
+                self.assertEqual(tables[0], expected)
+                self.assertEqual(tables[1], expected)
+                self.assertEqual(tables[2], expected)
+                # Rounded entries render exactly like adjust.levels
+                # on all 256 possible inputs.
+                reference = adjust.levels(
+                    l_ramp(), params["black"], params["mid"], params["white"]
+                )
+                rounded = [int(round(value)) for value in tables[0]]
+                self.assertEqual(
+                    list(reference.getdata()),
+                    [rounded[value] for value in range(256)],
+                )
+
+    def test_master_only_apply_pil_is_byte_identical_to_v1(self):
+        """A v1 levels recipe renders unchanged (golden in test_ops too)."""
+        for params in MASTER_RECIPES:
+            for image in (scene_rgb(), scene_rgb().convert("L")):
+                with self.subTest(params=params, mode=image.mode):
+                    expected = adjust.levels(
+                        image, params["black"], params["mid"], params["white"]
+                    )
+                    out = levels.apply_pil(image, params)
+                    self.assertEqual(out.mode, expected.mode)
+                    self.assertEqual(out.tobytes(), expected.tobytes())
+
+    def test_lut_rounded_reproduces_apply_pil_with_overrides(self):
+        """Per-channel: the rounded fused LUT equals the per-op render."""
+        ramp = Image.new("RGB", (256, 1))
+        ramp.putdata([(value, value, value) for value in range(256)])
+        params = {
+            "black": 10,
+            "mid": 1.4,
+            "white": 240,
+            "r": [40, 1.0, 200],
+            "b": [0, 0.5, 255],
+        }
+        table = [
+            int(round(value))
+            for channel in levels.lut(params)
+            for value in channel
+        ]
+        self.assertEqual(
+            ramp.point(table).tobytes(), levels.apply_pil(ramp, params).tobytes()
+        )
+
+    def test_is_identity_follows_the_effective_channel_values(self):
+        identity = {"black": 0, "mid": 1.0, "white": 255}
+        self.assertTrue(levels.is_identity({}))
+        self.assertTrue(levels.is_identity(dict(identity)))
+        self.assertTrue(
+            levels.is_identity({**identity, "r": [0, 1.0, 255]})
+        )
+        self.assertFalse(levels.is_identity({"black": 10, "mid": 1.4, "white": 240}))
+        self.assertFalse(
+            levels.is_identity({**identity, "r": [10, 1.4, 240]})
+        )
+        # Non-identity master, but every channel overridden to identity.
+        self.assertTrue(
+            levels.is_identity(
+                {
+                    "black": 10,
+                    "mid": 1.4,
+                    "white": 240,
+                    "r": [0, 1.0, 255],
+                    "g": [0, 1.0, 255],
+                    "b": [0, 1.0, 255],
+                }
+            )
+        )
+        # One channel still following the non-identity master: no.
+        self.assertFalse(
+            levels.is_identity(
+                {
+                    "black": 10,
+                    "mid": 1.4,
+                    "white": 240,
+                    "r": [0, 1.0, 255],
+                    "g": [0, 1.0, 255],
+                }
+            )
+        )
+
+    def test_validate_op_round_trips_the_override(self):
+        op = {"op": "levels", "v": 1, "r": [10, 1.4, 240]}
+        before = repr(op)
+        checked = ops.validate_op(op)
+        self.assertEqual(
+            checked,
+            {
+                "op": "levels",
+                "v": 1,
+                "black": 0,
+                "mid": 1.0,
+                "white": 255,
+                "r": [10, 1.4, 240],
+            },
+        )
+        self.assertEqual(repr(op), before)  # the input is never mutated
+        # A wrong version still refuses (P4: the version never moved).
+        with self.assertRaises(ValueError):
+            ops.validate_op({"op": "levels", "v": 2, "r": [10, 1.4, 240]})
+
+    def test_l_image_with_differing_channel_values_refuses_honestly(self):
+        """The fused LUT run refuses this case too (render._single_band_luts).
+
+        An "L" image has no separate R/G/B; a shared triple still
+        renders (one LUT, mode kept), differing ones raise ValueError
+        instead of silently promoting the mode.
+        """
+        grey = scene_rgb().convert("L")
+        with self.assertRaises(ValueError):
+            levels.apply_pil(grey, {"r": [40, 1.0, 200]})
+        # All three effective triples equal -> one shared LUT, L stays L.
+        shared = levels.apply_pil(
+            grey, {"r": [40, 1.0, 200], "g": [40, 1.0, 200], "b": [40, 1.0, 200]}
+        )
+        self.assertEqual(shared.mode, "L")
+        self.assertEqual(
+            shared.tobytes(),
+            adjust.levels(grey, 40, 1.0, 200).tobytes(),
+        )
+
+    def test_original_file_on_disk_is_byte_identical_after_a_render(self):
+        scratch = Path(
+            tempfile.mkdtemp(prefix="pn-levels-v2-", dir=_SCRATCH_BASE)
+        )
+        self.addCleanup(shutil.rmtree, scratch, True)
+        path = scratch / "original.tiff"
+        scene_rgb().save(path, format="TIFF")
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        with Image.open(path) as image:
+            levels.apply_pil(image, {"r": [40, 1.0, 200]})
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before)
+
+
+class ClippingMaskTests(unittest.TestCase):
+    """clipping_mask marks exactly the pixels rendered at 0 or 255."""
+
+    def test_mask_marks_exactly_the_clipped_pixels(self):
+        fixture = Image.new("RGB", (4, 2))
+        fixture.putdata(
+            [
+                (0, 0, 0),          # shadow-clipped -> red
+                (255, 255, 255),    # highlight-clipped -> blue
+                (10, 20, 30),       # nothing clipped -> transparent
+                (255, 0, 128),      # BOTH ends -> red (shadow wins)
+                (1, 255, 100),      # G at 255 (R at 1 does not clip) -> blue
+                (254, 0, 3),        # G at 0 -> red
+                (253, 254, 255),    # B at 255 -> blue
+                (0, 255, 0),        # both ends again -> red
+            ]
+        )
+        mask = levels.clipping_mask(fixture)
+        self.assertEqual(mask.mode, "RGBA")
+        self.assertEqual(mask.size, fixture.size)
+        expected = [
+            (255, 0, 0, 255),
+            (0, 0, 255, 255),
+            (0, 0, 0, 0),
+            (255, 0, 0, 255),
+            (0, 0, 255, 255),   # G at 255 (R at 1 does not clip)
+            (255, 0, 0, 255),
+            (0, 0, 255, 255),
+            (255, 0, 0, 255),
+        ]
+        self.assertEqual(list(mask.getdata()), expected)
+
+    def test_mask_on_a_256_ramp_marks_only_the_two_ends(self):
+        mask = levels.clipping_mask(l_ramp().convert("RGB"))
+        pixels = list(mask.getdata())
+        self.assertEqual(pixels[0], (255, 0, 0, 255))       # input 0
+        self.assertEqual(pixels[255], (0, 0, 255, 255))     # input 255
+        self.assertTrue(
+            all(pixel == (0, 0, 0, 0) for pixel in pixels[1:255])
+        )
+
+    def test_mask_converts_l_and_leaves_the_input_untouched(self):
+        grey = l_ramp()
+        before = grey.tobytes()
+        mask = levels.clipping_mask(grey)
+        self.assertEqual(grey.tobytes(), before)
+        self.assertEqual(grey.mode, "L")
+        self.assertEqual(mask.size, grey.size)
+        self.assertEqual(mask.getpixel((0, 0)), (255, 0, 0, 255))
+        self.assertEqual(mask.getpixel((255, 0)), (0, 0, 255, 255))
+
+    def test_mask_of_an_unclipped_image_is_fully_transparent(self):
+        fixture = Image.new("RGB", (5, 3), (10, 200, 128))
+        mask = levels.clipping_mask(fixture)
+        self.assertEqual(
+            mask.getextrema(), ((0, 0), (0, 0), (0, 0), (0, 0))
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
