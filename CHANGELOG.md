@@ -11,6 +11,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Job manager: three Queue modes and queued scan jobs** (GitHub
+  #103, PAR-53). The `Queue` pane gains a mode switcher — `Convert`
+  (unchanged), `Apply Preset`, `Scan Jobs` — remembered between
+  sessions (the `queue_mode` setting; `Convert` is the fallback).
+  `Apply Preset` saves every TIFF in its list with one recipe: a
+  preset from the dropdown MERGES its ops into each file's saved
+  settings, `Settings File…` REPLACES the whole set; anything else is
+  listed as `Not a TIFF — skipped` and never touched. `Scan Jobs`
+  runs the jobs queued from the Preview window's new `Add to Scan
+  Jobs` button (a snapshot of the ticked exposures — nothing is
+  scanned at queue time). New GTK-free core `studio/jobs.py`
+  (`ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK`
+  — one scanner user at a time, `The scanner is busy with another
+  scan` for the caller turned away) and `studio/ui/scan_jobs_view.py`;
+  `studio/ui/queue_page.py` hosts the three modes and
+  `studio/ui/window.py` owns the shared job queue. Stops are honest
+  everywhere — `Stop` and `Escape` in every mode land between
+  conversions, files and exposures, and the item already running
+  finishes — one item's failure never stops the rest, and output
+  names NEVER overwrite: a named batch's numbering continues after
+  the highest index already on disk (a second run never restarts at
+  001), plain exposure names take the first free name, and earlier
+  runs' files stay byte-identical. Original scans are never modified
+  (every apply saves a new edited copy plus its settings sidecar).
+  (#103)
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
   (`Ctrl+8`) opens TIFFs from its own `Open Files…` button and from
