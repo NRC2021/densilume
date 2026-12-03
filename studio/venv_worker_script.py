@@ -13,6 +13,12 @@ Operations:
   ping    -> {"protocol": 1}
   render  -> apply one/three 256-entry float LUTs to an 8-bit TIFF and write
              16-bit grayscale (depth="16") or RGB (depth="48").
+  adaptive_contrast -> shadow lift / highlight compression from a blurred
+             luminance mask, with optional CLAHE on the LAB-L channel; writes
+             an 8-bit TIFF with the input's channel count and reports which
+             stages ran ({"backend": "clahe"|"mask"}). The tone math mirrors
+             ``studio/ops/adaptive_contrast.py``; ``tests/test_adaptive_contrast.py``
+             states the parity tolerance between the two.
 
 ``render`` takes an optional ``spatial`` object. When present it runs before
 the LUT lookup and is the only way this worker can produce more distinct
@@ -28,6 +34,7 @@ exit 3, bad usage is reported per request, and only a real crash kills it.
 """
 
 import json
+import math
 import sys
 
 PROTOCOL = 1
