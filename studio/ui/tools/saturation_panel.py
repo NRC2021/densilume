@@ -57,6 +57,10 @@ class SaturationTool(Tool):
         scale.set_size_request(170, -1)
         scale.set_tooltip_text(tooltip)
         set_accessible_label(scale, title)
+        # A fresh Gtk.Scale sits at the range's lower bound, so pin the
+        # slider to the op's identity (0) before anything can read the
+        # tool — and before connecting, so the load never emits.
+        scale.set_value(0.0)
         scale.connect("value-changed", self._on_scale_changed)
         value_label = Gtk.Label(label="0.00")
         value_label.add_css_class("dim-label")
