@@ -110,18 +110,23 @@ already running always finishes. Keep that "honest stop" wording.
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
 | `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (PAR-01, #71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
+| `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (PAR-41, #96) |
 | `recipe_edit.py` | Recipe history/clipboard + op merge for the Edit pane: `pick_ops`, `merge_ops`, `RecipeHistory`, `RecipeClipboard` (PAR-05, #75) |
 | `presets.py` | Named partial recipes — one atomic JSON file each under `~/.config/densilume/presets/` (PAR-05, #75) |
 | `edit_io.py` | Edit-pane file I/O: `edited_output_path`, `open_for_edit`, never-raise `save_edit`/`apply_preset_to_files`; originals are never modified (PAR-05, #75) |
+| `guide_steps.py` | Guided-edit step model: `STEPS` (ten steps in the op registry's canonical order) and `GuideState` navigation (PAR-54, #104) |
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
+| `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (PAR-64, #112) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (PAR-05, #75) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (PAR-05, #75) |
+| `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (PAR-41, #96) |
 | `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (PAR-53, #103) |
 | `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (PAR-53, #103) |
+| `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (PAR-54, #104) |
 
 ### How adjustments work today (the main limitation for parity)
 
@@ -136,6 +141,19 @@ recipe is persisted beside the capture as its `.densilume.json` sidecar (PAR-04)
 same settings can be re-applied by editing the file in the `Edit` pane (PAR-05, #75). The
 work is 8-bit PIL, and the result is written to
 `<stem>_exposureNN_adjusted.tiff` beside the untouched capture.
+
+The `retouch` op (PAR-41, #96) is native — no pre-recipe function wraps it. Clone and
+heal brush strokes painted on the `Edit` pane's canvas (`ui/retouch_brush.py`) are kept
+in the recipe as normalised stroke geometry (decision D2: points and offset as fractions
+of the image, radius as a fraction of the long edge) and replayed on every render, so one
+recipe reproduces a byte-identical result at proxy and at full resolution. In
+`ops.CANONICAL_ORDER` it sits immediately after `defect_repair` (decision D1), so strokes
+act on raw scan pixels, before inversion and tone; heal fills use the deterministic
+`adjust.ring_median_fill` (decision D3), never the venv inpaint, so replay is
+byte-identical in every environment. Strokes are file-specific
+(`recipe_edit.NON_TRANSFERABLE_OPS`, decision D4): they never travel with copy/paste or
+presets, and one drag is one undo step. They never enter the exposure dict, so the scan
+path above is unchanged.
 
 Several things don't exist yet:
 - per-channel levels (`levels` applies one LUT to R, G and B);
