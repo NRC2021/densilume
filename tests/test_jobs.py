@@ -11,6 +11,10 @@ here; no test in this file may ever touch a real scanner):
 2. ``JobRunTests`` — ``run_jobs``: N exposures give N files, an honest
    stop after the first exposure gives 1, one failing exposure does
    not stop the rest, and multi-pass scans two passes and merges.
+   ``NamingTests`` — output names NEVER overwrite (issue #103): two
+   runs over the same jobs — batch or plain — write different files
+   and leave the first run's byte-identical, and a run alongside an
+   earlier session's leftovers does not collide with them.
 
 3. ``ScanJobTests`` / ``JobQueueTests`` — the deep copy of the
    exposures, the fixed ``output`` shape, and ``add`` / ``remove`` /
@@ -101,11 +105,15 @@ def make_exposure(**values):
     return exposure
 
 
-def write_frame_tiff(path) -> Path:
-    """A tiny real TIFF standing in for one scan."""
+def write_frame_tiff(path, tint=0) -> Path:
+    """A tiny real TIFF standing in for one scan.
+
+    ``tint`` makes each stand-in scan's bytes distinguishable, so a
+    byte-compare catches a file being overwritten by a later run.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    Image.new("RGB", (40, 30), (100, 120, 140)).save(path, format="TIFF")
+    Image.new("RGB", (40, 30), (tint % 256, 120, 140)).save(path, format="TIFF")
     return path
 
 
@@ -187,7 +195,7 @@ class _JobsTestCase(unittest.TestCase):
             and len(self.scan_calls) == self.fail_on_call
         ):
             raise RuntimeError("scan exploded (stubbed)")
-        write_frame_tiff(output_path)
+        write_frame_tiff(output_path, tint=len(self.scan_calls))
         self.scan_calls[-1]["md5"] = hashlib.md5(
             Path(output_path).read_bytes()
         ).hexdigest()
@@ -349,6 +357,113 @@ class JobRunTests(_JobsTestCase):
             ],
         )
         self.assertIn("multi-pass offset -40", results[0]["summary"])
+
+
+class NamingTests(_JobsTestCase):
+    """Output names never overwrite (issue #103, originals sacred).
+
+    Two runs over the same jobs — or a run alongside leftovers of an
+    earlier session — must never share a base name: the first run's
+    files stay byte-identical.
+    """
+
+    def file_md5s(self, paths):
+        return {
+            path: hashlib.md5(Path(path).read_bytes()).hexdigest()
+            for path in paths
+        }
+
+    def test_two_batch_runs_never_share_a_file(self):
+        job = jobs.ScanJob(
+            name="roll",
+            exposures=[make_exposure(), make_exposure()],
+            output={"dir": str(self.tmp), "batch_name": "Band-2026"},
+        )
+        first = jobs.run_jobs([job])
+        first_files = [path for result in first for path in result["files"]]
+        self.assertEqual(
+            [Path(path).name for path in first_files],
+            ["Band-2026_001.tiff", "Band-2026_002.tiff"],
+        )
+        before = self.file_md5s(first_files)
+
+        second = jobs.run_jobs([job])
+        second_files = [path for result in second for path in result["files"]]
+        self.assertEqual(
+            [Path(path).name for path in second_files],
+            ["Band-2026_003.tiff", "Band-2026_004.tiff"],
+        )
+        self.assertTrue(set(first_files).isdisjoint(second_files))
+        # The first run's outputs are byte-identical afterwards.
+        self.assertEqual(self.file_md5s(first_files), before)
+
+    def test_two_plain_runs_never_share_a_file(self):
+        job = jobs.ScanJob(
+            name="roll",
+            exposures=[make_exposure(), make_exposure()],
+            output={"dir": str(self.tmp)},
+        )
+        first = jobs.run_jobs([job])
+        first_files = [path for result in first for path in result["files"]]
+        self.assertEqual(
+            [Path(path).name for path in first_files],
+            ["roll_exposure01.tiff", "roll_exposure02.tiff"],
+        )
+        before = self.file_md5s(first_files)
+
+        second = jobs.run_jobs([job])
+        second_files = [path for result in second for path in result["files"]]
+        self.assertEqual(
+            [Path(path).name for path in second_files],
+            ["roll_exposure03.tiff", "roll_exposure04.tiff"],
+        )
+        self.assertTrue(set(first_files).isdisjoint(second_files))
+        # The first run's outputs are byte-identical afterwards.
+        self.assertEqual(self.file_md5s(first_files), before)
+
+    def test_leftovers_of_an_earlier_session_are_skipped(self):
+        # Hand-written products of an earlier session: a multi-pass
+        # file, a deep capture, a capture with its sidecar and an
+        # adjusted product.
+        leftovers = [
+            self.tmp / "Band-2026_003_p1.tiff",
+            self.tmp / "Band-2026_007_capture8.tiff",
+            self.tmp / "roll_exposure01.tiff",
+            self.tmp / "roll_exposure01.tiff.densilume.json",
+            self.tmp / "roll_exposure02_adjusted.tiff",
+        ]
+        for number, path in enumerate(leftovers, start=1):
+            write_frame_tiff(path, tint=number)
+        before = self.file_md5s(leftovers)
+
+        batch = jobs.ScanJob(
+            name="roll",
+            exposures=[make_exposure()],
+            output={"dir": str(self.tmp), "batch_name": "Band-2026"},
+        )
+        plain = jobs.ScanJob(
+            name="roll",
+            exposures=[make_exposure(), make_exposure()],
+            output={"dir": str(self.tmp)},
+        )
+        batch_files = [
+            path for result in jobs.run_jobs([batch]) for path in result["files"]
+        ]
+        plain_files = [
+            path for result in jobs.run_jobs([plain]) for path in result["files"]
+        ]
+
+        # The batch continues after 007; the plain path skips 01 (its
+        # capture + sidecar) and 02 (its adjusted product).
+        self.assertEqual(
+            [Path(path).name for path in batch_files], ["Band-2026_008.tiff"]
+        )
+        self.assertEqual(
+            [Path(path).name for path in plain_files],
+            ["roll_exposure03.tiff", "roll_exposure04.tiff"],
+        )
+        # The earlier session's files are byte-identical afterwards.
+        self.assertEqual(self.file_md5s(leftovers), before)
 
 
 class ScanJobTests(_JobsTestCase):
