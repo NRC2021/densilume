@@ -43,8 +43,7 @@ class SaturationTool(Tool):
         self.rows = [self.saturation_row, self.vibrance_row]
         self._refresh_values()
 
-    @staticmethod
-    def _slider_row(title, subtitle, lower, upper, tooltip):
+    def _slider_row(self, title, subtitle, lower, upper, tooltip):
         """An ActionRow with a Gtk.Scale suffix and a value label."""
         row = Adw.ActionRow(title=title, subtitle=subtitle)
         row.set_tooltip_text(tooltip)
@@ -58,6 +57,7 @@ class SaturationTool(Tool):
         scale.set_size_request(170, -1)
         scale.set_tooltip_text(tooltip)
         set_accessible_label(scale, title)
+        scale.connect("value-changed", self._on_scale_changed)
         value_label = Gtk.Label(label="0.00")
         value_label.add_css_class("dim-label")
         value_label.set_width_chars(6)
