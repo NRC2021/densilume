@@ -17,7 +17,12 @@ Layers (scanner never involved; GUI classes use the display canary):
    both ends -> red, everything else transparent, "L" handled, input
    untouched.
 
-3. ``ClippingToggleTests`` (display canary) — the Preview window's
+3. ``LevelsToolTests`` (display canary) — the Levels tool's numeric
+   rows: identity defaults, master round-trip, one edit = one change,
+   the channel view revealing only its own rows, "Use master levels"
+   creating/clearing the override, and view controls never emitting.
+
+4. ``ClippingToggleTests`` (display canary) — the Preview window's
    `Clipping` View toggle composites the mask onto the live proxy
    overlay, marks exactly the clipped pixels of a rendered fixture,
    and takes the marks off again when toggled back.
@@ -113,6 +118,32 @@ def _gtk_available() -> bool:
 
 
 GTK_AVAILABLE = _gtk_available()
+
+
+if GTK_AVAILABLE:
+    from studio.ui.tools.levels_tool import LevelsTool
+
+
+class _DisplayTestCase(unittest.TestCase):
+    """Shared display canary for GUI-wiring test classes."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"no usable display for GUI wiring tests: {exc}")
+        cls.Gtk = Gtk
 
 
 class LevelsOpTests(unittest.TestCase):
@@ -417,6 +448,110 @@ class ClippingMaskTests(unittest.TestCase):
         mask = levels.clipping_mask(fixture)
         self.assertEqual(
             mask.getextrema(), ((0, 0), (0, 0), (0, 0), (0, 0))
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class LevelsToolTests(_DisplayTestCase):
+    """The Levels tool's numeric rows and per-channel wiring (issue #77)."""
+
+    def make_tool(self):
+        self.events = []
+        return LevelsTool(lambda: self.events.append(1))
+
+    def test_identity_and_master_round_trip(self):
+        tool = self.make_tool()
+        self.assertIsNone(tool._params())
+        params = {"black": 10, "mid": 1.4, "white": 240}
+        tool.set_params(params)
+        self.assertEqual(self.events, [])  # set_params never emits
+        self.assertEqual(tool._params(), params)
+        # The rows show the loaded values.
+        self.assertEqual(tool.black_row.get_value(), 10)
+        self.assertEqual(tool.mid_row.get_value(), 1.4)
+        self.assertEqual(tool.white_row.get_value(), 240)
+
+    def test_master_row_edit_emits_exactly_one_change(self):
+        tool = self.make_tool()
+        tool.black_row.set_value(40)
+        self.assertEqual(len(self.events), 1)
+        self.assertEqual(
+            tool._params(), {"black": 40, "mid": 1.0, "white": 255}
+        )
+        tool.black_row.set_value(0)
+        self.assertEqual(len(self.events), 2)
+        self.assertIsNone(tool._params())  # identity again: no op
+
+    def test_channel_rows_appear_only_for_their_view(self):
+        tool = self.make_tool()
+        for view in ("red", "green", "blue"):
+            self.assertFalse(tool.channel_rows[view]["section"].get_visible())
+        tool.channel_dropdown.set_selected(1)  # R
+        self.assertTrue(tool.channel_rows["red"]["section"].get_visible())
+        self.assertFalse(tool.channel_rows["green"]["section"].get_visible())
+        self.assertEqual(tool.histogram.get_channel(), "red")
+        tool.channel_dropdown.set_selected(4)  # Luma
+        for view in ("red", "green", "blue"):
+            self.assertFalse(tool.channel_rows[view]["section"].get_visible())
+        self.assertEqual(tool.histogram.get_channel(), "luma")
+
+    def test_view_controls_never_emit(self):
+        tool = self.make_tool()
+        tool.channel_dropdown.set_selected(2)
+        tool.stacked_toggle.set_active(True)
+        self.assertEqual(self.events, [])
+        self.assertEqual(tool.histogram.get_channel(), "green")
+        self.assertTrue(tool.histogram.get_stacked())
+
+    def test_use_master_checkbox_creates_and_clears_the_override(self):
+        tool = self.make_tool()
+        entry = tool.channel_rows["red"]
+        self.assertTrue(entry["use_master"].get_active())
+        tool.channel_dropdown.set_selected(1)
+        entry["use_master"].set_active(False)
+        self.assertEqual(len(self.events), 1)
+        self.assertEqual(
+            tool._params(),
+            {"black": 0, "mid": 1.0, "white": 255, "r": [0, 1.0, 255]},
+        )
+        entry["use_master"].set_active(True)
+        self.assertEqual(len(self.events), 2)
+        self.assertIsNone(tool._params())
+
+    def test_editing_a_channel_row_materialises_the_override(self):
+        tool = self.make_tool()
+        tool.channel_dropdown.set_selected(1)
+        entry = tool.channel_rows["red"]
+        entry["black"].set_value(40)  # while "Use master levels" is ticked
+        self.assertEqual(len(self.events), 1)
+        self.assertFalse(entry["use_master"].get_active())
+        params = tool._params()
+        self.assertEqual(params["r"], [40, 1.0, 255])
+        self.assertEqual(params["black"], 0)  # the master stays identity
+
+    def test_channel_and_master_params_both_round_trip(self):
+        tool = self.make_tool()
+        tool.set_params(
+            {"black": 10, "mid": 1.4, "white": 240, "r": [40, 1.0, 200]}
+        )
+        self.assertEqual(
+            tool._params(),
+            {"black": 10, "mid": 1.4, "white": 240, "r": [40, 1.0, 200]},
+        )
+        tool.set_params(None)
+        self.assertIsNone(tool._params())
+
+    def test_marker_drag_syncs_the_rows_and_emits_once(self):
+        tool = self.make_tool()
+        tool.set_params({"black": 0, "mid": 1.0, "white": 255})
+        # The histogram's real drag path: state first, then the hook.
+        tool.histogram.set_levels(10, 1.0, 200)
+        tool.histogram.on_levels_changed(10, 1.0, 200)
+        self.assertEqual(len(self.events), 1)
+        self.assertEqual(tool.black_row.get_value(), 10)
+        self.assertEqual(tool.white_row.get_value(), 200)
+        self.assertEqual(
+            tool._params(), {"black": 10, "mid": 1.0, "white": 200}
         )
 
 

@@ -252,7 +252,7 @@ class HistogramWidgetTests(_DisplayTestCase):
         snapshot = Gtk.Snapshot.new()
         widget.do_snapshot(snapshot)
 
-    # --- issue #77: channel view, stacked layout, channel levels ----------
+    # --- issue #77: channel views, stacked layout, per-channel markers ----
 
     def test_set_channel_selects_a_view_and_validates(self):
         from PIL import Image
@@ -276,7 +276,7 @@ class HistogramWidgetTests(_DisplayTestCase):
 
     def test_set_stacked_requires_a_bool(self):
         widget = self.make_widget()
-        self.assertFalse(widget.get_stacked())  # the overlay default
+        self.assertFalse(widget.get_stacked())
         widget.set_stacked(True)
         self.assertTrue(widget.get_stacked())
         widget.set_stacked(False)
@@ -291,9 +291,7 @@ class HistogramWidgetTests(_DisplayTestCase):
             widget.get_channel_levels(),
             {"red": None, "green": None, "blue": None},
         )
-        widget.set_channel_levels(
-            {"red": (10, 1.4, 240), "green": (0, 0.5, 255)}
-        )
+        widget.set_channel_levels({"red": (10, 1.4, 240), "green": (0, 0.5, 255)})
         levels = widget.get_channel_levels()
         self.assertEqual(levels["red"], (10, 1.4, 240))
         self.assertEqual(levels["green"], (0, 0.5, 255))
@@ -332,11 +330,13 @@ class HistogramWidgetTests(_DisplayTestCase):
         self.assertEqual(widget.get_active_levels(), (10, 1.4, 240))
         widget.set_channel("luma")
         self.assertEqual(widget.get_active_levels(), (10, 1.4, 240))
-        # A channel with its own triple shows those...
-        widget.set_channel_levels({"red": (40, 1.0, 210)})
         widget.set_channel("red")
+        self.assertEqual(
+            widget.get_active_levels(), (10, 1.4, 240)
+        )  # no override yet
+        widget.set_channel_levels({"red": (40, 1.0, 210)})
         self.assertEqual(widget.get_active_levels(), (40, 1.0, 210))
-        # ... and a channel without one follows the master.
+        # A channel without its own triple follows the master.
         widget.set_channel("green")
         self.assertEqual(widget.get_active_levels(), (10, 1.4, 240))
         widget.set_channel("rgb")
@@ -359,9 +359,6 @@ class HistogramWidgetTests(_DisplayTestCase):
         # channel's values (three arguments — the pinned shape).
         self.assertEqual(widget.get_levels(), (0, 1.0, 255))
         self.assertEqual(fired, [(0, 1.0, 230)])
-        # Switching to another view moves the markers back to master.
-        widget.set_channel("green")
-        self.assertEqual(widget.get_active_levels(), (0, 1.0, 255))
 
     def test_drag_in_rgb_view_leaves_channel_levels_alone(self):
         widget = self.make_widget()
@@ -412,8 +409,7 @@ class HistogramWidgetTests(_DisplayTestCase):
                     widget.set_stacked(stacked)
                     snapshot = Gtk.Snapshot.new()
                     widget.do_snapshot(snapshot)  # must not raise
-        # Markers on explicit channel levels, then an empty plot.
-        widget.set_channel("red")
+        # Channel levels draw their markers without raising either.
         widget.set_channel_levels({"red": (10, 1.4, 240)})
         snapshot = Gtk.Snapshot.new()
         widget.do_snapshot(snapshot)
@@ -421,7 +417,7 @@ class HistogramWidgetTests(_DisplayTestCase):
         for view in CHANNEL_VIEWS:
             widget.set_channel(view)
             snapshot = Gtk.Snapshot.new()
-            widget.do_snapshot(snapshot)  # never raises
+            widget.do_snapshot(snapshot)  # empty plot, still no raise
 
 
 if __name__ == "__main__":

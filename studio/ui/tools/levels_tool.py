@@ -1,13 +1,49 @@
-"""Levels tool: histogram and draggable tone markers (issue #73, PAR-03)."""
+"""Levels tool: histogram views and numeric level rows (issues #73, #77).
+
+The Levels card of the reusable AdjustmentPanel:
+
+- the ``Channel:`` selector (``RGB`` overlay / ``R`` / ``G`` / ``B`` /
+  ``Luma``) and the ``Stacked`` layout toggle drive the histogram's
+  view (issue #77) — view-only controls, they never emit a change;
+- the three markers stay draggable on the histogram (issue #73), and
+  drag the SELECTED channel's levels when a ``R``/``G``/``B`` view is
+  active;
+- numeric ``Black point`` / ``Mid gamma`` / ``White point`` SpinRows
+  always edit the master values (issue #77, PAR-10); choosing ``R``,
+  ``G`` or ``B`` reveals that channel's own rows (``Red levels`` …)
+  with a ``Use master levels`` checkbox — unticking it (or editing the
+  rows) creates the per-channel override, ticking it clears it back to
+  the master values.
+
+Every edit path funnels through ``_params()``: the master triple plus
+any explicit ``r``/``g``/``b`` overrides, or ``None`` when nothing is
+set — so an untouched tool contributes no levels op at all.
+
+Issue: https://github.com/NRC2021/densilume/issues/73
+Issue: https://github.com/NRC2021/densilume/issues/77
+"""
 
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
 
 from ...adjust import clamp_levels  # noqa: E402
-from ..histogram_widget import HistogramWidget  # noqa: E402
+from ..histogram_widget import CHANNEL_VIEWS, HistogramWidget  # noqa: E402
 from ._common import Tool, set_accessible_label  # noqa: E402
+
+#: ``Channel:`` dropdown items, in ``CHANNEL_VIEWS`` order (issue #77).
+CHANNEL_LABELS = ("RGB", "R", "G", "B", "Luma")
+
+#: Dropdown index -> the histogram's channel view.
+CHANNEL_BY_INDEX = dict(enumerate(CHANNEL_VIEWS))
+
+#: The op's per-channel key for each widget channel view (issue #77).
+CHANNEL_PAIRS = (("r", "red"), ("g", "green"), ("b", "blue"))
+
+#: Display names for the per-channel row sections (issue #77).
+CHANNEL_NAMES = {"red": "Red", "green": "Green", "blue": "Blue"}
 
 
 class LevelsTool(Tool):
@@ -22,12 +58,36 @@ class LevelsTool(Tool):
         self.card.set_margin_bottom(6)
         self.card.set_margin_start(2)
         self.card.set_margin_end(2)
+
+        # --- view row: channel selector + stacked toggle (issue #77) ------
+        view_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        channel_label = Gtk.Label(label="Channel:")
+        channel_label.add_css_class("dim-label")
+        view_row.append(channel_label)
+        self.channel_dropdown = Gtk.DropDown.new_from_strings(list(CHANNEL_LABELS))
+        self.channel_dropdown.set_tooltip_text(
+            "Histogram view: the RGB overlay, one channel on its own, "
+            "or luma"
+        )
+        set_accessible_label(self.channel_dropdown, "Histogram channel")
+        self.channel_dropdown.connect("notify::selected", self._on_channel_selected)
+        view_row.append(self.channel_dropdown)
+        self.stacked_toggle = Gtk.ToggleButton(label="Stacked")
+        self.stacked_toggle.set_tooltip_text(
+            "Show R, G and B as three stacked rows instead of one overlay"
+        )
+        set_accessible_label(self.stacked_toggle, "Stacked histogram view")
+        self.stacked_toggle.connect("toggled", self._on_stacked_toggled)
+        view_row.append(self.stacked_toggle)
+        self.card.append(view_row)
+
         levels_label = Gtk.Label(
             label="Levels — drag the black / mid / white markers"
         )
         levels_label.set_halign(Gtk.Align.START)
         levels_label.add_css_class("dim-label")
         self.card.append(levels_label)
+
         self.histogram = HistogramWidget()
         self.histogram.set_hexpand(True)
         self.histogram.set_tooltip_text(
@@ -37,26 +97,216 @@ class LevelsTool(Tool):
         set_accessible_label(self.histogram, "Histogram with level markers")
         self.histogram.on_levels_changed = self._on_levels
         self.card.append(self.histogram)
-        self.rows = [self.card]
+
+        # --- numeric master rows (issue #77) ------------------------------
+        self.black_row = self._spin_row(
+            "Black point", 0.0, 0.0, 255.0, 1.0, 10.0, 0
+        )
+        self.mid_row = self._spin_row(
+            "Mid gamma", 1.0, 0.1, 10.0, 0.1, 1.0, 2
+        )
+        self.white_row = self._spin_row(
+            "White point", 255.0, 0.0, 255.0, 1.0, 10.0, 0
+        )
+        for row in (self.black_row, self.mid_row, self.white_row):
+            row.connect("notify::value", self._on_master_row_changed)
+
+        # --- per-channel rows, revealed for R/G/B views (issue #77) -------
+        self.channel_rows = {}
+        channel_sections = []
+        for _op_key, view in CHANNEL_PAIRS:
+            name = CHANNEL_NAMES[view]
+            section = Gtk.Label(label=f"{name} levels")
+            section.set_halign(Gtk.Align.START)
+            section.add_css_class("dim-label")
+            black = self._spin_row("Black point", 0.0, 0.0, 255.0, 1.0, 10.0, 0)
+            mid = self._spin_row("Mid gamma", 1.0, 0.1, 10.0, 0.1, 1.0, 2)
+            white = self._spin_row("White point", 255.0, 0.0, 255.0, 1.0, 10.0, 0)
+            row_handler = self._make_channel_row_handler(view)
+            for row in (black, mid, white):
+                row.connect("notify::value", row_handler)
+            use_master = Gtk.CheckButton(label="Use master levels")
+            use_master.set_tooltip_text(
+                f"Let {name} follow the master black / mid / white "
+                "values (no per-channel override)"
+            )
+            set_accessible_label(use_master, f"Use master levels for {name}")
+            use_master.set_active(True)  # None = follow master by default
+            use_master.connect(
+                "toggled", self._make_use_master_handler(view)
+            )
+            self.channel_rows[view] = {
+                "section": section,
+                "black": black,
+                "mid": mid,
+                "white": white,
+                "use_master": use_master,
+            }
+            channel_sections.extend((section, black, mid, white, use_master))
+
+        self.rows = [self.card, self.black_row, self.mid_row, self.white_row]
+        self.rows.extend(channel_sections)
+        for widget in channel_sections:
+            widget.set_visible(False)  # hidden until R/G/B is selected
+        # Mirror the widget defaults (identity master, every channel
+        # following it) into the rows — sensitivity first: the channel
+        # rows start insensitive while "Use master levels" is ticked.
+        self._sync_rows()
+        self._sync_channel_visibility()
+
+    @staticmethod
+    def _spin_row(title, value, lower, upper, step, page, digits):
+        """One numeric level row (issue #77)."""
+        row = Adw.SpinRow(title=title)
+        row.set_adjustment(
+            Gtk.Adjustment(
+                value=value, lower=lower, upper=upper,
+                step_increment=step, page_increment=page, page_size=0,
+            )
+        )
+        row.set_digits(digits)
+        return row
+
+    # --- state I/O --------------------------------------------------------
 
     def set_source_image(self, image):
         self.histogram.set_source(image)
 
     def set_params(self, params):
+        """Load master + per-channel values; never emits."""
         self._loading = True
         try:
-            values = params or {"black": 0, "mid": 1.0, "white": 255}
+            values = params or {}
             self.histogram.set_levels(
-                values["black"], values["mid"], values["white"]
+                values.get("black", 0),
+                values.get("mid", 1.0),
+                values.get("white", 255),
             )
+            self.histogram.set_channel_levels(
+                {
+                    "red": values.get("r"),
+                    "green": values.get("g"),
+                    "blue": values.get("b"),
+                }
+            )
+            self._sync_rows()
         finally:
             self._loading = False
 
-    def _on_levels(self, black, mid, white):
-        self._emit()
-
     def _params(self):
         black, mid, white = clamp_levels(*self.histogram.get_levels())
-        if (black, mid, white) == (0, 1.0, 255):
+        params = {"black": black, "mid": mid, "white": white}
+        channel_levels = self.histogram.get_channel_levels()
+        for op_key, view in CHANNEL_PAIRS:
+            triple = channel_levels.get(view)
+            if triple is not None:
+                params[op_key] = list(triple)
+        if (black, mid, white) == (0, 1.0, 255) and len(params) == 3:
             return None
-        return {"black": black, "mid": mid, "white": white}
+        return params
+
+    # --- row <-> widget sync ---------------------------------------------
+
+    def _sync_rows(self):
+        """Push the histogram's state into every row (no emit)."""
+        was_loading = self._loading
+        self._loading = True
+        try:
+            black, mid, white = self.histogram.get_levels()
+            self.black_row.set_value(black)
+            self.mid_row.set_value(mid)
+            self.white_row.set_value(white)
+            channel_levels = self.histogram.get_channel_levels()
+            for view, entry in self.channel_rows.items():
+                triple = channel_levels.get(view)
+                shown = triple if triple is not None else (black, mid, white)
+                entry["black"].set_value(shown[0])
+                entry["mid"].set_value(shown[1])
+                entry["white"].set_value(shown[2])
+                entry["use_master"].set_active(triple is None)
+        finally:
+            self._loading = was_loading
+
+    def _sync_channel_visibility(self):
+        """Show only the selected channel's rows (issue #77)."""
+        view = CHANNEL_BY_INDEX.get(
+            int(self.channel_dropdown.get_selected()), "rgb"
+        )
+        for name, entry in self.channel_rows.items():
+            visible = name == view
+            entry["section"].set_visible(visible)
+            for key in ("black", "mid", "white", "use_master"):
+                entry[key].set_visible(visible)
+
+    # --- handlers ---------------------------------------------------------
+
+    def _on_channel_selected(self, dropdown, _pspec):
+        if self._loading:
+            return
+        view = CHANNEL_BY_INDEX.get(int(dropdown.get_selected()), "rgb")
+        self.histogram.set_channel(view)
+        self._sync_channel_visibility()
+        # View-only: no _emit() — the recipe is unchanged.
+
+    def _on_stacked_toggled(self, button):
+        if self._loading:
+            return
+        self.histogram.set_stacked(button.get_active())
+        # View-only: no _emit() — the recipe is unchanged.
+
+    def _on_master_row_changed(self, row, _pspec):
+        if self._loading:
+            return
+        self.histogram.set_levels(
+            int(round(self.black_row.get_value())),
+            float(self.mid_row.get_value()),
+            int(round(self.white_row.get_value())),
+        )
+        self._sync_rows()
+        self._emit()
+
+    def _make_channel_row_handler(self, view):
+        def handler(row, _pspec):
+            if self._loading:
+                return
+            entry = self.channel_rows[view]
+            levels = self.histogram.get_channel_levels()
+            levels[view] = (
+                int(round(entry["black"].get_value())),
+                float(entry["mid"].get_value()),
+                int(round(entry["white"].get_value())),
+            )
+            # Editing a channel row materialises the override even when
+            # "Use master levels" was still ticked; _sync_rows unticks
+            # it under the loading guard, so this stays ONE change.
+            self.histogram.set_channel_levels(levels)
+            self._sync_rows()
+            self._emit()
+
+        return handler
+
+    def _make_use_master_handler(self, view):
+        def handler(check):
+            if self._loading:
+                return
+            levels = self.histogram.get_channel_levels()
+            if check.get_active():
+                levels[view] = None  # back to the master values
+            else:
+                # Materialise from what the rows currently show (the
+                # master values unless the rows were already edited).
+                levels[view] = (
+                    int(round(self.channel_rows[view]["black"].get_value())),
+                    float(self.channel_rows[view]["mid"].get_value()),
+                    int(round(self.channel_rows[view]["white"].get_value())),
+                )
+            self.histogram.set_channel_levels(levels)
+            self._sync_rows()
+            self._emit()
+
+        return handler
+
+    def _on_levels(self, black, mid, white):
+        """A marker drag already updated the widget; mirror it, then emit."""
+        self._sync_rows()
+        self._emit()
