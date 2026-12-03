@@ -13,11 +13,19 @@ Kinds:
 - ``"number3"``: a list or tuple of exactly 3 numbers, each in ``lo..hi``,
   normalised to a list of 3 floats;
 - ``"choice"``: a string in ``choices()`` (a zero-argument callable, so
-  the vocabulary is read from its owning module at call time).
+  the vocabulary is read from its owning module at call time);
+- ``"bool"``: exactly ``True`` or ``False``. Bool is a subclass of int,
+  so the check is ``isinstance(value, bool)`` and nothing looser;
+- ``"points"``: a list of ``lo..hi`` points -- ``lo``/``hi`` bound the
+  ENTRY COUNT, and ``hi`` may be ``None`` for "no upper bound". Each
+  point is a list or tuple of finite numbers (bools are not numbers
+  here), normalised to a list of lists of floats. Per-point length and
+  value ranges stay with the op's own ``validate``.
 
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
+import math
 from collections import namedtuple
 
 from .. import adjust
@@ -63,4 +71,43 @@ def _check_value(name, param, value):
                 f"{name} must be one of {', '.join(options)}; got {value!r}"
             )
         return value
+    if param.kind == "bool":
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be a bool, got {value!r}")
+        return value
+    if param.kind == "points":
+        return _check_points(name, param, value)
     raise ValueError(f"{name} has an unknown parameter kind {param.kind!r}")
+
+
+def _check_points(name, param, value):
+    """Validate a "points" value; return it as a list of lists of floats.
+
+    ``param.lo``/``param.hi`` bound how many points are allowed
+    (``hi`` may be ``None`` for "no upper bound"). Each point must be a
+    list or tuple of finite numbers -- bools are not numbers here -- and
+    per-point length and value ranges stay with the op's own
+    ``validate``.
+    """
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{name} must be a list of points, got {value!r}")
+    lo = 0 if param.lo is None else param.lo
+    if len(value) < lo or (param.hi is not None and len(value) > param.hi):
+        bound = "any number of" if param.hi is None else f"at most {param.hi}"
+        raise ValueError(
+            f"{name} must hold at least {lo} and {bound} points, got {len(value)}"
+        )
+    points = []
+    for entry in value:
+        if not isinstance(entry, (list, tuple)):
+            raise ValueError(f"{name} points must be lists of numbers, got {entry!r}")
+        row = []
+        for item in entry:
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
+                raise ValueError(f"{name} points must be numbers, got {item!r}")
+            number = float(item)
+            if not math.isfinite(number):
+                raise ValueError(f"{name} points must be finite, got {item!r}")
+            row.append(number)
+        points.append(row)
+    return points

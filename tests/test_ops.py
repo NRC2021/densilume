@@ -49,7 +49,13 @@ import studio.ops as ops
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
-#: Non-identity params for each op.
+#: The six ops ported from the pre-recipe code (PAR-01), in canonical
+#: order. Pins about the legacy fixture (ACTIVE, WRAPPED, LABELS) iterate
+#: this tuple -- never the live registry, which grows with the
+#: tone/colour/negative round (PAR-10..36) and later ones.
+LEGACY_SIX = ("defect_repair", "neutral", "film_look", "levels", "grain", "sharpen")
+
+#: Non-identity params for each of the six legacy ops.
 ACTIVE = {
     "defect_repair": {"sensitivity": 80},
     "retouch": {
@@ -161,6 +167,26 @@ def invalid_cases(module):
                 [param.lo - 1, 1.0, 1.0],
                 [1.0, 1.0, param.hi + 1],
             ]
+        elif param.kind == "bool":
+            # True and False are the only valid values.
+            bad = [0, 1, "true", "", None, 1.5, [], {}]
+        elif param.kind == "points":
+            bad = [
+                "nope",
+                5,
+                None,
+                True,
+                [1.0, 2.0],
+                [[1.0, 2.0], "x"],
+                [[math.nan, 1.0]],
+                [[True, 1.0]],
+            ]
+            # Entry-count bounds: lo/hi bound how many points, not what
+            # they contain (that stays with the op's own validate).
+            if param.lo:
+                bad.append([[0.0, 0.0]] * (param.lo - 1))
+            if param.hi is not None:
+                bad.append([[0.0, 0.0]] * (param.hi + 1))
         else:
             bad = ["nope", "", 5, None, True]
         cases.extend((f"{name}={value!r}", {name: value}) for value in bad)
@@ -237,10 +263,14 @@ class RegistryTests(unittest.TestCase):
                 "film_look",
                 "levels",
                 "curves",
-                "color",
+                "color_balance",
+                "selective_color",
+                "to_grey",
+                "saturation",
                 "adaptive_contrast",
                 "grain",
                 "sharpen",
+                "densitometer",
             ),
         )
 
@@ -258,16 +288,32 @@ class RegistryTests(unittest.TestCase):
         self.assertLess(order.index("neutral"), order.index("film_look"))
         self.assertLess(order.index("film_look"), order.index("levels"))
 
-    def test_registry_holds_exactly_the_implemented_ops(self):
-        self.assertEqual(set(ops.REGISTRY), set(LABELS))
-        for op_id in ops.REGISTRY:
+    def test_registry_holds_the_fixture_ops(self):
+        """Every fixture op is registered, and everything is canonical.
+
+        Ruling A (2026-12-03), when the PAR-10..36 prep merged the issue
+        #96 retouch work: the fixture (LABELS) covers the six ported
+        ops plus retouch. Growth-proof: the registry also gains the
+        tone/colour/negative ops, so membership is pinned for the
+        fixture ops only and shape for everything else (see the
+        interface test below).
+        """
+        self.assertLessEqual(set(LEGACY_SIX) | {"retouch"}, set(LABELS))
+        self.assertLessEqual(set(LABELS), set(ops.REGISTRY))
+        for op_id in sorted(set(ops.REGISTRY) | set(LABELS)):
             self.assertIn(op_id, ops.CANONICAL_ORDER)
 
     def test_reserved_slots_are_not_registered(self):
-        for op_id in ("geometry", "invert", "curves", "color", "adaptive_contrast"):
+        reserved = set(ops.CANONICAL_ORDER) - set(ops.REGISTRY)
+        for op_id in reserved:
             self.assertNotIn(op_id, ops.REGISTRY)
             with self.assertRaises(ValueError):
                 ops.get(op_id)
+        # With nothing reserved the loop above is vacuous; every id in
+        # CANONICAL_ORDER is then registered, which is also fine.
+        self.assertEqual(
+            reserved, {op_id for op_id in ops.CANONICAL_ORDER if op_id not in ops.REGISTRY}
+        )
 
     def test_unknown_ids_raise_value_error(self):
         for op_id in ("nope", "", None, 5, "Levels"):
@@ -279,34 +325,91 @@ class RegistryTests(unittest.TestCase):
             with self.subTest(op=op_id):
                 self.assertIs(ops.get(op_id), module)
                 self.assertEqual(module.ID, op_id)
-                self.assertEqual(module.VERSION, 1)
-                self.assertEqual(module.LABEL, LABELS[op_id])
+                self.assertIsInstance(module.VERSION, int)
+                self.assertNotIsInstance(module.VERSION, bool)
+                self.assertGreaterEqual(module.VERSION, 1)
+                self.assertIsInstance(module.LABEL, str)
+                self.assertTrue(module.LABEL)
                 # retouch declares no Param rows (custom validate, #96).
                 self.assertIsInstance(module.PARAMS, tuple)
                 for attr in ("validate", "is_identity", "apply_pil"):
                     self.assertTrue(callable(getattr(module, attr)), attr)
+                if op_id in LABELS:
+                    self.assertEqual(module.LABEL, LABELS[op_id])
+        # The legacy six are frozen at version 1 forever (P4: no bump);
+        # retouch is version 1 too (issue #96).
+        for op_id in LEGACY_SIX + ("retouch",):
+            self.assertEqual(ops.REGISTRY[op_id].VERSION, 1)
 
-    def test_lut_is_offered_only_by_neutral_and_levels(self):
+    def test_lut_is_offered_by_the_per_channel_ops(self):
+        """The legacy fusers must offer lut; anything that offers one
+        exposes the three per-channel 256-float tables the render
+        engine fuses. New per-channel ops (curves, invert) may add
+        themselves without touching this file."""
         with_lut = {op_id for op_id, m in ops.REGISTRY.items() if hasattr(m, "lut")}
-        self.assertEqual(with_lut, {"neutral", "levels"})
+        self.assertTrue({"neutral", "levels"} <= with_lut)
+        for op_id in sorted(with_lut):
+            module = ops.REGISTRY[op_id]
+            with self.subTest(op=op_id):
+                luts = module.lut(module.validate({}))
+                self.assertEqual(len(luts), 3)
+                for channel in luts:
+                    self.assertEqual(len(channel), 256)
+                    for value in channel:
+                        self.assertIsInstance(value, float)
+                        self.assertTrue(0.0 <= value <= 255.0, value)
 
 
 class OpContractTests(_InpaintOffMixin, unittest.TestCase):
-    def test_defaults_are_valid_and_identity(self):
+    def test_defaults_are_valid(self):
         for op_id, module in ops.REGISTRY.items():
             with self.subTest(op=op_id):
                 params = module.validate({})
                 # retouch declares no Param rows (custom validate, #96).
                 declared = [p.name for p in module.PARAMS] or ["strokes"]
                 self.assertEqual(declared, list(params))
-                self.assertTrue(module.is_identity({}))
+
+    def test_defaults_are_identity_for_the_fixture_ops(self):
+        """Defaults are identity where the design says so.
+
+        The six ported ops (PAR-01) and retouch (issue #96: no strokes
+        is no change) report identity at their defaults. Adapted under
+        ruling A (2026-12-03) from the #96-era "every registered op"
+        pin, which the tone/colour/negative round breaks by design:
+        invert (PAR-30) is never identity, and the densitometer
+        (PAR-14) reports False while leaving pixels alone. Newer ops
+        pin their own default semantics in their own tests.
+        """
+        for op_id in LEGACY_SIX + ("retouch",):
+            with self.subTest(op=op_id):
+                self.assertTrue(ops.REGISTRY[op_id].is_identity({}))
 
     def test_active_params_are_not_identity(self):
-        for op_id, module in ops.REGISTRY.items():
+        for op_id, params in ACTIVE.items():
             with self.subTest(op=op_id):
-                self.assertFalse(module.is_identity(ACTIVE[op_id]))
+                self.assertIn(op_id, ops.REGISTRY)
+                self.assertFalse(ops.REGISTRY[op_id].is_identity(params))
 
-    def test_identity_at_defaults_returns_a_new_equal_image(self):
+    def test_identity_params_return_a_new_equal_image(self):
+        """When an op reports identity the pixels must come back equal.
+
+        The converse is deliberately not asserted: the densitometer
+        (PAR-14) reports ``is_identity`` False while leaving the pixels
+        alone, and an inversion op (PAR-30) is never identity.
+        """
+        for op_id, module in ops.REGISTRY.items():
+            params = module.validate({})
+            if not module.is_identity(params):
+                continue
+            for image in (scene_rgb(), scene_l()):
+                with self.subTest(op=op_id, mode=image.mode):
+                    out = module.apply_pil(image, params)
+                    self.assertIsNot(out, image)
+                    self.assertEqual(out.mode, image.mode)
+                    self.assertEqual(out.size, image.size)
+                    self.assertEqual(out.tobytes(), image.tobytes())
+
+    def test_apply_pil_returns_a_new_image_in_the_same_shape(self):
         for op_id, module in ops.REGISTRY.items():
             for image in (scene_rgb(), scene_l()):
                 with self.subTest(op=op_id, mode=image.mode):
@@ -314,14 +417,13 @@ class OpContractTests(_InpaintOffMixin, unittest.TestCase):
                     self.assertIsNot(out, image)
                     self.assertEqual(out.mode, image.mode)
                     self.assertEqual(out.size, image.size)
-                    self.assertEqual(out.tobytes(), image.tobytes())
 
     def test_inputs_are_never_modified_in_memory(self):
         for op_id, module in ops.REGISTRY.items():
             for image in (scene_rgb(), scene_l()):
                 with self.subTest(op=op_id, mode=image.mode):
                     before = image.tobytes()
-                    params = dict(ACTIVE[op_id])
+                    params = dict(ACTIVE.get(op_id, module.validate({})))
                     params_before = repr(params)
                     out = module.apply_pil(image, params)
                     self.assertIsNot(out, image)
@@ -337,7 +439,7 @@ class OpContractTests(_InpaintOffMixin, unittest.TestCase):
         for op_id, module in ops.REGISTRY.items():
             with self.subTest(op=op_id):
                 with Image.open(path) as image:
-                    module.apply_pil(image, ACTIVE[op_id])
+                    module.apply_pil(image, module.validate({}))
                 self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before)
 
     def test_value_error_contract(self):
@@ -382,7 +484,12 @@ class OpContractTests(_InpaintOffMixin, unittest.TestCase):
 
 
 class DelegationTests(_InpaintOffMixin, unittest.TestCase):
-    """The six wrapped ops; ``retouch`` is native and wraps nothing."""
+    """The six wrapped ops delegate to unchanged adjust/filmprofiles code.
+
+    ``retouch`` is native and wraps nothing (issue #96). Driven from
+    the WRAPPED/direct fixture maps (the legacy contract), not the live
+    registry: newer ops own their own math and their own test modules.
+    """
 
     def test_output_matches_the_wrapped_function(self):
         direct = {
@@ -524,8 +631,14 @@ class ApplyOpsTests(_InpaintOffMixin, unittest.TestCase):
         self.assertEqual(steps, ["white balance"])
         self.assertEqual(out.tobytes(), image.tobytes())
 
-    def test_all_implemented_ops_in_canonical_order(self):
-        recipe_ops = [{"op": op_id, "v": 1, **ACTIVE[op_id]} for op_id in ops.CANONICAL_ORDER if op_id in ops.REGISTRY]
+    def test_all_fixture_ops_in_canonical_order(self):
+        # Frozen fixture (ACTIVE), not the live registry: newer ops
+        # join the registry without changing what this pin proves (the
+        # fixture ops -- the six ported ops plus retouch -- keep their
+        # canonical order and their step labels). Adapted under ruling
+        # A (2026-12-03) from the #96-era registry-driven form, which
+        # PAR-10..36 breaks as soon as another op registers.
+        recipe_ops = [{"op": op_id, "v": 1, **ACTIVE[op_id]} for op_id in ops.CANONICAL_ORDER if op_id in ACTIVE]
         _out, steps = ops.apply_ops(scene_rgb(), recipe_ops)
         self.assertEqual(
             steps,
@@ -553,7 +666,6 @@ class ApplyOpsTests(_InpaintOffMixin, unittest.TestCase):
             ],
             "duplicate": [{"op": "grain", "v": 1}, {"op": "grain", "v": 1}],
             "unknown op": [{"op": "nope", "v": 1}],
-            "reserved op": [{"op": "curves", "v": 1}],
             "missing op id": [{"v": 1}],
             "op not a dict": ["grain"],
             "missing version": [{"op": "grain"}],
@@ -564,6 +676,17 @@ class ApplyOpsTests(_InpaintOffMixin, unittest.TestCase):
             "bad later op": [{"op": "grain", "v": 1, "strength": 3}, {"op": "sharpen", "v": 1, "amount": -1}],
         }
         with mock.patch.object(adjust, "reduce_grain") as fake:
+            # A reserved-but-unimplemented id must be rejected before
+            # anything runs. Pick one at run time: the reserved set
+            # shrinks as the parity round lands ops, and may one day be
+            # empty (then the case is simply not applicable).
+            reserved = sorted(set(ops.CANONICAL_ORDER) - set(ops.REGISTRY))
+            if reserved:
+                with self.subTest(case="reserved op"):
+                    with self.assertRaises(ValueError):
+                        ops.apply_ops(scene_rgb(), [{"op": reserved[0], "v": 1}])
+                    with self.assertRaises(ValueError):
+                        ops.step_labels([{"op": reserved[0], "v": 1}])
             for label, recipe_ops in cases.items():
                 with self.subTest(case=label):
                     with self.assertRaises(ValueError):

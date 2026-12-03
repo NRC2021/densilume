@@ -211,7 +211,6 @@ class MalformedTests(unittest.TestCase):
             "op not a dict": with_change(("ops",), ["grain"]),
             "op id missing": with_change(("ops",), [{"v": 1}]),
             "op unknown": with_change(("ops",), [{"op": "nope", "v": 1}]),
-            "op reserved": with_change(("ops",), [{"op": "curves", "v": 1}]),
             "v missing": with_change(("ops",), [{"op": "grain"}]),
             "v future": with_change(("ops",), [{"op": "grain", "v": 2}]),
             "v bool": with_change(("ops",), [{"op": "grain", "v": True}]),
@@ -251,6 +250,14 @@ class MalformedTests(unittest.TestCase):
         for label, data in cases.items():
             with self.subTest(case=label), self.assertRaises(ValueError):
                 recipe.Recipe.from_dict(data)
+        # Reserved-but-unimplemented ids are rejected too; pick one at
+        # run time so this stays valid as the round registers ops.
+        reserved = sorted(set(ops.CANONICAL_ORDER) - set(ops.REGISTRY))
+        if reserved:
+            with self.subTest(case="op reserved"), self.assertRaises(ValueError):
+                recipe.Recipe.from_dict(
+                    with_change(("ops",), [{"op": reserved[0], "v": 1}])
+                )
 
     def test_constructor_validates_too(self):
         with self.assertRaises(ValueError):
@@ -288,13 +295,14 @@ class CanonicalOrderTests(unittest.TestCase):
         built = recipe.Recipe.from_dict(FULL)
         # The six exposure ops (issue #96 adds ``retouch`` to
         # CANONICAL_ORDER/REGISTRY, but it is never an exposure op).
+        # Compare against the ids the fixture itself carries, not the
+        # live registry: the parity round (PAR-10..36) registers more
+        # ops and this pin is about ordering, not membership.
+        ids = {op["op"] for op in FULL["ops"]}
+        self.assertNotIn("retouch", ids)
         self.assertEqual(
             [op["op"] for op in built.ops],
-            [
-                op_id
-                for op_id in ops.CANONICAL_ORDER
-                if op_id in ops.REGISTRY and op_id != "retouch"
-            ],
+            [op_id for op_id in ops.CANONICAL_ORDER if op_id in ids],
         )
 
     def test_retouch_is_accepted_right_after_defect_repair(self):

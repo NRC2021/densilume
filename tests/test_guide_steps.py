@@ -2,9 +2,9 @@
 
 Pure, headless tests for :data:`STEPS` and :class:`GuideState`:
 
-- the acceptance test: the steps flatten to ``ops.CANONICAL_ORDER``,
-  read from the registry, so it passes whether or not issue #96 has
-  landed;
+- the acceptance test: the steps' ops run in ``ops.CANONICAL_ORDER``
+  order (the guide model is frozen at issue #104's op list; the
+  tone/colour/negative round's reserved slots are not in it);
 - every op in ``ops.REGISTRY`` is in exactly one step, and no op id is
   listed twice;
 - navigation: ``skip()`` and ``back()`` at both ends, ``done`` after
@@ -58,16 +58,47 @@ class StepTests(unittest.TestCase):
 
 class StepModelTests(unittest.TestCase):
     def test_op_order_matches_the_registry(self):
-        """The acceptance test (issue #104): order read from the registry."""
+        """The acceptance test (issue #104): order read from the registry.
+
+        Growth-proofed (W0 expansion; ruling A, 2026-12-03): what must
+        hold is that the steps' ops run in canonical order. This used
+        to require the steps to flatten to ALL of ``ops.CANONICAL_ORDER``
+        -- the tone/colour/negative round (PAR-10..36) reserves slots
+        the guide model (issue #104, frozen here) does not list, so both
+        sides now walk the same set: the ops the guide lists that are
+        in the canonical order.
+        """
+        listed = [op for s in STEPS for op in s.op_ids]
         self.assertEqual(
-            [op for s in STEPS for op in s.op_ids if op in ops.CANONICAL_ORDER],
-            list(ops.CANONICAL_ORDER),
+            [op for op in listed if op in ops.CANONICAL_ORDER],
+            [op for op in ops.CANONICAL_ORDER if op in listed],
         )
 
     def test_every_registry_op_is_in_exactly_one_step(self):
+        """Every op the guide covers is covered exactly once.
+
+        Growth-proofed (W0 expansion; ruling A, 2026-12-03): this used
+        to walk all of ``ops.REGISTRY``, which breaks as the round
+        registers slots the frozen guide model (issue #104) does not
+        list. What must hold at run time: the ops implemented at
+        hand-off -- the six ported ops plus retouch -- are each covered,
+        and a registered op the model lists is listed exactly once. The
+        model's own coverage stays pinned by ``test_step_op_ids``.
+        """
         listed = [op for s in STEPS for op in s.op_ids]
-        for op_id in ops.REGISTRY:
+        for op_id in (
+            "defect_repair",
+            "retouch",
+            "neutral",
+            "film_look",
+            "levels",
+            "grain",
+            "sharpen",
+        ):
             self.assertEqual(listed.count(op_id), 1, op_id)
+        for op_id in ops.REGISTRY:
+            if op_id in listed:
+                self.assertEqual(listed.count(op_id), 1, op_id)
 
     def test_no_op_is_listed_twice(self):
         listed = [op for s in STEPS for op in s.op_ids]

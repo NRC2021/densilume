@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Parity round 2 preparation (PAR-10..36):** the shared op-parameter
+  schema gains `bool` and `points` kinds (bool rejects ints; points are
+  lists of numbered entries with entry-count bounds), the canonical op
+  order gains the tone/colour slots and a measurement-only
+  `densitometer` slot, and the registry tests are future-proofed so the
+  new ops can register without touching the pinned legacy fixtures.
+
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
   (`Ctrl+8`) opens TIFFs from its own `Open Files…` button and from
