@@ -2,6 +2,33 @@
 
 ## 1. Authority
 
+### River / Luz — Account owner (human)
+
+River / Luz is the **only** authority that may land work on `main`. Everything below is
+delegated from the owner; this one is not.
+
+> **No agent merges a pull request, and no agent pushes to `main`, until the owner has
+> reviewed that specific PR and explicitly confirmed approval.**
+
+This is absolute and has no exception for size, risk or type. A one-line documentation fix
+follows exactly the same rule as a release.
+
+What counts as approval, and what does not:
+
+| Counts as approval | Does **not** count |
+|---|---|
+| A GitHub review approval on that PR | Green CI |
+| A direct written instruction naming the PR (e.g. "merge #139") | Silence, or no reply |
+| A documented standing answer for a named class of PR | Approving a *plan* — that authorises work, not a merge |
+
+An agent holding that recorded approval may perform the merge itself; without it, the
+merge is the owner's to click. The approval must be **visible on the PR** or in the run
+record — not merely in a conversation that later disappears.
+
+**The bypass to watch for is pushing straight to `main`,** or merging a branch locally and
+pushing the result. That is a merge by another name and follows the same rule. Agents work
+on branches and open PRs; they do not land work.
+
 ### Dmax — Chief Engineering Officer
 
 Dmax owns the overall technical architecture and is the final authority
@@ -16,7 +43,8 @@ on:
 
 Dmax reviews and integrates; Dmax does not implement every
 subsystem personally. **No major architectural change is merged without
-Dmax's approval.**
+Dmax's technical approval — and Dmax's approval is never sufficient on
+its own: every merge still needs the owner's sign-off (§1 above).**
 
 ### Bulk Loader — Project Coordinator
 
@@ -69,14 +97,16 @@ Full charters are in [`AGENTS/`](AGENTS/README.md).
 9. Independent work uses separate branches: `agent/<agent-id>/<short-name>`.
    No two agents may simultaneously modify the same shared file.
 10. `main` receives reviewed work only. Integration commits are presented by
-    Bulk Loader and approved by Dmax.
+    Bulk Loader, technically approved by Dmax, and **merged only with the
+    owner's explicit sign-off** (§1). An agent that merges without it has
+    violated governance, whatever the quality of the work.
 
 ## 4. Branch and review flow
 
 ```
 agent/01-emulsion/v550-discovery  ─┐
 agent/07-lab/parity-matrix ├─→ integration/<milestone> → main
-agent/08-loupe/benchmarks        ─┘         (Dmax review)
+agent/08-loupe/benchmarks        ─┘    (Dmax review, OWNER MERGE)
 ```
 
 - Research deliverables are merged as documentation when sources and review

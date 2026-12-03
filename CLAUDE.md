@@ -205,6 +205,12 @@ output needs a new op version, not an edit to a v1 op.
   `feat/issue-N-slug`, `fix/issue-N-slug` or `docs/<slug>`, then a PR and merge. After the
   merge, update `TASK_BOARD.md` and `CHANGELOG.md`. Don't close an issue without a passing
   test.
+- **Nobody merges a PR without the owner.** River / Luz reviews the PR and confirms
+  approval first — a GitHub review approval, or a direct written instruction naming the PR.
+  Green CI is not approval; neither is silence. You may open the PR, run the checks and
+  answer review comments, but the merge waits for that sign-off, and you must never push
+  straight to `main` to sidestep it. This has no exception for size or risk. Full rule:
+  `AGENTS.md` → Merge policy, `GOVERNANCE.md` §1.
 - Commit messages use the form `type: description (issue #N)`, where type is feat, fix,
   docs, refactor, test or chore.
 - On the project host, git is `~/.local/bin/git`. Commits are **authored by the GitHub

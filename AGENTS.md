@@ -244,6 +244,25 @@ the GUI to defaults.
   it with another token — report it; the token's repository permissions
   need adjusting (see `docs/plans/issue-13-pat-scope-widening.md`).
 
+## Merge policy (binding — read before opening or merging a PR)
+
+**No agent merges a pull request, and no agent pushes to `main`, until the owner — River /
+Luz — has reviewed that PR and explicitly confirmed approval.** The authority for this is
+`GOVERNANCE.md` §1; it is not negotiable and has no exception for size or risk. A
+documentation typo follows it exactly as a release does.
+
+- **You may:** work on branches, push branches, open PRs, request review, answer review
+  comments, and run every check.
+- **You may not:** click merge, run `gh pr merge`, merge a branch into `main` locally and
+  push, or push directly to `main`. Those are the same act under different names.
+- **Approval is explicit and recorded.** What counts: a GitHub review approval on that PR,
+  a direct written instruction naming it (e.g. `merge #139`), or a documented standing
+  answer covering a named class of PR. What does **not** count: green CI, silence, no
+  reply, or approval of a *plan* — a plan authorises the work, not the merge.
+- **With recorded approval** you may perform the merge yourself. The approval must be
+  **visible on the PR** or in the run record, not merely in a conversation that later
+  disappears.
+
 ## Release policy
 
 - **1.1.2** is the current release (2026-11-30)
