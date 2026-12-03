@@ -34,6 +34,7 @@ Run from the repo root:
 
 import copy
 import os
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,7 +42,11 @@ from pathlib import Path
 from PIL import Image
 
 from . import acquire, depth, hdr, layouts, ops, recipe, render
-from .export import batch_base_name, reserve_batch_index
+from .export import (
+    batch_base_name,
+    reserve_batch_index,
+    sanitize_batch_name,
+)
 
 #: One scanner user at a time (project rule): a SESSION lock —
 #: ``run_jobs`` holds it for a whole batch and ``_exposure_worker`` for
@@ -531,6 +536,67 @@ class JobQueue:
             self._jobs.clear()
 
 
+def _existing_batch_index(out_dir, batch_name):
+    """Highest batch index already on disk for ``batch_name`` (issue #103).
+
+    ``export.reserve_batch_index`` stays a PURE counter (it must); the
+    filesystem awareness lives here, in the reservation step that
+    feeds it. A named batch's numbering never restarts at 001 while
+    its earlier outputs are still on disk, so the seed is the highest
+    ``<name>_(\\d+)`` found in ``out_dir``. Both spellings of the name
+    count — the one ``batch_base_name`` writes (the name as given) and
+    the sanitised one the preview session writes — and every auxiliary
+    product (``_pN``, ``_capture8``, ``_adjusted``, sidecars) counts
+    through its base's index. Returns 0 when nothing matches.
+    """
+    directory = Path(out_dir)
+    if not directory.is_dir():
+        return 0
+    prefixes = [batch_name]
+    cleaned = sanitize_batch_name(batch_name)
+    if cleaned and cleaned != batch_name:
+        prefixes.append(cleaned)
+    pattern = re.compile(
+        r"^(?:%s)_(\d+)" % "|".join(re.escape(name) for name in prefixes)
+    )
+    highest = 0
+    for entry in directory.iterdir():
+        match = pattern.match(entry.name)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return highest
+
+
+def _base_taken(out_dir, base):
+    """Whether ``base`` already has output files in ``out_dir`` (issue #103).
+
+    EVERY product one exposure writes counts — ``<base>.tiff``,
+    ``<base>_capture8.tiff``, ``<base>_adjusted.tiff``, ``<base>_pN.tiff``
+    and the recipe sidecars — so a base is handed out only when none of
+    them exists (originals are never overwritten).
+    """
+    directory = Path(out_dir) / Path(base).parent
+    if not directory.is_dir():
+        return False
+    prefix = Path(base).name
+    for entry in directory.iterdir():
+        if entry.name.startswith(prefix + ".") or entry.name.startswith(prefix + "_"):
+            return True
+    return False
+
+
+def _first_free_exposure_index(out_dir, job_name, start):
+    """First ``<job_name>_exposureNN`` number with no files yet (#103).
+
+    Scans forward from ``start``, so one call never hands the same
+    base to two items (``start`` walks past each name it hands out).
+    """
+    nn = start
+    while _base_taken(out_dir, f"{job_name}_exposure{nn:02d}"):
+        nn += 1
+    return nn
+
+
 def run_jobs(jobs, stop_check=None, progress=None) -> list:
     """Run every exposure of every job; return their records (issue #103).
 
@@ -542,6 +608,12 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
     never cut): the results collected so far come back. One
     exposure's failure is recorded and the rest continue. ``progress``
     is called after each exposure as ``progress(done, total, result)``.
+
+    Output names NEVER overwrite: a named batch continues after the
+    highest index already on disk (the pure counter is seeded from
+    what exists), and the plain ``<job>_exposureNN`` path takes the
+    first base with no output files — so a second run over the same
+    jobs writes new files and leaves the first run's byte-identical.
     """
     if not SCANNER_LOCK.acquire(blocking=False):
         return [busy_result()]
@@ -556,6 +628,12 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
             batch_name = job.output["batch_name"]
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
+                # Seed the counter past everything already on disk so
+                # two runs never share an index (issue #103).
+                existing = _existing_batch_index(out_dir, batch_name)
+                if existing > counters.get(batch_name, 0):
+                    counters[batch_name] = existing
+            next_index = 1
             for nn, exposure in enumerate(job.exposures, start=1):
                 if stop_check is not None and stop_check():
                     return results
@@ -566,7 +644,13 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
                         batch_name, reserve_batch_index(counters, batch_name)
                     )
                 else:
-                    base_name = f"{job.name}_exposure{nn:02d}"
+                    # Never assume 01 is free: an earlier run may own
+                    # it (issue #103).
+                    next_index = _first_free_exposure_index(
+                        out_dir, job.name, next_index
+                    )
+                    base_name = f"{job.name}_exposure{next_index:02d}"
+                    next_index += 1
                 result = _run_exposure(
                     exposure,
                     out_dir,
