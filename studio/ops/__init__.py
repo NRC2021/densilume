@@ -32,7 +32,11 @@ from . import defect_repair, film_look, grain, levels, neutral, retouch, sharpen
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
 #: strokes run right after defect repair (decision D1, issue #96), so
-#: they act on raw scan pixels, before inversion and tone.
+#: they act on raw scan pixels, before inversion and tone. The single
+#: "color" slot of the first round is split into the colour group
+#: (balance -> selective -> to grey -> saturation) for the tone/colour
+#: milestone, and "densitometer" is measurement-only (PAR-14): its op
+#: never renders. Slots without a module yet stay reserved.
 CANONICAL_ORDER = (
     "geometry",
     "defect_repair",
@@ -42,10 +46,14 @@ CANONICAL_ORDER = (
     "film_look",
     "levels",
     "curves",
-    "color",
+    "color_balance",
+    "selective_color",
+    "to_grey",
+    "saturation",
     "adaptive_contrast",
     "grain",
     "sharpen",
+    "densitometer",
 )
 
 #: Implemented ops by ID.
