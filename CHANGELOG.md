@@ -45,6 +45,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `densitometer` slot, and the registry tests are future-proofed so the
   new ops can register without touching the pinned legacy fixtures.
 
+- **Tone curves, master and R/G/B** (GitHub #78, PAR-11). New `curves`
+  op (`studio/ops/curves.py`): four independent gradation curves —
+  `master` plus `r`/`g`/`b` — through control points `[in, out]`,
+  interpolated with a Fritsch–Carlson monotone cubic (monotone points
+  give a monotone curve with no overshoot) and sampled to 256 entries
+  per channel, so the op joins the render engine's fused LUT run
+  (render equals sequential application within 0.5 LSB). The
+  colour-channel curves apply first and the `Master` curve last. The
+  default is identity, and so is any curve whose points all sit on the
+  straight-through diagonal. The `AdjustmentPanel` gains a `Curves`
+  card (new `studio/ui/tools/curves_panel.py`): a curve drawn over the
+  live histogram — `Curves — click the curve to add, drag to move,
+  right-click to delete` — with a `Channel` dropdown (`Master`, `Red`,
+  `Green`, `Blue`), a `Preset` dropdown (`Linear`, `Light S`, `Strong
+  S`) and `In` / `Out` entries for the selected point. 55 new tests
+  (`tests/test_curves.py`). **Known limitation:** a curve takes effect
+  in the Edit pane only. The Preview window shows the card and the
+  curve in the live preview, but an exposure cannot store a curve yet,
+  so it is not applied to the scan and is cleared when another exposure
+  is selected; the other cards keep working (the #141 seam). `Save Settings to
+  Capture` saves the curve, and says scans from the window do not apply
+  it. In the Edit pane the Levels/Curves histograms now show the open
+  file, and on a greyscale (`L`) file `Channel` is locked to `Master`
+  (its tooltip says why), since a grey file cannot render per-channel
+  curves; curve points keep whole-number `In` values. The scan
+  path learns non-legacy ops with PAR-30 (#88). (#78)
+
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
   (`Ctrl+8`) opens TIFFs from its own `Open Files…` button and from
