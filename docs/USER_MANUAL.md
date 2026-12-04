@@ -498,7 +498,10 @@ unaffected.
   point; tick it again to make the channel follow the master values.
   Levels on one channel leave the other two channels exactly as they
   were. Per-channel values are applied in the Edit pane; see the
-  limitation below for the Preview window.
+  limitation below for the Preview window. In the Edit pane, a
+  greyscale file has one grey channel, so `Channel:` stays on `RGB`,
+  the per-channel rows stay hidden, and the tooltip reads `This file
+  has one grey channel, so only the master levels apply`.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -534,11 +537,14 @@ levels`) show in the live preview, but `Test Scan` and `Scan Selected
 Exposures…` apply only the master `Black point`, `Mid gamma` and
 `White point`, and the per-channel values are cleared when you select
 another exposure. `Load Settings from Capture…` names them as
-`per-channel levels` in its `not applied in this window` list, and
-`Save Settings to Capture` keeps per-channel values already saved
-beside the capture (from the Edit pane), naming them in its `kept from
-the existing settings` list. Set per-channel levels in the Edit pane
-after scanning.
+`per-channel levels` in its `not applied in this window` list.
+`Save Settings to Capture` saves the per-channel values shown in the
+window (naming them in its `saved but not applied to scans from this
+window` list) and keeps per-channel values already saved beside the
+capture for any channel the window leaves on `Use master levels`
+(naming them in its `kept from the existing settings` list). Set
+per-channel levels in the Edit pane after scanning, or save them from
+the Preview window and finish in the Edit pane.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source

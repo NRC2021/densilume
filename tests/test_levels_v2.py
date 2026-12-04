@@ -47,6 +47,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -127,6 +128,7 @@ GTK_AVAILABLE = _gtk_available()
 
 if GTK_AVAILABLE:
     from studio.ui.adjust_panel import AdjustmentPanel
+    from studio.ui.tools import levels_tool as levels_tool_module
     from studio.ui.tools.levels_tool import CLIPPING_LABEL, LevelsTool
 
 
@@ -606,6 +608,27 @@ class LevelsToolTests(_DisplayTestCase):
         tool.set_params(None)
         self.assertIsNone(tool._params())
 
+    def test_single_band_locks_the_view_to_rgb_without_emitting(self):
+        """Review fix: a grey file cannot render per-channel levels."""
+        tool = self.make_tool()
+        tool.channel_dropdown.set_selected(1)   # R
+        self.assertTrue(tool.channel_rows["red"]["use_master"].get_visible())
+        tool.set_single_band(True)
+        self.assertEqual(tool.channel_dropdown.get_selected(), 0)
+        self.assertFalse(tool.channel_dropdown.get_sensitive())
+        self.assertFalse(tool.channel_rows["red"]["use_master"].get_visible())
+        self.assertEqual(
+            tool.channel_dropdown.get_tooltip_text(),
+            levels_tool_module.CHANNEL_SINGLE_BAND_TOOLTIP,
+        )
+        tool.set_single_band(False)
+        self.assertTrue(tool.channel_dropdown.get_sensitive())
+        self.assertEqual(
+            tool.channel_dropdown.get_tooltip_text(),
+            levels_tool_module.CHANNEL_TOOLTIP,
+        )
+        self.assertEqual(self.events, [])
+
     def test_marker_drag_syncs_the_rows_and_emits_once(self):
         tool = self.make_tool()
         tool.set_params({"black": 0, "mid": 1.0, "white": 255})
@@ -618,6 +641,48 @@ class LevelsToolTests(_DisplayTestCase):
         self.assertEqual(
             tool._params(), {"black": 10, "mid": 1.0, "white": 200}
         )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class EditPageSingleBandTests(_DisplayTestCase):
+    """Review fix: the Edit pane tells the Levels card about a grey file."""
+
+    def setUp(self):
+        from studio.ui.edit_page import EditPage
+
+        self.tmp = Path(tempfile.mkdtemp(prefix="levels_v2_", dir=_SCRATCH_BASE))
+        patch = mock.patch(
+            "studio.render.render_proxy", side_effect=lambda image, recipe: image
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.page = EditPage(presets_dir=self.tmp / "presets")
+
+    def load(self, path, single_band):
+        from studio.ui.edit_page import _dpi_pair
+
+        self.page.open_files([str(path)])
+        with Image.open(path) as handle:
+            dpi = _dpi_pair(handle.info)
+            base = handle.convert("RGB")
+        self.page._on_load_done(
+            self.page._load_generation, str(path), base, dpi, None, single_band
+        )
+
+    def test_grey_file_locks_and_colour_file_unlocks_the_levels_view(self):
+        grey = self.tmp / "grey.tiff"
+        Image.new("L", (16, 16), 100).save(grey)
+        before = grey.read_bytes()
+        self.load(grey, True)
+        levels_card = self.page._panel.tools["levels"]
+        self.assertFalse(levels_card.channel_dropdown.get_sensitive())
+
+        colour = self.tmp / "colour.tiff"
+        Image.new("RGB", (16, 16), (100, 120, 140)).save(colour)
+        self.load(colour, False)
+        self.assertTrue(levels_card.channel_dropdown.get_sensitive())
+        self.assertEqual(grey.read_bytes(), before)
 
 
 if __name__ == "__main__":

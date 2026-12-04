@@ -45,6 +45,14 @@ CHANNEL_PAIRS = (("r", "red"), ("g", "green"), ("b", "blue"))
 #: Display names for the per-channel row sections (issue #77).
 CHANNEL_NAMES = {"red": "Red", "green": "Green", "blue": "Blue"}
 
+#: The Channel: dropdown's tooltips (documented in the user manual). On
+#: a single-band grey file the per-channel levels cannot render, so the
+#: view stays on RGB and the per-channel rows stay hidden.
+CHANNEL_TOOLTIP = "Histogram view: the RGB overlay, one channel on its own, or luma"
+CHANNEL_SINGLE_BAND_TOOLTIP = (
+    "This file has one grey channel, so only the master levels apply"
+)
+
 #: The clipping-overlay toggle (issue #77), documented verbatim in
 #: the user manual.
 CLIPPING_LABEL = "Show clipping"
@@ -73,10 +81,7 @@ class LevelsTool(Tool):
         channel_label.add_css_class("dim-label")
         view_row.append(channel_label)
         self.channel_dropdown = Gtk.DropDown.new_from_strings(list(CHANNEL_LABELS))
-        self.channel_dropdown.set_tooltip_text(
-            "Histogram view: the RGB overlay, one channel on its own, "
-            "or luma"
-        )
+        self.channel_dropdown.set_tooltip_text(CHANNEL_TOOLTIP)
         set_accessible_label(self.channel_dropdown, "Histogram channel")
         self.channel_dropdown.connect("notify::selected", self._on_channel_selected)
         view_row.append(self.channel_dropdown)
@@ -183,6 +188,21 @@ class LevelsTool(Tool):
         )
         row.set_digits(digits)
         return row
+
+    def set_single_band(self, single_band):
+        """Lock the view to RGB on a grey file (no per-channel rows); never emits."""
+        self._loading = True
+        try:
+            if single_band:
+                self.channel_dropdown.set_selected(0)   # RGB
+                self.histogram.set_channel(CHANNEL_BY_INDEX[0])
+            self.channel_dropdown.set_sensitive(not single_band)
+            self.channel_dropdown.set_tooltip_text(
+                CHANNEL_SINGLE_BAND_TOOLTIP if single_band else CHANNEL_TOOLTIP
+            )
+            self._sync_channel_visibility()
+        finally:
+            self._loading = False
 
     def show_clipping(self):
         """True while the ``Show clipping`` overlay is on (view only)."""

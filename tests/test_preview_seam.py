@@ -803,6 +803,53 @@ class PerChannelLevelsWindowTests(_SidecarWindowCase):
             ],
         )
 
+    def test_overrides_drawn_in_the_window_are_saved_and_named(self):
+        """Review fix: per-channel values in the panel reach the sidecar."""
+        capture = write_capture(self.tmp / "saved.tiff")
+        window = self.make_window()
+        window._adjust_panel.set_recipe(recipe_module.Recipe(ops=[LEVELS_RED_OP]))
+        window._on_adjustments_changed(window._adjust_panel)
+
+        toasts = self.save(window, capture)
+
+        saved = recipe_module.load(recipe_module.sidecar_path(capture)).ops
+        self.assertEqual(saved[0]["r"], [40, 1.0, 200])
+        self.assertEqual(saved[0]["black"], 10)
+        self.assertIn(
+            preview_window_module.SAVED_UNAPPLIED_PART.format(
+                tools=preview_window_module.PER_CHANNEL_LEVELS_LABEL
+            ),
+            toasts[0],
+        )
+        self.assertNotIn("kept from the existing settings", toasts[0])
+
+    def test_panel_channel_wins_and_saved_channels_fill_the_rest(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.save_sidecar(
+            recipe_module.Recipe(
+                ops=[dict(LEVELS_RED_OP, g=[5, 1.0, 250])]  # saved R and G
+            ),
+            capture,
+        )
+        window = self.make_window()
+        window._adjust_panel.set_recipe(
+            recipe_module.Recipe(ops=[dict(LEVELS_OP, r=[60, 1.0, 220])])
+        )
+        window._on_adjustments_changed(window._adjust_panel)
+
+        toasts = self.save(window, capture)
+
+        saved = recipe_module.load(recipe_module.sidecar_path(capture)).ops[0]
+        self.assertEqual(saved["r"], [60, 1.0, 220])   # the panel's red wins
+        self.assertEqual(saved["g"], [5, 1.0, 250])    # the saved green stays
+        label = preview_window_module.PER_CHANNEL_LEVELS_LABEL
+        self.assertIn(
+            preview_window_module.SAVED_KEPT_PART.format(tools=label), toasts[0]
+        )
+        self.assertIn(
+            preview_window_module.SAVED_UNAPPLIED_PART.format(tools=label), toasts[0]
+        )
+
     def test_panel_override_keeps_the_exposure_to_the_master(self):
         window = self.make_window()
         exposure = window._canvas.exposures[0]

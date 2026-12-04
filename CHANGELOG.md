@@ -29,10 +29,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Preview window:** an exposure stores one shared set of levels, so
   per-channel values show in the live preview but scans apply the
   master values only. `Load Settings from Capture…` names them as
-  `per-channel levels`, and `Save Settings to Capture` keeps the R/G/B
-  values already in the capture's sidecar instead of deleting them
-  (the #141 seam, extended). Documented in `docs/USER_MANUAL.md`.
-  Suite 1083 OK. (#77)
+  `per-channel levels`, and `Save Settings to Capture` saves the
+  window's R/G/B values and keeps those already in the capture's
+  sidecar for channels the window leaves on the master values (the
+  #141 seam, extended). In the Edit pane the Levels histogram now shows
+  the open file, and on a greyscale (`L`) file the view stays on `RGB`
+  with the per-channel rows hidden, since a grey file cannot render
+  per-channel levels. Documented in `docs/USER_MANUAL.md`.
+  Suite 1090 OK. (#77)
 
 - **Parity round 2 preparation (PAR-10..36):** the shared op-parameter
   schema gains `bool` and `points` kinds (bool rejects ints; points are
