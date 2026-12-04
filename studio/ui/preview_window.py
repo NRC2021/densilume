@@ -190,9 +190,25 @@ SETTINGS_LOADED_PARTIAL = (
 #: may hold tools this window has no control for (e.g. retouch strokes
 #: painted in the Edit pane). They are carried into the new sidecar, and
 #: the toast names them, rather than being silently overwritten.
-SETTINGS_SAVED_KEPT = (
-    "Settings saved beside {name} — kept from the existing settings: {tools}"
-)
+SETTINGS_SAVED = "Settings saved beside {name}"
+SAVED_KEPT_PART = "kept from the existing settings: {tools}"
+SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
+
+#: Save Settings to Capture also writes the tools drawn in this window's
+#: Adjustments panel that an exposure cannot store (e.g. a curve), so they
+#: reach the Edit pane; the toast says scans from this window do not
+#: apply them (the fused scan seam is PAR-30, #88).
+SAVED_UNAPPLIED_PART = "saved but not applied to scans from this window: {tools}"
+
+
+def _saved_message(name, kept, unapplied):
+    """The Save Settings to Capture toast: the base line plus any parts."""
+    parts = [SETTINGS_SAVED.format(name=name)]
+    if kept:
+        parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
+    if unapplied:
+        parts.append(SAVED_UNAPPLIED_PART.format(tools=", ".join(unapplied)))
+    return " — ".join(parts)
 
 VIEW_LABEL = "View:"
 VIEW_AFTER = "After"
@@ -283,6 +299,43 @@ def _dropped_tool_labels(source_recipe):
     return list(dict.fromkeys(step_labels(dropped)))
 
 
+def _with_panel_ops(new_recipe, panel_recipe):
+    """A NEW Recipe: ``new_recipe`` plus ``panel_recipe``'s non-legacy ops.
+
+    ``new_recipe`` is built from the exposure dict (legacy ops only);
+    ``panel_recipe`` is what the Adjustments panel shows for the same
+    exposure. The tools the exposure cannot store (e.g. a curve) are
+    added in canonical order, so Save Settings to Capture writes what
+    the window shows (issue #141 review). Source, output and app come
+    from ``new_recipe``.
+    """
+    extra = [op for op in panel_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    merged = sorted(
+        list(new_recipe.ops) + extra,
+        key=lambda op: CANONICAL_ORDER.index(op["op"]),
+    )
+    return recipe.Recipe(
+        ops=merged,
+        source=new_recipe.source,
+        output=new_recipe.output,
+        app=new_recipe.app,
+    )
+
+
+def _kept_from_existing(new_recipe, existing_recipe):
+    """``existing_recipe``'s non-legacy ops that ``new_recipe`` lacks, in order.
+
+    An op id ``new_recipe`` already holds (drawn in the panel) wins over
+    the saved one, so it is not kept.
+    """
+    present = {op["op"] for op in new_recipe.ops}
+    return [
+        op
+        for op in existing_recipe.ops
+        if op["op"] not in LEGACY_EXPOSURE_OPS and op["op"] not in present
+    ]
+
+
 def _with_kept_ops(new_recipe, existing_recipe):
     """A NEW Recipe: ``new_recipe`` plus ``existing_recipe``'s non-legacy ops.
 
@@ -291,9 +344,10 @@ def _with_kept_ops(new_recipe, existing_recipe):
     The ops this window cannot express (e.g. Edit-pane retouch strokes)
     are carried over in :data:`studio.ops.CANONICAL_ORDER`, so Save
     Settings to Capture never drops them (issue #141). The legacy ops,
-    source, output and app all come from ``new_recipe``.
+    source, output and app all come from ``new_recipe``; an op id
+    ``new_recipe`` already holds is not duplicated (the new one wins).
     """
-    kept = [op for op in existing_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    kept = _kept_from_existing(new_recipe, existing_recipe)
     merged = sorted(
         list(new_recipe.ops) + kept,
         key=lambda op: CANONICAL_ORDER.index(op["op"]),
@@ -1813,9 +1867,13 @@ class PreviewWindow(Adw.Window):
     def _on_save_recipe(self, button):
         """Save Settings to Capture (issue #74): a NEW sidecar file.
 
-        Ops in the capture's existing sidecar that this window has no
-        control for (e.g. Edit-pane retouch strokes) are kept, and the
-        toast names them (issue #141).
+        The file holds what the window shows: the exposure's settings,
+        plus the tools drawn in the Adjustments panel that an exposure
+        cannot store (e.g. a curve), plus the ops in the capture's
+        existing sidecar this window has no control for (e.g. Edit-pane
+        retouch strokes) unless the panel holds the same tool. The toast
+        names the kept tools and the tools scans from this window do not
+        apply (issue #141).
         """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
@@ -1823,22 +1881,25 @@ class PreviewWindow(Adw.Window):
             return
         name = Path(capture).name
         kept = []
+        unapplied = []
         try:
             rec = recipe.exposure_to_recipe(
                 exposure, source=recipe.source_from_file(capture)
             )
+            panel = self._adjust_panel.get_recipe()
+            unapplied = _dropped_tool_labels(panel)
+            rec = _with_panel_ops(rec, panel)
             existing = _existing_sidecar_recipe(capture)
             if existing is not None:
-                kept = _dropped_tool_labels(existing)
+                kept = _dropped_tool_labels(
+                    recipe.Recipe(ops=_kept_from_existing(rec, existing))
+                )
                 rec = _with_kept_ops(rec, existing)
             recipe.save_sidecar(rec, capture)
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
-        if kept:
-            self._toast(SETTINGS_SAVED_KEPT.format(name=name, tools=", ".join(kept)))
-        else:
-            self._toast(f"Settings saved beside {name}")
+        self._toast(_saved_message(name, kept, unapplied))
 
     def _on_load_recipe_clicked(self, button):
         """Pick a capture whose saved settings to apply (issue #74)."""
