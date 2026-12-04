@@ -670,7 +670,14 @@ The `Saved settings` row in the settings group holds the two buttons:
   reported in the session summary as `settings not saved: <reason>`).
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
-  exposure. `Settings loaded from <name>` confirms it. A capture with
+  exposure. `Settings loaded from <name>` confirms it. Saved settings
+  can hold tools this window has no control for (for example Retouch
+  strokes painted in the `Edit` pane). They are left out, and the
+  confirmation names them:
+  `Settings loaded from <name> — not applied in this window: <tools>`.
+  The rest of the settings still load. Until the scan path learns those
+  tools, a scanned `_adjusted` file applies only this window's own
+  six software settings. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using

@@ -31,8 +31,10 @@ ever touch the real V550):
    helper produces.
 
 3. ``SidecarSeamTests`` — a sidecar holding a non-legacy op loads (the capture's
-   bytes are unchanged), while a corrupt sidecar and a film look at a strength
-   the exposure dict cannot express still fall back to defaults.
+   bytes are unchanged) and its toast names the tools left out
+   (``SETTINGS_LOADED_PARTIAL``), a legacy-only sidecar keeps the exact
+   ``Settings loaded from <name>`` toast, and a corrupt sidecar and a film look
+   at a strength the exposure dict cannot express still fall back to defaults.
 
 Issue: https://github.com/NRC2021/densilume/issues/141
 
@@ -219,6 +221,18 @@ class LegacyOpSetTests(unittest.TestCase):
         self.assertEqual(
             preview_window_module._legacy_exposure_recipe(legacy).to_dict(),
             legacy.to_dict(),
+        )
+
+    def test_dropped_tool_labels_name_each_left_out_tool_once(self):
+        full = recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP])
+        self.assertEqual(
+            preview_window_module._dropped_tool_labels(full), ["retouch"]
+        )
+        self.assertEqual(
+            preview_window_module._dropped_tool_labels(
+                recipe_module.Recipe(ops=[LEVELS_OP])
+            ),
+            [],
         )
 
 
@@ -408,7 +422,14 @@ class SidecarSeamTests(_DisplayTestCase):
 
         exposure = window._canvas.exposures[0]
         self.assertEqual(exposure["levels"], (10, 1.4, 240))
-        self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_LOADED_PARTIAL.format(
+                    name="saved.tiff", tools="retouch"
+                )
+            ],
+        )
         # Originals are never modified: the capture's bytes are unchanged.
         self.assertEqual(capture.read_bytes(), before)
 
@@ -422,7 +443,14 @@ class SidecarSeamTests(_DisplayTestCase):
         exposure = window._canvas.exposures[0]
         self.assertEqual(exposure["levels"], (0, 1.0, 255))
         self.assertEqual(exposure["sharpen"], 0.0)
-        self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_LOADED_PARTIAL.format(
+                    name="saved.tiff", tools="retouch"
+                )
+            ],
+        )
 
     def test_corrupt_sidecar_still_falls_back(self):
         capture = write_capture(self.tmp / "saved.tiff")
@@ -471,7 +499,8 @@ class SidecarSeamTests(_DisplayTestCase):
         exposure = window._canvas.exposures[0]
         self.assertEqual(exposure["levels"], (10, 1.4, 240))
         self.assertEqual(exposure["sharpen"], 2.0)
-        self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
+        # Unchanged wording: nothing was left out, so nothing is named.
+        self.assertEqual(toasts, ["Settings loaded from saved.tiff"])
 
 
 if __name__ == "__main__":

@@ -74,6 +74,7 @@ from PIL import Image
 
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
+from ..ops import step_labels
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -178,6 +179,13 @@ LIVE_PREVIEW_DESCRIPTION = (
 )
 LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
 
+#: Load Settings from Capture (issue #141): a sidecar whose tools the
+#: exposure dict cannot hold (e.g. retouch strokes) still loads, and
+#: the toast names what was left out rather than claiming it all applied.
+SETTINGS_LOADED_PARTIAL = (
+    "Settings loaded from {name} — not applied in this window: {tools}"
+)
+
 VIEW_LABEL = "View:"
 VIEW_AFTER = "After"
 VIEW_AFTER_TOOLTIP = (
@@ -254,6 +262,17 @@ def _legacy_exposure_recipe(source_recipe):
     return recipe.Recipe(
         ops=[op for op in source_recipe.ops if op["op"] in LEGACY_EXPOSURE_OPS]
     )
+
+
+def _dropped_tool_labels(source_recipe):
+    """The step labels of ``source_recipe``'s non-legacy ops, once each, in order.
+
+    These are the tools :func:`_legacy_exposure_recipe` leaves out; the
+    sidecar-load toast names them so it never claims they were applied
+    (issue #141).
+    """
+    dropped = [op for op in source_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    return list(dict.fromkeys(step_labels(dropped)))
 
 
 class PreviewWindow(Adw.Window):
@@ -1808,7 +1827,13 @@ class PreviewWindow(Adw.Window):
         exposure.update(values)
         self._update_exposure_settings()
         if loaded["status"] == "loaded":
-            self._toast(f"Settings loaded from {name}")
+            dropped = _dropped_tool_labels(loaded["recipe"])
+            if dropped:
+                self._toast(
+                    SETTINGS_LOADED_PARTIAL.format(name=name, tools=", ".join(dropped))
+                )
+            else:
+                self._toast(f"Settings loaded from {name}")
         elif loaded["status"] == "missing":
             self._toast(f"No saved settings for {name} — using defaults")
         else:

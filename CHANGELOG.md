@@ -397,11 +397,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the six legacy ops and ignores the rest (new
   `_legacy_exposure_recipe()` in `studio/ui/preview_window.py`): a
   legacy-only recipe behaves exactly as before, and the live preview
-  still renders the whole recipe. Until the fused scan seam lands
+  still renders the whole recipe. A sidecar that holds such a tool now
+  loads its legacy settings, and the toast names what was left out:
+  `Settings loaded from <name> — not applied in this window: <tools>`
+  (documented in `docs/USER_MANUAL.md`). Until the fused scan seam lands
   (PAR-30, #88) a scanned `_adjusted` file applies the legacy six only,
   and no status line claims otherwise. `studio/recipe.py`, the scan path
-  and the golden test are untouched; 12 new tests
-  (`tests/test_preview_seam.py`), suite 1026 OK. (#141)
+  and the golden test are untouched; 13 new tests
+  (`tests/test_preview_seam.py`), suite 1027 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
 
 ### Governance
