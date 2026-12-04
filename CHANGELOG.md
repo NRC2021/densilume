@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
+  installs the pinned Ruff 0.17.6 standalone binary user-locally
+  (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at
+  `~/.local/bin/ruff`). There is no pip and no sudo; the script checks
+  the download's SHA-256, refuses a mismatch, and does nothing when
+  that version is already installed. `scripts/lint.sh` runs CI's exact
+  lint (`ruff check --select E9,F401,F821,F823 studio/ tests/`). CI now
+  pins the same Ruff version. Ruff is MIT and development-only; its
+  licence note is in `docs/LEGAL_COMPLIANCE.md`.
+
 - **Parity round 2 preparation (PAR-10..36):** the shared op-parameter
   schema gains `bool` and `points` kinds (bool rejects ints; points are
   lists of numbered entries with entry-count bounds), the canonical op

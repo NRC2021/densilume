@@ -33,7 +33,8 @@ jobs:
 
       - name: "Lint — ruff syntax, unused imports and undefined names"
         run: |
-          python3 -m pip install --quiet --disable-pip-version-check ruff
+          # Same version as scripts/install_ruff.sh (issue #146).
+          python3 -m pip install --quiet --disable-pip-version-check ruff==0.17.6
           ruff check --select E9,F401,F821,F823 studio/ tests/
 
       - name: Unit tests (GUI tests under a virtual display)

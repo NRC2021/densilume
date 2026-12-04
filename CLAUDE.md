@@ -48,7 +48,8 @@ xvfb-run -a python3 -m unittest discover -s tests -v   # headless, exactly as CI
 python3 -m unittest tests.test_adjust -v            # one module
 python3 -m unittest tests.test_adjust.LevelsTests.test_identity_at_defaults -v   # one test
 ~/.venvs/filmscan/bin/python -m pytest tests/ -q    # venv run: GTK tests skip by design
-ruff check --select E9,F401,F821,F823 studio/ tests/   # CI's lint rules
+scripts/install_ruff.sh                             # one-time: pinned ruff to ~/.local/bin (no pip, no sudo)
+scripts/lint.sh                                     # CI's lint rules (ruff check --select E9,F401,F821,F823)
 ./install.sh / ./uninstall.sh                       # user-local install to ~/.local (no sudo)
 ```
 

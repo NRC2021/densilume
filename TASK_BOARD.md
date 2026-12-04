@@ -85,6 +85,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Submitted by | Reviewer | Status |
 |----|------|--------------|----------|--------|
+| INFRA-146 | Local Ruff for agents ([GitHub #146](https://github.com/NRC2021/densilume/issues/146)) | Claude Opus 5.5 (2026-12-04) | River / Luz (owner) | Awaiting review 2026-12-04 on `feat/issue-146-local-ruff`: `scripts/install_ruff.sh` (pinned Ruff 0.17.6 standalone binary, SHA-256-checked, user-local under `~/.local`, idempotent, no pip/sudo) and `scripts/lint.sh` (CI's exact lint); CI pins the same version; `CLAUDE.md`, `AGENTS.md` and `docs/LEGAL_COMPLIANCE.md` updated. Installed and verified on the project host |
 | ARC-01 | Proposed architecture (`ARCHITECTURE.md`) | Bulk Loader | Dmax | Parked indefinitely by approved ADR-0003 |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Dmax | Retained as learning record; no further review required under ADR-0003 |
 | RES-07 | Combined professional feature baseline, triaged ([research/combined_feature_baseline.md](research/combined_feature_baseline.md)) | Owner-supplied external draft; Lab triage | Dmax | Reference record; owner-adjudicated 2026-11-30 (RAW = HARDWARE-GATED, calibration = PLANNED); no implementation authorized (ADR-0003, ADR-0005) |
