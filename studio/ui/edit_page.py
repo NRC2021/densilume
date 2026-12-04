@@ -181,6 +181,9 @@ class EditPage(Gtk.Box):
         )
         self._panel = AdjustmentPanel()
         self._panel.connect("changed", self._on_panel_changed)
+        # Show clipping (issue #77) is view-only: re-request the live
+        # render so the overlay follows the current file and recipe.
+        self._panel.connect("view-changed", lambda _panel: self._request_render())
         self._toolbar = RecipeToolbar(
             get_recipe=self._get_panel_recipe,
             set_recipe=self._on_settings_applied,
@@ -704,7 +707,8 @@ class EditPage(Gtk.Box):
             self._canvas.clear_overlay()
             return
         width, height = doc["base"].size
-        self._canvas.set_overlay(pil_to_texture(image), (0, 0, width, height))
+        shown = self._panel.decorate_live_result(image)
+        self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
 
     def _on_live_error(self, message):
         self._canvas.clear_overlay()

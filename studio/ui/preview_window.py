@@ -75,6 +75,7 @@ from PIL import Image
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
+from ..ops import levels as levels_op
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -270,6 +271,30 @@ LEGACY_EXPOSURE_OPS = frozenset(
 )
 
 
+#: How the toasts name per-channel levels values (issue #77): the
+#: exposure dict holds one shared black/mid/white, so R/G/B overrides
+#: on a ``levels`` op are, like a non-legacy op, beyond this window.
+PER_CHANNEL_LEVELS_LABEL = "per-channel levels"
+
+
+def _channel_overrides(op):
+    """The set ``r``/``g``/``b`` overrides of a ``levels`` op, else ``{}``."""
+    if op["op"] != levels_op.ID:
+        return {}
+    return {
+        key: op[key]
+        for key in levels_op.CHANNEL_PARAMS
+        if op.get(key) is not None
+    }
+
+
+def _master_only(op):
+    """``op`` without its per-channel levels keys (a NEW dict)."""
+    if op["op"] != levels_op.ID:
+        return op
+    return {key: value for key, value in op.items() if key not in levels_op.CHANNEL_PARAMS}
+
+
 def _legacy_exposure_recipe(source_recipe):
     """A NEW Recipe holding only ``source_recipe``'s six legacy ops.
 
@@ -282,9 +307,16 @@ def _legacy_exposure_recipe(source_recipe):
     recipe. Until the fused scan seam lands (PAR-30, #88) a scanned
     ``_adjusted`` file applies the legacy six only, and no status line
     claims otherwise.
+
+    A ``levels`` op keeps only its master black/mid/white: the exposure
+    dict has no per-channel values (issue #77).
     """
     return recipe.Recipe(
-        ops=[op for op in source_recipe.ops if op["op"] in LEGACY_EXPOSURE_OPS]
+        ops=[
+            _master_only(op)
+            for op in source_recipe.ops
+            if op["op"] in LEGACY_EXPOSURE_OPS
+        ]
     )
 
 
@@ -293,33 +325,77 @@ def _dropped_tool_labels(source_recipe):
 
     These are the tools :func:`_legacy_exposure_recipe` leaves out; the
     sidecar-load toast names them so it never claims they were applied
-    (issue #141).
+    (issue #141). A ``levels`` op with R/G/B overrides contributes
+    :data:`PER_CHANNEL_LEVELS_LABEL` (issue #77).
     """
-    dropped = [op for op in source_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
-    return list(dict.fromkeys(step_labels(dropped)))
+    labels = []
+    for op in source_recipe.ops:
+        if op["op"] not in LEGACY_EXPOSURE_OPS:
+            labels.extend(step_labels([op]))
+        elif _channel_overrides(op):
+            labels.append(PER_CHANNEL_LEVELS_LABEL)
+    return list(dict.fromkeys(labels))
+
+
+def _panel_overrides(source_recipe):
+    """The R/G/B levels overrides set on ``source_recipe``'s ``levels`` op."""
+    found = {}
+    for op in source_recipe.ops:
+        found.update(_channel_overrides(op))
+    return found
+
+
+def _with_overrides(ops_list, overrides, fill_only):
+    """NEW op dicts: ``ops_list`` with ``overrides`` on its ``levels`` op.
+
+    A master-identity ``levels`` op is added when there is none (the
+    exposure omits an identity levels op). With ``fill_only`` a channel
+    the ``levels`` op already overrides keeps its own value.
+    """
+    new_ops = [dict(op) for op in ops_list]
+    if not overrides:
+        return new_ops
+    target = next((op for op in new_ops if op["op"] == levels_op.ID), None)
+    if target is None:
+        target = {
+            "op": levels_op.ID,
+            "v": levels_op.VERSION,
+            **{param.name: param.default for param in levels_op.PARAMS},
+        }
+        new_ops.append(target)
+    for key, value in overrides.items():
+        if fill_only and target.get(key) is not None:
+            continue
+        target[key] = value
+    return new_ops
+
+
+def _sorted_recipe(ops_list, like):
+    """A NEW Recipe of ``ops_list`` in canonical order; source etc. from ``like``."""
+    return recipe.Recipe(
+        ops=sorted(ops_list, key=lambda op: CANONICAL_ORDER.index(op["op"])),
+        source=like.source,
+        output=like.output,
+        app=like.app,
+    )
 
 
 def _with_panel_ops(new_recipe, panel_recipe):
-    """A NEW Recipe: ``new_recipe`` plus ``panel_recipe``'s non-legacy ops.
+    """A NEW Recipe: ``new_recipe`` plus what the panel shows beyond it.
 
-    ``new_recipe`` is built from the exposure dict (legacy ops only);
-    ``panel_recipe`` is what the Adjustments panel shows for the same
-    exposure. The tools the exposure cannot store (e.g. a curve) are
-    added in canonical order, so Save Settings to Capture writes what
-    the window shows (issue #141 review). Source, output and app come
-    from ``new_recipe``.
+    ``new_recipe`` is built from the exposure dict (legacy ops, master
+    levels only); ``panel_recipe`` is what the Adjustments panel shows
+    for the same exposure. The tools the exposure cannot store (e.g. a
+    curve) are added, and the panel's per-channel levels overrides go
+    onto the ``levels`` op (issue #77), so Save Settings to Capture
+    writes what the window shows (issue #141 review). Source, output
+    and app come from ``new_recipe``.
     """
     extra = [op for op in panel_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
-    merged = sorted(
-        list(new_recipe.ops) + extra,
-        key=lambda op: CANONICAL_ORDER.index(op["op"]),
+    ops_list = _with_overrides(
+        new_recipe.ops, _panel_overrides(panel_recipe), fill_only=False
     )
-    return recipe.Recipe(
-        ops=merged,
-        source=new_recipe.source,
-        output=new_recipe.output,
-        app=new_recipe.app,
-    )
+    return _sorted_recipe(ops_list + extra, new_recipe)
 
 
 def _kept_from_existing(new_recipe, existing_recipe):
@@ -336,6 +412,26 @@ def _kept_from_existing(new_recipe, existing_recipe):
     ]
 
 
+def _overrides_to_keep(new_recipe, existing_recipe):
+    """The saved per-channel overrides for channels ``new_recipe`` leaves unset."""
+    current = _panel_overrides(new_recipe)
+    return {
+        key: value
+        for key, value in _panel_overrides(existing_recipe).items()
+        if key not in current
+    }
+
+
+def _kept_labels(new_recipe, existing_recipe):
+    """How the save toast names what is kept from the existing sidecar."""
+    labels = _dropped_tool_labels(
+        recipe.Recipe(ops=_kept_from_existing(new_recipe, existing_recipe))
+    )
+    if _overrides_to_keep(new_recipe, existing_recipe):
+        labels.append(PER_CHANNEL_LEVELS_LABEL)
+    return labels
+
+
 def _with_kept_ops(new_recipe, existing_recipe):
     """A NEW Recipe: ``new_recipe`` plus ``existing_recipe``'s non-legacy ops.
 
@@ -346,17 +442,19 @@ def _with_kept_ops(new_recipe, existing_recipe):
     Settings to Capture never drops them (issue #141). The legacy ops,
     source, output and app all come from ``new_recipe``; an op id
     ``new_recipe`` already holds is not duplicated (the new one wins).
+
+    Per-channel levels overrides (issue #77) are carried the same way:
+    they go onto ``new_recipe``'s ``levels`` op (whose master values
+    come from the exposure), or onto a master-identity ``levels`` op
+    when it has none, for each channel ``new_recipe`` leaves unset.
     """
-    kept = _kept_from_existing(new_recipe, existing_recipe)
-    merged = sorted(
-        list(new_recipe.ops) + kept,
-        key=lambda op: CANONICAL_ORDER.index(op["op"]),
+    ops_list = _with_overrides(
+        new_recipe.ops,
+        _overrides_to_keep(new_recipe, existing_recipe),
+        fill_only=True,
     )
-    return recipe.Recipe(
-        ops=merged,
-        source=new_recipe.source,
-        output=new_recipe.output,
-        app=new_recipe.app,
+    return _sorted_recipe(
+        ops_list + _kept_from_existing(new_recipe, existing_recipe), new_recipe
     )
 
 
@@ -831,6 +929,11 @@ class PreviewWindow(Adw.Window):
         # --- adjustments: a reusable recipe panel (issue #73) -----------
         self._adjust_panel = AdjustmentPanel()
         self._adjust_panel.connect("changed", self._on_adjustments_changed)
+        # Show clipping (issue #77) is view-only: re-request the live
+        # render so the overlay follows the current recipe and box.
+        self._adjust_panel.connect(
+            "view-changed", lambda _panel: self._request_live_preview()
+        )
         self._adjust_panel.tools["neutral"].on_reset = lambda: self.set_status(
             "White balance removed from the selected exposure."
         )
@@ -1891,9 +1994,7 @@ class PreviewWindow(Adw.Window):
             rec = _with_panel_ops(rec, panel)
             existing = _existing_sidecar_recipe(capture)
             if existing is not None:
-                kept = _dropped_tool_labels(
-                    recipe.Recipe(ops=_kept_from_existing(rec, existing))
-                )
+                kept = _kept_labels(rec, existing)
                 rec = _with_kept_ops(rec, existing)
             recipe.save_sidecar(rec, capture)
         except (OSError, ValueError) as exc:
@@ -1999,7 +2100,8 @@ class PreviewWindow(Adw.Window):
         if image is None or self._live_box is None:
             self._canvas.clear_overlay()
         else:
-            self._canvas.set_overlay(pil_to_texture(image), self._live_box)
+            shown = self._adjust_panel.decorate_live_result(image)
+            self._canvas.set_overlay(pil_to_texture(shown), self._live_box)
 
     def _on_live_error(self, message):
         self._canvas.clear_overlay()
