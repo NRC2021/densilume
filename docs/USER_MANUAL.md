@@ -524,15 +524,12 @@ unaffected.
 **Curves and scanning — a limitation of this build.** A curve takes
 effect in the Edit pane, where it is saved with the file's settings
 (see [Editing existing files](#editing-existing-files-the-edit-pane)).
-The Preview window shows the `Curves` card too, but an exposure cannot
-store a curve yet, so a curve drawn there is not applied to the scan.
-While the `Curves` card holds any point other than its two end
-points, the exposure also keeps the settings it had before the curve
-was drawn, so changes made afterwards on the other `Adjustments`
-cards are not applied to the scan either. Choosing the `Linear`
-preset on each channel you changed clears the card, and the other
-adjustments then apply again. Until this is fixed, set curves in the
-Edit pane after scanning.
+The Preview window shows the `Curves` card too, and a curve drawn there
+shows in the live preview, but an exposure cannot store a curve yet:
+`Test Scan` and `Scan Selected Exposures…` do not apply it, and it is
+cleared when you select another exposure. The other `Adjustments`
+cards keep working normally while a curve is drawn. Until this is
+fixed, set curves in the Edit pane after scanning.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source

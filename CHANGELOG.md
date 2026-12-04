@@ -34,11 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Green`, `Blue`), a `Preset` dropdown (`Linear`, `Light S`, `Strong
   S`) and `In` / `Out` entries for the selected point. 55 new tests
   (`tests/test_curves.py`). **Known limitation:** a curve takes effect
-  in the Edit pane only. The Preview window shows the card, but an
-  exposure cannot store a curve yet: the curve is not applied to the
-  scan, and while the card holds any point beyond its two end points,
-  changes made on the other adjustment cards are not stored on the
-  exposure either (see the user manual). (#78)
+  in the Edit pane only. The Preview window shows the card and the
+  curve in the live preview, but an exposure cannot store a curve yet,
+  so it is not applied to the scan and is cleared when another exposure
+  is selected; the other cards keep working (the #141 seam). The scan
+  path learns non-legacy ops with PAR-30 (#88). (#78)
 
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`

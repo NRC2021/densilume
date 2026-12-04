@@ -12,11 +12,11 @@ reported as unreadable. The window now drops non-legacy ops at that seam only:
 the live preview still renders the whole recipe, and the exposure dict keeps
 the legacy six.
 
-On this branch the round-2 ops (``curves``, ``color_balance``, ``saturation``,
-``adaptive_contrast``) are reserved slots in ``studio.ops.CANONICAL_ORDER``
-with no module yet, so a ``Recipe`` cannot hold them. The tests therefore use
-``retouch`` — a registered op outside the six (issue #96) — which reaches the
-same seam and fails the same way.
+Most tests use ``retouch`` — a registered op outside the six (issue #96) that
+reaches the same seam and fails the same way — so they do not depend on any
+one round-2 op. ``curves`` (issue #78) is the first round-2 op with a panel
+card, and ``test_a_real_curve_edit_keeps_the_other_cards_working`` drives
+that card in the Preview window itself.
 
 Layers, all with the scanner stubbed (a hard project constraint — no test may
 ever touch the real V550):
@@ -308,6 +308,30 @@ class AdjustmentSeamTests(_DisplayTestCase):
         # holds the op the exposure dict cannot express.
         self.assertEqual(set(exposure), keys_before)
         self.assertIn("retouch", [op["op"] for op in window._adjust_panel.get_recipe().ops])
+
+    def test_a_real_curve_edit_keeps_the_other_cards_working(self):
+        """Issue #78 on top of #141: the Curves card in the Preview window.
+
+        A curve is a non-legacy op: drawing one must not raise, it must
+        reach the live preview, it must stay out of the exposure dict,
+        and the other cards must keep writing to the exposure.
+        """
+        window = self.make_window()
+        exposure = window._canvas.exposures[0]
+        keys_before = set(exposure)
+        curves_tool = window._adjust_panel.tools["curves"]
+
+        with mock.patch.object(window, "_request_live_preview") as request:
+            # "Light S" is dropdown entry 2 (0 is the Preset… placeholder).
+            curves_tool.preset_dropdown.set_selected(2)
+            window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+        self.assertEqual(request.call_count, 2)
+
+        self.assertEqual(exposure["sharpen"], 2.5)
+        self.assertEqual(set(exposure), keys_before)
+        panel_ops = [op["op"] for op in window._adjust_panel.get_recipe().ops]
+        self.assertIn("curves", panel_ops)
+        self.assertIn("sharpen", panel_ops)
 
     def test_legacy_only_recipe_behaves_exactly_as_before(self):
         window = self.make_window()
