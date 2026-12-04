@@ -107,6 +107,41 @@ class EditPageTests(unittest.TestCase):
         self.assertEqual(self.page.open_files([str(self.src)]), 1)
         self.assertEqual(self.page.open_files([str(self.src)]), 0)
 
+    def _load_now(self, path, single_band):
+        """Run the base-load completion synchronously (no worker thread)."""
+        from PIL import Image
+
+        from studio.ui.edit_page import _dpi_pair
+
+        with Image.open(path) as handle:
+            dpi = _dpi_pair(handle.info)
+            base = handle.convert("RGB")
+        self.page._on_load_done(
+            self.page._load_generation, str(path), base, dpi, None, single_band
+        )
+
+    def test_loaded_file_feeds_the_panel_histograms(self):
+        """Review fix: the Levels/Curves histograms show the open file."""
+        self.page.open_files([str(self.src)])
+        self._load_now(self.src, False)
+        panel = self.page._panel
+        self.assertIsNotNone(panel.tools["curves"].widget.get_counts())
+        self.assertTrue(panel.tools["curves"].channel_dropdown.get_sensitive())
+
+    def test_grey_file_locks_the_per_channel_curves(self):
+        """Review fix: an "L" file renders grey, so only Master applies."""
+        from PIL import Image
+
+        grey = self.tmp / "grey.tiff"
+        Image.new("L", (16, 16), 100).save(grey)
+        before = grey.read_bytes()
+        self.page.open_files([str(grey)])
+        self._load_now(grey, True)
+        self.assertFalse(
+            self.page._panel.tools["curves"].channel_dropdown.get_sensitive()
+        )
+        self.assertEqual(grey.read_bytes(), before)
+
     def test_initial_state(self):
         """Nothing open: no path, no recipe."""
         self.assertIsNone(self.page.get_current_path())

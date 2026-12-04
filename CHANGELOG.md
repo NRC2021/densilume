@@ -37,7 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the Edit pane only. The Preview window shows the card and the
   curve in the live preview, but an exposure cannot store a curve yet,
   so it is not applied to the scan and is cleared when another exposure
-  is selected; the other cards keep working (the #141 seam). The scan
+  is selected; the other cards keep working (the #141 seam). `Save Settings to
+  Capture` saves the curve, and says scans from the window do not apply
+  it. In the Edit pane the Levels/Curves histograms now show the open
+  file, and on a greyscale (`L`) file `Channel` is locked to `Master`
+  (its tooltip says why), since a grey file cannot render per-channel
+  curves; curve points keep whole-number `In` values. The scan
   path learns non-legacy ops with PAR-30 (#88). (#78)
 
 - **Edit workspace: edit existing files without a scanner** (GitHub

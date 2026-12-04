@@ -162,6 +162,18 @@ class AdjustmentPanel(Gtk.Box):
             if callable(feed):
                 feed(image)
 
+    def set_single_band(self, single_band):
+        """Tell the tools the file has ONE grey channel; never emits.
+
+        ``studio.render`` keeps an ``L`` file grey, so per-channel
+        values cannot render there. Tools with ``set_single_band`` lock
+        their per-channel controls while it is True (issue #78 review).
+        """
+        for tool in self.tools.values():
+            lock = getattr(tool, "set_single_band", None)
+            if callable(lock):
+                lock(bool(single_band))
+
     def set_description(self, text):
         """The group's description line."""
         self._group.set_description(text)

@@ -73,6 +73,7 @@ GTK_AVAILABLE = _gtk_available()
 
 if GTK_AVAILABLE:
     from studio.ui.adjust_panel import AdjustmentPanel  # noqa: E402
+    from studio.ui.tools import curves_panel  # noqa: E402
     from studio.ui.tools.curves_panel import (  # noqa: E402
         CURVES_HEIGHT,
         CURVES_WIDTH,
@@ -585,6 +586,23 @@ class CurvesWidgetTests(_DisplayTestCase):
         self.assertGreaterEqual(points[1][1], 100.0)
         self.assertTrue(fired)
 
+    def test_moved_points_keep_whole_number_in_values(self):
+        """Review fix: no 63.999999 in-values, one step from each neighbour."""
+        widget = self.make_widget()
+        widget.set_points({"master": [[0, 0], [10, 100], [12, 101], [255, 255]]})
+        self.assertTrue(widget.move_point(1, 11.6, 100.5))
+        self.assertEqual(widget.get_points()["master"][1], [11.0, 100.5])
+        widget.move_point(1, 400.0, 100.0)   # pushed past the next point
+        self.assertEqual(widget.get_points()["master"][1][0], 11.0)
+        for x, _y in widget.get_points()["master"]:
+            self.assertEqual(x, int(x))
+
+    def test_a_point_with_no_room_moves_only_vertically(self):
+        widget = self.make_widget()
+        widget.set_points({"master": [[0, 0], [10, 100], [11, 101], [255, 255]]})
+        self.assertTrue(widget.move_point(1, 50.0, 100.5))
+        self.assertEqual(widget.get_points()["master"][1], [10.0, 100.5])
+
     def test_endpoints_are_pinned_against_dragging(self):
         widget = self.make_widget()
         fired = []
@@ -691,6 +709,26 @@ class CurvesToolTests(_DisplayTestCase):
         self.tool.preset_dropdown.set_selected(1)   # Linear
         self.assertIsNone(self.tool.get_op())
 
+    def test_single_band_locks_the_channel_to_master_without_emitting(self):
+        """Review fix: a grey file can only render the shared curve."""
+        self.tool.channel_dropdown.set_selected(1)   # Red
+        self.assertEqual(self.tool.widget.get_channel(), "r")
+        self.tool.set_single_band(True)
+        self.assertEqual(self.tool.widget.get_channel(), "master")
+        self.assertEqual(self.tool.channel_dropdown.get_selected(), 0)
+        self.assertFalse(self.tool.channel_dropdown.get_sensitive())
+        self.assertEqual(
+            self.tool.channel_dropdown.get_tooltip_text(),
+            curves_panel.CHANNEL_SINGLE_BAND_TOOLTIP,
+        )
+        self.tool.set_single_band(False)
+        self.assertTrue(self.tool.channel_dropdown.get_sensitive())
+        self.assertEqual(
+            self.tool.channel_dropdown.get_tooltip_text(),
+            curves_panel.CHANNEL_TOOLTIP,
+        )
+        self.assertEqual(self.changes, [])
+
     def test_set_params_round_trips_without_emitting(self):
         p = curves.validate({"master": LIGHT_S, "b": STRONG_S})
         self.tool.set_params(p)
@@ -785,6 +823,15 @@ class CurvesPanelTests(_DisplayTestCase):
     def test_the_panel_has_the_curves_tool(self):
         self.assertTrue(self.panel.has_tool("curves"))
         self.assertTrue(self.panel.focus_tool("curves"))
+
+    def test_set_single_band_reaches_the_curves_tool(self):
+        self.panel.set_single_band(True)
+        self.assertFalse(
+            self.panel.tools["curves"].channel_dropdown.get_sensitive()
+        )
+        self.panel.set_single_band(False)
+        self.assertTrue(self.panel.tools["curves"].channel_dropdown.get_sensitive())
+        self.assertEqual(self.changes, [])
 
     def test_set_source_image_feeds_the_curve_histogram_without_emitting(self):
         self.panel.set_source_image(Image.new("RGB", (8, 8), (120, 130, 140)))

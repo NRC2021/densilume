@@ -491,8 +491,12 @@ unaffected.
   channel. Click the curve to add a point, drag a point to move it and
   right-click a point to delete it; the two end points never move.
   With a point selected, `In` and `Out` (0–255) set its position
-  exactly. A curve never overshoots: between two of its points it only
-  rises or stays level.
+  exactly; a point's `In` value is a whole number and stays at least
+  one step from its neighbours. A curve never overshoots: between two
+  of its points it only rises or stays level. In the Edit pane, a
+  greyscale file has one grey channel, so `Channel` stays on `Master`
+  and its tooltip reads `This file has one grey channel, so only the
+  Master curve applies`.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -527,9 +531,13 @@ effect in the Edit pane, where it is saved with the file's settings
 The Preview window shows the `Curves` card too, and a curve drawn there
 shows in the live preview, but an exposure cannot store a curve yet:
 `Test Scan` and `Scan Selected Exposures…` do not apply it, and it is
-cleared when you select another exposure. The other `Adjustments`
-cards keep working normally while a curve is drawn. Until this is
-fixed, set curves in the Edit pane after scanning.
+cleared when you select another exposure. `Save Settings to Capture`
+does save it with the capture's settings, so it reaches the Edit pane,
+and its confirmation says `saved but not applied to scans from this
+window: curves`. The other `Adjustments` cards keep working normally
+while a curve is drawn. Until this is fixed, set curves in the Edit
+pane after scanning, or save them from the Preview window and finish in
+the Edit pane.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source

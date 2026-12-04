@@ -96,6 +96,13 @@ CHANNEL_LABELS = ("Master", "Red", "Green", "Blue")
 PRESET_LABELS = ("Preset…",) + tuple(name for name, _points in PRESETS)
 CURVES_HINT = "Curves — click the curve to add, drag to move, right-click to delete"
 
+#: The Channel dropdown's tooltips (documented in the user manual). On
+#: a single-band grey file only the Master curve can render.
+CHANNEL_TOOLTIP = "Which curve to edit: master or one colour channel"
+CHANNEL_SINGLE_BAND_TOOLTIP = (
+    "This file has one grey channel, so only the Master curve applies"
+)
+
 
 def _bar_tops(counts, height):
     """Bucket counts -> one bar-top y per bucket.
@@ -245,11 +252,13 @@ class CurvesWidget(Gtk.Widget):
             return False
         prev_in, prev_out = points[index - 1]
         next_in, next_out = points[index + 1]
-        gap = 1e-6
-        lo, hi = prev_in + gap, next_in - gap
+        # Whole-number in-values at least one step from each neighbour
+        # (issue #78 review): no 63.999999 in saved settings.
+        lo, hi = math.floor(prev_in) + 1, math.ceil(next_in) - 1
         if lo > hi:
-            lo = hi = (prev_in + next_in) / 2.0
-        new_x = min(max(float(x), lo), hi)
+            new_x = points[index][0]   # no room: only the out-value moves
+        else:
+            new_x = float(min(max(round(float(x)), lo), hi))
         new_y = min(max(float(y), prev_out), next_out)
         if [new_x, new_y] == points[index]:
             return False
@@ -476,9 +485,8 @@ class CurvesTool(Tool):
             list(CHANNEL_LABELS)
         )
         set_accessible_label(self.channel_dropdown, "Curve channel")
-        self.channel_dropdown.set_tooltip_text(
-            "Which curve to edit: master or one colour channel"
-        )
+        self.channel_dropdown.set_tooltip_text(CHANNEL_TOOLTIP)
+        self._single_band = False
         self.channel_dropdown.connect("notify::selected", self._on_channel)
         controls.append(self.channel_dropdown)
         preset_label = Gtk.Label(label="Preset")
@@ -532,6 +540,22 @@ class CurvesTool(Tool):
     def set_source_image(self, image):
         """Feed the curve's histogram (a PIL image or None); never emits."""
         self.widget.set_source(image)
+
+    def set_single_band(self, single_band):
+        """Lock the Channel dropdown to Master on a grey file; never emits."""
+        self._single_band = bool(single_band)
+        self._loading = True
+        try:
+            if self._single_band:
+                self.channel_dropdown.set_selected(0)   # Master
+                self.widget.set_channel("master")
+            self.channel_dropdown.set_sensitive(not self._single_band)
+            self.channel_dropdown.set_tooltip_text(
+                CHANNEL_SINGLE_BAND_TOOLTIP if self._single_band else CHANNEL_TOOLTIP
+            )
+            self._sync_spins()
+        finally:
+            self._loading = False
 
     # --- recipe I/O -------------------------------------------------------
 

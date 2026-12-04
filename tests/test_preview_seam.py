@@ -679,6 +679,24 @@ class SaveSeamTests(_SidecarWindowCase):
             toasts[0],
         )
 
+    def test_a_curve_drawn_in_the_window_is_saved_and_named(self):
+        """Issue #78 + review fix: the curve reaches the sidecar honestly."""
+        capture = write_capture(self.tmp / "saved.tiff")
+        window = self.make_window()
+        with mock.patch.object(window, "_request_live_preview"):
+            # "Light S" is dropdown entry 2 (0 is the Preset… placeholder).
+            window._adjust_panel.tools["curves"].preset_dropdown.set_selected(2)
+
+        toasts = self.save(window, capture, sharpen=2.0)
+
+        self.assertEqual(
+            [op["op"] for op in self.saved_ops(capture)], ["curves", "sharpen"]
+        )
+        self.assertIn(
+            preview_window_module.SAVED_UNAPPLIED_PART.format(tools="curves"),
+            toasts[0],
+        )
+
     def test_saved_message_joins_its_parts(self):
         message = preview_window_module._saved_message(
             "a.tiff", ["retouch"], ["curves"]
