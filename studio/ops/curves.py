@@ -80,11 +80,15 @@ def _check_curve(name, points):
 
 
 def is_identity(params):
-    """True only at the default straight-through curve on every channel."""
+    """True when every channel is the straight-through diagonal.
+
+    The default two-point curve qualifies, and so does any longer
+    curve whose points all sit on the ``out == in`` line: the monotone
+    cubic through collinear points is that same line, so it renders
+    exactly like the default (to floating-point rounding).
+    """
     p = validate(params)
-    return all(
-        p[name] == [[0.0, 0.0], [255.0, 255.0]] for name in CHANNELS
-    )
+    return all(x == y for name in CHANNELS for x, y in p[name])
 
 
 # --- Fritsch--Carlson monotone cubic --------------------------------------

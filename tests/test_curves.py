@@ -8,7 +8,9 @@ Headless and scanner-free:
   schema's ``points`` kind bounds the count), every failure a ValueError
   naming ``curves.<param>`` from validate/apply_pil/is_identity/lut;
 - ``CurvesIdentityTests`` — identity at default: the float LUT is the
-  identity table, ``apply_pil`` returns an equal image on RGB and L;
+  identity table, ``apply_pil`` returns an equal image on RGB and L,
+  and a longer curve whose points all sit on the diagonal is identity
+  too (it renders byte-identically);
 - ``CurvesMonotoneTests`` — Fritsch--Carlson: monotone control points
   give a monotone 256-sample curve with no overshoot, even on a steep
   flat-then-rise curve; flat plateaus stay flat;
@@ -41,7 +43,6 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import studio.ops as oplib  # noqa: E402
 import studio.render as render_module  # noqa: E402
 from studio.ops import curves, levels, neutral  # noqa: E402
 from studio.recipe import Recipe  # noqa: E402
@@ -282,7 +283,12 @@ class CurvesMonotoneTests(unittest.TestCase):
 
     def test_no_overshoot_inside_any_segment(self):
         for points in self.POINT_SETS:
-            evaluate = curves._sampler([list(p) for p in points])
+            # Evaluate the monotone cubic itself between the control
+            # points, through the op's own tangent and evaluation
+            # helpers (a 256-entry table is sampled only at integers).
+            knots = [list(point) for point in points]
+            tangents = curves._tangents(knots)
+            evaluate = lambda x: curves._value_at(knots, tangents, x)
             for (x0, y0), (x1, _y1) in zip(points, points[1:]):
                 low = min(y0, _y1)
                 high = max(y0, _y1)
@@ -319,10 +325,13 @@ class CurvesMonotoneTests(unittest.TestCase):
 
 class CurvesLutFusionTests(unittest.TestCase):
     def fusion_ops(self):
+        # A Recipe must follow the canonical op order, so levels comes
+        # before curves; the float oracle below is composed in this
+        # same order.
         return [
             {"op": "neutral", "v": 1, "gains": [1.15, 0.95, 0.9]},
-            {"op": "curves", "v": 1, "master": STRONG_S, "r": LIGHT_S},
             {"op": "levels", "v": 1, "black": 10, "mid": 1.4, "white": 240},
+            {"op": "curves", "v": 1, "master": STRONG_S, "r": LIGHT_S},
         ]
 
     def fusion_luts(self, ops):
@@ -361,7 +370,7 @@ class CurvesLutFusionTests(unittest.TestCase):
 
         rendered, steps = render_module.render(image, Recipe(ops=ops))
 
-        self.assertEqual(steps, ["white balance", "curves", "levels"])
+        self.assertEqual(steps, ["white balance", "levels", "curves"])
         for value in range(256):
             for channel in range(3):
                 expected = sequential_float(
@@ -468,7 +477,12 @@ class CurvesPresetTests(unittest.TestCase):
                     self.assertLessEqual(a, b + 1e-9)
 
     def test_the_linear_preset_is_identity(self):
-        self.assertTrue(curves.is_identity({name: points for name, points in PRESETS[:1]} | {"r": [[0,0],[255,255]], "g": [[0,0],[255,255]], "b": [[0,0],[255,255]]}))
+        # PRESETS entries are (label, points): the label is a dropdown
+        # string, never a parameter name.
+        label, linear = PRESETS[0]
+        self.assertEqual(label, "Linear")
+        self.assertEqual(linear, curves.DEFAULT_POINTS)
+        self.assertTrue(curves.is_identity({"master": linear}))
 
     def test_s_presets_pull_shadows_down_and_highlights_up(self):
         by_name = dict(PRESETS)
@@ -640,10 +654,10 @@ class CurvesWidgetTests(_DisplayTestCase):
         self.assertEqual(widget.get_channel(), "r")
         self.assertEqual(len(widget.get_points()["r"]), 4)
         self.assertEqual(len(widget.get_points()["master"]), 2)
-        widget.set_channel("nope")
-        # ValueError on an unknown slot... raised, not swallowed:
-        # (set_channel raises; the line above must not be reached)
-        self.fail("set_channel accepted an unknown slot")
+        # An unknown slot is refused, and the edited slot stays as it was.
+        with self.assertRaises(ValueError):
+            widget.set_channel("nope")
+        self.assertEqual(widget.get_channel(), "r")
 
     def test_do_snapshot_renders_without_cairo(self):
         from gi.repository import Gtk
