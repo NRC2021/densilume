@@ -9,13 +9,18 @@ Two layers:
 
 2. ``HistogramWidgetTests`` — the widget's state methods and marker
    dragging (constructed headless like the other GUI wiring tests;
-   the scanner is never involved anywhere in this module).
+   the scanner is never involved anywhere in this module), plus the
+   issue #77 seams: the channel view (``set_channel``), the stacked
+   layout (``set_stacked``), the per-channel levels
+   (``set_channel_levels``), the active-levels rule and channel
+   marker drags.
 
 Rendering is GTK4 snapshot (never cairo — see the module docstring);
 the tests exercise ``do_snapshot`` with a real ``Gtk.Snapshot`` when
 the display allows.
 
 Issue: https://github.com/NRC2021/densilume/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/77
 
 Run from the repo root:
 
@@ -49,6 +54,7 @@ GTK_AVAILABLE = _gtk_available()
 
 if GTK_AVAILABLE:
     from studio.ui.histogram_widget import (
+        CHANNEL_VIEWS,
         HISTOGRAM_HEIGHT,
         HISTOGRAM_WIDTH,
         MID_MAX,
@@ -245,6 +251,173 @@ class HistogramWidgetTests(_DisplayTestCase):
         widget.set_source(None)
         snapshot = Gtk.Snapshot.new()
         widget.do_snapshot(snapshot)
+
+    # --- issue #77: channel views, stacked layout, per-channel markers ----
+
+    def test_set_channel_selects_a_view_and_validates(self):
+        from PIL import Image
+
+        widget = self.make_widget()
+        self.assertEqual(widget.get_channel(), "rgb")  # the v1 overlay
+        self.assertEqual(
+            CHANNEL_VIEWS, ("rgb", "red", "green", "blue", "luma")
+        )
+        for view in CHANNEL_VIEWS:
+            widget.set_channel(view)
+            self.assertEqual(widget.get_channel(), view)
+        for bad in ("nope", "RGB", "", None, 3, ["red"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                widget.set_channel(bad)
+        # The view never changes the stored levels or counts.
+        widget.set_levels(10, 1.4, 240)
+        widget.set_source(Image.new("RGB", (8, 8), (5, 6, 7)))
+        widget.set_channel("luma")
+        self.assertEqual(widget.get_levels(), (10, 1.4, 240))
+
+    def test_set_stacked_requires_a_bool(self):
+        widget = self.make_widget()
+        self.assertFalse(widget.get_stacked())
+        widget.set_stacked(True)
+        self.assertTrue(widget.get_stacked())
+        widget.set_stacked(False)
+        self.assertFalse(widget.get_stacked())
+        for bad in (1, 0, "yes", None, []):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                widget.set_stacked(bad)
+
+    def test_set_channel_levels_roundtrips_and_validates(self):
+        widget = self.make_widget()
+        self.assertEqual(
+            widget.get_channel_levels(),
+            {"red": None, "green": None, "blue": None},
+        )
+        widget.set_channel_levels({"red": (10, 1.4, 240), "green": (0, 0.5, 255)})
+        levels = widget.get_channel_levels()
+        self.assertEqual(levels["red"], (10, 1.4, 240))
+        self.assertEqual(levels["green"], (0, 0.5, 255))
+        self.assertIsNone(levels["blue"])  # a missing key clears that channel
+        # The getter is a copy: mutating it never touches the widget.
+        levels["red"] = (99, 9.0, 100)
+        self.assertEqual(widget.get_channel_levels()["red"], (10, 1.4, 240))
+        # Clamping follows set_levels' contract.
+        widget.set_channel_levels({"blue": (500, 0.0, -10)})
+        black, mid, white = widget.get_channel_levels()["blue"]
+        self.assertEqual((black, white), (254, 255))
+        self.assertEqual(mid, MID_MIN)
+        # None clears every channel again.
+        widget.set_channel_levels(None)
+        self.assertEqual(
+            widget.get_channel_levels(),
+            {"red": None, "green": None, "blue": None},
+        )
+        # Malformed input raises ValueError.
+        for bad in (
+            "red",
+            5,
+            {"purple": (0, 1.0, 255)},
+            {"red": (0, 1.0)},
+            {"red": [0, 1.0, 255, 1]},
+            {"red": "0..255"},
+            {"red": object()},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                widget.set_channel_levels(bad)
+
+    def test_active_levels_follow_the_selected_channel(self):
+        widget = self.make_widget()
+        widget.set_levels(10, 1.4, 240)
+        # rgb and luma always show the master values.
+        self.assertEqual(widget.get_active_levels(), (10, 1.4, 240))
+        widget.set_channel("luma")
+        self.assertEqual(widget.get_active_levels(), (10, 1.4, 240))
+        widget.set_channel("red")
+        self.assertEqual(
+            widget.get_active_levels(), (10, 1.4, 240)
+        )  # no override yet
+        widget.set_channel_levels({"red": (40, 1.0, 210)})
+        self.assertEqual(widget.get_active_levels(), (40, 1.0, 210))
+        # A channel without its own triple follows the master.
+        widget.set_channel("green")
+        self.assertEqual(widget.get_active_levels(), (10, 1.4, 240))
+        widget.set_channel("rgb")
+        self.assertEqual(widget.get_active_levels(), (10, 1.4, 240))
+
+    def test_drag_with_a_channel_selected_edits_that_channel(self):
+        widget = self.make_widget()
+        widget.set_levels(0, 1.0, 255)
+        fired = []
+        widget.on_levels_changed = lambda *a: fired.append(a)
+        widget.set_channel("red")
+        white_x = widget._marker_xs()["white"]
+        widget._on_drag_begin(None, white_x, 10)
+        widget._on_drag_update(None, -25.5, 0)  # white 255 -> 230
+        # The override materialises on the RED channel only...
+        red = widget.get_channel_levels()["red"]
+        self.assertEqual(red, (0, 1.0, 230))
+        self.assertIsNone(widget.get_channel_levels()["green"])
+        # ... the master stays untouched, and the hook fired with the
+        # channel's values (three arguments — the pinned shape).
+        self.assertEqual(widget.get_levels(), (0, 1.0, 255))
+        self.assertEqual(fired, [(0, 1.0, 230)])
+
+    def test_drag_in_rgb_view_leaves_channel_levels_alone(self):
+        widget = self.make_widget()
+        widget.set_levels(0, 1.0, 255)
+        widget.set_channel_levels({"red": (10, 1.0, 200)})
+        fired = []
+        widget.on_levels_changed = lambda *a: fired.append(a)
+        self.assertEqual(widget.get_channel(), "rgb")
+        white_x = widget._marker_xs()["white"]
+        widget._on_drag_begin(None, white_x, 10)
+        widget._on_drag_update(None, -25.5, 0)
+        self.assertEqual(widget.get_levels(), (0, 1.0, 230))  # master moved
+        self.assertEqual(
+            widget.get_channel_levels()["red"], (10, 1.0, 200)
+        )  # untouched
+        self.assertEqual(fired, [(0, 1.0, 230)])
+
+    def test_set_levels_keeps_master_under_a_channel_view(self):
+        widget = self.make_widget()
+        widget.set_channel("red")
+        widget.set_channel_levels({"red": (40, 1.0, 210)})
+        widget.set_levels(5, 2.0, 250)
+        self.assertEqual(widget.get_levels(), (5, 2.0, 250))
+        self.assertEqual(
+            widget.get_channel_levels()["red"], (40, 1.0, 210)
+        )
+
+    def test_set_source_stores_the_luma_counts(self):
+        from PIL import Image
+
+        widget = self.make_widget()
+        widget.set_source(Image.new("RGB", (40, 30), (200, 10, 30)))
+        self.assertEqual(len(widget._luma), 256)
+        self.assertEqual(sum(widget._luma), 40 * 30)  # every pixel counted
+        widget.set_source(None)
+        self.assertIsNone(widget._luma)
+
+    def test_do_snapshot_renders_every_view(self):
+        from gi.repository import Gtk
+        from PIL import Image
+
+        widget = self.make_widget()
+        widget.set_source(Image.new("RGB", (40, 30), (200, 10, 30)))
+        for view in CHANNEL_VIEWS:
+            for stacked in (False, True):
+                with self.subTest(view=view, stacked=stacked):
+                    widget.set_channel(view)
+                    widget.set_stacked(stacked)
+                    snapshot = Gtk.Snapshot.new()
+                    widget.do_snapshot(snapshot)  # must not raise
+        # Channel levels draw their markers without raising either.
+        widget.set_channel_levels({"red": (10, 1.4, 240)})
+        snapshot = Gtk.Snapshot.new()
+        widget.do_snapshot(snapshot)
+        widget.set_source(None)
+        for view in CHANNEL_VIEWS:
+            widget.set_channel(view)
+            snapshot = Gtk.Snapshot.new()
+            widget.do_snapshot(snapshot)  # empty plot, still no raise
 
 
 if __name__ == "__main__":
