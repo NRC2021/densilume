@@ -616,6 +616,66 @@ class SaveSeamTests(_SidecarWindowCase):
         self.assertEqual([op["op"] for op in self.saved_ops(capture)], ["sharpen"])
         self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
 
+    def test_save_writes_the_panel_tools_the_exposure_cannot_store(self):
+        """Review fix: what the window shows is what the file holds."""
+        capture = write_capture(self.tmp / "saved.tiff")
+        before = capture.read_bytes()
+        window = self.make_window()
+        window._adjust_panel.set_recipe(
+            recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP])
+        )
+        window._on_adjustments_changed(window._adjust_panel)
+
+        toasts = self.save(window, capture)
+
+        ops = self.saved_ops(capture)
+        self.assertEqual([op["op"] for op in ops], ["retouch", "levels"])
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_SAVED
+                .format(name="saved.tiff")
+                + " — "
+                + preview_window_module.SAVED_UNAPPLIED_PART.format(tools="retouch")
+            ],
+        )
+        self.assertEqual(capture.read_bytes(), before)
+
+    def test_panel_tool_wins_over_the_same_tool_in_the_existing_sidecar(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        old_retouch = dict(RETOUCH_OP, strokes=[
+            {"mode": "heal", "points": [[0.1, 0.1]], "radius": 0.05, "hardness": 0.5}
+        ])
+        recipe_module.save_sidecar(recipe_module.Recipe(ops=[old_retouch]), capture)
+        window = self.make_window()
+        window._adjust_panel.set_recipe(recipe_module.Recipe(ops=[RETOUCH_OP]))
+
+        toasts = self.save(window, capture)
+
+        ops = self.saved_ops(capture)
+        self.assertEqual([op["op"] for op in ops], ["retouch"])  # no duplicate
+        self.assertEqual(ops[0], recipe_module.Recipe(ops=[RETOUCH_OP]).ops[0])
+        # Nothing was kept from the old file; the panel's tool is named.
+        self.assertNotIn("kept from the existing settings", toasts[0])
+        self.assertIn(
+            preview_window_module.SAVED_UNAPPLIED_PART.format(tools="retouch"),
+            toasts[0],
+        )
+
+    def test_saved_message_joins_its_parts(self):
+        message = preview_window_module._saved_message(
+            "a.tiff", ["retouch"], ["curves"]
+        )
+        self.assertEqual(
+            message,
+            "Settings saved beside a.tiff — kept from the existing settings: "
+            "retouch — saved but not applied to scans from this window: curves",
+        )
+        self.assertEqual(
+            preview_window_module._saved_message("a.tiff", [], []),
+            "Settings saved beside a.tiff",
+        )
+
     def test_save_over_an_unreadable_sidecar_overwrites_it_as_before(self):
         capture = write_capture(self.tmp / "saved.tiff")
         recipe_module.sidecar_path(capture).write_text("{not json", encoding="utf-8")

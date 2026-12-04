@@ -191,9 +191,25 @@ SETTINGS_LOADED_PARTIAL = (
 #: may hold tools this window has no control for (e.g. retouch strokes
 #: painted in the Edit pane). They are carried into the new sidecar, and
 #: the toast names them, rather than being silently overwritten.
-SETTINGS_SAVED_KEPT = (
-    "Settings saved beside {name} — kept from the existing settings: {tools}"
-)
+SETTINGS_SAVED = "Settings saved beside {name}"
+SAVED_KEPT_PART = "kept from the existing settings: {tools}"
+SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
+
+#: Save Settings to Capture also writes the tools drawn in this window's
+#: Adjustments panel that an exposure cannot store (e.g. a curve), so they
+#: reach the Edit pane; the toast says scans from this window do not
+#: apply them (the fused scan seam is PAR-30, #88).
+SAVED_UNAPPLIED_PART = "saved but not applied to scans from this window: {tools}"
+
+
+def _saved_message(name, kept, unapplied):
+    """The Save Settings to Capture toast: the base line plus any parts."""
+    parts = [SETTINGS_SAVED.format(name=name)]
+    if kept:
+        parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
+    if unapplied:
+        parts.append(SAVED_UNAPPLIED_PART.format(tools=", ".join(unapplied)))
+    return " — ".join(parts)
 
 VIEW_LABEL = "View:"
 VIEW_AFTER = "After"
@@ -321,6 +337,101 @@ def _dropped_tool_labels(source_recipe):
     return list(dict.fromkeys(labels))
 
 
+def _panel_overrides(source_recipe):
+    """The R/G/B levels overrides set on ``source_recipe``'s ``levels`` op."""
+    found = {}
+    for op in source_recipe.ops:
+        found.update(_channel_overrides(op))
+    return found
+
+
+def _with_overrides(ops_list, overrides, fill_only):
+    """NEW op dicts: ``ops_list`` with ``overrides`` on its ``levels`` op.
+
+    A master-identity ``levels`` op is added when there is none (the
+    exposure omits an identity levels op). With ``fill_only`` a channel
+    the ``levels`` op already overrides keeps its own value.
+    """
+    new_ops = [dict(op) for op in ops_list]
+    if not overrides:
+        return new_ops
+    target = next((op for op in new_ops if op["op"] == levels_op.ID), None)
+    if target is None:
+        target = {
+            "op": levels_op.ID,
+            "v": levels_op.VERSION,
+            **{param.name: param.default for param in levels_op.PARAMS},
+        }
+        new_ops.append(target)
+    for key, value in overrides.items():
+        if fill_only and target.get(key) is not None:
+            continue
+        target[key] = value
+    return new_ops
+
+
+def _sorted_recipe(ops_list, like):
+    """A NEW Recipe of ``ops_list`` in canonical order; source etc. from ``like``."""
+    return recipe.Recipe(
+        ops=sorted(ops_list, key=lambda op: CANONICAL_ORDER.index(op["op"])),
+        source=like.source,
+        output=like.output,
+        app=like.app,
+    )
+
+
+def _with_panel_ops(new_recipe, panel_recipe):
+    """A NEW Recipe: ``new_recipe`` plus what the panel shows beyond it.
+
+    ``new_recipe`` is built from the exposure dict (legacy ops, master
+    levels only); ``panel_recipe`` is what the Adjustments panel shows
+    for the same exposure. The tools the exposure cannot store (e.g. a
+    curve) are added, and the panel's per-channel levels overrides go
+    onto the ``levels`` op (issue #77), so Save Settings to Capture
+    writes what the window shows (issue #141 review). Source, output
+    and app come from ``new_recipe``.
+    """
+    extra = [op for op in panel_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    ops_list = _with_overrides(
+        new_recipe.ops, _panel_overrides(panel_recipe), fill_only=False
+    )
+    return _sorted_recipe(ops_list + extra, new_recipe)
+
+
+def _kept_from_existing(new_recipe, existing_recipe):
+    """``existing_recipe``'s non-legacy ops that ``new_recipe`` lacks, in order.
+
+    An op id ``new_recipe`` already holds (drawn in the panel) wins over
+    the saved one, so it is not kept.
+    """
+    present = {op["op"] for op in new_recipe.ops}
+    return [
+        op
+        for op in existing_recipe.ops
+        if op["op"] not in LEGACY_EXPOSURE_OPS and op["op"] not in present
+    ]
+
+
+def _overrides_to_keep(new_recipe, existing_recipe):
+    """The saved per-channel overrides for channels ``new_recipe`` leaves unset."""
+    current = _panel_overrides(new_recipe)
+    return {
+        key: value
+        for key, value in _panel_overrides(existing_recipe).items()
+        if key not in current
+    }
+
+
+def _kept_labels(new_recipe, existing_recipe):
+    """How the save toast names what is kept from the existing sidecar."""
+    labels = _dropped_tool_labels(
+        recipe.Recipe(ops=_kept_from_existing(new_recipe, existing_recipe))
+    )
+    if _overrides_to_keep(new_recipe, existing_recipe):
+        labels.append(PER_CHANNEL_LEVELS_LABEL)
+    return labels
+
+
 def _with_kept_ops(new_recipe, existing_recipe):
     """A NEW Recipe: ``new_recipe`` plus ``existing_recipe``'s non-legacy ops.
 
@@ -329,37 +440,21 @@ def _with_kept_ops(new_recipe, existing_recipe):
     The ops this window cannot express (e.g. Edit-pane retouch strokes)
     are carried over in :data:`studio.ops.CANONICAL_ORDER`, so Save
     Settings to Capture never drops them (issue #141). The legacy ops,
-    source, output and app all come from ``new_recipe``.
+    source, output and app all come from ``new_recipe``; an op id
+    ``new_recipe`` already holds is not duplicated (the new one wins).
 
     Per-channel levels overrides (issue #77) are carried the same way:
-    they go onto ``new_recipe``'s ``levels`` op, whose master values
-    come from the exposure, or onto a master-identity ``levels`` op
-    when the exposure has none.
+    they go onto ``new_recipe``'s ``levels`` op (whose master values
+    come from the exposure), or onto a master-identity ``levels`` op
+    when it has none, for each channel ``new_recipe`` leaves unset.
     """
-    kept = [op for op in existing_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
-    overrides = {}
-    for op in existing_recipe.ops:
-        overrides.update(_channel_overrides(op))
-    new_ops = [dict(op) for op in new_recipe.ops]
-    if overrides:
-        target = next((op for op in new_ops if op["op"] == levels_op.ID), None)
-        if target is None:
-            target = {
-                "op": levels_op.ID,
-                "v": levels_op.VERSION,
-                **{param.name: param.default for param in levels_op.PARAMS},
-            }
-            new_ops.append(target)
-        target.update(overrides)
-    merged = sorted(
-        new_ops + kept,
-        key=lambda op: CANONICAL_ORDER.index(op["op"]),
+    ops_list = _with_overrides(
+        new_recipe.ops,
+        _overrides_to_keep(new_recipe, existing_recipe),
+        fill_only=True,
     )
-    return recipe.Recipe(
-        ops=merged,
-        source=new_recipe.source,
-        output=new_recipe.output,
-        app=new_recipe.app,
+    return _sorted_recipe(
+        ops_list + _kept_from_existing(new_recipe, existing_recipe), new_recipe
     )
 
 
@@ -1875,9 +1970,13 @@ class PreviewWindow(Adw.Window):
     def _on_save_recipe(self, button):
         """Save Settings to Capture (issue #74): a NEW sidecar file.
 
-        Ops in the capture's existing sidecar that this window has no
-        control for (e.g. Edit-pane retouch strokes) are kept, and the
-        toast names them (issue #141).
+        The file holds what the window shows: the exposure's settings,
+        plus the tools drawn in the Adjustments panel that an exposure
+        cannot store (e.g. a curve), plus the ops in the capture's
+        existing sidecar this window has no control for (e.g. Edit-pane
+        retouch strokes) unless the panel holds the same tool. The toast
+        names the kept tools and the tools scans from this window do not
+        apply (issue #141).
         """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
@@ -1885,22 +1984,23 @@ class PreviewWindow(Adw.Window):
             return
         name = Path(capture).name
         kept = []
+        unapplied = []
         try:
             rec = recipe.exposure_to_recipe(
                 exposure, source=recipe.source_from_file(capture)
             )
+            panel = self._adjust_panel.get_recipe()
+            unapplied = _dropped_tool_labels(panel)
+            rec = _with_panel_ops(rec, panel)
             existing = _existing_sidecar_recipe(capture)
             if existing is not None:
-                kept = _dropped_tool_labels(existing)
+                kept = _kept_labels(rec, existing)
                 rec = _with_kept_ops(rec, existing)
             recipe.save_sidecar(rec, capture)
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
-        if kept:
-            self._toast(SETTINGS_SAVED_KEPT.format(name=name, tools=", ".join(kept)))
-        else:
-            self._toast(f"Settings saved beside {name}")
+        self._toast(_saved_message(name, kept, unapplied))
 
     def _on_load_recipe_clicked(self, button):
         """Pick a capture whose saved settings to apply (issue #74)."""

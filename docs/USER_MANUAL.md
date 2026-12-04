@@ -702,7 +702,13 @@ The `Saved settings` row in the settings group holds the two buttons:
   example Retouch strokes painted in the `Edit` pane), those tools are
   kept rather than overwritten, and the confirmation names them:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
-  A failure toasts
+  The file holds what the `Adjustments` panel shows, including tools
+  an exposure cannot store (for example a curve). Those reach the
+  `Edit` pane, but scans from this window do not apply them, and the
+  confirmation says so:
+  `— saved but not applied to scans from this window: <tools>`. Where
+  the panel and the saved settings hold the same tool, the panel's
+  version is saved. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
