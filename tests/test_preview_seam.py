@@ -1,0 +1,478 @@
+"""Issue #141 — the preview window's exposure-settings seam tolerates ops
+outside the original six.
+
+``studio/ui/preview_window.py`` writes the Adjustments panel's recipe back
+into the selected exposure through ``recipe.exposure_settings_from_recipe()``
+(``_on_adjustments_changed``) and reads a saved sidecar through
+``recipe.recipe_to_exposure()`` (``apply_saved_settings``). Both helpers raise
+``ValueError`` for any op outside ``defect_repair``, ``neutral``, ``film_look``,
+``levels``, ``grain`` and ``sharpen``, so a panel that carries a non-legacy op
+used to blow up on every slider move and a valid sidecar holding one was
+reported as unreadable. The window now drops non-legacy ops at that seam only:
+the live preview still renders the whole recipe, and the exposure dict keeps
+the legacy six.
+
+On this branch the round-2 ops (``curves``, ``color_balance``, ``saturation``,
+``adaptive_contrast``) are reserved slots in ``studio.ops.CANONICAL_ORDER``
+with no module yet, so a ``Recipe`` cannot hold them. The tests therefore use
+``retouch`` — a registered op outside the six (issue #96) — which reaches the
+same seam and fails the same way.
+
+Layers, all with the scanner stubbed (a hard project constraint — no test may
+ever touch the real V550):
+
+1. ``LegacyOpSetTests`` — the seam's op set is exactly what
+   ``recipe.exposure_to_recipe`` writes, and the filter keeps canonical order.
+
+2. ``AdjustmentSeamTests`` — a recipe with a non-legacy op no longer raises on
+   the adjustment path (directly and through a real slider move), the exposure
+   dict gains no new key, the live preview is still requested with the whole
+   recipe, and a legacy-only recipe produces exactly the dict the unfiltered
+   helper produces.
+
+3. ``SidecarSeamTests`` — a sidecar holding a non-legacy op loads (the capture's
+   bytes are unchanged), while a corrupt sidecar and a film look at a strength
+   the exposure dict cannot express still fall back to defaults.
+
+Issue: https://github.com/NRC2021/densilume/issues/141
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_preview_seam -v
+"""
+
+import hashlib
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+# The recipe API and the film profiles are pure: importable headless.
+from studio import filmprofiles  # noqa: E402
+from studio import recipe as recipe_module  # noqa: E402
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+HEALTHY_SCANNER = SimpleNamespace(
+    device_name="epkowa:interpreter:001:041",
+    model="Epson Perfection V550 Photo",
+)
+
+#: A registered op outside the legacy six (issue #96): one heal stroke.
+RETOUCH_OP = {
+    "op": "retouch",
+    "v": 1,
+    "strokes": [
+        {"mode": "heal", "points": [[0.5, 0.5]], "radius": 0.02, "hardness": 0.5}
+    ],
+}
+
+LEVELS_OP = {"op": "levels", "v": 1, "black": 10, "mid": 1.4, "white": 240}
+
+
+def make_scratch_dir() -> Path:
+    """A private throwaway directory for one test."""
+    return Path(
+        tempfile.mkdtemp(prefix="pn-preview-seam-tests-", dir=_SCRATCH_BASE)
+    ).resolve()
+
+
+def wait_until(predicate, timeout=10.0):
+    """Pump the main loop (non-blocking) until predicate() is true."""
+    import gi
+
+    gi.require_version("GLib", "2.0")
+    from gi.repository import GLib
+
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.001)
+    return True
+
+
+def stub_scanner_probes(test_case):
+    """House rule: every test that pumps the main loop stubs the probe.
+
+    Pumping dispatches leftover idle device probes from OTHER tests'
+    ScanPages — they must hit a stub here, never the real `scanimage -L`.
+    """
+    for name, stub in (
+        ("list_scanners", lambda timeout=30: [HEALTHY_SCANNER]),
+        ("is_scanner_healthy", lambda timeout=30: True),
+    ):
+        probe = mock.patch.object(scan_module, name, stub)
+        probe.start()
+        test_case.addCleanup(probe.stop)
+
+
+def _gtk_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        gi.require_version("Gdk", "4.0")
+        gi.require_version("Graphene", "1.0")
+        return True
+    except Exception:
+        return False
+
+
+GTK_AVAILABLE = _gtk_available()
+
+
+if GTK_AVAILABLE:
+    import studio.ui.preview_window as preview_window_module
+    import studio.ui.scan_page as scan_module
+    from studio.settings import Settings
+    from studio.ui.preview_window import PreviewWindow
+
+
+def write_capture(path) -> Path:
+    """A tiny real TIFF standing in for a capture (never opened for writing)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (40, 30), (100, 120, 140)).save(path, format="TIFF")
+    return path
+
+
+def build_preview(path) -> Path:
+    """A deterministic synthetic preview scan for ``show_preview``."""
+    path = Path(path)
+    im = Image.new("RGB", (200, 100), (128, 128, 128))
+    for start, colour in ((20, (40, 70, 90)), (110, (150, 120, 80))):
+        im.paste(Image.new("RGB", (60, 100), colour), (start, 0))
+    im.save(path, format="TIFF")
+    return path
+
+
+class _DisplayTestCase(unittest.TestCase):
+    """Shared display canary for widget-building test classes."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"no usable display for GUI wiring tests: {exc}")
+        cls.Gtk = Gtk
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class LegacyOpSetTests(unittest.TestCase):
+    """The seam drops exactly the ops an exposure dict cannot express."""
+
+    def test_op_set_matches_what_exposure_to_recipe_writes(self):
+        """Drift guard: a new op in exposure_to_recipe must join the set."""
+        written = recipe_module.exposure_to_recipe(
+            {
+                "heal": True,
+                "heal_sensitivity": 70,
+                "wb_gains": (1.15, 0.95, 0.9),
+                "profile": filmprofiles.PROFILES[0]["id"],
+                "levels": (10, 1.4, 240),
+                "grain": 4,
+                "sharpen": 2.0,
+            }
+        )
+        self.assertEqual(
+            {op["op"] for op in written.ops},
+            set(preview_window_module.LEGACY_EXPOSURE_OPS),
+        )
+
+    def test_filter_keeps_only_legacy_ops_in_canonical_order(self):
+        full = recipe_module.Recipe(
+            ops=[RETOUCH_OP, LEVELS_OP, {"op": "sharpen", "v": 1, "amount": 2.0}]
+        )
+        kept = preview_window_module._legacy_exposure_recipe(full)
+        self.assertEqual([op["op"] for op in kept.ops], ["levels", "sharpen"])
+        # The source recipe is never mutated (deep copies all the way down).
+        self.assertEqual([op["op"] for op in full.ops], ["retouch", "levels", "sharpen"])
+
+    def test_filter_of_a_legacy_only_recipe_is_the_same_recipe(self):
+        legacy = recipe_module.Recipe(ops=[LEVELS_OP])
+        self.assertEqual(
+            preview_window_module._legacy_exposure_recipe(legacy).to_dict(),
+            legacy.to_dict(),
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class AdjustmentSeamTests(_DisplayTestCase):
+    """The panel -> exposure dict write-back (issue #141)."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self._windows = []
+        stub_scanner_probes(self)  # these tests may pump the main loop
+
+    def tearDown(self):
+        for window in self._windows:
+            window._live.cancel()  # never let a timer outlive the test
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self):
+        window = PreviewWindow(settings=Settings(path=self.tmp / "settings.json"))
+        self._windows.append(window)
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        index = window._canvas.add_exposure_px((0, 0, 100, 100))
+        window._canvas.set_selected(index)
+        return window
+
+    def test_non_legacy_op_does_not_raise_on_the_adjustment_path(self):
+        window = self.make_window()
+        exposure = window._canvas.exposures[0]
+        window._adjust_panel.set_recipe(
+            recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP])
+        )
+        keys_before = set(exposure)
+
+        # The seam itself: no ValueError for the op it cannot express.
+        window._on_adjustments_changed(window._adjust_panel)
+        self.assertEqual(exposure["levels"], (10, 1.4, 240))
+
+        # And the real user path: a slider move reaches the same seam.
+        with mock.patch.object(window, "_request_live_preview") as request:
+            window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+        self.assertEqual(exposure["sharpen"], 2.5)
+        self.assertEqual(exposure["levels"], (10, 1.4, 240))
+        request.assert_called_once_with()
+
+        # Nothing new leaks into the exposure dict, and the panel still
+        # holds the op the exposure dict cannot express.
+        self.assertEqual(set(exposure), keys_before)
+        self.assertIn("retouch", [op["op"] for op in window._adjust_panel.get_recipe().ops])
+
+    def test_legacy_only_recipe_behaves_exactly_as_before(self):
+        window = self.make_window()
+        exposure = window._canvas.exposures[0]
+        window._adjust_panel.set_recipe(
+            recipe_module.exposure_to_recipe(
+                {
+                    "heal": True,
+                    "heal_sensitivity": 70,
+                    "wb_gains": (1.15, 0.95, 0.9),
+                    "profile": filmprofiles.PROFILES[0]["id"],
+                    "levels": (10, 1.4, 240),
+                    "grain": 4,
+                    "sharpen": 2.0,
+                }
+            )
+        )
+        with mock.patch.object(window, "_request_live_preview") as request:
+            window._adjust_panel.tools["sharpen"].row.set_value(3.0)
+
+        expected = recipe_module.exposure_settings_from_recipe(
+            window._adjust_panel.get_recipe()
+        )
+        for key, value in expected.items():
+            with self.subTest(key=key):
+                self.assertEqual(exposure[key], value)
+        self.assertEqual(exposure["sharpen"], 3.0)
+        request.assert_called_once_with()
+
+    def test_live_preview_still_renders_the_whole_recipe(self):
+        """The renderer keeps getting the full recipe, non-legacy op included."""
+        render_calls = []
+
+        def fake_render(image, recipe_obj):
+            render_calls.append([op["op"] for op in recipe_obj.to_dict()["ops"]])
+            return Image.new("RGB", image.size, (10, 20, 30))
+
+        window = PreviewWindow(settings=Settings(path=self.tmp / "settings.json"))
+        self._windows.append(window)
+        preview = build_preview(self.tmp / "preview.tiff")
+        with Image.open(preview) as im:
+            width, height = im.size
+        window.show_preview(
+            {
+                "output_path": str(preview),
+                "width": width,
+                "height": height,
+                "dpi": (200.0, 200.0),
+                "requested_mm": (0.0, 0.0, 215.9, 297.18),
+            }
+        )
+        if not window._canvas.exposures:
+            window._on_add_exposure(None)
+        window._canvas.set_selected(0)
+        window._adjust_panel.set_recipe(
+            recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP])
+        )
+
+        with mock.patch("studio.render.render_proxy", side_effect=fake_render), (
+            mock.patch.object(
+                preview_window_module,
+                "pil_to_texture",
+                lambda im: ("tex", im.getpixel((0, 0))),
+            )
+        ):
+            window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+            self.assertTrue(
+                wait_until(lambda: render_calls, timeout=10.0),
+                "the live preview never rendered",
+            )
+        self.assertEqual(render_calls[-1], ["retouch", "levels", "sharpen"])
+        self.assertEqual(window._canvas.exposures[0]["sharpen"], 2.5)
+
+    def test_preview_tiff_is_never_modified(self):
+        window = PreviewWindow(settings=Settings(path=self.tmp / "settings.json"))
+        self._windows.append(window)
+        preview = build_preview(self.tmp / "preview.tiff")
+        before = hashlib.sha256(preview.read_bytes()).hexdigest()
+        with Image.open(preview) as im:
+            width, height = im.size
+        window.show_preview(
+            {
+                "output_path": str(preview),
+                "width": width,
+                "height": height,
+                "dpi": (200.0, 200.0),
+                "requested_mm": (0.0, 0.0, 215.9, 297.18),
+            }
+        )
+        if not window._canvas.exposures:
+            window._on_add_exposure(None)
+        window._canvas.set_selected(0)
+        window._adjust_panel.set_recipe(
+            recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP])
+        )
+        window._on_adjustments_changed(window._adjust_panel)
+        self.assertEqual(hashlib.sha256(preview.read_bytes()).hexdigest(), before)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SidecarSeamTests(_DisplayTestCase):
+    """Load Settings from Capture (issue #74) with a non-legacy op present."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self._windows = []
+        stub_scanner_probes(self)  # these tests may pump the main loop
+
+    def tearDown(self):
+        for window in self._windows:
+            window._live.cancel()  # never let a timer outlive the test
+            window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def make_window(self):
+        window = PreviewWindow(settings=Settings(path=self.tmp / "settings.json"))
+        self._windows.append(window)
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        index = window._canvas.add_exposure_px((0, 0, 100, 100))
+        window._canvas.set_selected(index)
+        return window
+
+    def apply(self, window, capture):
+        toasts = []
+        with mock.patch.object(window, "_toast", toasts.append):
+            window.apply_saved_settings(str(capture))
+        return toasts
+
+    def test_sidecar_with_a_non_legacy_op_loads(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        before = capture.read_bytes()
+        recipe_module.save_sidecar(
+            recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP]), capture
+        )
+        window = self.make_window()
+
+        toasts = self.apply(window, capture)
+
+        exposure = window._canvas.exposures[0]
+        self.assertEqual(exposure["levels"], (10, 1.4, 240))
+        self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
+        # Originals are never modified: the capture's bytes are unchanged.
+        self.assertEqual(capture.read_bytes(), before)
+
+    def test_sidecar_with_only_a_non_legacy_op_loads_the_defaults(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.save_sidecar(recipe_module.Recipe(ops=[RETOUCH_OP]), capture)
+        window = self.make_window()
+
+        toasts = self.apply(window, capture)
+
+        exposure = window._canvas.exposures[0]
+        self.assertEqual(exposure["levels"], (0, 1.0, 255))
+        self.assertEqual(exposure["sharpen"], 0.0)
+        self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
+
+    def test_corrupt_sidecar_still_falls_back(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.sidecar_path(capture).write_text("{bad", encoding="utf-8")
+        window = self.make_window()
+        window._canvas.exposures[0]["sharpen"] = 3.0
+
+        toasts = self.apply(window, capture)
+
+        self.assertEqual(window._canvas.exposures[0]["sharpen"], 0.0)
+        self.assertIn("could not be read — using defaults", toasts[0])
+
+    def test_film_look_at_partial_strength_still_falls_back(self):
+        """The tolerance is narrow: only ops outside the six are dropped."""
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.save_sidecar(
+            recipe_module.Recipe(
+                ops=[
+                    {
+                        "op": "film_look",
+                        "v": 1,
+                        "profile": filmprofiles.PROFILES[0]["id"],
+                        "strength": 0.5,
+                    }
+                ]
+            ),
+            capture,
+        )
+        window = self.make_window()
+
+        toasts = self.apply(window, capture)
+
+        self.assertIsNone(window._canvas.exposures[0]["profile"])
+        self.assertIn("could not be read — using defaults", toasts[0])
+
+    def test_legacy_only_sidecar_loads_as_before(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.save_sidecar(
+            recipe_module.exposure_to_recipe({"levels": (10, 1.4, 240), "sharpen": 2.0}),
+            capture,
+        )
+        window = self.make_window()
+
+        toasts = self.apply(window, capture)
+
+        exposure = window._canvas.exposures[0]
+        self.assertEqual(exposure["levels"], (10, 1.4, 240))
+        self.assertEqual(exposure["sharpen"], 2.0)
+        self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
+
+
+if __name__ == "__main__":
+    unittest.main()

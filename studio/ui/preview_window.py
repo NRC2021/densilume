@@ -50,6 +50,7 @@ completion is reported through the ``on_scan_completed`` callback
 (the Scan page routes outputs to Convert/Queue exactly as before).
 
 Issue: https://github.com/NRC2021/densilume/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/141
 
 Run from the repo root:
 
@@ -228,6 +229,31 @@ def _set_accessible_label(widget, label):
         widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
     except Exception:
         pass
+
+
+#: The six ops an exposure dict can express — exactly the ops
+#: ``recipe.exposure_to_recipe`` writes (issue #141).
+LEGACY_EXPOSURE_OPS = frozenset(
+    ("defect_repair", "neutral", "film_look", "levels", "grain", "sharpen")
+)
+
+
+def _legacy_exposure_recipe(source_recipe):
+    """A NEW Recipe holding only ``source_recipe``'s six legacy ops.
+
+    ``recipe.exposure_settings_from_recipe`` and
+    ``recipe.recipe_to_exposure`` raise ValueError for any other op, and
+    the Adjustments panel now carries ops the exposure dict cannot
+    express (issue #141). Dropping those ops here keeps both helpers
+    exact for the ops they do know — a legacy-only recipe behaves
+    exactly as before — while the live preview still renders the whole
+    recipe. Until the fused scan seam lands (PAR-30, #88) a scanned
+    ``_adjusted`` file applies the legacy six only, and no status line
+    claims otherwise.
+    """
+    return recipe.Recipe(
+        ops=[op for op in source_recipe.ops if op["op"] in LEGACY_EXPOSURE_OPS]
+    )
 
 
 class PreviewWindow(Adw.Window):
@@ -1773,7 +1799,9 @@ class PreviewWindow(Adw.Window):
         name = Path(image_path).name
         loaded = recipe.load_sidecar(image_path)
         try:
-            values = recipe.recipe_to_exposure(loaded["recipe"])
+            values = recipe.recipe_to_exposure(
+                _legacy_exposure_recipe(loaded["recipe"])
+            )
         except ValueError as exc:
             loaded = {"status": "corrupt", "message": str(exc)}
             values = dict(recipe.EXPOSURE_DEFAULTS)
@@ -1792,7 +1820,11 @@ class PreviewWindow(Adw.Window):
         exposure = self._selected_exposure()
         if exposure is None:
             return
-        exposure.update(recipe.exposure_settings_from_recipe(panel.get_recipe()))
+        exposure.update(
+            recipe.exposure_settings_from_recipe(
+                _legacy_exposure_recipe(panel.get_recipe())
+            )
+        )
         self._request_live_preview()
 
     def _on_toolbar_set_recipe(self, new_recipe):
