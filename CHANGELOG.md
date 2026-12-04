@@ -405,11 +405,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that the window cannot express (e.g. Edit-pane retouch strokes) are
   carried into the new sidecar, and the toast names them:
   `Settings saved beside <name> — kept from the existing settings:
-  <tools>`. Until the fused scan seam lands
+  <tools>`. The saved file also holds the tools drawn in the window's
+  Adjustments panel that an exposure cannot store (for example a
+  curve), so they reach the Edit pane; the panel's version wins over
+  the same tool in the old file, and the toast adds `— saved but not
+  applied to scans from this window: <tools>`. Until the fused scan seam lands
   (PAR-30, #88) a scanned `_adjusted` file applies the legacy six only,
   and no status line claims otherwise. `studio/recipe.py`, the scan path
-  and the golden test are untouched; 20 new tests
-  (`tests/test_preview_seam.py`), suite 1034 OK. (#141)
+  and the golden test are untouched; 23 new tests
+  (`tests/test_preview_seam.py`), suite 1037 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
 
 ### Governance
