@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `~/.local/bin/ruff`). There is no pip and no sudo; the script checks
   the download's SHA-256, refuses a mismatch, and does nothing when
   that version is already installed. `scripts/lint.sh` runs CI's exact
-  lint (`ruff check --select E9,F401,F821,F823 studio/ tests/`). CI now
+  lint (`ruff check --select E9,F401,F821,F823 studio/ tests/`) and warns
+  when the installed ruff is not the pinned version. CI now
   pins the same Ruff version. Ruff is MIT and development-only; its
   licence note is in `docs/LEGAL_COMPLIANCE.md`.
 
