@@ -16,7 +16,9 @@ Most tests use ``retouch`` — a registered op outside the six (issue #96) that
 reaches the same seam and fails the same way — so they do not depend on any
 one round-2 op. ``curves`` (issue #78) is the first round-2 op with a panel
 card, and ``test_a_real_curve_edit_keeps_the_other_cards_working`` drives
-that card in the Preview window itself.
+that card in the Preview window itself. ``test_sidecar_with_round_2_ops_loads``
+checks the sidecar-load criterion on real round-2 ops: a curve (#78) and
+per-channel levels (#77).
 
 Layers, all with the scanner stubbed (a hard project constraint — no test may
 ever touch the real V550):
@@ -512,6 +514,45 @@ class SidecarSeamTests(_SidecarWindowCase):
                 )
             ],
         )
+
+    def test_sidecar_with_round_2_ops_loads(self):
+        """The acceptance check on real round-2 ops, not only retouch.
+
+        A sidecar written by the Edit pane with a curve (#78) and red
+        levels overrides (#77) loads: the master levels and sharpen reach
+        the exposure, the toast names what the window leaves out, and the
+        capture's bytes are unchanged.
+        """
+        capture = write_capture(self.tmp / "round2.tiff")
+        before = capture.read_bytes()
+        recipe_module.save_sidecar(
+            recipe_module.Recipe(
+                ops=[
+                    dict(LEVELS_OP, r=[40, 1.0, 200]),
+                    {"op": "curves", "v": 1,
+                     "master": [[0, 0], [128, 100], [255, 255]]},
+                    {"op": "sharpen", "v": 1, "amount": 1.5},
+                ]
+            ),
+            capture,
+        )
+        window = self.make_window()
+
+        toasts = self.apply(window, capture)
+
+        exposure = window._canvas.exposures[0]
+        self.assertEqual(exposure["levels"], (10, 1.4, 240))
+        self.assertEqual(exposure["sharpen"], 1.5)
+        self.assertNotIn("curves", exposure)
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_LOADED_PARTIAL.format(
+                    name="round2.tiff", tools="per-channel levels, curves"
+                )
+            ],
+        )
+        self.assertEqual(capture.read_bytes(), before)
 
     def test_corrupt_sidecar_still_falls_back(self):
         capture = write_capture(self.tmp / "saved.tiff")
