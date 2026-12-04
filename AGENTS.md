@@ -206,6 +206,15 @@ python3 -m unittest discover -s tests -v
 /home/river/.venvs/filmscan/bin/python -m pytest tests/ -q
 ```
 
+Lint exactly as CI does before pushing (GitHub #146). Ruff is not
+pip-installed: `scripts/install_ruff.sh` fetches the pinned standalone
+release, checks its SHA-256 and installs it to `~/.local/bin/ruff`
+(user-local, idempotent); CI pins the same version.
+```bash
+scripts/install_ruff.sh   # once per machine
+scripts/lint.sh           # ruff check --select E9,F401,F821,F823 studio/ tests/
+```
+
 Note: the venv lacks PyGObject, so GUI-wiring tests (GitHub #3,
 `tests/test_settings.py`) skip under venv pytest and run under system
 `python3`. User settings persist at
