@@ -161,18 +161,6 @@ class AdjustmentPanel(Gtk.Box):
         """Feed the levels histogram (a PIL image or None); never emits."""
         self.tools["levels"].set_source_image(image)
 
-    def set_single_band(self, single_band):
-        """Tell the tools the file has ONE grey channel; never emits.
-
-        ``studio.render`` keeps an ``L`` file grey, so per-channel
-        values cannot render there. Tools with ``set_single_band`` lock
-        their per-channel controls while it is True (issue #78 review).
-        """
-        for tool in self.tools.values():
-            lock = getattr(tool, "set_single_band", None)
-            if callable(lock):
-                lock(bool(single_band))
-
     def show_clipping(self):
         """True while the Levels card's ``Show clipping`` toggle is on."""
         levels_tool = self.tools.get("levels")
@@ -188,6 +176,18 @@ class AdjustmentPanel(Gtk.Box):
         if image is None or not self.show_clipping():
             return image
         return ops.levels.overlay_clipping(image)
+
+    def set_single_band(self, single_band):
+        """Tell the tools the file has ONE grey channel; never emits.
+
+        ``studio.render`` keeps an ``L`` file grey, so per-channel
+        values cannot render there. Tools with ``set_single_band`` lock
+        their per-channel controls while it is True (issue #78 review).
+        """
+        for tool in self.tools.values():
+            lock = getattr(tool, "set_single_band", None)
+            if callable(lock):
+                lock(bool(single_band))
 
     def set_description(self, text):
         """The group's description line."""
