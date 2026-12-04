@@ -475,10 +475,30 @@ a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
-- `Levels — drag the black / mid / white markers` — a live R/G/B
-  histogram of this exposure's preview crop; the three markers set
-  the black point, mid gamma and white point of a per-channel levels
-  curve. It grades pixels — it does not recover clipped detail.
+- `Levels — drag the black / mid / white markers` — a live histogram
+  of this exposure's preview crop; the three markers set the black
+  point, mid gamma and white point. It grades pixels — it does not
+  recover clipped detail. Above the histogram:
+  - `Channel:` picks the histogram view: `RGB` (the three channels
+    overlaid, the default), `R`, `G` or `B` (one channel on its own) or
+    `Luma` (brightness). With `R`, `G` or `B` chosen, the markers move
+    that channel's own levels.
+  - `Stacked` shows R, G and B as three stacked rows instead of one
+    overlay. It only changes the view.
+  - `Show clipping` marks the pixels the live preview clips: red where
+    a channel is at 0, blue where a channel is at 255. It only changes
+    what the preview shows. Saved files and scans never carry the marks.
+
+  Below the histogram, `Black point` (0–255), `Mid gamma` (0.1–10) and
+  `White point` (0–255) set the master values exactly; they apply to
+  R, G and B together. Choosing `R`, `G` or `B` under `Channel:` also
+  shows that channel's own rows (`Red levels`, `Green levels` or `Blue
+  levels`) with a `Use master levels` checkbox. Untick it, or edit those
+  rows, to give that channel its own black point, mid gamma and white
+  point; tick it again to make the channel follow the master values.
+  Levels on one channel leave the other two channels exactly as they
+  were. Per-channel values are applied in the Edit pane; see the
+  limitation below for the Preview window.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -506,6 +526,19 @@ unaffected.
   resolution.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
+
+**Per-channel levels and scanning — a limitation of this build.** An
+exposure stores one set of levels shared by R, G and B. Per-channel
+values set in the Preview window (`Red levels`, `Green levels`, `Blue
+levels`) show in the live preview, but `Test Scan` and `Scan Selected
+Exposures…` apply only the master `Black point`, `Mid gamma` and
+`White point`, and the per-channel values are cleared when you select
+another exposure. `Load Settings from Capture…` names them as
+`per-channel levels` in its `not applied in this window` list, and
+`Save Settings to Capture` keeps per-channel values already saved
+beside the capture (from the Edit pane), naming them in its `kept from
+the existing settings` list. Set per-channel levels in the Edit pane
+after scanning.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source

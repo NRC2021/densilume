@@ -22,10 +22,16 @@ Layers (scanner never involved; GUI classes use the display canary):
    the channel view revealing only its own rows, "Use master levels"
    creating/clearing the override, and view controls never emitting.
 
-4. ``ClippingToggleTests`` (display canary) — the Preview window's
-   `Clipping` View toggle composites the mask onto the live proxy
-   overlay, marks exactly the clipped pixels of a rendered fixture,
-   and takes the marks off again when toggled back.
+4. ``OverlayClippingTests`` (headless) — ``levels.overlay_clipping``
+   paints exactly the clipped pixels and leaves every other pixel (and
+   the input) unchanged.
+
+5. ``ClippingToggleTests`` (display canary) — the Levels card's
+   ``Show clipping`` toggle is view-only: it emits the panel's
+   ``view-changed`` (never ``changed``), never alters the recipe, and
+   ``AdjustmentPanel.decorate_live_result`` overlays the clipped pixels
+   only while it is on. The Preview window's use of it is covered in
+   ``tests/test_preview_seam.py``.
 
 Issue: https://github.com/NRC2021/densilume/issues/77
 
@@ -121,7 +127,8 @@ GTK_AVAILABLE = _gtk_available()
 
 
 if GTK_AVAILABLE:
-    from studio.ui.tools.levels_tool import LevelsTool
+    from studio.ui.adjust_panel import AdjustmentPanel
+    from studio.ui.tools.levels_tool import CLIPPING_LABEL, LevelsTool
 
 
 class _DisplayTestCase(unittest.TestCase):
@@ -449,6 +456,65 @@ class ClippingMaskTests(unittest.TestCase):
         self.assertEqual(
             mask.getextrema(), ((0, 0), (0, 0), (0, 0), (0, 0))
         )
+
+
+class OverlayClippingTests(unittest.TestCase):
+    """overlay_clipping paints exactly the clipped pixels (display only)."""
+
+    def test_overlay_marks_exactly_the_clipped_pixels(self):
+        fixture = Image.new("RGB", (4, 1))
+        fixture.putdata([(0, 50, 60), (255, 10, 10), (10, 20, 30), (1, 254, 128)])
+        before = fixture.tobytes()
+
+        shown = levels.overlay_clipping(fixture)
+
+        self.assertEqual(shown.mode, "RGB")
+        self.assertEqual(
+            list(shown.getdata()),
+            [(255, 0, 0), (0, 0, 255), (10, 20, 30), (1, 254, 128)],
+        )
+        self.assertEqual(fixture.tobytes(), before)  # input untouched
+
+    def test_overlay_of_an_unclipped_image_is_the_same_pixels(self):
+        fixture = scene_rgb().point(lambda v: min(254, max(1, v)))
+        self.assertEqual(
+            levels.overlay_clipping(fixture).tobytes(), fixture.tobytes()
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ClippingToggleTests(_DisplayTestCase):
+    """Show clipping is a view setting on the Levels card (issue #77)."""
+
+    def setUp(self):
+        self.panel = AdjustmentPanel()
+        self.events = []
+        self.panel.connect("changed", lambda _p: self.events.append("changed"))
+        self.panel.connect("view-changed", lambda _p: self.events.append("view"))
+
+    def test_toggle_is_labelled_and_off_by_default(self):
+        toggle = self.panel.tools["levels"].clipping_toggle
+        self.assertEqual(toggle.get_label(), CLIPPING_LABEL)
+        self.assertFalse(self.panel.show_clipping())
+
+    def test_toggle_emits_view_changed_and_never_changes_the_recipe(self):
+        before = self.panel.get_recipe().to_dict()
+        self.panel.tools["levels"].clipping_toggle.set_active(True)
+        self.assertTrue(self.panel.show_clipping())
+        self.panel.tools["levels"].clipping_toggle.set_active(False)
+        self.assertEqual(self.events, ["view", "view"])
+        self.assertEqual(self.panel.get_recipe().to_dict(), before)
+
+    def test_decorate_live_result_overlays_only_while_on(self):
+        fixture = Image.new("RGB", (2, 1))
+        fixture.putdata([(0, 40, 40), (40, 40, 40)])
+        self.assertIs(self.panel.decorate_live_result(fixture), fixture)
+        self.assertIsNone(self.panel.decorate_live_result(None))
+
+        self.panel.tools["levels"].clipping_toggle.set_active(True)
+        shown = self.panel.decorate_live_result(fixture)
+        self.assertEqual(list(shown.getdata()), [(255, 0, 0), (40, 40, 40)])
+        self.assertEqual(fixture.getpixel((0, 0)), (0, 40, 40))  # untouched
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

@@ -11,6 +11,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Per-channel levels, histogram views and clipping indicators**
+  (GitHub #77, PAR-10). The `levels` op gains optional `r`/`g`/`b`
+  overrides, each `[black, mid, white]` (absent or `None` means the
+  channel follows the master values). The op stays version 1, and the
+  new params are additive with identity defaults, so a master-only
+  recipe renders byte-identically to before (golden test untouched;
+  pinned again on all 256 inputs). Levels on R alone leave G and B
+  byte-identical. The Levels card gains `Channel:` (`RGB` / `R` / `G` /
+  `B` / `Luma`), a `Stacked` view, numeric `Black point` / `Mid gamma`
+  / `White point` rows, per-channel `Red levels` / `Green levels` /
+  `Blue levels` rows with `Use master levels`, and a `Show clipping`
+  toggle that marks the pixels the live preview clips (red at 0, blue
+  at 255) in both the Preview window and the Edit pane. Display only:
+  no saved file carries the marks (`levels.clipping_mask`,
+  `levels.overlay_clipping`, `AdjustmentPanel.decorate_live_result`).
+  **Preview window:** an exposure stores one shared set of levels, so
+  per-channel values show in the live preview but scans apply the
+  master values only. `Load Settings from Capture…` names them as
+  `per-channel levels`, and `Save Settings to Capture` keeps the R/G/B
+  values already in the capture's sidecar instead of deleting them
+  (the #141 seam, extended). Documented in `docs/USER_MANUAL.md`.
+  Suite 1083 OK. (#77)
+
 - **Parity round 2 preparation (PAR-10..36):** the shared op-parameter
   schema gains `bool` and `points` kinds (bool rejects ints; points are
   lists of numbered entries with entry-count bounds), the canonical op

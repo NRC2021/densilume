@@ -40,7 +40,11 @@ class AdjustmentPanel(Gtk.Box):
     """Edits ONE Recipe; emits "changed" on every user edit (never on set_recipe)."""
 
     __gsignals__ = {
-        "changed": (GObject.SignalFlags.RUN_FIRST, None, ())
+        "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        #: A view-only setting changed (the Levels card's clipping
+        #: overlay, issue #77): redraw the last live result. Never a
+        #: recipe change, so "changed" does not fire.
+        "view-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, **kwargs):
@@ -63,6 +67,8 @@ class AdjustmentPanel(Gtk.Box):
             self.tools[tool.OP_ID] = tool
             for row in tool.rows:
                 self._group.add(row)
+            if hasattr(tool, "on_view_changed"):
+                tool.on_view_changed = self._on_tool_view_changed
 
     # --- recipe I/O -------------------------------------------------------
 
@@ -155,6 +161,22 @@ class AdjustmentPanel(Gtk.Box):
         """Feed the levels histogram (a PIL image or None); never emits."""
         self.tools["levels"].set_source_image(image)
 
+    def show_clipping(self):
+        """True while the Levels card's ``Show clipping`` toggle is on."""
+        levels_tool = self.tools.get("levels")
+        return bool(levels_tool is not None and levels_tool.show_clipping())
+
+    def decorate_live_result(self, image):
+        """What a page should DISPLAY for a live render ``image``.
+
+        ``image`` itself, or a NEW image with the clipped pixels marked
+        while ``Show clipping`` is on (issue #77). Display only: the
+        recipe, the render and every saved file are unaffected.
+        """
+        if image is None or not self.show_clipping():
+            return image
+        return ops.levels.overlay_clipping(image)
+
     def set_description(self, text):
         """The group's description line."""
         self._group.set_description(text)
@@ -172,3 +194,6 @@ class AdjustmentPanel(Gtk.Box):
 
     def _on_tool_changed(self):
         self.emit("changed")
+
+    def _on_tool_view_changed(self):
+        self.emit("view-changed")

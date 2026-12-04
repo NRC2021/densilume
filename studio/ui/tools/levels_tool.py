@@ -45,6 +45,14 @@ CHANNEL_PAIRS = (("r", "red"), ("g", "green"), ("b", "blue"))
 #: Display names for the per-channel row sections (issue #77).
 CHANNEL_NAMES = {"red": "Red", "green": "Green", "blue": "Blue"}
 
+#: The clipping-overlay toggle (issue #77), documented verbatim in
+#: the user manual.
+CLIPPING_LABEL = "Show clipping"
+CLIPPING_TOOLTIP = (
+    "Mark the pixels the live preview clips: red where a channel is at 0, "
+    "blue where a channel is at 255. View only — saved files never carry it"
+)
+
 
 class LevelsTool(Tool):
     OP_ID = "levels"
@@ -79,7 +87,16 @@ class LevelsTool(Tool):
         set_accessible_label(self.stacked_toggle, "Stacked histogram view")
         self.stacked_toggle.connect("toggled", self._on_stacked_toggled)
         view_row.append(self.stacked_toggle)
+        self.clipping_toggle = Gtk.ToggleButton(label=CLIPPING_LABEL)
+        self.clipping_toggle.set_tooltip_text(CLIPPING_TOOLTIP)
+        set_accessible_label(self.clipping_toggle, "Show clipped pixels")
+        self.clipping_toggle.connect("toggled", self._on_clipping_toggled)
+        view_row.append(self.clipping_toggle)
         self.card.append(view_row)
+        #: Called with no arguments when a VIEW-only setting that the
+        #: page must redraw for changes (the clipping overlay). Set by
+        #: the AdjustmentPanel; never a recipe change.
+        self.on_view_changed = None
 
         levels_label = Gtk.Label(
             label="Levels — drag the black / mid / white markers"
@@ -166,6 +183,15 @@ class LevelsTool(Tool):
         )
         row.set_digits(digits)
         return row
+
+    def show_clipping(self):
+        """True while the ``Show clipping`` overlay is on (view only)."""
+        return self.clipping_toggle.get_active()
+
+    def _on_clipping_toggled(self, _button):
+        # A view setting, not a recipe change: never _emit().
+        if callable(self.on_view_changed):
+            self.on_view_changed()
 
     # --- state I/O --------------------------------------------------------
 

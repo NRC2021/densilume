@@ -233,3 +233,16 @@ def clipping_mask(rendered):
     alpha = ImageChops.lighter(shadow, highlight)
     transparent = Image.new("L", rgb.size, 0)
     return Image.merge("RGBA", (shadow, transparent, blue, alpha))
+
+
+def overlay_clipping(rendered):
+    """A NEW RGB image: ``rendered`` with :func:`clipping_mask` painted over it.
+
+    Clipped pixels take the solid overlay colour (red for shadows, blue
+    for highlights); every other pixel is ``rendered``'s own, unchanged.
+    The input is untouched. Used for display only (the live proxy,
+    issue #77): no saved file ever carries the overlay.
+    """
+    rgb = rendered if rendered.mode == "RGB" else rendered.convert("RGB")
+    base = rgb.convert("RGBA")
+    return Image.alpha_composite(base, clipping_mask(rgb)).convert("RGB")

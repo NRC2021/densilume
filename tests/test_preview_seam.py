@@ -30,6 +30,13 @@ ever touch the real V550):
    recipe, and a legacy-only recipe produces exactly the dict the unfiltered
    helper produces.
 
+Per-channel levels (issue #77) are handled like a non-legacy op: the
+exposure dict keeps the master black/mid/white, the toasts name
+``per-channel levels``, and Save Settings to Capture keeps the existing
+sidecar's R/G/B overrides (``PerChannelLevelsSeamTests``,
+``PerChannelLevelsWindowTests``). ``ClippingOverlayWindowTests`` covers the
+window's use of the Levels card's ``Show clipping`` toggle.
+
 3. ``SidecarSeamTests`` — a sidecar holding a non-legacy op loads (the capture's
    bytes are unchanged) and its toast names the tools left out
    (``SETTINGS_LOADED_PARTIAL``), a legacy-only sidecar keeps the exact
@@ -618,6 +625,169 @@ class SaveSeamTests(_SidecarWindowCase):
 
         self.assertEqual([op["op"] for op in self.saved_ops(capture)], ["sharpen"])
         self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
+
+
+#: A levels op with a red override (issue #77).
+LEVELS_RED_OP = {
+    "op": "levels", "v": 1, "black": 10, "mid": 1.4, "white": 240,
+    "r": [40, 1.0, 200],
+}
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PerChannelLevelsSeamTests(unittest.TestCase):
+    """Issue #77: the seam helpers treat R/G/B overrides as beyond the window."""
+
+    def test_legacy_recipe_keeps_only_the_master_levels(self):
+        full = recipe_module.Recipe(ops=[LEVELS_RED_OP])
+        kept = preview_window_module._legacy_exposure_recipe(full)
+        self.assertEqual(kept.ops, recipe_module.Recipe(ops=[LEVELS_OP]).ops)
+        self.assertIn("r", full.ops[0])  # the source is never mutated
+
+    def test_dropped_labels_name_per_channel_levels(self):
+        label = preview_window_module.PER_CHANNEL_LEVELS_LABEL
+        self.assertEqual(
+            preview_window_module._dropped_tool_labels(
+                recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_RED_OP])
+            ),
+            ["retouch", label],
+        )
+        # A levels op whose overrides are all None is master-only.
+        follow = dict(LEVELS_OP, r=None, g=None, b=None)
+        self.assertEqual(
+            preview_window_module._dropped_tool_labels(
+                recipe_module.Recipe(ops=[follow])
+            ),
+            [],
+        )
+
+    def test_with_kept_ops_moves_overrides_onto_the_new_master(self):
+        new = recipe_module.Recipe(
+            ops=[{"op": "levels", "v": 1, "black": 5, "mid": 1.0, "white": 250}]
+        )
+        existing = recipe_module.Recipe(ops=[LEVELS_RED_OP])
+        merged = preview_window_module._with_kept_ops(new, existing)
+        self.assertEqual(len(merged.ops), 1)
+        self.assertEqual(merged.ops[0]["black"], 5)   # master from the exposure
+        self.assertEqual(merged.ops[0]["white"], 250)
+        self.assertEqual(merged.ops[0]["r"], [40, 1.0, 200])  # override kept
+        self.assertNotIn("r", new.ops[0])  # inputs never mutated
+
+    def test_with_kept_ops_adds_a_master_identity_levels_for_overrides(self):
+        new = recipe_module.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}])
+        existing = recipe_module.Recipe(ops=[LEVELS_RED_OP])
+        merged = preview_window_module._with_kept_ops(new, existing)
+        self.assertEqual([op["op"] for op in merged.ops], ["levels", "sharpen"])
+        levels_op = merged.ops[0]
+        self.assertEqual(
+            (levels_op["black"], levels_op["mid"], levels_op["white"]),
+            (0, 1.0, 255),
+        )
+        self.assertEqual(levels_op["r"], [40, 1.0, 200])
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PerChannelLevelsWindowTests(_SidecarWindowCase):
+    """Issue #77 through the real window: load, save and the panel path."""
+
+    def save(self, window, capture, **settings):
+        exposure = window._canvas.exposures[0]
+        exposure["capture_path"] = str(capture)
+        exposure.update(settings)
+        toasts = []
+        with mock.patch.object(window, "_toast", toasts.append):
+            window._on_save_recipe(None)
+        return toasts
+
+    def test_load_applies_the_master_and_names_per_channel_levels(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        before = capture.read_bytes()
+        recipe_module.save_sidecar(recipe_module.Recipe(ops=[LEVELS_RED_OP]), capture)
+        window = self.make_window()
+
+        toasts = self.apply(window, capture)
+
+        exposure = window._canvas.exposures[0]
+        self.assertEqual(exposure["levels"], (10, 1.4, 240))
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_LOADED_PARTIAL.format(
+                    name="saved.tiff",
+                    tools=preview_window_module.PER_CHANNEL_LEVELS_LABEL,
+                )
+            ],
+        )
+        self.assertEqual(capture.read_bytes(), before)
+
+    def test_save_keeps_the_edit_pane_overrides(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.save_sidecar(recipe_module.Recipe(ops=[LEVELS_RED_OP]), capture)
+        window = self.make_window()
+
+        toasts = self.save(window, capture, levels=(5, 1.0, 250))
+
+        saved = recipe_module.load(recipe_module.sidecar_path(capture)).ops
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(
+            (saved[0]["black"], saved[0]["white"], saved[0]["r"]),
+            (5, 250, [40, 1.0, 200]),
+        )
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_SAVED_KEPT.format(
+                    name="saved.tiff",
+                    tools=preview_window_module.PER_CHANNEL_LEVELS_LABEL,
+                )
+            ],
+        )
+
+    def test_panel_override_keeps_the_exposure_to_the_master(self):
+        window = self.make_window()
+        exposure = window._canvas.exposures[0]
+        keys_before = set(exposure)
+        window._adjust_panel.set_recipe(recipe_module.Recipe(ops=[LEVELS_RED_OP]))
+
+        with mock.patch.object(window, "_request_live_preview") as request:
+            window._on_adjustments_changed(window._adjust_panel)
+
+        self.assertEqual(exposure["levels"], (10, 1.4, 240))
+        self.assertEqual(set(exposure), keys_before)
+        request.assert_called_once_with()
+        # The panel (and so the live preview) still holds the override.
+        self.assertEqual(
+            window._adjust_panel.get_recipe().ops[0]["r"], [40, 1.0, 200]
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ClippingOverlayWindowTests(_SidecarWindowCase):
+    """Issue #77: Show clipping in the Preview window (display only)."""
+
+    def test_toggle_requests_a_live_render(self):
+        window = self.make_window()
+        with mock.patch.object(window, "_request_live_preview") as request:
+            window._adjust_panel.tools["levels"].clipping_toggle.set_active(True)
+        request.assert_called_once_with()
+
+    def test_live_result_is_shown_with_the_clipped_pixels_marked(self):
+        window = self.make_window()
+        window._live_box = (0.0, 0.0, 100.0, 100.0)
+        fixture = Image.new("RGB", (2, 1))
+        fixture.putdata([(255, 40, 40), (40, 40, 40)])
+        shown = []
+        with mock.patch.object(
+            preview_window_module, "pil_to_texture", side_effect=shown.append
+        ), mock.patch.object(window._canvas, "set_overlay"):
+            window._on_live_result(fixture)
+            with mock.patch.object(window, "_request_live_preview"):
+                window._adjust_panel.tools["levels"].clipping_toggle.set_active(True)
+            window._on_live_result(fixture)
+
+        self.assertIs(shown[0], fixture)  # off: the render itself
+        self.assertEqual(list(shown[1].getdata()), [(0, 0, 255), (40, 40, 40)])
+        self.assertEqual(fixture.getpixel((0, 0)), (255, 40, 40))  # untouched
 
 
 if __name__ == "__main__":
