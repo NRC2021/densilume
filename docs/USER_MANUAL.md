@@ -664,7 +664,12 @@ The `Saved settings` row in the settings group holds the two buttons:
   that exposure has been scanned in this session; its subtitle reads
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
-  `Settings saved beside <name>`; a failure toasts
+  `Settings saved beside <name>`. When the settings already saved
+  beside that capture hold tools this window has no control for (for
+  example Retouch strokes painted in the `Edit` pane), those tools are
+  kept rather than overwritten, and the confirmation names them:
+  `Settings saved beside <name> — kept from the existing settings: <tools>`.
+  A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).

@@ -74,7 +74,7 @@ from PIL import Image
 
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
-from ..ops import step_labels
+from ..ops import CANONICAL_ORDER, step_labels
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -186,6 +186,14 @@ SETTINGS_LOADED_PARTIAL = (
     "Settings loaded from {name} — not applied in this window: {tools}"
 )
 
+#: Save Settings to Capture (issue #141): the capture's existing sidecar
+#: may hold tools this window has no control for (e.g. retouch strokes
+#: painted in the Edit pane). They are carried into the new sidecar, and
+#: the toast names them, rather than being silently overwritten.
+SETTINGS_SAVED_KEPT = (
+    "Settings saved beside {name} — kept from the existing settings: {tools}"
+)
+
 VIEW_LABEL = "View:"
 VIEW_AFTER = "After"
 VIEW_AFTER_TOOLTIP = (
@@ -273,6 +281,43 @@ def _dropped_tool_labels(source_recipe):
     """
     dropped = [op for op in source_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
     return list(dict.fromkeys(step_labels(dropped)))
+
+
+def _with_kept_ops(new_recipe, existing_recipe):
+    """A NEW Recipe: ``new_recipe`` plus ``existing_recipe``'s non-legacy ops.
+
+    ``new_recipe`` is built from an exposure dict, so it holds legacy
+    ops only; ``existing_recipe`` is the sidecar about to be replaced.
+    The ops this window cannot express (e.g. Edit-pane retouch strokes)
+    are carried over in :data:`studio.ops.CANONICAL_ORDER`, so Save
+    Settings to Capture never drops them (issue #141). The legacy ops,
+    source, output and app all come from ``new_recipe``.
+    """
+    kept = [op for op in existing_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    merged = sorted(
+        list(new_recipe.ops) + kept,
+        key=lambda op: CANONICAL_ORDER.index(op["op"]),
+    )
+    return recipe.Recipe(
+        ops=merged,
+        source=new_recipe.source,
+        output=new_recipe.output,
+        app=new_recipe.app,
+    )
+
+
+def _existing_sidecar_recipe(capture):
+    """The Recipe in ``capture``'s own sidecar, or None. Never raises.
+
+    Only the exact file Save Settings to Capture would replace is read
+    (not :func:`studio.recipe.find_sidecar`'s fallbacks). A missing or
+    unreadable sidecar gives None and is overwritten as before.
+    """
+    try:
+        path = recipe.sidecar_path(capture)
+        return recipe.load(path) if path.is_file() else None
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 class PreviewWindow(Adw.Window):
@@ -1766,20 +1811,34 @@ class PreviewWindow(Adw.Window):
             exposure["multipass"] = value
 
     def _on_save_recipe(self, button):
-        """Save Settings to Capture (issue #74): a NEW sidecar file."""
+        """Save Settings to Capture (issue #74): a NEW sidecar file.
+
+        Ops in the capture's existing sidecar that this window has no
+        control for (e.g. Edit-pane retouch strokes) are kept, and the
+        toast names them (issue #141).
+        """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
         if not capture:
             return
+        name = Path(capture).name
+        kept = []
         try:
             rec = recipe.exposure_to_recipe(
                 exposure, source=recipe.source_from_file(capture)
             )
+            existing = _existing_sidecar_recipe(capture)
+            if existing is not None:
+                kept = _dropped_tool_labels(existing)
+                rec = _with_kept_ops(rec, existing)
             recipe.save_sidecar(rec, capture)
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
-        self._toast(f"Settings saved beside {Path(capture).name}")
+        if kept:
+            self._toast(SETTINGS_SAVED_KEPT.format(name=name, tools=", ".join(kept)))
+        else:
+            self._toast(f"Settings saved beside {name}")
 
     def _on_load_recipe_clicked(self, button):
         """Pick a capture whose saved settings to apply (issue #74)."""

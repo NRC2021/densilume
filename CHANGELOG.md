@@ -400,11 +400,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still renders the whole recipe. A sidecar that holds such a tool now
   loads its legacy settings, and the toast names what was left out:
   `Settings loaded from <name> — not applied in this window: <tools>`
-  (documented in `docs/USER_MANUAL.md`). Until the fused scan seam lands
+  (documented in `docs/USER_MANUAL.md`). `Save Settings to Capture` no
+  longer overwrites such tools: ops in the capture's existing sidecar
+  that the window cannot express (e.g. Edit-pane retouch strokes) are
+  carried into the new sidecar, and the toast names them:
+  `Settings saved beside <name> — kept from the existing settings:
+  <tools>`. Until the fused scan seam lands
   (PAR-30, #88) a scanned `_adjusted` file applies the legacy six only,
   and no status line claims otherwise. `studio/recipe.py`, the scan path
-  and the golden test are untouched; 13 new tests
-  (`tests/test_preview_seam.py`), suite 1027 OK. (#141)
+  and the golden test are untouched; 20 new tests
+  (`tests/test_preview_seam.py`), suite 1034 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
 
 ### Governance

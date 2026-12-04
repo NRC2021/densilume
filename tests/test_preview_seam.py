@@ -235,6 +235,32 @@ class LegacyOpSetTests(unittest.TestCase):
             [],
         )
 
+    def test_with_kept_ops_merges_only_non_legacy_ops_in_canonical_order(self):
+        new = recipe_module.Recipe(
+            ops=[{"op": "sharpen", "v": 1, "amount": 2.0}],
+            source={"path": "x.tiff", "sha256": "0" * 64, "size": [1, 1], "kind": "unknown"},
+        )
+        existing = recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP])
+
+        merged = preview_window_module._with_kept_ops(new, existing)
+
+        # retouch comes over; the existing levels does NOT override the
+        # exposure (which has none) — legacy ops come from the new recipe.
+        self.assertEqual([op["op"] for op in merged.ops], ["retouch", "sharpen"])
+        self.assertEqual(merged.ops[0], existing.ops[0])
+        self.assertEqual(merged.source, new.source)
+        # Neither input is mutated.
+        self.assertEqual([op["op"] for op in new.ops], ["sharpen"])
+        self.assertEqual([op["op"] for op in existing.ops], ["retouch", "levels"])
+
+    def test_with_kept_ops_of_a_legacy_only_sidecar_is_the_new_recipe(self):
+        new = recipe_module.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}])
+        existing = recipe_module.Recipe(ops=[LEVELS_OP])
+        self.assertEqual(
+            preview_window_module._with_kept_ops(new, existing).to_dict(),
+            new.to_dict(),
+        )
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class AdjustmentSeamTests(_DisplayTestCase):
@@ -381,9 +407,8 @@ class AdjustmentSeamTests(_DisplayTestCase):
         self.assertEqual(hashlib.sha256(preview.read_bytes()).hexdigest(), before)
 
 
-@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
-class SidecarSeamTests(_DisplayTestCase):
-    """Load Settings from Capture (issue #74) with a non-legacy op present."""
+class _SidecarWindowCase(_DisplayTestCase):
+    """A window with one selected exposure, in a scratch dir (no tests)."""
 
     def setUp(self):
         self.tmp = make_scratch_dir()
@@ -409,6 +434,11 @@ class SidecarSeamTests(_DisplayTestCase):
         with mock.patch.object(window, "_toast", toasts.append):
             window.apply_saved_settings(str(capture))
         return toasts
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SidecarSeamTests(_SidecarWindowCase):
+    """Load Settings from Capture (issue #74) with a non-legacy op present."""
 
     def test_sidecar_with_a_non_legacy_op_loads(self):
         capture = write_capture(self.tmp / "saved.tiff")
@@ -501,6 +531,93 @@ class SidecarSeamTests(_DisplayTestCase):
         self.assertEqual(exposure["sharpen"], 2.0)
         # Unchanged wording: nothing was left out, so nothing is named.
         self.assertEqual(toasts, ["Settings loaded from saved.tiff"])
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SaveSeamTests(_SidecarWindowCase):
+    """Save Settings to Capture keeps the tools this window cannot express."""
+
+    def save(self, window, capture, **settings):
+        exposure = window._canvas.exposures[0]
+        exposure["capture_path"] = str(capture)
+        exposure.update(settings)
+        toasts = []
+        with mock.patch.object(window, "_toast", toasts.append):
+            window._on_save_recipe(None)
+        return toasts
+
+    def saved_ops(self, capture):
+        return recipe_module.load(recipe_module.sidecar_path(capture)).ops
+
+    def test_save_keeps_edit_pane_retouch_from_the_existing_sidecar(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        before = capture.read_bytes()
+        recipe_module.save_sidecar(
+            recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP]), capture
+        )
+        window = self.make_window()
+
+        toasts = self.save(window, capture, sharpen=2.0)
+
+        ops = self.saved_ops(capture)
+        # retouch kept untouched; the window's own settings (sharpen on,
+        # levels off) replace the old legacy ops.
+        self.assertEqual([op["op"] for op in ops], ["retouch", "sharpen"])
+        self.assertEqual(ops[0], recipe_module.Recipe(ops=[RETOUCH_OP]).ops[0])
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_SAVED_KEPT.format(
+                    name="saved.tiff", tools="retouch"
+                )
+            ],
+        )
+        # Originals are never modified: the capture's bytes are unchanged.
+        self.assertEqual(capture.read_bytes(), before)
+
+    def test_load_then_save_round_trip_keeps_retouch(self):
+        """The reviewed scenario: load a retouched sidecar, then save it back."""
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.save_sidecar(
+            recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP]), capture
+        )
+        window = self.make_window()
+
+        self.apply(window, capture)
+        self.save(window, capture)
+
+        self.assertEqual(
+            [op["op"] for op in self.saved_ops(capture)], ["retouch", "levels"]
+        )
+
+    def test_save_without_an_existing_sidecar_is_unchanged(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        window = self.make_window()
+
+        toasts = self.save(window, capture, sharpen=2.0)
+
+        self.assertEqual([op["op"] for op in self.saved_ops(capture)], ["sharpen"])
+        self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
+
+    def test_save_over_a_legacy_only_sidecar_is_unchanged(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.save_sidecar(recipe_module.Recipe(ops=[LEVELS_OP]), capture)
+        window = self.make_window()
+
+        toasts = self.save(window, capture, sharpen=2.0)
+
+        self.assertEqual([op["op"] for op in self.saved_ops(capture)], ["sharpen"])
+        self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
+
+    def test_save_over_an_unreadable_sidecar_overwrites_it_as_before(self):
+        capture = write_capture(self.tmp / "saved.tiff")
+        recipe_module.sidecar_path(capture).write_text("{not json", encoding="utf-8")
+        window = self.make_window()
+
+        toasts = self.save(window, capture, sharpen=2.0)
+
+        self.assertEqual([op["op"] for op in self.saved_ops(capture)], ["sharpen"])
+        self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
 
 
 if __name__ == "__main__":
