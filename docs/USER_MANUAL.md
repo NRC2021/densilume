@@ -455,9 +455,10 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the six SOFTWARE adjustments — the `Levels` card,
-`Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal` (with
-`Heal sensitivity`) and `White balance` — in the order listed below.
+`Adjustments` holds the seven SOFTWARE adjustments — the `Levels` card,
+the `Curves` card, `Film profile`, `Sharpen`, `Grain reduction`,
+`Smart Heal` (with `Heal sensitivity`) and `White balance` — in the
+order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -479,6 +480,19 @@ unaffected.
   histogram of this exposure's preview crop; the three markers set
   the black point, mid gamma and white point of a per-channel levels
   curve. It grades pixels — it does not recover clipped detail.
+- `Curves — click the curve to add, drag to move, right-click to
+  delete` — a gradation curve drawn over a histogram of this
+  exposure's preview crop (all three colours behind `Master`, the one
+  colour behind each channel). `Channel` picks the curve being edited:
+  `Master`, `Red`, `Green` or `Blue` (the three colour-channel curves
+  apply first, then the `Master` curve). `Preset` offers `Linear` (the
+  straight line — no change), `Light S` and `Strong S` (a gentle and a
+  strong contrast curve) and applies the choice to the selected
+  channel. Click the curve to add a point, drag a point to move it and
+  right-click a point to delete it; the two end points never move.
+  With a point selected, `In` and `Out` (0–255) set its position
+  exactly. A curve never overshoots: between two of its points it only
+  rises or stays level.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -506,6 +520,19 @@ unaffected.
   resolution.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
+
+**Curves and scanning — a limitation of this build.** A curve takes
+effect in the Edit pane, where it is saved with the file's settings
+(see [Editing existing files](#editing-existing-files-the-edit-pane)).
+The Preview window shows the `Curves` card too, but an exposure cannot
+store a curve yet, so a curve drawn there is not applied to the scan.
+While the `Curves` card holds any point other than its two end
+points, the exposure also keeps the settings it had before the curve
+was drawn, so changes made afterwards on the other `Adjustments`
+cards are not applied to the scan either. Choosing the `Linear`
+preset on each channel you changed clears the card, and the other
+adjustments then apply again. Until this is fixed, set curves in the
+Edit pane after scanning.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -942,7 +969,12 @@ defaults` and shows the file with default settings.
 ### Live preview and Save Edited Copy
 
 The middle column is a live preview: move any slider and the image
-re-renders (debounced, on a background thread). The `Before`/`After`
+re-renders (debounced, on a background thread). The adjustments are
+the same `Adjustments` cards as in the Preview window — `Levels`,
+`Curves`, `Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal`
+and `White balance` — and every one of them, curves included, is
+rendered into the saved copy and stored in its settings file. The
+`Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the
 zoom. Each open file keeps its own settings while the app runs —
