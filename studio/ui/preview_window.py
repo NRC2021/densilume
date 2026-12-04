@@ -50,6 +50,7 @@ completion is reported through the ``on_scan_completed`` callback
 (the Scan page routes outputs to Convert/Queue exactly as before).
 
 Issue: https://github.com/NRC2021/densilume/issues/55
+Issue: https://github.com/NRC2021/densilume/issues/141
 
 Run from the repo root:
 
@@ -73,6 +74,7 @@ from PIL import Image
 
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
+from ..ops import CANONICAL_ORDER, step_labels
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -177,6 +179,21 @@ LIVE_PREVIEW_DESCRIPTION = (
 )
 LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
 
+#: Load Settings from Capture (issue #141): a sidecar whose tools the
+#: exposure dict cannot hold (e.g. retouch strokes) still loads, and
+#: the toast names what was left out rather than claiming it all applied.
+SETTINGS_LOADED_PARTIAL = (
+    "Settings loaded from {name} — not applied in this window: {tools}"
+)
+
+#: Save Settings to Capture (issue #141): the capture's existing sidecar
+#: may hold tools this window has no control for (e.g. retouch strokes
+#: painted in the Edit pane). They are carried into the new sidecar, and
+#: the toast names them, rather than being silently overwritten.
+SETTINGS_SAVED_KEPT = (
+    "Settings saved beside {name} — kept from the existing settings: {tools}"
+)
+
 VIEW_LABEL = "View:"
 VIEW_AFTER = "After"
 VIEW_AFTER_TOOLTIP = (
@@ -228,6 +245,79 @@ def _set_accessible_label(widget, label):
         widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
     except Exception:
         pass
+
+
+#: The six ops an exposure dict can express — exactly the ops
+#: ``recipe.exposure_to_recipe`` writes (issue #141).
+LEGACY_EXPOSURE_OPS = frozenset(
+    ("defect_repair", "neutral", "film_look", "levels", "grain", "sharpen")
+)
+
+
+def _legacy_exposure_recipe(source_recipe):
+    """A NEW Recipe holding only ``source_recipe``'s six legacy ops.
+
+    ``recipe.exposure_settings_from_recipe`` and
+    ``recipe.recipe_to_exposure`` raise ValueError for any other op, and
+    the Adjustments panel now carries ops the exposure dict cannot
+    express (issue #141). Dropping those ops here keeps both helpers
+    exact for the ops they do know — a legacy-only recipe behaves
+    exactly as before — while the live preview still renders the whole
+    recipe. Until the fused scan seam lands (PAR-30, #88) a scanned
+    ``_adjusted`` file applies the legacy six only, and no status line
+    claims otherwise.
+    """
+    return recipe.Recipe(
+        ops=[op for op in source_recipe.ops if op["op"] in LEGACY_EXPOSURE_OPS]
+    )
+
+
+def _dropped_tool_labels(source_recipe):
+    """The step labels of ``source_recipe``'s non-legacy ops, once each, in order.
+
+    These are the tools :func:`_legacy_exposure_recipe` leaves out; the
+    sidecar-load toast names them so it never claims they were applied
+    (issue #141).
+    """
+    dropped = [op for op in source_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    return list(dict.fromkeys(step_labels(dropped)))
+
+
+def _with_kept_ops(new_recipe, existing_recipe):
+    """A NEW Recipe: ``new_recipe`` plus ``existing_recipe``'s non-legacy ops.
+
+    ``new_recipe`` is built from an exposure dict, so it holds legacy
+    ops only; ``existing_recipe`` is the sidecar about to be replaced.
+    The ops this window cannot express (e.g. Edit-pane retouch strokes)
+    are carried over in :data:`studio.ops.CANONICAL_ORDER`, so Save
+    Settings to Capture never drops them (issue #141). The legacy ops,
+    source, output and app all come from ``new_recipe``.
+    """
+    kept = [op for op in existing_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    merged = sorted(
+        list(new_recipe.ops) + kept,
+        key=lambda op: CANONICAL_ORDER.index(op["op"]),
+    )
+    return recipe.Recipe(
+        ops=merged,
+        source=new_recipe.source,
+        output=new_recipe.output,
+        app=new_recipe.app,
+    )
+
+
+def _existing_sidecar_recipe(capture):
+    """The Recipe in ``capture``'s own sidecar, or None. Never raises.
+
+    Only the exact file Save Settings to Capture would replace is read
+    (not :func:`studio.recipe.find_sidecar`'s fallbacks). A missing or
+    unreadable sidecar gives None and is overwritten as before.
+    """
+    try:
+        path = recipe.sidecar_path(capture)
+        return recipe.load(path) if path.is_file() else None
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 class PreviewWindow(Adw.Window):
@@ -1721,20 +1811,34 @@ class PreviewWindow(Adw.Window):
             exposure["multipass"] = value
 
     def _on_save_recipe(self, button):
-        """Save Settings to Capture (issue #74): a NEW sidecar file."""
+        """Save Settings to Capture (issue #74): a NEW sidecar file.
+
+        Ops in the capture's existing sidecar that this window has no
+        control for (e.g. Edit-pane retouch strokes) are kept, and the
+        toast names them (issue #141).
+        """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
         if not capture:
             return
+        name = Path(capture).name
+        kept = []
         try:
             rec = recipe.exposure_to_recipe(
                 exposure, source=recipe.source_from_file(capture)
             )
+            existing = _existing_sidecar_recipe(capture)
+            if existing is not None:
+                kept = _dropped_tool_labels(existing)
+                rec = _with_kept_ops(rec, existing)
             recipe.save_sidecar(rec, capture)
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
-        self._toast(f"Settings saved beside {Path(capture).name}")
+        if kept:
+            self._toast(SETTINGS_SAVED_KEPT.format(name=name, tools=", ".join(kept)))
+        else:
+            self._toast(f"Settings saved beside {name}")
 
     def _on_load_recipe_clicked(self, button):
         """Pick a capture whose saved settings to apply (issue #74)."""
@@ -1773,14 +1877,22 @@ class PreviewWindow(Adw.Window):
         name = Path(image_path).name
         loaded = recipe.load_sidecar(image_path)
         try:
-            values = recipe.recipe_to_exposure(loaded["recipe"])
+            values = recipe.recipe_to_exposure(
+                _legacy_exposure_recipe(loaded["recipe"])
+            )
         except ValueError as exc:
             loaded = {"status": "corrupt", "message": str(exc)}
             values = dict(recipe.EXPOSURE_DEFAULTS)
         exposure.update(values)
         self._update_exposure_settings()
         if loaded["status"] == "loaded":
-            self._toast(f"Settings loaded from {name}")
+            dropped = _dropped_tool_labels(loaded["recipe"])
+            if dropped:
+                self._toast(
+                    SETTINGS_LOADED_PARTIAL.format(name=name, tools=", ".join(dropped))
+                )
+            else:
+                self._toast(f"Settings loaded from {name}")
         elif loaded["status"] == "missing":
             self._toast(f"No saved settings for {name} — using defaults")
         else:
@@ -1792,7 +1904,11 @@ class PreviewWindow(Adw.Window):
         exposure = self._selected_exposure()
         if exposure is None:
             return
-        exposure.update(recipe.exposure_settings_from_recipe(panel.get_recipe()))
+        exposure.update(
+            recipe.exposure_settings_from_recipe(
+                _legacy_exposure_recipe(panel.get_recipe())
+            )
+        )
         self._request_live_preview()
 
     def _on_toolbar_set_recipe(self, new_recipe):

@@ -407,6 +407,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Preview window: adjustment tools outside the original six no longer
+  raise in the exposure-settings seam** (GitHub #141). The window writes
+  the Adjustments panel's recipe back into the selected exposure through
+  `recipe.exposure_settings_from_recipe()` and reads a saved sidecar
+  through `recipe.recipe_to_exposure()`; both raise `ValueError` for any
+  op outside `defect_repair`, `neutral`, `film_look`, `levels`, `grain`
+  and `sharpen`, so a panel carrying an op the exposure dict cannot
+  express broke on every slider move, and a valid sidecar holding one
+  was reported as unreadable. The window now builds the exposure dict
+  from the six legacy ops and ignores the rest (new
+  `_legacy_exposure_recipe()` in `studio/ui/preview_window.py`): a
+  legacy-only recipe behaves exactly as before, and the live preview
+  still renders the whole recipe. A sidecar that holds such a tool now
+  loads its legacy settings, and the toast names what was left out:
+  `Settings loaded from <name> — not applied in this window: <tools>`
+  (documented in `docs/USER_MANUAL.md`). `Save Settings to Capture` no
+  longer overwrites such tools: ops in the capture's existing sidecar
+  that the window cannot express (e.g. Edit-pane retouch strokes) are
+  carried into the new sidecar, and the toast names them:
+  `Settings saved beside <name> — kept from the existing settings:
+  <tools>`. Until the fused scan seam lands
+  (PAR-30, #88) a scanned `_adjusted` file applies the legacy six only,
+  and no status line claims otherwise. `studio/recipe.py`, the scan path
+  and the golden test are untouched; 20 new tests
+  (`tests/test_preview_seam.py`), suite 1034 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
 
 ### Governance
