@@ -30,7 +30,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .recipe import Recipe, load_sidecar, save_sidecar, source_from_file
+from .recipe import (
+    Recipe,
+    keep_unreadable_sidecar,
+    load_sidecar,
+    save_sidecar,
+    source_from_file,
+)
 from .recipe_edit import merge_ops
 
 #: Between a source's stem and the output extension.
@@ -42,6 +48,13 @@ _TIFF_SUFFIXES = (".tif", ".tiff")
 #: Shown when a sidecar exists but cannot be read (§3 of the plan).
 _UNREADABLE_NOTE = (
     "Saved settings for {file} could not be read — starting from defaults"
+)
+
+#: A save that replaced a sidecar this build could not read (issue
+#: #144): the old file was kept, never overwritten. ``{backup}`` is the
+#: kept copy's file name.
+UNREADABLE_KEPT_NOTE = (
+    "the settings file this version could not read was kept as {backup}"
 )
 
 
@@ -135,7 +148,10 @@ def save_edit(src, recipe, render_file=None) -> dict:
     2. ``out = edited_output_path(src)`` (never an existing file);
     3. ``render_file(src, saved, out, depth=saved.output["depth"])``;
     4. only when the render succeeded, write the sidecar
-       (``recipe.save_sidecar``).
+       (``recipe.save_sidecar``). A sidecar this build cannot read is
+       first kept as ``<src>.densilume.unreadable-<n>.json``
+       (``recipe.keep_unreadable_sidecar``, issue #144), and
+       ``message`` says so.
 
     Returns ``{"ok", "render", "sidecar", "message"}``: ``render`` is the
     new file's path (``None`` when no render was written), ``sidecar``
@@ -173,13 +189,19 @@ def save_edit(src, recipe, render_file=None) -> dict:
             )
             return {"ok": False, "render": None, "sidecar": None, "message": message}
         render_name = str(out)
+        backup = keep_unreadable_sidecar(src)
         sidecar = save_sidecar(saved, src)
+        notes = []
         note = result.get("error") if isinstance(result, dict) else None
+        if note:
+            notes.append(str(note))
+        if backup is not None:
+            notes.append(UNREADABLE_KEPT_NOTE.format(backup=backup.name))
         return {
             "ok": True,
             "render": render_name,
             "sidecar": str(sidecar),
-            "message": str(note) if note else "",
+            "message": "; ".join(notes),
         }
     except Exception as exc:
         return {
