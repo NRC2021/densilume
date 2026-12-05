@@ -198,7 +198,7 @@ SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
 #: Save Settings to Capture also writes the tools drawn in this window's
 #: Adjustments panel that an exposure cannot store (e.g. a curve), so they
 #: reach the Edit pane; the toast says scans from this window do not
-#: apply them (the fused scan seam is PAR-30, #88).
+#: apply them (a scan path that renders the full recipe has no issue yet).
 SAVED_UNAPPLIED_PART = "saved but not applied to scans from this window: {tools}"
 
 
@@ -304,7 +304,7 @@ def _legacy_exposure_recipe(source_recipe):
     express (issue #141). Dropping those ops here keeps both helpers
     exact for the ops they do know — a legacy-only recipe behaves
     exactly as before — while the live preview still renders the whole
-    recipe. Until the fused scan seam lands (PAR-30, #88) a scanned
+    recipe. Until a scan path renders the full recipe (no issue yet), a scanned
     ``_adjusted`` file applies the legacy six only, and no status line
     claims otherwise.
 
