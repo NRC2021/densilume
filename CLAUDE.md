@@ -224,7 +224,9 @@ output needs a new op version, not an edit to a v1 op.
   (`gh pr view <N> --json author --jq .author.login`), not the commit author. "Ready" means
   complete, checks run, and not a draft. For a finished PR, use
   `gh pr create ... --assignee <other> --reviewer <other>`. For a draft, assign it when it
-  leaves draft: `gh pr ready <N>`, then `gh pr edit <N> --add-assignee <other> --add-reviewer <other>`.
+  leaves draft: `gh pr ready <N>`, then assign it and request the review with the REST calls
+  in `AGENTS.md` → Review assignment. Not `gh pr edit`: on the project host's `gh` 2.46 it
+  always fails with a `Projects (classic) is being deprecated` GraphQL error.
   Assignment only requests the review; the merge still waits for approval. Full rule:
   `AGENTS.md` → Review assignment.
 - Commit messages use the form `type: description (issue #N)`, where type is feat, fix,
