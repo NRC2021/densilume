@@ -539,8 +539,9 @@ unaffected.
   luminosity` (on by default; subtitle `Keep each range's brightness
   while its colour shifts`, tooltip `Hold the picture's luminance while
   the colour offsets apply`) keeps each pixel's brightness while its
-  colour moves; turn it off and a shift also lightens or darkens its
-  range.
+  colour moves, so pure black and pure white stay exactly as they are;
+  turn it off and a shift also lightens or darkens its range, and
+  tints black and white too.
 - `Saturation` (`-1 to 1 — negative mutes every colour, 0 is off`;
   tooltip `Colour saturation, -1 to 1 (0 = unchanged)`) — scales every
   colour's saturation: −1 makes the picture fully grey at the same

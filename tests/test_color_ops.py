@@ -318,7 +318,14 @@ class ColorBalanceTests(unittest.TestCase):
                         f"preserve={preserve} luma={value} channel={channel}: "
                         f"{source[value, 0]} -> {shifted[value, 0]}",
                     )
-            shadow_move = max(abs(shifted[0, 0][c] - source[0, 0][c]) for c in range(3))
+            # Measured across the dark end, not at pure black alone: with
+            # preserve_luminosity on, black itself stays black (PR #153
+            # review), while the greys just above it take the tint.
+            shadow_move = max(
+                abs(shifted[x, 0][c] - source[x, 0][c])
+                for x in range(1, 64)
+                for c in range(3)
+            )
             self.assertGreaterEqual(
                 shadow_move, 50, f"preserve={preserve}: shadows must move"
             )
@@ -388,6 +395,58 @@ class ColorBalanceTests(unittest.TestCase):
         for delta in deltas["kept"]:
             self.assertLessEqual(abs(delta), 2, deltas["kept"])
         self.assertGreaterEqual(max(deltas["dropped"]), 5, deltas["dropped"])
+
+    def test_preserve_luminosity_keeps_black_and_white(self):
+        """PR #153 review: with the flag on, a full shadow shift leaves
+        black black and a full highlight shift leaves white white,
+        because the brightness the clamp cuts off is handed back. With
+        the flag off they still take the tint.
+        """
+        cases = (
+            ((0, 0, 0), {"shadows": [100, 0, 0]}),
+            ((0, 0, 0), {"shadows": [-100, 100, -100]}),
+            ((255, 255, 255), {"highlights": [0, 0, -100]}),
+            ((255, 255, 255), {"highlights": [-100, 100, 100]}),
+        )
+        for pixel, params in cases:
+            with self.subTest(pixel=pixel, params=params):
+                image = Image.new("RGB", (1, 1), pixel)
+                kept = color_balance.apply_pil(
+                    image, {**params, "preserve_luminosity": True}
+                )
+                self.assertEqual(kept.getpixel((0, 0)), pixel)
+                tinted = color_balance.apply_pil(
+                    image, {**params, "preserve_luminosity": False}
+                )
+                self.assertNotEqual(tinted.getpixel((0, 0)), pixel)
+
+    def test_preserve_luminosity_holds_brightness_across_a_ramp(self):
+        """Every grey of a full ramp keeps its brightness within one
+        level under strong shifts in every range, clipped or not, and
+        Luz's measured samples land where the prototype put them.
+        """
+        ramp = grey_ramp()
+        for params in (
+            {"shadows": [100, 0, 0]},
+            {"highlights": [0, 0, -100]},
+            {"midtones": [-80, 60, 40]},
+            {"shadows": [-100, 100, -100], "highlights": [100, -100, 100]},
+        ):
+            with self.subTest(params=params):
+                out = color_balance.apply_pil(ramp, params)
+                for before, after in zip(ramp.getdata(), out.getdata()):
+                    self.assertLessEqual(
+                        abs(luminance(after) - luminance(before)), 1.0, (before, after)
+                    )
+        samples = (
+            ((20, 20, 20), {"shadows": [100, 0, 0]}, (67, 0, 0)),
+            ((128, 128, 128), {"shadows": [100, 0, 0]}, (153, 116, 126)),
+            ((230, 230, 230), {"highlights": [0, 0, -100]}, (238, 245, 130)),
+        )
+        for pixel, params, expected in samples:
+            with self.subTest(pixel=pixel):
+                out = color_balance.apply_pil(Image.new("RGB", (1, 1), pixel), params)
+                self.assertEqual(out.getpixel((0, 0)), expected)
 
     def test_l_mode_is_returned_unchanged(self):
         """An "L" input has no chroma to rebalance: an equal copy."""

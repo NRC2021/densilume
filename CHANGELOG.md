@@ -19,7 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (−100..100) over smooth luminance windows (`(1 − t)²`, `4t(1 − t)`,
   `t²`), so a full shadow shift leaves white untouched; `preserve
   luminosity` (default on) projects each shift onto the Rec.601
-  constant-luminance plane. `saturation`: each pixel's colour scales around
+  constant-luminance plane, then hands any brightness the 0..255 clamp
+  cut off back to the channels with room, so pure black and white stay
+  put and every pixel keeps its brightness within rounding (the first
+  draft lost it exactly where the shadow and highlight windows are
+  strongest; fixed in the PR #153 review). `saturation`: each pixel's colour scales around
   its own Rec.601 brightness by `k = 1 + saturation + vibrance × (1 −
   S)` (S its HSV saturation), capped so no channel clips, so brightness
   and hue are kept and neutral greys stay exactly grey. Saturation −1

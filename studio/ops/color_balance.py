@@ -38,9 +38,25 @@ Parameters
 
     ``d' = d − w · (w·d) / ‖w‖²``  so  ``w·d' = 0``
 
-    before the 0..255 clamp — the colour moves, the brightness does
-    not. When clear, the raw channel shifts are added as they are
-    (which also brightens or darkens the range).
+    — the colour moves, the brightness does not. Where the 0..255
+    clamp then cuts a channel's share of the shift off (the shadows
+    window is strongest at black, the highlights window at white), the
+    brightness the clamp lost is handed back to the channels that
+    still have room, in up to three passes::
+
+        new = clamp(c + d')
+        repeat ≤ 3: err = Y − w·new
+                    free = channels that can still move in err's direction
+                    every free channel += err / Σ w[free]   (clamped)
+
+    so pure black and pure white stay put with the flag on, and every
+    pixel keeps its brightness to within rounding (PR #153 review).
+    Unclipped pixels need no pass and are unchanged by it. This path
+    depends on the pixel's RGB, not on its luma alone, so it runs per
+    band through ``PIL.ImageMath`` in 32-bit float and rounds half up
+    once at the end. When clear, the raw channel shifts are added as
+    they are (which also brightens or darkens the range), through
+    per-luma lookup tables.
 
 Identity is every offset at 0 (whatever ``preserve_luminosity`` says).
 An identity request — and any single-band ``"L"`` input, which has no
@@ -51,7 +67,7 @@ parameters raise ``ValueError`` naming ``color_balance.<param>``.
 Issue: https://github.com/NRC2021/densilume/issues/82
 """
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageMath
 
 from ._schema import Param, check_params
 
@@ -147,6 +163,8 @@ def apply_pil(image, params):
     if not _shifted(p) or image.mode == "L":
         return image.copy()
     rgb = image if image.mode == "RGB" else image.convert("RGB")
+    if p["preserve_luminosity"]:
+        return _preserved(rgb, p)
     luma = rgb.convert("L")
     red, green, blue = rgb.split()
     bands = []
@@ -154,3 +172,109 @@ def apply_pil(image, params):
         shifted = ImageChops.add(channel, luma.point(pos))
         bands.append(ImageChops.subtract(shifted, luma.point(neg)))
     return Image.merge("RGB", bands)
+
+
+#: Passes that hand clipped brightness back (see the module docstring).
+_REDISTRIBUTE_PASSES = 3
+
+
+def _preserved(rgb, p):
+    """The ``preserve_luminosity`` path: projected shift, clamp, give back.
+
+    Per band in 32-bit float through ``PIL.ImageMath``. See the module
+    docstring for the method; every pixel is rounded half up once, at
+    the end.
+    """
+    ranges = tuple(p[name] for name in _RANGES)
+    bands = [band.convert("F") for band in rgb.split()]
+    luma = ImageMath.lambda_eval(
+        lambda a: _LUMA[0] * a["r"] + _LUMA[1] * a["g"] + _LUMA[2] * a["b"],
+        r=bands[0],
+        g=bands[1],
+        b=bands[2],
+    )
+    # The three window weights, then each channel's raw shift.
+    t = ImageMath.lambda_eval(lambda a: a["y"] / 255.0, y=luma)
+    windows = (
+        ImageMath.lambda_eval(lambda a: (1.0 - a["t"]) * (1.0 - a["t"]), t=t),
+        ImageMath.lambda_eval(lambda a: 4.0 * a["t"] * (1.0 - a["t"]), t=t),
+        ImageMath.lambda_eval(lambda a: a["t"] * a["t"], t=t),
+    )
+    raw = []
+    for channel in range(3):
+        s_, m_, h_ = (_OFFSET_UNIT * ranges[k][channel] for k in range(3))
+        raw.append(
+            ImageMath.lambda_eval(
+                lambda a, s_=s_, m_=m_, h_=h_: s_ * a["ws"] + m_ * a["wm"] + h_ * a["wh"],
+                ws=windows[0],
+                wm=windows[1],
+                wh=windows[2],
+            )
+        )
+    # Project onto the constant-luminance plane: w·d' = 0.
+    along = ImageMath.lambda_eval(
+        lambda a: (_LUMA[0] * a["d0"] + _LUMA[1] * a["d1"] + _LUMA[2] * a["d2"])
+        / _LUMA_NORM,
+        d0=raw[0],
+        d1=raw[1],
+        d2=raw[2],
+    )
+    new = [
+        ImageMath.lambda_eval(
+            lambda a, w=_LUMA[c]: _clamp(a, a["c"] + a["d"] - w * a["k"]),
+            c=bands[c],
+            d=raw[c],
+            k=along,
+        )
+        for c in range(3)
+    ]
+    for _ in range(_REDISTRIBUTE_PASSES):
+        err = ImageMath.lambda_eval(
+            lambda a: a["y"]
+            - (_LUMA[0] * a["n0"] + _LUMA[1] * a["n1"] + _LUMA[2] * a["n2"]),
+            y=luma,
+            n0=new[0],
+            n1=new[1],
+            n2=new[2],
+        )
+        # A channel is free when it can still move in err's direction.
+        free = [
+            ImageMath.lambda_eval(
+                lambda a: (a["e"] > 0) * (a["n"] < 255.0)
+                + (a["e"] < 0) * (a["n"] > 0.0),
+                e=err,
+                n=new[c],
+            )
+            for c in range(3)
+        ]
+        weight = ImageMath.lambda_eval(
+            lambda a: _LUMA[0] * a["f0"] + _LUMA[1] * a["f1"] + _LUMA[2] * a["f2"],
+            f0=free[0],
+            f1=free[1],
+            f2=free[2],
+        )
+        step = ImageMath.lambda_eval(
+            lambda a: a["e"] / a["max"](a["w"], 1e-6) * (a["w"] > 0),
+            e=err,
+            w=weight,
+        )
+        new = [
+            ImageMath.lambda_eval(
+                lambda a: _clamp(a, a["n"] + a["f"] * a["s"]),
+                n=new[c],
+                f=free[c],
+                s=step,
+            )
+            for c in range(3)
+        ]
+    # Half-up rounding: values lie in 0..255, so +0.5 then F -> I truncates.
+    out = [
+        ImageMath.lambda_eval(lambda a: a["n"] + 0.5, n=band).convert("I").convert("L")
+        for band in new
+    ]
+    return Image.merge("RGB", out)
+
+
+def _clamp(a, value):
+    """``value`` clamped to 0..255 inside an ImageMath expression."""
+    return a["min"](a["max"](value, 0.0), 255.0)
