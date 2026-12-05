@@ -13,6 +13,12 @@ Operations:
   ping    -> {"protocol": 1}
   render  -> apply one/three 256-entry float LUTs to an 8-bit TIFF and write
              16-bit grayscale (depth="16") or RGB (depth="48").
+  adaptive_contrast -> shadow lift / highlight compression from a blurred
+             luminance mask, with optional CLAHE on the LAB-L channel; writes
+             an 8-bit TIFF with the input's channel count and reports which
+             stages ran ({"backend": "clahe"|"mask"}). The tone math mirrors
+             ``studio/ops/adaptive_contrast.py``; ``tests/test_adaptive_contrast.py``
+             states the parity tolerance between the two.
 
 ``render`` takes an optional ``spatial`` object. When present it runs before
 the LUT lookup and is the only way this worker can produce more distinct
@@ -28,9 +34,17 @@ exit 3, bad usage is reported per request, and only a real crash kills it.
 """
 
 import json
+import math
 import sys
 
 PROTOCOL = 1
+
+#: Maximum levels a full-strength gate can add (shadow) or remove
+#: (highlight). Mirrors ``_STRENGTH_SCALE`` in
+#: ``studio/ops/adaptive_contrast.py``; this file never imports
+#: ``studio``, so the constant is duplicated on purpose and the parity
+#: test pins the two implementations together.
+_STRENGTH_SCALE = 90.0
 
 
 def _box_blur(pixels, numpy, radius):
@@ -137,6 +151,144 @@ def _render(request, numpy, tifffile):
     return {"bits_per_sample": 16 if channels == 1 else [16, 16, 16]}
 
 
+def _unit_param(request, name):
+    """A finite 0..1 request number; raises ValueError otherwise."""
+    value = request.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"worker {name} must be a number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number) or number < 0.0 or number > 1.0:
+        raise ValueError(f"worker {name} must be between 0 and 1, got {value!r}")
+    return number
+
+
+def _gate_tables(numpy, luma):
+    """The squared tone gates, float64, matching studio/ops/adaptive_contrast.py."""
+    t = luma / 255.0
+    shadow = numpy.where(t < 0.5, (1.0 - 2.0 * t) ** 2, 0.0)
+    highlight = numpy.where(t > 0.5, (2.0 * t - 1.0) ** 2, 0.0)
+    return shadow, highlight
+
+
+def _mask_blur(luma, sigma, numpy):
+    """Three edge-clamped box passes approximating a Gaussian of sigma ``sigma``.
+
+    The box width is the standard n=3 match ``b = sqrt(4*sigma^2 + 1)``.
+    Pillow's own GaussianBlur is also a box approximation but not the
+    same one, so the two paths agree only within the tolerance the
+    parity test states.
+    """
+    window = int(round(math.sqrt(4.0 * sigma * sigma + 1.0)))
+    if window % 2 == 0:
+        window += 1
+    radius = (window - 1) // 2
+    work = luma
+    for _ in range(3):
+        work = _box_blur(work, numpy, radius)
+    return work
+
+
+def _adaptive_contrast(request, numpy, tifffile):
+    """Shadow lift / highlight compression (+ optional CLAHE); 8-bit in, 8-bit out."""
+    allowed = {
+        "id",
+        "op",
+        "input",
+        "output",
+        "shadow_lift",
+        "highlight_comp",
+        "mask_radius",
+        "local_contrast",
+    }
+    unknown = set(request) - allowed
+    if unknown:
+        raise ValueError(f"worker adaptive_contrast has unknown keys: {sorted(unknown)}")
+    source = request["input"]
+    target = request["output"]
+    shadow_lift = _unit_param(request, "shadow_lift")
+    highlight_comp = _unit_param(request, "highlight_comp")
+    local_contrast = _unit_param(request, "local_contrast")
+    # The blur radius in PIXELS for this image: the caller converts the
+    # recipe's mask_size (percent of the long edge) for the image it sends.
+    mask_radius = request.get("mask_radius")
+    if (
+        isinstance(mask_radius, bool)
+        or not isinstance(mask_radius, (int, float))
+        or not math.isfinite(float(mask_radius))
+        or mask_radius < 1
+        or mask_radius > 100000
+    ):
+        raise ValueError(
+            f"worker mask_radius must be a pixel radius in 1..100000, got {mask_radius!r}"
+        )
+
+    pixels = tifffile.imread(source)
+    if pixels.dtype != numpy.uint8:
+        raise ValueError(f"worker adaptive_contrast input must be 8-bit, got {pixels.dtype}")
+    if pixels.ndim == 3 and pixels.shape[2] == 3:
+        luma = numpy.rint(
+            0.299 * pixels[..., 0].astype(numpy.float64)
+            + 0.587 * pixels[..., 1].astype(numpy.float64)
+            + 0.114 * pixels[..., 2].astype(numpy.float64)
+        )
+    elif pixels.ndim == 2:
+        luma = pixels.astype(numpy.float64)
+    else:
+        raise ValueError(
+            f"worker adaptive_contrast input must be HxW or HxWx3, got {pixels.shape}"
+        )
+
+    mask = _mask_blur(luma, float(mask_radius), numpy)
+    shadow_gate, highlight_gate = _gate_tables(numpy, luma)
+    surround = mask / 255.0
+    lift = shadow_lift * shadow_gate * (1.0 - surround) * _STRENGTH_SCALE
+    compress = highlight_comp * highlight_gate * surround * _STRENGTH_SCALE
+    # The same delta goes to every channel, so cap it per pixel: the lift
+    # at 254 - max(channel), the compression at min(channel) - 1, never
+    # below 0. No channel then reaches a clip it was not already on,
+    # exactly as in studio/ops/adaptive_contrast.py's _tone.
+    if pixels.ndim == 3:
+        top = pixels.max(axis=2).astype(numpy.float64)
+        bottom = pixels.min(axis=2).astype(numpy.float64)
+    else:
+        top = bottom = pixels.astype(numpy.float64)
+    delta = numpy.minimum(lift, numpy.maximum(254.0 - top, 0.0)) - numpy.minimum(
+        compress, numpy.maximum(bottom - 1.0, 0.0)
+    )
+    if pixels.ndim == 3:
+        adjusted = pixels.astype(numpy.float64) + delta[..., numpy.newaxis]
+    else:
+        adjusted = pixels.astype(numpy.float64) + delta
+    out = numpy.clip(numpy.rint(adjusted), 0, 255).astype(numpy.uint8)
+
+    backend = "mask"
+    if local_contrast > 0.0:
+        # cv2 is only needed here; a missing cv2 fails this request
+        # honestly and the caller uses its labelled PIL fallback.
+        import cv2
+
+        if out.ndim == 2:
+            base = out.astype(numpy.float64)
+            enhanced = cv2.createCLAHE(
+                clipLimit=1.0 + 4.0 * local_contrast, tileGridSize=(8, 8)
+            ).apply(out).astype(numpy.float64)
+            blended = base + local_contrast * (enhanced - base)
+            out = numpy.clip(numpy.rint(blended), 0, 255).astype(numpy.uint8)
+        else:
+            lab = cv2.cvtColor(out, cv2.COLOR_RGB2LAB)
+            base = lab[..., 0].astype(numpy.float64)
+            enhanced = cv2.createCLAHE(
+                clipLimit=1.0 + 4.0 * local_contrast, tileGridSize=(8, 8)
+            ).apply(lab[..., 0]).astype(numpy.float64)
+            blended = base + local_contrast * (enhanced - base)
+            lab[..., 0] = numpy.clip(numpy.rint(blended), 0, 255).astype(numpy.uint8)
+            out = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+        backend = "clahe"
+
+    tifffile.imwrite(target, out, shaped=False)
+    return {"backend": backend}
+
+
 def _handle(request, numpy, tifffile):
     if not isinstance(request, dict):
         raise ValueError("worker request must be a JSON object")
@@ -145,6 +297,8 @@ def _handle(request, numpy, tifffile):
         return {"protocol": PROTOCOL}
     if operation == "render":
         return _render(request, numpy, tifffile)
+    if operation == "adaptive_contrast":
+        return _adaptive_contrast(request, numpy, tifffile)
     raise ValueError(f"unknown worker operation {operation!r}")
 
 

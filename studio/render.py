@@ -186,6 +186,12 @@ def render_file(src, recipe, out, depth="8"):
 
     Deeper files are honest upconversions: capture is 8-bit (ADR-0006), and
     their ImageDescription says so next to the recipe hash.
+
+    ``engines`` is ``{op_id: engine}`` for every op that picked an engine at
+    render time (``adaptive_contrast``'s local contrast: ``cv2-clahe`` or
+    ``pil-usm``), and ``{}`` when none did. A non-empty one is also written
+    into the ImageDescription, so the file itself says which engine made it
+    (issue #85 review, option 3).
     """
     before = _snapshot(src)
     try:
@@ -202,6 +208,7 @@ def render_file(src, recipe, out, depth="8"):
         "input_unchanged": True,
         "steps": [],
         "recipe_hash": None,
+        "engines": {},
     }
     try:
         if depth not in ("8", "16", "48"):
@@ -228,12 +235,15 @@ def render_file(src, recipe, out, depth="8"):
             os.makedirs(parent, exist_ok=True)
 
         if depth == "8":
-            description = (
-                f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}"
-            )
             with Image.open(source) as image:
-                rendered, steps = render(image, recipe)
+                rendered, steps, engines = render_recording(image, recipe)
                 result["steps"] = steps
+                result["engines"] = engines
+                description = _with_engines(
+                    f"Densilume Studio adjusted output; recipe {SCHEMA} "
+                    f"sha256:{digest}",
+                    engines,
+                )
                 rendered.save(str(target), format="TIFF", description=description)
             result["success"] = True
             result["backend"] = "pil"
@@ -253,14 +263,16 @@ def render_file(src, recipe, out, depth="8"):
                 f"deep render unavailable ({exc}); writing the 8-bit path instead"
             )
             with Image.open(source) as image:
-                rendered, steps = render(image, recipe)
+                rendered, steps, engines = render_recording(image, recipe)
                 result["steps"] = steps
+                result["engines"] = engines
                 rendered.save(
                     str(target),
                     format="TIFF",
-                    description=(
+                    description=_with_engines(
                         f"Densilume Studio adjusted output; recipe {SCHEMA} "
-                        f"sha256:{digest}"
+                        f"sha256:{digest}",
+                        engines,
                     ),
                 )
             result["success"] = True
@@ -279,6 +291,24 @@ def render_file(src, recipe, out, depth="8"):
         return result
     finally:
         result["input_unchanged"] = _snapshot(src) == before
+
+
+def render_recording(image, recipe):
+    """:func:`render` that also reports engines: ``(image, steps, engines)``.
+
+    ``engines`` is ``{op_id: engine}`` for the ops that picked an engine at
+    render time (see ``studio.ops.record_engine``); ``{}`` when none did.
+    """
+    with oplib.recording_engines() as engines:
+        rendered, steps = render(image, recipe)
+    return rendered, steps, dict(engines)
+
+
+def _with_engines(description, engines):
+    """``description`` naming ``engines`` when any op recorded one."""
+    if not engines:
+        return description
+    return f"{description}; engines {oplib.describe_engines(engines)}"
 
 
 # --- LUT composition -----------------------------------------------------
