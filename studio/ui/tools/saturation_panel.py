@@ -14,6 +14,9 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from ._common import Tool, set_accessible_label  # noqa: E402
 
+#: Tooltip on every row while a grey (``L``) file is open (issue #82).
+SINGLE_BAND_TOOLTIP = "This file has one grey channel, so saturation has no effect"
+
 
 class SaturationTool(Tool):
     """The ``saturation`` op as two sliders (one per parameter)."""
@@ -83,6 +86,22 @@ class SaturationTool(Tool):
         self.vibrance_value.set_text(f"{self.vibrance_scale.get_value():.2f}")
 
     # --- Tool API ---------------------------------------------------------
+    def set_single_band(self, single_band):
+        """Grey out the saturation controls on a one-channel grey file; never emits.
+
+        ``studio.render`` keeps an ``L`` file grey and this op leaves a
+        grey image unchanged, so the controls cannot do anything there.
+        Their values are kept, and the tooltip says why.
+        """
+        single_band = bool(single_band)
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_sensitive(not single_band)
+            row.set_tooltip_text(
+                SINGLE_BAND_TOOLTIP if single_band else row._densilume_tooltip
+            )
+
 
     def set_params(self, params):
         """Show ``params`` (normalised op params) or the off state."""

@@ -141,7 +141,10 @@ class GuideTests(unittest.TestCase):
 
     def test_each_step_focuses_its_first_tool(self):
         """focus_tool gets each step's FIRST op that has a panel tool."""
-        expected = ["defect_repair", "neutral", "levels", "grain", "sharpen"]
+        # The colour step has real tools since issue #82.
+        expected = [
+            "defect_repair", "neutral", "levels", "color_balance", "grain", "sharpen",
+        ]
         with mock.patch.object(self.page, "focus_tool") as focus:
             self.page.open_files([str(self.src)])
             for _step in STEPS:

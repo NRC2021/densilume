@@ -16,6 +16,9 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from ._common import Tool, set_accessible_label  # noqa: E402
 
+#: Tooltip on every row while a grey (``L``) file is open (issue #82).
+SINGLE_BAND_TOOLTIP = "This file has one grey channel, so colour balance has no effect"
+
 #: ``(param name, card title, card hint)`` for the three tonal ranges,
 #: in ``PARAMS`` order.
 RANGES = (
@@ -23,6 +26,9 @@ RANGES = (
     ("midtones", "Midtones", "middle tones"),
     ("highlights", "Highlights", "bright areas"),
 )
+
+#: Each range card's header names the tool, as the Curves card does.
+CARD_HEADER = "Colour balance — {title} ({hint})"
 
 #: The three colour axes, in ``number3`` order: cyan–red, magenta–green,
 #: yellow–blue (negative = cyan/magenta/yellow, positive = red/green/blue).
@@ -48,7 +54,7 @@ class ColorBalanceTool(Tool):
             card.set_margin_bottom(6)
             card.set_margin_start(2)
             card.set_margin_end(2)
-            header = Gtk.Label(label=f"{title} — {hint}")
+            header = Gtk.Label(label=CARD_HEADER.format(title=title, hint=hint))
             header.set_halign(Gtk.Align.START)
             header.add_css_class("dim-label")
             card.append(header)
@@ -114,6 +120,22 @@ class ColorBalanceTool(Tool):
             self.value_labels[key].set_text(f"{scale.get_value():.0f}")
 
     # --- Tool API ---------------------------------------------------------
+    def set_single_band(self, single_band):
+        """Grey out the colour-balance controls on a one-channel grey file; never emits.
+
+        ``studio.render`` keeps an ``L`` file grey and this op leaves a
+        grey image unchanged, so the controls cannot do anything there.
+        Their values are kept, and the tooltip says why.
+        """
+        single_band = bool(single_band)
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_sensitive(not single_band)
+            row.set_tooltip_text(
+                SINGLE_BAND_TOOLTIP if single_band else row._densilume_tooltip
+            )
+
 
     def set_params(self, params):
         """Show ``params`` (normalised op params) or the off state."""

@@ -654,30 +654,30 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(image.tobytes(), before)
 
 
-if GTK_AVAILABLE:
+# Defined whatever GTK_AVAILABLE says: the classes below subclass it
+# at import time, and setUpClass already skips without a display.
+class _DisplayTestCase(unittest.TestCase):
+    """Shared display canary for widget-building test classes."""
 
-    class _DisplayTestCase(unittest.TestCase):
-        """Shared display canary for widget-building test classes."""
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
 
-        @classmethod
-        def setUpClass(cls):
-            try:
-                import gi
-
-                gi.require_version("Gtk", "4.0")
-                gi.require_version("Adw", "1")
-                from gi.repository import Gtk
-            except Exception as exc:  # pragma: no cover - env dependent
-                raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
-            if not Gtk.init_check():
-                raise unittest.SkipTest("no display available for GUI wiring tests")
-            try:
-                Gtk.Window()
-            except RuntimeError as exc:
-                raise unittest.SkipTest(
-                    f"no usable display for GUI wiring tests: {exc}"
-                )
-            cls.Gtk = Gtk
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            raise unittest.SkipTest(
+                f"no usable display for GUI wiring tests: {exc}"
+            )
+        cls.Gtk = Gtk
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -788,6 +788,162 @@ class PanelTests(_DisplayTestCase):
             self.panel.get_recipe().to_dict()["ops"], recipe.to_dict()["ops"]
         )
         self.assertEqual(self.changes, [])
+
+
+def _reference_saturation(pixel, saturation_amount, vibrance):
+    """The module docstring's formula in float64, one pixel (a reference)."""
+    high, low = max(pixel), min(pixel)
+    span = high - low
+    if span == 0:
+        return tuple(pixel)
+    factor = 1.0 + saturation_amount + vibrance * (1.0 - span / high)
+    k = min(max(factor, 0.0), high / span)
+    return tuple(int(high - k * (high - c) + 0.5) for c in pixel)
+
+
+class SaturationFormulaTests(unittest.TestCase):
+    """The per-band ImageMath implementation against the docstring (issue #82 finish)."""
+
+    def test_matches_the_docstring_formula_within_one_level(self):
+        import random
+
+        rng = random.Random(82)
+        pixels = [tuple(rng.randrange(256) for _ in range(3)) for _ in range(4000)]
+        image = Image.new("RGB", (len(pixels), 1))
+        image.putdata(pixels)
+        for amount, vibrance in ((0.3, 0.5), (-0.4, 0.2), (1.0, 1.0), (0.0, 1.0), (-1.0, 0.0)):
+            out = saturation.apply_pil(
+                image, {"saturation": amount, "vibrance": vibrance}
+            )
+            worst = 0
+            for got, pixel in zip(out.getdata(), pixels):
+                want = _reference_saturation(pixel, amount, vibrance)
+                worst = max(worst, max(abs(a - b) for a, b in zip(got, want)))
+            # float32 per band vs float64 here: at most one level apart.
+            self.assertLessEqual(worst, 1, (amount, vibrance))
+
+    def test_the_largest_channel_is_kept_exactly(self):
+        image = scene_rgb()
+        out = saturation.apply_pil(image, {"saturation": 0.6, "vibrance": 0.4})
+        for got, pixel in zip(out.getdata(), image.getdata()):
+            self.assertEqual(max(got), max(pixel))
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SingleBandLockTests(_DisplayTestCase):
+    """A grey (L) file greys out both colour tools, which cannot act on it."""
+
+    def test_tools_lock_and_unlock_without_emitting(self):
+        changes = []
+        panel = AdjustmentPanel()
+        panel.connect("changed", lambda *_: changes.append(1))
+        panel.set_single_band(True)
+        for op_id in ("color_balance", "saturation"):
+            tool = panel.tools[op_id]
+            for row in tool.rows:
+                self.assertFalse(row.get_sensitive(), op_id)
+                self.assertIn("one grey channel", row.get_tooltip_text())
+        panel.set_single_band(False)
+        for op_id in ("color_balance", "saturation"):
+            for row in panel.tools[op_id].rows:
+                self.assertTrue(row.get_sensitive(), op_id)
+        self.assertEqual(
+            panel.tools["saturation"].saturation_row.get_tooltip_text(),
+            "Colour saturation, -1 to 1 (0 = unchanged)",
+        )
+        self.assertEqual(changes, [])
+
+    def test_edit_pane_locks_them_on_a_grey_file(self):
+        from studio.ui.edit_page import EditPage
+
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        grey = tmp / "bw.tiff"
+        Image.linear_gradient("L").resize((32, 24)).save(grey)
+        before = grey.read_bytes()
+        page = EditPage(presets_dir=tmp / "presets")
+        page.open_files([str(grey)])
+        doc = page._docs[str(grey)]
+        loop = __import__("gi.repository.GLib", fromlist=["GLib"]).MainContext.default()
+        import time
+
+        deadline = time.monotonic() + 15
+        while doc["base"] is None and time.monotonic() < deadline:
+            loop.iteration(False)
+        self.assertIsNotNone(doc["base"], "the grey file never loaded")
+        for op_id in ("color_balance", "saturation"):
+            self.assertFalse(page._panel.tools[op_id].rows[0].get_sensitive())
+        self.assertEqual(grey.read_bytes(), before)
+
+
+class GuideColourStepTests(unittest.TestCase):
+    """The Guide's colour step points at the real colour ops."""
+
+    def test_colour_step_names_the_colour_ops(self):
+        from studio.guide_steps import STEPS
+
+        step = next(s for s in STEPS if s.id == "colour")
+        self.assertEqual(step.op_ids, ("color_balance", "saturation"))
+        for op_id in step.op_ids:
+            self.assertIn(op_id, ops.REGISTRY)
+
+    @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+    def test_guide_focuses_the_colour_balance_tool(self):
+        from studio.guide_steps import STEPS
+        from studio.ui.guide import TOOL_OP_IDS
+
+        step = next(s for s in STEPS if s.id == "colour")
+        first = next(op for op in step.op_ids if op in TOOL_OP_IDS)
+        self.assertEqual(first, "color_balance")
+
+
+from tests.test_preview_seam import _SidecarWindowCase  # noqa: E402
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PreviewWindowColourTests(_SidecarWindowCase):
+    """The #141 seam with the colour tools: no raise, honest toasts."""
+
+    def test_colour_sliders_do_not_raise_and_reach_the_live_preview(self):
+        window = self.make_window()
+        panel = window._adjust_panel
+        with mock.patch.object(window, "_request_live_preview") as live:
+            panel.tools["color_balance"].scales[("shadows", 0)].set_value(30.0)
+            panel.tools["saturation"].saturation_scale.set_value(0.4)
+        self.assertTrue(live.called)
+        ops_now = [op["op"] for op in panel.get_recipe().ops]
+        self.assertIn("color_balance", ops_now)
+        self.assertIn("saturation", ops_now)
+        exposure = window._canvas.exposures[0]
+        self.assertNotIn("color_balance", exposure)
+        self.assertNotIn("saturation", exposure)
+
+
+    def test_load_toast_names_the_colour_tools(self):
+        from studio import recipe as recipe_module
+        from tests.test_preview_seam import write_capture
+
+        capture = write_capture(self.tmp / "colour.tiff")
+        before = capture.read_bytes()
+        recipe_module.save_sidecar(
+            Recipe(
+                ops=[
+                    {"op": "color_balance", "v": 1, "shadows": [20, 0, -10]},
+                    {"op": "saturation", "v": 1, "saturation": 0.3},
+                ]
+            ),
+            capture,
+        )
+        window = self.make_window()
+        toasts = self.apply(window, capture)
+        self.assertEqual(
+            toasts,
+            [
+                "Settings loaded from colour.tiff — not applied in this window: "
+                "colour balance, saturation"
+            ],
+        )
+        self.assertEqual(capture.read_bytes(), before)
 
 
 if __name__ == "__main__":
