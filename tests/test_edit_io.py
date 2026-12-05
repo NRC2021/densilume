@@ -231,6 +231,35 @@ class SaveEditTests(unittest.TestCase):
         self.assertEqual(seen["depth"], "8")
 
 
+class SaveEditDepthTests(unittest.TestCase):
+    """save_edit renders every recipe depth the renderer can write (#156)."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.src = make_tiff(self.tmp / "scan.tiff")
+        self.before = self.src.read_bytes()
+
+    def tearDown(self):
+        self.assertEqual(self.src.read_bytes(), self.before)
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_sixteen_and_forty_eight_bit_recipes_save(self):
+        for depth in ("16-gray", "48-rgb"):
+            with self.subTest(depth=depth):
+                recipe = Recipe(ops=[LEVELS], output={"depth": depth, "icc": None, "size": None})
+                result = edit_io.save_edit(self.src, recipe)
+                self.assertTrue(result["ok"], result)
+                self.assertTrue(Path(result["render"]).is_file())
+
+    def test_sixty_four_bit_recipe_fails_honestly(self):
+        recipe = Recipe(ops=[LEVELS], output={"depth": "64-rgba", "icc": None, "size": None})
+        result = edit_io.save_edit(self.src, recipe)
+        self.assertFalse(result["ok"])
+        self.assertIn("64-rgba", result["message"])
+
+
 class ApplyPresetTests(unittest.TestCase):
     """apply_preset_to_files: acceptance 2, honest stop, per-file failures."""
 

@@ -169,6 +169,11 @@ def _render_high_bit(source, target, recipe, depth, description):
             pass
 
 
+#: Recipe output-depth ids (``studio.depth.OUTPUT_DEPTHS``) this renderer
+#: writes, mapped to its own depth names (issue #156).
+_RECIPE_DEPTHS = {"16-gray": "16", "48-rgb": "48"}
+
+
 def render_file(src, recipe, out, depth="8"):
     """Render ``src`` to a new TIFF; return a result dict, never raise.
 
@@ -204,9 +209,14 @@ def render_file(src, recipe, out, depth="8"):
         "recipe_hash": None,
     }
     try:
+        # A recipe's output.depth uses studio.depth.OUTPUT_DEPTHS ids; the
+        # two this renderer can write mean exactly its "16" and "48"
+        # (issue #156). "64-rgba" has no render path and fails below.
+        depth = _RECIPE_DEPTHS.get(depth, depth)
         if depth not in ("8", "16", "48"):
             result["error"] = (
-                f"render depth {depth!r} is not supported; use '8', '16' or '48'"
+                f"render depth {result['depth']!r} is not supported; use '8', "
+                "'16' / '16-gray' or '48' / '48-rgb'"
             )
             return result
         source = Path(src)

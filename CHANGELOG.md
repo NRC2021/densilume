@@ -547,6 +547,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/test_sidecar_keep.py`, and the #141 test that pinned the old
   overwrite now checks the kept file. Golden test untouched.
 
+- **Save Edited Copy no longer fails for a 16- or 48-bit recipe, and the
+  venv test run is clean** (GitHub #156, found by the post-round bug
+  probe). A recipe's `output.depth` uses the ids `8`, `16-gray`,
+  `48-rgb` and `64-rgba`, but `render.render_file` accepted only `8`,
+  `16` and `48`, so any recipe depth but `8` made `Save Edited Copy`
+  (and the raw archive's re-edit) fail with `render depth '16-gray' is
+  not supported`. `render_file` now maps `16-gray` → `16` and `48-rgb` →
+  `48`, which is exactly what the venv worker writes; `64-rgba` has no
+  render path and still fails, naming the depths that work. Separately,
+  `tests/test_curves.py`'s preset tests needed GTK but had no skip
+  guard, so the GTK-free venv run (`~/.venvs/filmscan/bin/python -m
+  pytest tests/`) failed three tests; they now skip there like the other
+  widget tests.
+
 - **Preview window: adjustment tools outside the original six no longer
   raise in the exposure-settings seam** (GitHub #141). The window writes
   the Adjustments panel's recipe back into the selected exposure through

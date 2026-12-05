@@ -340,7 +340,9 @@ class RenderFileTests(unittest.TestCase):
             ("none source", None, self.recipe, self.tmp / "x.tiff", "8"),
             ("directory output", self.source, self.recipe, self.tmp, "8"),
             ("bad recipe", self.source, {"ops": []}, self.tmp / "x.tiff", "8"),
-            ("later depth", self.source, self.recipe, self.tmp / "x.tiff", "48-rgb"),
+            # "48-rgb" was here, but it is a valid recipe depth (issue #156);
+            # "64-rgba" still has no render path.
+            ("unrenderable depth", self.source, self.recipe, self.tmp / "x.tiff", "64-rgba"),
         )
         for label, src, recipe, out, depth in cases:
             with self.subTest(case=label):
@@ -350,6 +352,33 @@ class RenderFileTests(unittest.TestCase):
                 self.assertTrue(result["error"])
                 self.assertIsNone(result["backend"])
         self.assertEqual(self.source.read_bytes(), self.source_before)
+
+    def test_recipe_depth_ids_render(self):
+        """A recipe's output.depth ids map onto this renderer's (issue #156)."""
+        for recipe_depth, bits in (("16-gray", 16), ("48-rgb", 16)):
+            with self.subTest(depth=recipe_depth):
+                out = self.tmp / f"deep-{recipe_depth}.tiff"
+                result = render_module.render_file(
+                    self.source, self.recipe, out, depth=recipe_depth
+                )
+                self.assertTrue(result["success"], result)
+                self.assertEqual(result["depth"], recipe_depth)
+                if result["backend"] == "venv":
+                    deepest = result["bits_per_sample"]
+                    deepest = deepest[0] if isinstance(deepest, list) else deepest
+                    self.assertEqual(deepest, bits)
+                else:
+                    # No venv here: the honest 8-bit fallback, never silent.
+                    self.assertIn("8-bit", result["error"])
+        self.assertEqual(self.source.read_bytes(), self.source_before)
+
+    def test_unrenderable_recipe_depth_names_the_working_ones(self):
+        result = render_module.render_file(
+            self.source, self.recipe, self.tmp / "x.tiff", depth="64-rgba"
+        )
+        self.assertFalse(result["success"])
+        self.assertIn("'64-rgba'", result["error"])
+        self.assertIn("'16-gray'", result["error"])
 
     def test_recipe_hash_uses_canonical_utf8_json_and_validates_type(self):
         recipe = Recipe(app="Densilume ☃")
