@@ -22,6 +22,14 @@ including the clip percentage it used as the informational
 Version 1, additive params, identity defaults (decision P4): a recipe
 without this op renders exactly as before.
 
+**Resolution independence.** ``mask_size`` is a percentage of the
+image's long edge, converted to a pixel radius for whatever image the op
+receives (:func:`mask_radius_px`). The live preview renders a proxy
+(1200 px) and a save renders the full scan, so a radius in pixels would
+cover a five times larger share of the picture in the preview than in
+the saved file. The same rule as Retouch's normalised strokes (decision
+D2): one recipe, the same look at every size.
+
 Issue: https://github.com/NRC2021/densilume/issues/85
 """
 
@@ -37,13 +45,14 @@ ID = "adaptive_contrast"
 VERSION = 1
 LABEL = "adaptive contrast"
 
-#: The five recipe params. ``auto_clip_pct`` is informational: it
+#: The five recipe params. ``mask_size`` is a percentage of the image's
+#: long edge (see the module docstring). ``auto_clip_pct`` is informational: it
 #: records the clip percentage the Auto suggestion measured with
 #: (decision P3) and never changes a rendered pixel.
 PARAMS = (
     Param("shadow_lift", "number", 0.0, 1.0, 0.0),
     Param("highlight_comp", "number", 0.0, 1.0, 0.0),
-    Param("mask_radius", "int", 1, 500, 64),
+    Param("mask_size", "number", 0.5, 25.0, 5.0),
     Param("local_contrast", "number", 0.0, 1.0, 0.0),
     Param("auto_clip_pct", "number", 0.0, 10.0, 0.0),
 )
@@ -54,9 +63,20 @@ PARAMS = (
 #: tolerance between the two implementations.
 _STRENGTH_SCALE = 90.0
 
+#: The mask size (percent of the long edge) ``suggest_params`` writes.
+_DEFAULT_MASK_SIZE = 5.0
+
 #: The clip percentage ``suggest_params`` uses when none is given; also
 #: stored as the informational ``auto_clip_pct`` param.
 _DEFAULT_CLIP_PCT = 0.5
+
+
+def mask_radius_px(size, mask_size):
+    """The blur radius in pixels for an image of ``size`` (w, h).
+
+    ``mask_size`` percent of the long edge, never below 1 pixel.
+    """
+    return max(1.0, float(mask_size) / 100.0 * max(size))
 
 
 def validate(params):
@@ -111,7 +131,8 @@ def _tone(image, p):
     if lift == 0.0 and comp == 0.0:
         return image
     luma = image if image.mode == "L" else image.convert("L")
-    mask = luma.filter(ImageFilter.GaussianBlur(radius=float(p["mask_radius"])))
+    radius = mask_radius_px(luma.size, p["mask_size"])
+    mask = luma.filter(ImageFilter.GaussianBlur(radius=radius))
     delta_pos = None
     delta_neg = None
     if lift > 0.0:
@@ -151,7 +172,7 @@ def _pil_local_contrast(image, p):
     in ``tests/test_adaptive_contrast.py``).
     """
     strength = p["local_contrast"]
-    radius = min(100.0, max(1.0, float(p["mask_radius"])))
+    radius = mask_radius_px(image.size, p["mask_size"])
     amount = min(10.0, 4.0 * strength)
     work = image if image.mode in ("L", "RGB") else image.convert("RGB")
     return work.filter(
@@ -184,7 +205,7 @@ def _venv_apply(image, p):
                 output=str(target),
                 shadow_lift=p["shadow_lift"],
                 highlight_comp=p["highlight_comp"],
-                mask_radius=p["mask_radius"],
+                mask_radius=mask_radius_px(image.size, p["mask_size"]),
                 local_contrast=p["local_contrast"],
             )
             with Image.open(str(target)) as written:
@@ -247,7 +268,7 @@ def suggest_params(image, clip_pct=_DEFAULT_CLIP_PCT):
     - ``highlight_comp`` — rises as the high luma percentile climbs
       above mid-grey (0.5 at a fully white high end, 0 at 128 and
       below);
-    - ``mask_radius`` — a large radius scaled to the image (16..200);
+    - ``mask_size`` — the default large mask, 5 % of the long edge;
     - ``auto_clip_pct`` — the clip percentage this measurement used,
       stored as the informational recipe param (decision P3).
 
@@ -270,10 +291,10 @@ def suggest_params(image, clip_pct=_DEFAULT_CLIP_PCT):
     high = _percentile_value(histogram, total, 1.0 - clip / 100.0)
     shadow_lift = min(1.0, max(0.0, (128.0 - low) / 128.0 * 0.6))
     highlight_comp = min(1.0, max(0.0, (high - 128.0) / 127.0 * 0.5))
-    mask_radius = min(200, max(16, min(image.size) // 10))
+
     return {
         "shadow_lift": round(shadow_lift, 2),
         "highlight_comp": round(highlight_comp, 2),
-        "mask_radius": int(mask_radius),
+        "mask_size": _DEFAULT_MASK_SIZE,
         "auto_clip_pct": round(clip, 2),
     }

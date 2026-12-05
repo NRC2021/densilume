@@ -30,6 +30,9 @@ FALLBACK_NOTE = (
     "Local contrast: PIL fallback — the filmscan venv is unavailable."
 )
 
+#: The tool's first row: it names the tool and holds the Auto button.
+AUTO_ROW_TITLE = "Adaptive contrast — Auto suggestion"
+
 #: The Auto row before a source image has been measured.
 AUTO_IDLE_SUBTITLE = "From the preview's luma percentiles — writes explicit values"
 
@@ -42,7 +45,9 @@ class AdaptiveContrastTool(Tool):
         self._source = None
         self._auto_clip_pct = 0.0
 
-        self.auto_row = Adw.ActionRow(title="Auto suggestion")
+        # The first row names the tool, as the Curves and Colour balance
+        # cards do.
+        self.auto_row = Adw.ActionRow(title=AUTO_ROW_TITLE)
         self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
         self.auto_row.set_tooltip_text(
             "Suggest shadow lift and highlight compression from this "
@@ -86,19 +91,23 @@ class AdaptiveContrastTool(Tool):
             "notify::value", lambda row, param: self._emit()
         )
 
-        self.radius_row = Adw.SpinRow(title="Mask radius")
+        self.radius_row = Adw.SpinRow(title="Mask size")
         self.radius_row.set_adjustment(
             Gtk.Adjustment(
-                value=64, lower=1, upper=500,
-                step_increment=8, page_increment=64, page_size=0,
+                value=5.0, lower=0.5, upper=25.0,
+                step_increment=0.5, page_increment=5.0, page_size=0,
             )
         )
-        self.radius_row.set_digits(0)
-        self.radius_row.set_subtitle("Blurred-luminance mask radius in pixels")
-        self.radius_row.set_tooltip_text(
-            "Radius of the blurred luminance mask, 1 to 500 pixels"
+        self.radius_row.set_digits(1)
+        self.radius_row.set_subtitle(
+            "How far the brightness mask reaches, % of the long edge"
         )
-        set_accessible_label(self.radius_row, "Mask radius")
+        self.radius_row.set_tooltip_text(
+            "Size of the blurred brightness mask, 0.5 to 25 % of the image's "
+            "long edge — the same share of the picture in the preview and the "
+            "saved file"
+        )
+        set_accessible_label(self.radius_row, "Mask size")
         self.radius_row.connect("notify::value", lambda row, param: self._emit())
 
         self.local_row = Adw.SpinRow(title="Local contrast")
@@ -149,7 +158,7 @@ class AdaptiveContrastTool(Tool):
         try:
             self.shadow_row.set_value(suggested["shadow_lift"])
             self.highlight_row.set_value(suggested["highlight_comp"])
-            self.radius_row.set_value(suggested["mask_radius"])
+            self.radius_row.set_value(suggested["mask_size"])
             self._auto_clip_pct = suggested["auto_clip_pct"]
             self._refresh_auto_subtitle()
         finally:
@@ -176,7 +185,7 @@ class AdaptiveContrastTool(Tool):
             values = params or {}
             self.shadow_row.set_value(float(values.get("shadow_lift", 0.0)))
             self.highlight_row.set_value(float(values.get("highlight_comp", 0.0)))
-            self.radius_row.set_value(float(values.get("mask_radius", 64)))
+            self.radius_row.set_value(float(values.get("mask_size", 5.0)))
             self.local_row.set_value(float(values.get("local_contrast", 0.0)))
             self._auto_clip_pct = float(values.get("auto_clip_pct", 0.0))
             self._refresh_auto_subtitle()
@@ -193,7 +202,7 @@ class AdaptiveContrastTool(Tool):
         params = {
             "shadow_lift": shadow,
             "highlight_comp": highlight,
-            "mask_radius": int(round(self.radius_row.get_value())),
+            "mask_size": round(self.radius_row.get_value(), 1),
             "local_contrast": local,
         }
         if self._auto_clip_pct > 0.0:

@@ -208,15 +208,18 @@ def _adaptive_contrast(request, numpy, tifffile):
     shadow_lift = _unit_param(request, "shadow_lift")
     highlight_comp = _unit_param(request, "highlight_comp")
     local_contrast = _unit_param(request, "local_contrast")
+    # The blur radius in PIXELS for this image: the caller converts the
+    # recipe's mask_size (percent of the long edge) for the image it sends.
     mask_radius = request.get("mask_radius")
     if (
         isinstance(mask_radius, bool)
-        or not isinstance(mask_radius, int)
+        or not isinstance(mask_radius, (int, float))
+        or not math.isfinite(float(mask_radius))
         or mask_radius < 1
-        or mask_radius > 500
+        or mask_radius > 100000
     ):
         raise ValueError(
-            f"worker mask_radius must be an int in 1..500, got {mask_radius!r}"
+            f"worker mask_radius must be a pixel radius in 1..100000, got {mask_radius!r}"
         )
 
     pixels = tifffile.imread(source)

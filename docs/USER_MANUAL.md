@@ -455,11 +455,11 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the nine SOFTWARE adjustments — the `Levels` card,
+`Adjustments` holds the ten SOFTWARE adjustments — the `Levels` card,
 the `Curves` card, `Film profile`, the three `Colour balance` cards,
-`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal`
-(with `Heal sensitivity`) and `White balance` — in the order listed
-below.
+`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
+reduction`, `Smart Heal` (with `Heal sensitivity`) and `White balance`
+— in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -555,6 +555,33 @@ unaffected.
   them to change — and their tooltip reads `This file has one grey
   channel, so colour balance has no effect` or `This file has one grey
   channel, so saturation has no effect`.
+- `Adaptive contrast` — opens up dark areas and holds back bright ones,
+  judged by their surroundings, plus optional local contrast:
+  - `Adaptive contrast — Auto suggestion` with its `Auto` button
+    (subtitle `From the preview's luma percentiles — writes explicit
+    values`) measures the preview and writes ordinary numbers into the
+    rows below; afterwards the subtitle reads, for example, `Clip 0.5% —
+    wrote explicit values`. Nothing is analysed when the file is
+    rendered: the numbers you see are what is saved.
+  - `Shadow lift` (`Raise dark areas (0 = off)`, 0–1) brightens dark
+    pixels that sit in a dark neighbourhood; `Highlight compression`
+    (`Hold back bright areas (0 = off)`, 0–1) darkens bright pixels in a
+    bright neighbourhood. Midtones are left alone, every channel moves
+    by the same amount (greys stay grey), and highlights are only ever
+    darkened, so no new pixels clip.
+  - `Mask size` (`How far the brightness mask reaches, % of the long
+    edge`, 0.5–25, default 5) sets how large a "neighbourhood" is. It
+    is a share of the picture, not a number of pixels, so the live
+    preview shows the same look as the full-size saved file.
+  - `Local contrast` (`Local-contrast strength (0 = off)`, 0–1) adds
+    local contrast. While it is above 0 a note says which method runs:
+    `Local contrast runs as CLAHE in the filmscan venv.` (contrast-
+    limited adaptive histogram equalisation on the lightness channel,
+    run by the optional filmscan helper environment) or, when that
+    helper is not installed or fails, `Local contrast: PIL fallback —
+    the filmscan venv is unavailable.` — a simpler built-in
+    sharpening-style approximation. The two methods look different; the
+    note always tells you which one you are seeing.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -587,10 +614,11 @@ shows in the live preview, but an exposure cannot store a curve yet:
 cleared when you select another exposure. `Save Settings to Capture`
 does save it with the capture's settings, so it reaches the Edit pane,
 and its confirmation says `saved but not applied to scans from this
-window: curves`. `Colour balance`, `Saturation` and `Vibrance` work
-the same way (shown in the live preview, saved with the capture's
-settings, not applied by scans from this window; the confirmation
-names them as `colour balance` and `saturation`). The other
+window: curves`. `Colour balance`, `Saturation`, `Vibrance` and
+`Adaptive contrast` work the same way (shown in the live preview, saved
+with the capture's settings, not applied by scans from this window; the
+confirmation names them as `colour balance`, `saturation` and
+`adaptive contrast`). The other
 `Adjustments` cards keep working normally
 while a curve is drawn. Until this is fixed, set curves in the Edit
 pane after scanning, or save them from the Preview window and finish in
@@ -1068,8 +1096,9 @@ The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Levels`,
 `Curves`, `Film profile`, `Colour balance`, `Saturation` and
-`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` and `White
-balance` — and every one of them, curves and colour included, is
+`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
+Heal` and `White balance` — and every one of them, curves and colour
+included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the

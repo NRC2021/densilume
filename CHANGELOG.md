@@ -11,6 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Adaptive contrast: shadow lift, highlight compression and local
+  contrast** (GitHub #85, PAR-18). New `adaptive_contrast` op (v1,
+  spatial, no `lut()`): dark pixels in a dark neighbourhood are lifted
+  and bright pixels in a bright neighbourhood compressed, driven by a
+  large blurred-luminance mask; midtones stay put, the same delta goes
+  to every channel (greys stay neutral) and highlights only darken (no
+  new clipping). `mask_size` is a percentage of the image's long edge,
+  not pixels, so the 1200 px live preview matches the full-size save
+  (the worker's first version used a pixel radius, which covered a
+  five times larger share of the picture in the preview). Optional
+  `local_contrast` runs CLAHE on LAB L in the filmscan venv through the
+  persistent worker, with a labelled in-process PIL fallback; the panel
+  note always names the path. `Auto` (decision P3) writes explicit
+  values from the preview's luma percentiles; nothing is analysed at
+  render time. Panel tool `Adaptive contrast` in the Preview window and
+  the Edit pane; the Guide's `local contrast` step now focuses it. In
+  the Preview window it is previewed and saved but not applied by scans
+  yet (PAR-30, #88). Started by a worker agent (model
+  mimo-v2.6-flash), finished here. 31 tests in
+  `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
+  both paths apply). Documented in `docs/USER_MANUAL.md`.
+
 - **Global colour: colour balance by tonal range, saturation and
   vibrance** (GitHub #82, PAR-15). Two new ops, both version 1, both
   cross-channel (no `lut()`), so `studio.render` runs them through

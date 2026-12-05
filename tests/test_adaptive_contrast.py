@@ -31,7 +31,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -51,7 +51,8 @@ NEEDS_VENV = unittest.skipUnless(
 ACTIVE = {
     "shadow_lift": 0.6,
     "highlight_comp": 0.6,
-    "mask_radius": 24,
+    # 15 % of the 160 px fixture's long edge = a 24 px blur radius.
+    "mask_size": 15.0,
     "local_contrast": 0.0,
 }
 
@@ -149,10 +150,10 @@ class OpContractTests(unittest.TestCase):
             {"shadow_lift": True},
             {"shadow_lift": "x"},
             {"highlight_comp": 2.0},
-            {"mask_radius": 0},
-            {"mask_radius": 501},
-            {"mask_radius": 1.5},
-            {"mask_radius": True},
+            {"mask_size": 0.4},
+            {"mask_size": 25.5},
+            {"mask_size": "5"},
+            {"mask_size": True},
             {"local_contrast": -1},
             {"auto_clip_pct": 11},
         ]
@@ -259,7 +260,7 @@ class AutoSuggestionTests(unittest.TestCase):
         suggested = ac.suggest_params(tone_fixture())
         self.assertEqual(
             set(suggested),
-            {"shadow_lift", "highlight_comp", "mask_radius", "auto_clip_pct"},
+            {"shadow_lift", "highlight_comp", "mask_size", "auto_clip_pct"},
         )
         for key, value in suggested.items():
             with self.subTest(key=key):
@@ -300,6 +301,31 @@ class AutoSuggestionTests(unittest.TestCase):
             ac.suggest_params(tone_fixture(), clip_pct=True)
 
 
+class ResolutionIndependenceTests(unittest.TestCase):
+    """mask_size is relative, so a proxy previews what the full render saves."""
+
+    def test_mask_radius_scales_with_the_long_edge(self):
+        self.assertEqual(ac.mask_radius_px((160, 120), 15.0), 24.0)
+        self.assertEqual(ac.mask_radius_px((1200, 800), 5.0), 60.0)
+        self.assertEqual(ac.mask_radius_px((6000, 4000), 5.0), 300.0)
+        self.assertEqual(ac.mask_radius_px((10, 8), 0.5), 1.0)   # never below 1 px
+
+    def test_a_proxy_matches_the_downscaled_full_render(self):
+        full = tone_fixture(960, 720)
+        proxy = full.resize((240, 180), Image.Resampling.BILINEAR)
+        params = dict(ACTIVE, mask_size=10.0)
+        full_out = ac.apply_pil(full, params).resize(
+            (240, 180), Image.Resampling.BILINEAR
+        )
+        proxy_out = ac.apply_pil(proxy, params)
+        # Measured: a relative mask gives a mean difference of about
+        # 0.03 levels; the old fixed 24 px radius gave about 0.67, because
+        # the proxy's mask covered a 4x larger share of the picture.
+        diff = ImageChops.difference(full_out, proxy_out)
+        mean = sum(ImageStat.Stat(diff).mean) / 3.0
+        self.assertLess(mean, 0.2, mean)
+
+
 class VenvParityTests(unittest.TestCase):
     """Issue #85 criterion 2: where both paths apply, they agree."""
 
@@ -318,7 +344,7 @@ class VenvParityTests(unittest.TestCase):
             output=str(target),
             shadow_lift=params["shadow_lift"],
             highlight_comp=params["highlight_comp"],
-            mask_radius=params["mask_radius"],
+            mask_radius=ac.mask_radius_px(image.size, params["mask_size"]),
             local_contrast=params["local_contrast"],
         )
         out = Image.open(target)
@@ -465,7 +491,7 @@ class AdaptiveContrastToolTests(_DisplayTestCase):
             {
                 "shadow_lift": 0.4,
                 "highlight_comp": 0.2,
-                "mask_radius": 40,
+                "mask_size": 8.0,
                 "local_contrast": 0.3,
                 "auto_clip_pct": 1.5,
             }
@@ -477,7 +503,7 @@ class AdaptiveContrastToolTests(_DisplayTestCase):
                 "v": 1,
                 "shadow_lift": 0.4,
                 "highlight_comp": 0.2,
-                "mask_radius": 40,
+                "mask_size": 8.0,
                 "local_contrast": 0.3,
                 "auto_clip_pct": 1.5,
             },
@@ -495,7 +521,7 @@ class AdaptiveContrastToolTests(_DisplayTestCase):
         op = self.tool.get_op()
         self.assertEqual(op["shadow_lift"], expected["shadow_lift"])
         self.assertEqual(op["highlight_comp"], expected["highlight_comp"])
-        self.assertEqual(op["mask_radius"], expected["mask_radius"])
+        self.assertEqual(op["mask_size"], expected["mask_size"])
         # P3: the clip % it used rides along as an informational param
         self.assertEqual(op["auto_clip_pct"], 0.5)
         self.assertIn("Clip 0.5%", self.tool.auto_row.get_subtitle())
