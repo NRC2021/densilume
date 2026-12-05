@@ -1,0 +1,273 @@
+"""Negative conversion tool: the in-house ``invert`` op (issue #88, PAR-30).
+
+One switch turns the conversion on. Turning it on fills the values from
+``Auto`` when the panel has a frame to measure, otherwise from the
+recipe source kind's starting values (``invert.default_params``).
+``Auto`` writes explicit numbers (decision P3): film base, black and
+white density per channel, and the clip percentage it used. Every value
+can then be edited. The subtitle says what this is: an in-house
+conversion with no film manufacturer's data.
+
+Issue: https://github.com/NRC2021/densilume/issues/88
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
+
+from ...ops import invert  # noqa: E402
+from ._common import Tool, set_accessible_label  # noqa: E402
+
+#: The tool's switch row: names the tool and states what it is.
+TITLE = "Negative conversion"
+SUBTITLE = "In-house conversion of a colour negative — no film manufacturer data"
+SWITCH_TOOLTIP = (
+    "Convert a scanned colour negative to a positive: per-channel density "
+    "from the film base, normalised to black and white"
+)
+
+AUTO_TITLE = "Auto"
+AUTO_IDLE_SUBTITLE = "Measure this frame's film base and density range"
+AUTO_DONE_SUBTITLE = "Clip {clip:g}% — wrote explicit values"
+AUTO_TOOLTIP = (
+    "Measure the film base (the clearest film) and the density range of "
+    "this frame, per channel, and write the values below"
+)
+
+BASE_TITLE = "Film base"
+BASE_SUBTITLE = "Scanner value of the clear film (orange mask), per channel"
+BLACK_TITLE = "Black density"
+BLACK_SUBTITLE = "Density above the base shown as black, per channel"
+WHITE_TITLE = "White density"
+WHITE_SUBTITLE = "Density above the base shown as white, per channel"
+GAMMA_TITLE = "Output gamma"
+GAMMA_SUBTITLE = "1 = linear in density; higher brightens the midtones"
+
+#: Every row's tooltip while a grey (``L``) file is open.
+SINGLE_BAND_TOOLTIP = (
+    "This file has one grey channel; colour negative conversion needs a "
+    "colour scan"
+)
+
+_CHANNELS = ("R", "G", "B")
+
+
+def _triple_row(title, subtitle, lower, upper, step, digits):
+    """An ActionRow with three SpinButtons (R, G, B) as its suffix."""
+    row = Adw.ActionRow(title=title, subtitle=subtitle)
+    row.set_activatable(False)
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    box.set_valign(Gtk.Align.CENTER)
+    spins = []
+    for name in _CHANNELS:
+        box.append(Gtk.Label(label=name))
+        spin = Gtk.SpinButton.new_with_range(lower, upper, step)
+        spin.set_digits(digits)
+        spin.set_width_chars(5)
+        spin.set_tooltip_text(f"{title}, {name} channel ({lower:g} to {upper:g})")
+        set_accessible_label(spin, f"{title} {name}")
+        box.append(spin)
+        spins.append(spin)
+    row.add_suffix(box)
+    return row, spins
+
+
+class InvertTool(Tool):
+    """The ``invert`` op: a switch, Auto, and the explicit values."""
+
+    OP_ID = "invert"
+
+    def __init__(self, on_changed):
+        super().__init__(on_changed)
+        self._source = None
+        self._source_kind = None
+        self._auto_clip_pct = 0.0
+
+        self.switch_row = Adw.SwitchRow(title=TITLE)
+        self.switch_row.set_subtitle(SUBTITLE)
+        self.switch_row.set_tooltip_text(SWITCH_TOOLTIP)
+        set_accessible_label(self.switch_row, TITLE)
+        self.switch_row.connect("notify::active", self._on_switch)
+
+        self.auto_row = Adw.ActionRow(title=AUTO_TITLE, subtitle=AUTO_IDLE_SUBTITLE)
+        self.auto_row.set_tooltip_text(AUTO_TOOLTIP)
+        self.auto_button = Gtk.Button(label="Auto")
+        self.auto_button.set_valign(Gtk.Align.CENTER)
+        self.auto_button.set_tooltip_text(AUTO_TOOLTIP)
+        set_accessible_label(self.auto_button, "Auto negative conversion")
+        self.auto_button.set_sensitive(False)
+        self.auto_button.connect("clicked", self._on_auto)
+        self.auto_row.add_suffix(self.auto_button)
+
+        self.base_row, self.base_spins = _triple_row(
+            BASE_TITLE, BASE_SUBTITLE, 1.0, 255.0, 1.0, 0
+        )
+        self.black_row, self.black_spins = _triple_row(
+            BLACK_TITLE, BLACK_SUBTITLE, 0.0, 3.0, 0.01, 2
+        )
+        self.white_row, self.white_spins = _triple_row(
+            WHITE_TITLE, WHITE_SUBTITLE, 0.05, 4.0, 0.01, 2
+        )
+        self.gamma_row = Adw.SpinRow(title=GAMMA_TITLE)
+        self.gamma_row.set_adjustment(
+            Gtk.Adjustment(
+                value=1.0, lower=0.2, upper=5.0,
+                step_increment=0.05, page_increment=0.5, page_size=0,
+            )
+        )
+        self.gamma_row.set_digits(2)
+        self.gamma_row.set_subtitle(GAMMA_SUBTITLE)
+        set_accessible_label(self.gamma_row, GAMMA_TITLE)
+
+        # Start at the generic values with the switch off; connect after,
+        # so building the tool never emits.
+        self._show_values(invert.default_params("negative-color"))
+        for spin in self.base_spins + self.black_spins + self.white_spins:
+            spin.connect("value-changed", self._on_value_changed)
+        self.gamma_row.connect("notify::value", self._on_value_changed)
+
+        self.value_rows = [self.auto_row, self.base_row, self.black_row,
+                           self.white_row, self.gamma_row]
+        self.rows = [self.switch_row] + self.value_rows
+        self._sync_sensitivity()
+
+    # --- helpers ----------------------------------------------------------
+
+    def _show_values(self, params):
+        """Put normalised params into the widgets (caller handles _loading)."""
+        for spins, key in (
+            (self.base_spins, "base_rgb"),
+            (self.black_spins, "density_min"),
+            (self.white_spins, "density_max"),
+        ):
+            for spin, value in zip(spins, params[key]):
+                spin.set_value(float(value))
+        self.gamma_row.set_value(float(params["gamma"]))
+        self._auto_clip_pct = float(params.get("auto_clip_pct", 0.0))
+        self.auto_row.set_subtitle(
+            AUTO_DONE_SUBTITLE.format(clip=self._auto_clip_pct)
+            if self._auto_clip_pct > 0.0
+            else AUTO_IDLE_SUBTITLE
+        )
+
+    def _sync_sensitivity(self):
+        on = self.switch_row.get_active()
+        for row in self.value_rows:
+            row.set_sensitive(on)
+        self.auto_button.set_sensitive(on and self._source is not None)
+
+    def _starting_values(self):
+        """Auto on the frame when there is one, else the source kind's defaults."""
+        if self._source is not None:
+            try:
+                return invert.suggest_params(self._source)
+            except ValueError:
+                pass
+        kind = self._source_kind if self._source_kind else "negative-color"
+        try:
+            return invert.default_params(kind)
+        except ValueError:
+            return invert.default_params("negative-color")
+
+    # --- wiring -----------------------------------------------------------
+
+    def _on_switch(self, row, param):
+        if self._loading:
+            return
+        if row.get_active():
+            self._loading = True
+            try:
+                self._show_values(self._starting_values())
+            finally:
+                self._loading = False
+        self._sync_sensitivity()
+        self._emit()
+
+    def _on_auto(self, button):
+        if self._source is None:
+            return
+        try:
+            suggested = invert.suggest_params(self._source)
+        except ValueError:
+            return
+        self._loading = True
+        try:
+            self._show_values(suggested)
+        finally:
+            self._loading = False
+        self._emit()
+
+    def _on_value_changed(self, *args):
+        self._emit()
+
+    # --- panel hooks ------------------------------------------------------
+
+    def set_source_image(self, image):
+        """The frame ``Auto`` measures (a PIL image or None); never emits."""
+        self._source = image
+        self._sync_sensitivity()
+
+    def set_source_kind(self, kind):
+        """The recipe's source kind, for the starting values; never emits."""
+        self._source_kind = kind
+
+    def set_single_band(self, single_band):
+        """Grey out the tool on a one-channel grey file; never emits.
+
+        A colour-negative conversion needs a colour scan (black-and-white
+        negatives are a separate issue, #92). Values are kept.
+        """
+        single_band = bool(single_band)
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_tooltip_text(
+                SINGLE_BAND_TOOLTIP if single_band else row._densilume_tooltip
+            )
+        self.switch_row.set_sensitive(not single_band)
+        if single_band:
+            for row in self.value_rows:
+                row.set_sensitive(False)
+        else:
+            self._sync_sensitivity()
+
+    # --- Tool API ---------------------------------------------------------
+
+    def set_params(self, params):
+        """Show ``params`` (normalised op params) or the off state."""
+        self._loading = True
+        try:
+            if params is None:
+                self.switch_row.set_active(False)
+            else:
+                self._show_values(invert.validate(params))
+                self.switch_row.set_active(True)
+            self._sync_sensitivity()
+        finally:
+            self._loading = False
+
+    def _params(self):
+        """The op params, or None while the switch is off.
+
+        White density is kept at least ``invert.MIN_RANGE`` above black
+        density per channel, so a half-finished edit never produces an
+        invalid recipe.
+        """
+        if not self.switch_row.get_active():
+            return None
+        black = [round(spin.get_value(), 3) for spin in self.black_spins]
+        white = [
+            round(max(spin.get_value(), low + invert.MIN_RANGE), 3)
+            for spin, low in zip(self.white_spins, black)
+        ]
+        params = {
+            "base_rgb": [round(spin.get_value(), 1) for spin in self.base_spins],
+            "density_min": black,
+            "density_max": white,
+            "gamma": round(self.gamma_row.get_value(), 2),
+        }
+        if self._auto_clip_pct > 0.0:
+            params["auto_clip_pct"] = self._auto_clip_pct
+        return params

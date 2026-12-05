@@ -455,8 +455,9 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the ten SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Film profile`, the three `Colour balance` cards,
+`Adjustments` holds the eleven SOFTWARE adjustments — `Negative
+conversion`, the `Levels` card, the `Curves` card, `Film profile`, the
+three `Colour balance` cards,
 `Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
 reduction`, `Smart Heal` (with `Heal sensitivity`) and `White balance`
 — in the order listed below.
@@ -477,6 +478,36 @@ a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
+- `Negative conversion` — Densilume's own conversion of a scanned
+  colour negative into a positive. Its subtitle says what it is: `In-house
+  conversion of a colour negative — no film manufacturer data`. It does
+  not imitate any film stock or any of the external converters on the
+  Convert page. Switch it on and it measures the frame at once (as
+  `Auto` does), or, with no frame to measure, starts from generic
+  values. The rows below the switch:
+  - `Auto` (`Measure this frame's film base and density range`) measures
+    the clearest film in the frame as the film base (the orange mask)
+    and the frame's density range, per channel, and writes the numbers
+    into the rows below; afterwards its subtitle reads, for example,
+    `Clip 0.5% — wrote explicit values`. Nothing is measured when the
+    file is rendered: the numbers you see are what is saved.
+  - `Film base` (R, G, B, 1–255) — the scanner value of clear film.
+  - `Black density` and `White density` (R, G, B) — the film density
+    above the base that becomes black and white in the positive.
+    Setting them per channel is what removes the orange cast. White
+    density always stays a little above black density.
+  - `Output gamma` (0.2–5, `1 = linear in density; higher brightens the
+    midtones`).
+
+  How it works: for each channel, the scanner value is divided by the
+  film base, turned into density (`D = −log10 T`, the photographic
+  definition of density), and stretched so the black and white densities
+  become 0 and 255. It is a straightforward per-channel method, not a
+  calibrated film profile — fine-tune the result with `Levels`, `Curves`
+  and `Colour balance`, which come after it. On a greyscale file in the
+  Edit pane it is greyed out (`This file has one grey channel; colour
+  negative conversion needs a colour scan`); black-and-white negatives
+  are a separate, later feature.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not
@@ -614,11 +645,13 @@ shows in the live preview, but an exposure cannot store a curve yet:
 cleared when you select another exposure. `Save Settings to Capture`
 does save it with the capture's settings, so it reaches the Edit pane,
 and its confirmation says `saved but not applied to scans from this
-window: curves`. `Colour balance`, `Saturation`, `Vibrance` and
-`Adaptive contrast` work the same way (shown in the live preview, saved
-with the capture's settings, not applied by scans from this window; the
-confirmation names them as `colour balance`, `saturation` and
-`adaptive contrast`). The other
+window: curves`. `Negative conversion`, `Colour balance`,
+`Saturation`, `Vibrance` and `Adaptive contrast` work the same way
+(shown in the live preview, saved with the capture's settings, not
+applied by scans from this window; the confirmation names them as
+`negative conversion`, `colour balance`, `saturation` and `adaptive
+contrast`). To convert a negative you have scanned, open the capture in
+the `Edit` pane, where `Save Edited Copy` renders every tool. The other
 `Adjustments` cards keep working normally
 while a curve is drawn. Until this is fixed, set curves in the Edit
 pane after scanning, or save them from the Preview window and finish in
@@ -1094,8 +1127,9 @@ defaults` and shows the file with default settings.
 
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
-the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Colour balance`, `Saturation` and
+the same `Adjustments` cards as in the Preview window — `Negative
+conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
+`Saturation` and
 `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
 Heal` and `White balance` — and every one of them, curves and colour
 included, is
