@@ -138,6 +138,11 @@ def chroma(pixel):
     return max(pixel) - min(pixel)
 
 
+def luma(pixel):
+    """Rec.601 brightness, the value the saturation op keeps."""
+    return 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2]
+
+
 def _gtk_available():
     try:
         import gi
@@ -489,10 +494,11 @@ class SaturationTests(unittest.TestCase):
                 self.assertEqual(red, green, (x, y))
                 self.assertEqual(green, blue, (x, y))
 
-    def test_saturation_scales_chroma_and_keeps_value_and_hue(self):
-        """Saturation doubles S at +1 (chroma grows, never shrinks) and
-        leaves V — the channel max — exactly where it was, because the
-        rescale keeps the max endpoint fixed.
+    def test_saturation_scales_chroma_and_keeps_brightness_and_hue(self):
+        """Saturation +1 grows chroma (never shrinks it) and keeps each
+        pixel's Rec.601 brightness within rounding: the colour scales
+        around Y, and Y itself does not move. The channels' order (the
+        hue) is kept.
         """
         image, grey_count = mixed_image()
         out = saturation.apply_pil(image, {"saturation": 1.0})
@@ -501,34 +507,61 @@ class SaturationTests(unittest.TestCase):
         for index in range(image.size[0]):
             before = source[index, 0]
             after = shifted[index, 0]
-            self.assertEqual(max(after), max(before), (before, after))
+            self.assertLessEqual(abs(luma(after) - luma(before)), 0.5, (before, after))
             self.assertGreaterEqual(chroma(after), chroma(before), (before, after))
+            # Hue: the channels keep their order from darkest to brightest.
+            self.assertEqual(
+                sorted(range(3), key=lambda ch: (before[ch], ch)),
+                sorted(range(3), key=lambda ch: (after[ch], ch)),
+                (before, after),
+            )
         self.assertGreater(chroma(shifted[grey_count + 7, 0]), 0)
+
+    def test_full_desaturation_keeps_brightness(self):
+        """PR #153 review: −1 gives a grey at the pixel's own brightness,
+        as in SilverFast and Lightroom, never a brighter one. Pure blue
+        (brightness 29) and pure red (76) used to turn white.
+        """
+        cases = {
+            (0, 0, 255): 29,
+            (255, 0, 0): 76,
+            (0, 255, 0): 150,
+            (200, 100, 100): 130,
+        }
+        for pixel, grey in cases.items():
+            with self.subTest(pixel=pixel):
+                image = Image.new("RGB", (1, 1), pixel)
+                out = saturation.apply_pil(image, {"saturation": -1.0})
+                self.assertEqual(out.getpixel((0, 0)), (grey, grey, grey))
+                self.assertEqual(grey, image.convert("L").getpixel((0, 0)))
+        half = saturation.apply_pil(
+            Image.new("RGB", (1, 1), (0, 0, 255)), {"saturation": -0.5}
+        ).getpixel((0, 0))
+        self.assertLessEqual(abs(luma(half) - 29.07), 0.5, half)
+        self.assertLess(max(half), 255, "a muted blue must not brighten")
 
     def test_vibrance_weight_is_one_minus_s(self):
         """The docstring's weighting, checked numerically.
 
         The fixture pixel (200, 100, 100) has HSV saturation S = 0.5
-        exactly, so vibrance alone must give S' = S × (1 + vibrance ×
-        (1 − S)): 0.75 at vibrance 1, 0.625 at vibrance 0.5, and 0.875
-        for saturation 0.5 + vibrance 0.5. V (the channel max) and the
-        hue direction stay put.
+        exactly, so its colour must scale around its brightness Y by
+        k = 1 + saturation + vibrance × (1 − S): 1.5 at vibrance 1,
+        1.25 at vibrance 0.5, and 1.75 for saturation 0.5 + vibrance
+        0.5 (all below this pixel's 0..255 ceiling of about 1.78).
         """
         pixel = (200, 100, 100)
+        y = luma(pixel)
         image = Image.new("RGB", (1, 1), pixel)
         cases = [
-            ({"vibrance": 1.0}, 0.75),
-            ({"vibrance": 0.5}, 0.625),
-            ({"saturation": 0.5, "vibrance": 0.5}, 0.875),
+            ({"vibrance": 1.0}, 1.5),
+            ({"vibrance": 0.5}, 1.25),
+            ({"saturation": 0.5, "vibrance": 0.5}, 1.75),
         ]
-        for params, expected_s in cases:
+        for params, expected_k in cases:
             with self.subTest(params=params):
                 out = saturation.apply_pil(image, params).getpixel((0, 0))
-                self.assertEqual(max(out), 200, "V must not move")
-                self.assertAlmostEqual(
-                    (max(out) - min(out)) / max(out), expected_s, delta=1 / 255
-                )
-                # hue: the middle channel stays the midpoint's side
+                self.assertAlmostEqual((out[0] - y) / (pixel[0] - y), expected_k, delta=0.01)
+                self.assertLessEqual(abs(luma(out) - y), 0.5, out)
                 self.assertGreater(out[0], out[1])
                 self.assertEqual(out[1], out[2], out)
 
@@ -796,9 +829,14 @@ def _reference_saturation(pixel, saturation_amount, vibrance):
     span = high - low
     if span == 0:
         return tuple(pixel)
+    y = luma(pixel)
     factor = 1.0 + saturation_amount + vibrance * (1.0 - span / high)
-    k = min(max(factor, 0.0), high / span)
-    return tuple(int(high - k * (high - c) + 0.5) for c in pixel)
+    ceiling = min(
+        (255.0 - y) / (high - y) if high > y else float("inf"),
+        y / (y - low) if y > low else float("inf"),
+    )
+    k = min(max(factor, 0.0), ceiling)
+    return tuple(int(min(max(y + k * (c - y), 0.0), 255.0) + 0.5) for c in pixel)
 
 
 class SaturationFormulaTests(unittest.TestCase):
@@ -822,11 +860,12 @@ class SaturationFormulaTests(unittest.TestCase):
             # float32 per band vs float64 here: at most one level apart.
             self.assertLessEqual(worst, 1, (amount, vibrance))
 
-    def test_the_largest_channel_is_kept_exactly(self):
+    def test_brightness_is_kept_within_rounding(self):
         image = scene_rgb()
-        out = saturation.apply_pil(image, {"saturation": 0.6, "vibrance": 0.4})
-        for got, pixel in zip(out.getdata(), image.getdata()):
-            self.assertEqual(max(got), max(pixel))
+        for params in ({"saturation": 0.6, "vibrance": 0.4}, {"saturation": -0.7}):
+            out = saturation.apply_pil(image, params)
+            for got, pixel in zip(out.getdata(), image.getdata()):
+                self.assertLessEqual(abs(luma(got) - luma(pixel)), 0.5, (pixel, got))
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

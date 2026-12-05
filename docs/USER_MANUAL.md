@@ -543,8 +543,9 @@ unaffected.
   range.
 - `Saturation` (`-1 to 1 — negative mutes every colour, 0 is off`;
   tooltip `Colour saturation, -1 to 1 (0 = unchanged)`) — scales every
-  colour's saturation: −1 makes the picture fully grey, +1 doubles the
-  saturation. `Vibrance` (`0 to 1 — boosts muted colours, saturated
+  colour's saturation: −1 makes the picture fully grey at the same
+  brightness (a deep blue sky becomes a dark grey, not white), +1
+  doubles the saturation where no channel would clip. `Vibrance` (`0 to 1 — boosts muted colours, saturated
   ones stay`; tooltip `Vibrance boost, 0 to 1 (weight 1 − S per
   pixel)`) boosts muted colours more than already-strong ones: a
   pixel's boost is weighted by `1 − S`, where S is its saturation, so

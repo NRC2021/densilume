@@ -19,9 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (−100..100) over smooth luminance windows (`(1 − t)²`, `4t(1 − t)`,
   `t²`), so a full shadow shift leaves white untouched; `preserve
   luminosity` (default on) projects each shift onto the Rec.601
-  constant-luminance plane. `saturation`: `S' = S × (1 + saturation +
-  vibrance × (1 − S))`, done in RGB space so the hue and the largest
-  channel are kept and neutral greys stay exactly grey; it runs per
+  constant-luminance plane. `saturation`: each pixel's colour scales around
+  its own Rec.601 brightness by `k = 1 + saturation + vibrance × (1 −
+  S)` (S its HSV saturation), capped so no channel clips, so brightness
+  and hue are kept and neutral greys stay exactly grey. Saturation −1
+  gives a grey at the same brightness, as in SilverFast and Lightroom
+  (the first draft kept the brightest channel instead, which turned a
+  pure blue white; changed in the PR #153 review). It runs per
   band through `PIL.ImageMath` (about 0.05 s on a 1200 px proxy, ten
   times faster than the first per-pixel loop). Panel tools `Colour
   balance` (three cards, nine sliders and `Preserve luminosity`) and
