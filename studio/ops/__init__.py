@@ -37,6 +37,7 @@ from . import (
     retouch,
     selective_color,
     sharpen,
+    to_grey,
 )
 
 #: The fixed order ops run in. Film looks sit after neutral (white
@@ -77,6 +78,7 @@ REGISTRY = {
         levels,
         curves,
         selective_color,
+        to_grey,
         grain,
         sharpen,
     )
