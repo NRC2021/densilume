@@ -462,7 +462,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/test_curves.py`'s preset tests needed GTK but had no skip
   guard, so the GTK-free venv run (`~/.venvs/filmscan/bin/python -m
   pytest tests/`) failed three tests; they now skip there like the other
-  widget tests.
+  widget tests. In review (Luz) the mapping turned out to expose a wrong
+  `16-gray` render: the deep path converted the source to grey first
+  and applied only the red channel's table, so a white-balance recipe
+  with gains `[1.3, 1.0, 0.6]` turned mid-grey into 166 instead of 134.
+  A `16-gray` render now means what it means in `studio/depth.py`, the
+  colour render converted to grey at the end: the venv worker receives
+  the RGB image and all three tables and converts to grey after them
+  (its new `grey_output` flag), a grey source renders single-band as the
+  8-bit engine does, and the 8-bit fallback also converts after the
+  render. Tests compare the deep render with the 8-bit render converted
+  to grey, within one 8-bit step.
 
 - **Preview window: adjustment tools outside the original six no longer
   raise in the exposure-settings seam** (GitHub #141). The window writes

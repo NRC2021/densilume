@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import studio.ops as oplib
 import studio.render as render_module
+import studio.venv_worker as venv_worker
 from studio.ops import film_look, levels, neutral, sharpen
 from studio.recipe import Recipe
 
@@ -365,7 +366,8 @@ class RenderFileTests(unittest.TestCase):
                 self.assertEqual(result["depth"], recipe_depth)
                 if result["backend"] == "venv":
                     deepest = result["bits_per_sample"]
-                    deepest = deepest[0] if isinstance(deepest, list) else deepest
+                    if isinstance(deepest, (list, tuple)):
+                        deepest = max(deepest)
                     self.assertEqual(deepest, bits)
                 else:
                     # No venv here: the honest 8-bit fallback, never silent.
@@ -392,6 +394,174 @@ class RenderFileTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             render_module.recipe_hash({"ops": []})
+
+
+#: Unequal white-balance gains: per-channel tables that disagree (issue #156).
+WARM_NEUTRAL = {"op": "neutral", "v": 1, "gains": [1.3, 1.0, 0.6]}
+NEEDS_VENV = unittest.skipUnless(venv_worker.available(), "filmscan venv unavailable")
+
+
+def colour_fixture():
+    """A 64x4 RGB image of mid-grey plus colourful and near-saturated pixels."""
+    pixels = []
+    for index in range(256):
+        if index == 0:
+            pixels.append((128, 128, 128))
+        else:
+            pixels.append((index, (index * 5) % 256, (255 - index * 3) % 256))
+    image = Image.new("RGB", (64, 4))
+    image.putdata(pixels)
+    return image
+
+
+class GreyDepthTests(unittest.TestCase):
+    """Depth "16-gray" is the 8-bit render converted to grey (issue #156).
+
+    Before the fix the deep path converted the source to grey first and sent
+    the worker only the red channel's table, so a per-channel recipe gave 166
+    on mid-grey instead of 134.
+    """
+
+    def setUp(self):
+        self.tmp = Path(
+            tempfile.mkdtemp(prefix="pn-render-grey-", dir=_SCRATCH_BASE)
+        ).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.source = self.tmp / "capture.tiff"
+        colour_fixture().save(self.source, format="TIFF")
+        self.source_before = self.source.read_bytes()
+        self.recipe = Recipe(ops=[
+            WARM_NEUTRAL,
+            {"op": "levels", "v": 1, "black": 12, "mid": 1.3, "white": 235},
+        ])
+
+    def tearDown(self):
+        self.assertEqual(self.source.read_bytes(), self.source_before)
+
+    def _expected_grey(self, recipe, source=None):
+        with Image.open(source or self.source) as image:
+            rendered, _ = render_module.render(image, recipe)
+            return list(rendered.convert("L").getdata())
+
+    def test_colour_source_sends_rgb_three_tables_and_grey_output(self):
+        """Headless: the request the worker gets, without needing the venv."""
+        seen = {}
+
+        def fake_request(op, **kwargs):
+            with Image.open(kwargs["input"]) as staged:
+                seen["mode"] = staged.mode
+            seen.update(kwargs)
+            raise venv_worker.VenvWorkerError("stubbed")
+
+        with mock.patch.object(venv_worker, "request", side_effect=fake_request):
+            render_module.render_file(
+                self.source, self.recipe, self.tmp / "out.tiff", depth="16-gray"
+            )
+        self.assertEqual(seen["mode"], "RGB")
+        self.assertEqual(seen["depth"], "16")
+        self.assertIs(seen["grey_output"], True)
+        self.assertEqual(seen["luts"], render_module._fused_luts(self.recipe))
+
+    def test_grey_source_sends_one_single_band_table(self):
+        grey = self.tmp / "grey.tiff"
+        colour_fixture().convert("L").save(grey, format="TIFF")
+        seen = {}
+
+        def fake_request(op, **kwargs):
+            with Image.open(kwargs["input"]) as staged:
+                seen["mode"] = staged.mode
+            seen.update(kwargs)
+            raise venv_worker.VenvWorkerError("stubbed")
+
+        with mock.patch.object(venv_worker, "request", side_effect=fake_request):
+            render_module.render_file(grey, self.recipe, self.tmp / "out.tiff", depth="16")
+        self.assertEqual(seen["mode"], "L")
+        self.assertNotIn("grey_output", seen)
+        self.assertEqual(len(seen["luts"]), 1)
+
+    def test_fallback_converts_to_grey_after_the_render(self):
+        target = self.tmp / "fallback.tiff"
+        with mock.patch.object(
+            venv_worker, "request", side_effect=venv_worker.VenvWorkerError("no venv")
+        ):
+            result = render_module.render_file(
+                self.source, self.recipe, target, depth="16-gray"
+            )
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["backend"], "pil")
+        self.assertIn("8-bit", result["error"])
+        with Image.open(target) as written:
+            self.assertEqual(written.mode, "L")
+            self.assertEqual(list(written.getdata()), self._expected_grey(self.recipe))
+
+    def test_forty_eight_bit_requests_carry_no_grey_flag(self):
+        seen = {}
+
+        def fake_request(op, **kwargs):
+            seen.update(kwargs)
+            raise venv_worker.VenvWorkerError("stubbed")
+
+        with mock.patch.object(venv_worker, "request", side_effect=fake_request):
+            render_module.render_file(
+                self.source, self.recipe, self.tmp / "out.tiff", depth="48-rgb"
+            )
+        self.assertNotIn("grey_output", seen)
+        self.assertEqual(len(seen["luts"]), 3)
+
+    @NEEDS_VENV
+    def test_per_channel_recipe_matches_the_8_bit_render_then_grey(self):
+        for recipe in (Recipe(ops=[WARM_NEUTRAL]), self.recipe):
+            with self.subTest(ops=[op["op"] for op in recipe.ops]):
+                target = self.tmp / f"deep-{len(recipe.ops)}.tiff"
+                result = render_module.render_file(
+                    self.source, recipe, target, depth="16-gray"
+                )
+                self.assertTrue(result["success"], result)
+                self.assertEqual(result["backend"], "venv", result)
+                self.assertEqual(result["bits_per_sample"], 16)
+                with Image.open(target) as written:
+                    self.assertEqual(written.mode, "I;16")
+                    deep = list(written.getdata())
+                expected = self._expected_grey(recipe)
+                # The 8-bit reference rounds each channel and then the grey
+                # value; the deep render rounds once. One 8-bit step covers it.
+                worst = max(abs(d / 257.0 - e) for d, e in zip(deep, expected))
+                self.assertLessEqual(worst, 1.0)
+                if len(recipe.ops) == 1:
+                    # Luz's mid-grey case: 134, never the red-only 166.
+                    self.assertEqual(round(deep[0] / 257.0), 134)
+
+    @NEEDS_VENV
+    def test_grey_source_matches_the_8_bit_grey_render(self):
+        grey = self.tmp / "grey.tiff"
+        colour_fixture().convert("L").save(grey, format="TIFF")
+        target = self.tmp / "deep-grey.tiff"
+        result = render_module.render_file(grey, self.recipe, target, depth="16")
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["backend"], "venv", result)
+        with Image.open(target) as written:
+            deep = list(written.getdata())
+        expected = self._expected_grey(self.recipe, source=grey)
+        worst = max(abs(d / 257.0 - e) for d, e in zip(deep, expected))
+        self.assertLessEqual(worst, 1.0)
+
+    @NEEDS_VENV
+    def test_worker_refuses_a_bad_grey_flag(self):
+        staged = self.tmp / "rgb.tiff"
+        colour_fixture().save(staged, format="TIFF")
+        identity = [[float(v) for v in range(256)] for _ in range(3)]
+        for depth, flag in (("48", True), ("16", "yes")):
+            with self.subTest(depth=depth, flag=flag):
+                with self.assertRaises(venv_worker.VenvWorkerError):
+                    venv_worker.request(
+                        "render",
+                        input=str(staged),
+                        output=str(self.tmp / "bad.tiff"),
+                        depth=depth,
+                        description="test. Capture is 8-bit",
+                        luts=identity,
+                        grey_output=flag,
+                    )
 
 
 if __name__ == "__main__":

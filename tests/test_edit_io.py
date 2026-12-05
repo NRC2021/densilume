@@ -18,6 +18,7 @@ Run from the repo root:
 
 import hashlib
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -236,14 +237,14 @@ class SaveEditDepthTests(unittest.TestCase):
 
     def setUp(self):
         self.tmp = make_scratch_dir()
+        # addCleanup, not tearDown: a failed byte check below must not leave
+        # the scratch directory behind.
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.src = make_tiff(self.tmp / "scan.tiff")
         self.before = self.src.read_bytes()
 
     def tearDown(self):
         self.assertEqual(self.src.read_bytes(), self.before)
-        import shutil
-
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_sixteen_and_forty_eight_bit_recipes_save(self):
         for depth in ("16-gray", "48-rgb"):
