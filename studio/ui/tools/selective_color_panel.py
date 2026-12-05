@@ -208,7 +208,7 @@ class SelectiveColorTool(Tool):
         try:
             if single_band:
                 self.mask_row.set_active(False)
-            self._lock_rows(single_band)
+            self._set_rows_locked(single_band)
             self.range_row.set_tooltip_text(
                 SINGLE_BAND_TOOLTIP if single_band else RANGE_TOOLTIP
             )

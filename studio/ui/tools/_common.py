@@ -77,12 +77,15 @@ class Tool:
         if not self._loading:
             self._on_changed()
 
-    def _lock_rows(self, locked, rows=None):
+    def _set_rows_locked(self, locked, rows=None):
         """Make ``rows`` (default: every row) insensitive while ``locked``.
 
         Shared by the tools that have nothing to edit on a one-channel
         grey file (Selective colour, issue #83; Colour to grey, issue
         #84). Runs under the ``_loading`` guard, so it never emits.
+        Sensitivity only: unlike ``_lock_rows`` (issue #82), which also
+        swaps every row's tooltip, the caller sets whatever tooltip
+        explains the lock.
         """
         was_loading = self._loading
         self._loading = True

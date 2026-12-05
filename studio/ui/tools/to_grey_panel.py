@@ -136,8 +136,8 @@ class ToGreyTool(Tool):
 
     def _sync_sensitivity(self):
         """Lock everything on a grey file; the mix rows while the switch is off."""
-        self._lock_rows(self._single_band, rows=[self.switch_row])
-        self._lock_rows(
+        self._set_rows_locked(self._single_band, rows=[self.switch_row])
+        self._set_rows_locked(
             self._single_band or not self.switch_row.get_active(), rows=self.rows[1:]
         )
 
