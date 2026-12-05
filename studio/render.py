@@ -41,7 +41,8 @@ def render(image, recipe, upto=None):
     """Render a recipe in canonical order; return ``(image, step_labels)``.
 
     ``upto=0`` applies no ops (the before image), while ``upto=N`` applies
-    exactly the first N ops. Every op is validated before anything runs. The
+    exactly the first N ops. Measurement-only ops (the densitometer,
+    issue #81) count towards ``upto`` but never run or report a step. Every op is validated before anything runs. The
     input is never mutated or closed; when no op runs it is returned itself,
     matching ``studio.ops.apply_ops``. Invalid images, recipes, op parameters,
     or ``upto`` values raise ValueError.
@@ -77,6 +78,10 @@ def render(image, recipe, upto=None):
 
     for op in checked[:count]:
         module = oplib.get(op["op"])
+        if oplib.is_measurement_only(module.ID):
+            # Measurement-only ops (the densitometer, issue #81) never
+            # render: no step, no pixels, and no break in a LUT run.
+            continue
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         steps.append(module.LABEL)
         if callable(getattr(module, "lut", None)):
@@ -116,6 +121,8 @@ def _fused_luts(recipe):
     luts = []
     for op in checked:
         module = oplib.get(op["op"])
+        if oplib.is_measurement_only(module.ID):
+            continue  # never renders (issue #81), so nothing to carry
         lut = getattr(module, "lut", None)
         if not callable(lut):
             raise ValueError(
