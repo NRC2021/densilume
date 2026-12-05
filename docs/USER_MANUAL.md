@@ -750,6 +750,15 @@ The `Saved settings` row in the settings group holds the two buttons:
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
+  The saved file keeps the existing settings' output choices (for
+  example a bit depth chosen in the `Edit` pane), since this window
+  has no output controls. When the settings already beside the capture
+  cannot be read by this version (for example they were written by a
+  newer version of Densilume, or edited by hand), they are **kept**,
+  not overwritten — see
+  [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
+  and the confirmation says so:
+  `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
   exposure. `Settings loaded from <name>` confirms it. Saved settings
@@ -764,6 +773,24 @@ The `Saved settings` row in the settings group holds the two buttons:
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
+
+##### Settings files this version cannot read
+
+A settings file can hold a tool, or a newer version of a tool, that
+this version of Densilume does not have — for example one saved by a
+newer version on another computer — or it may have been edited by
+hand. This version cannot read it, so it opens the capture with
+default settings. It never throws that file away (GitHub #144): before
+any save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
+`Apply Preset to All Files…` or a scan), the file is moved, byte for
+byte, to `<capture>.densilume.unreadable-<n>.json` beside the capture
+(`-1`, or the next free number: an earlier kept file is never
+replaced). The save then writes the new settings as usual, and its
+confirmation names the kept file. To go back to the old settings, open
+the capture in the version that wrote them, or rename the kept file
+back to `<capture>.densilume.json`. If the old file cannot be kept
+(for example the folder is read-only), nothing is written and the save
+reports why.
 
 ### Scanning limitations
 
@@ -1050,10 +1077,17 @@ byte-for-byte untouched:
   never overwrites anything.
 - `<name>.tiff.densilume.json` — the settings sidecar (see
   [Saved settings (recipes)](#saved-settings-recipes)), replaced on
-  each save so it always describes the latest settings.
+  each save so it always describes the latest settings. A settings
+  file this version could not read is kept, not replaced (see
+  [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 A clean save toasts `Saved {render_name} and its settings`; anything
-that goes wrong is reported as `Could not save: {message}`.
+that goes wrong is reported as `Could not save: {message}`. A save
+that succeeded with something to tell you adds it after a dash:
+`Saved {render_name} and its settings — {message}`. The message is,
+for example, `the settings file this version could not read was kept
+as <file>`, or the note that a deeper render was not available and
+the 8-bit file was written instead.
 
 ### Undo and redo
 
