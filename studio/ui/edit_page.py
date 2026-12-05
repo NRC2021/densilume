@@ -20,8 +20,9 @@ modules at construction (:data:`EXTENSION_MODULES`; each may define
 ``attach_to_edit_page(page)``) and offers them a small public API —
 ``settings``, ``canvas``, ``get_current_base``, ``commit_recipe``,
 ``focus_tool``, ``add_canvas_tool``, ``add_header_widget``,
-``register_opener`` and ``add_current_changed_callback``. With no
-extension module installed the pane behaves exactly as before.
+``register_opener``, ``add_current_changed_callback`` and (issue #81)
+``add_render_callback``. With no extension module installed the pane
+behaves exactly as before.
 
 Issue: https://github.com/NRC2021/densilume/issues/75
 
@@ -99,6 +100,7 @@ EXTENSION_MODULES = (
     "studio.ui.retouch_brush",
     "studio.ui.guide",
     "studio.raw_archive",
+    "studio.ui.densitometer_view",
 )
 
 #: Fallback preview dpi when the TIFF tag is missing or unusable.
@@ -173,6 +175,8 @@ class EditPage(Gtk.Box):
         self._openers = []
         #: Called with the current path (or None) after every switch.
         self._current_changed = []
+        #: Called with every live render result, or None (issue #81).
+        self._render_callbacks = []
 
         self._canvas = PreviewCanvas()
         self._canvas.set_tool("pan")  # never add exposures (this pane edits files)
@@ -568,6 +572,21 @@ class EditPage(Gtk.Box):
         """Call ``fn(path_or_None)`` after every file switch (or close)."""
         self._current_changed.append(fn)
 
+    def add_render_callback(self, fn):
+        """Call ``fn(image_or_None)`` with every live render result (issue #81).
+
+        ``image`` is the undecorated render of the current file's recipe
+        at preview size (no clipping overlay). None means there is no
+        render to show: the recipe has no ops (so the file shows as it
+        is) or the live preview failed. Every settings change, undo,
+        redo and file switch ends in one of these calls.
+        """
+        self._render_callbacks.append(fn)
+
+    def _emit_render(self, image):
+        for fn in list(self._render_callbacks):
+            fn(image)
+
     def _emit_current_changed(self):
         for fn in list(self._current_changed):
             fn(self._current)
@@ -705,14 +724,17 @@ class EditPage(Gtk.Box):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
             self._canvas.clear_overlay()
+            self._emit_render(None)
             return
         width, height = doc["base"].size
         shown = self._panel.decorate_live_result(image)
         self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
+        self._emit_render(image)
 
     def _on_live_error(self, message):
         self._canvas.clear_overlay()
         self._set_status(LIVE_PREVIEW_FAILED.format(message=message))
+        self._emit_render(None)
 
     # --- base image loading (never in a GTK callback) --------------------
 
