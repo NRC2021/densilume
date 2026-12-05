@@ -1,6 +1,6 @@
 # Densilume Master Roadmap
 
-**Owner:** River / Luz  
+**Co-owners:** River and Luz (two people)  
 **Maintained by:** Dmax (agent)  
 **Current state (2026-11-29):** Implementation is authorized (ADR-0005)
 and shipped as **Densilume Studio** — GTK4/libadwaita, five
