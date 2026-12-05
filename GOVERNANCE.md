@@ -2,13 +2,20 @@
 
 ## 1. Authority
 
-### River / Luz — Account owner (human)
+### River and Luz — Co-owners (human)
 
-River / Luz is the **only** authority that may land work on `main`. Everything below is
-delegated from the owner; this one is not.
+River (`NRC2021`) and Luz (`LRobles917`) are two different people and equal co-owners of
+the project. River is the business-logic lead and Luz is the code lead (`AGENTS.md` → The
+co-owners). Older documents write "River / Luz" and "the owner". Read both as "the
+co-owners".
 
-> **No agent merges a pull request, and no agent pushes to `main`, until the owner has
-> reviewed that specific PR and explicitly confirmed approval.**
+The co-owners are the **only** authority that may land work on `main`. Everything below is
+delegated from them; this one is not.
+
+> **No agent merges a pull request, and no agent pushes to `main`, until a co-owner has
+> reviewed that specific PR and explicitly confirmed approval.** Approval from either
+> co-owner is enough. Normally it comes from the co-owner the PR is assigned to: each
+> reviews the other's PRs (`AGENTS.md` → Review assignment).
 
 This is absolute and has no exception for size, risk or type. A one-line documentation fix
 follows exactly the same rule as a release.
@@ -22,7 +29,7 @@ What counts as approval, and what does not:
 | A documented standing answer for a named class of PR | Approving a *plan* — that authorises work, not a merge |
 
 An agent holding that recorded approval may perform the merge itself; without it, the
-merge is the owner's to click. The approval must be **visible on the PR** or in the run
+merge is a co-owner's to click. The approval must be **visible on the PR** or in the run
 record — not merely in a conversation that later disappears.
 
 **The bypass to watch for is pushing straight to `main`,** or merging a branch locally and
@@ -44,7 +51,7 @@ on:
 Dmax reviews and integrates; Dmax does not implement every
 subsystem personally. **No major architectural change is merged without
 Dmax's technical approval — and Dmax's approval is never sufficient on
-its own: every merge still needs the owner's sign-off (§1 above).**
+its own: every merge still needs a co-owner's sign-off (§1 above).**
 
 ### Bulk Loader — Project Coordinator
 
@@ -98,7 +105,7 @@ Full charters are in [`AGENTS/`](AGENTS/README.md).
    No two agents may simultaneously modify the same shared file.
 10. `main` receives reviewed work only. Integration commits are presented by
     Bulk Loader, technically approved by Dmax, and **merged only with the
-    owner's explicit sign-off** (§1). An agent that merges without it has
+    explicit sign-off of a co-owner** (§1). An agent that merges without it has
     violated governance, whatever the quality of the work.
 
 ## 4. Branch and review flow

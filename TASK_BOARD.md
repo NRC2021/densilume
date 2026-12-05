@@ -1,7 +1,7 @@
 # Densilume Task Board
 
 **Maintainer / reviewer:** Dmax (agent)  
-**Owner:** River / Luz  
+**Co-owners:** River and Luz (two people)  
 **Columns:** Backlog · Assigned · In progress · Awaiting review · Blocked · Completed
 
 ## Status note (2026-11-29)

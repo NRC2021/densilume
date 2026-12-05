@@ -3,7 +3,7 @@
 **Canonical project name:** Densilume (chosen by Dmax, 2026-11-29)  
 **Former project codename:** retired after a name collision with an
 existing package (BLK-003)  
-**Project owner:** River / Luz (human)  
+**Project co-owners (human):** River (business logic) and Luz (code), two people  
 **Chief Engineering Officer & coordinator (agent):** Dmax  
 **Current phase:** **Implementation** — Densilume Studio (GTK4/libadwaita)  
 **Direction:** [ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md)

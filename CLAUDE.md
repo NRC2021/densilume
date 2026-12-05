@@ -25,8 +25,13 @@ SilverFast-style preview window.
 ## Where the truth lives
 
 - `AGENTS.md`: hard constraints, tool locations, roles. Claude Code does not load it on its
-  own, so read it. River / Luz is the human owner; "Dmax" is the coordinating agent persona
-  the docs refer to.
+  own, so read it. "Dmax" is the coordinating agent persona the docs refer to.
+- **The project has two human co-owners, River and Luz.** They are two different people
+  with equal authority, even though older docs write "River / Luz" as if they were one.
+  River (`NRC2021`, whose account holds the repo) is the business-logic lead: ask River
+  about product behaviour, scope, priorities and workflow. Luz (`LRobles917`) is the code
+  lead: ask Luz about architecture, implementation, tests and tooling. Either may decide
+  anything; this only tells you who to ask first. See `AGENTS.md` → The co-owners.
 - `TASK_BOARD.md`, `CHANGELOG.md` (Keep a Changelog; new work goes under `[Unreleased]`).
 - `docs/decisions/ADR-*.md` (numbered; scope changes need one) and `docs/plans/` (one plan
   per round).
@@ -206,17 +211,30 @@ output needs a new op version, not an edit to a v1 op.
   `feat/issue-N-slug`, `fix/issue-N-slug` or `docs/<slug>`, then a PR and merge. After the
   merge, update `TASK_BOARD.md` and `CHANGELOG.md`. Don't close an issue without a passing
   test.
-- **Nobody merges a PR without the owner.** River / Luz reviews the PR and confirms
+- **Nobody merges a PR without a co-owner.** River or Luz reviews the PR and confirms
   approval first — a GitHub review approval, or a direct written instruction naming the PR.
+  Either co-owner's approval counts; normally it comes from the one the PR is assigned to.
   Green CI is not approval; neither is silence. You may open the PR, run the checks and
   answer review comments, but the merge waits for that sign-off, and you must never push
   straight to `main` to sidestep it. This has no exception for size or risk. Full rule:
   `AGENTS.md` → Merge policy, `GOVERNANCE.md` §1.
+- **A PR that is ready for review is assigned to the other co-owner.** A PR opened by
+  River (`NRC2021`) is assigned to Luz (`LRobles917`), and the other way round,
+  and their review is requested, decided by the PR's GitHub author
+  (`gh pr view <N> --json author --jq .author.login`), not the commit author. "Ready" means
+  complete, checks run, and not a draft. For a finished PR, use
+  `gh pr create ... --assignee <other> --reviewer <other>`. For a draft, assign it when it
+  leaves draft: `gh pr ready <N>`, then `gh pr edit <N> --add-assignee <other> --add-reviewer <other>`.
+  Assignment only requests the review; the merge still waits for approval. Full rule:
+  `AGENTS.md` → Review assignment.
 - Commit messages use the form `type: description (issue #N)`, where type is feat, fix,
   docs, refactor, test or chore.
-- On the project host, git is `~/.local/bin/git`. Commits are **authored by the GitHub
-  user**, `Luz <47083086+LRobles917@users.noreply.github.com>` — never under a persona name
-  such as `Dmax` or `Big Pickle`, which carry no provenance. Each commit carries a
+- On the project host, git is `~/.local/bin/git`. Commits are **authored by the co-owner
+  you are working for**, which is the account `gh` runs as (`gh api user --jq .login`):
+  `Luz <47083086+LRobles917@users.noreply.github.com>` or
+  `River <142902581+NRC2021@users.noreply.github.com>`. Never author a commit as the other
+  co-owner, and never under a persona name such as `Dmax` or `Big Pickle`, which carry no
+  provenance. Each commit carries a
   `Model: <provider>/<model>` trailer naming the agent that wrote it (and `Effort: <level>`
   when known), so the work is traceable. See `AGENTS.md` → Git conventions.
 - Test files open with a docstring naming the issue and the command to run them. Follow
