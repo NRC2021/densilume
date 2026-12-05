@@ -249,6 +249,23 @@ class ApplyPresetTests(_QueuePageTestCase):
         presets.save_preset(self.preset_dir, "Warm", [LEVELS])
         self.page.set_mode("preset")
 
+    def test_the_summary_counts_kept_unreadable_settings(self):
+        """Issue #144: the summary counts the unreadable sidecars kept."""
+        from studio.recipe import sidecar_path
+
+        sidecar_path(self.src).write_text("{not json", encoding="utf-8")
+        for source in (self.src, self.src2):
+            self.page._add_preset_file(str(source))
+        results = self.page.apply_preset("Warm", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(
+            self.page._preset_summary_label.get_text(),
+            'Preset "Warm": 2 of 2 files saved; 1 settings file(s) this '
+            "version could not read kept",
+        )
+        kept = self.tmp / f"{self.src.name}.densilume.unreadable-1.json"
+        self.assertEqual(kept.read_text(encoding="utf-8"), "{not json")
+
     def test_n_files_give_n_renders_and_n_sidecars(self):
         """Three TIFFs in: three renders and three sidecars out."""
         from studio.recipe import sidecar_path

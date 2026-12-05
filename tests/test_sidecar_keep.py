@@ -23,6 +23,7 @@ Run from the repo root:
 """
 
 import json
+import os
 import shutil
 import sys
 import unittest
@@ -151,6 +152,38 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
         self.assertEqual(sidecar.read_bytes(), data)
         self.assertEqual(self.backups(), [])
 
+    def test_the_backup_is_a_hard_link_to_the_original(self):
+        sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
+        inode = sidecar.stat().st_ino
+        _written, kept = self.save()
+        self.assertEqual(kept.stat().st_ino, inode)  # the original file itself
+        self.assertNotEqual(sidecar.stat().st_ino, inode)
+        self.assertEqual(kept.read_bytes(), data)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads anything")
+    def test_a_sidecar_with_no_read_permission_is_kept_too(self):
+        # The hard link needs no read access, so even a file this user
+        # cannot open is kept rather than replaced.
+        sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
+        sidecar.chmod(0)
+        try:
+            _written, kept = self.save()
+        finally:
+            for path in self.tmp.iterdir():
+                path.chmod(0o644)
+        self.assertEqual(kept.read_bytes(), data)
+
+    def test_without_hard_links_the_bytes_are_copied(self):
+        # e.g. a FAT/exFAT scan drive, where link() fails with EPERM.
+        sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
+        with mock.patch.object(
+            recipe_module.os, "link", side_effect=PermissionError(1, "no links")
+        ):
+            _written, kept = self.save()
+        self.assertEqual(kept, self.backup(1))
+        self.assertEqual(kept.read_bytes(), data)
+        self.assertEqual(recipe_module.load(sidecar).ops, [LEVELS])
+
     def test_a_backup_that_cannot_be_written_refuses_the_save(self):
         sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
         real_open = open
@@ -160,7 +193,9 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
                 raise PermissionError("read-only folder")
             return real_open(path, mode, *args, **kwargs)
 
-        with mock.patch("builtins.open", failing_open):
+        with mock.patch("builtins.open", failing_open), mock.patch.object(
+            recipe_module.os, "link", side_effect=PermissionError(13, "read-only")
+        ):
             with self.assertRaises(OSError):
                 recipe_module.save_sidecar(Recipe(ops=[LEVELS]), self.capture)
         self.assertEqual(sidecar.read_bytes(), data)  # untouched
@@ -190,7 +225,9 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
                 return FullDisk(path)
             return real_open(path, mode, *args, **kwargs)
 
-        with mock.patch("builtins.open", full_disk_open):
+        with mock.patch("builtins.open", full_disk_open), mock.patch.object(
+            recipe_module.os, "link", side_effect=PermissionError(1, "no links")
+        ):
             with self.assertRaises(OSError):
                 self.save()
         self.assertEqual(sidecar.read_bytes(), data)
@@ -271,6 +308,24 @@ class EditPaneSaveTests(unittest.TestCase):
         self.assertEqual(result["message"], "disk full")
         self.assertEqual(sidecar.read_bytes(), data)
         self.assertEqual(list(self.tmp.glob("*.unreadable-*")), [])
+
+    def test_the_result_names_the_backup(self):
+        write_raw_sidecar(self.src, UNKNOWN_OP_SIDECAR)
+        result = self.save()
+        self.assertEqual(
+            result["backup"], str(self.tmp / "scan.tiff.densilume.unreadable-1.json")
+        )
+        self.assertIsNone(self.save()["backup"])  # now readable: nothing kept
+
+    def test_batch_kept_part_counts_results_with_a_backup(self):
+        self.assertEqual(edit_io.batch_kept_part([]), "")
+        self.assertEqual(edit_io.batch_kept_part([{"ok": True, "backup": None}]), "")
+        self.assertEqual(
+            edit_io.batch_kept_part(
+                [{"backup": "a"}, {"backup": None}, {"backup": "b"}, "junk"]
+            ),
+            "; 2 settings file(s) this version could not read kept",
+        )
 
     def test_a_failed_render_leaves_the_unreadable_sidecar_in_place(self):
         sidecar, data = write_raw_sidecar(self.src, UNKNOWN_OP_SIDECAR)

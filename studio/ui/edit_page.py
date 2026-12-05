@@ -815,6 +815,7 @@ class EditPage(Gtk.Box):
                 "ok": False,
                 "render": None,
                 "sidecar": None,
+                "backup": None,
                 "message": NO_FILE_TEXT,
             }
         recipe = doc["recipe"]
@@ -936,17 +937,15 @@ class EditPage(Gtk.Box):
         ok = sum(1 for item in results if item.get("ok"))
         stopped = self._stop_requested and len(results) < total
         if stopped:
-            self._set_status(
-                BATCH_STOPPED_TEXT.format(ok=ok, total=total)
-            )
+            text = BATCH_STOPPED_TEXT.format(ok=ok, total=total)
         elif skipped:
-            self._set_status(
-                BATCH_SKIPPED_TEXT.format(
-                    name=name, ok=ok, total=total, skipped=skipped
-                )
+            text = BATCH_SKIPPED_TEXT.format(
+                name=name, ok=ok, total=total, skipped=skipped
             )
         else:
-            self._set_status(BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total))
+            text = BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total)
+        # Settings files this version could not read were kept (#144).
+        self._set_status(text + edit_io.batch_kept_part(results))
         self._batch_running = False
         self._stop_requested = False
         self._update_batch_controls()

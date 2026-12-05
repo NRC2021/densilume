@@ -792,7 +792,10 @@ is left behind. To go back to the old settings, open
 the capture in the version that wrote them, or rename the kept file
 back to `<capture>.densilume.json`. If the old file cannot be kept
 (for example the folder is read-only), nothing is written and the save
-reports why.
+reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
+the Queue's `Apply Preset` mode) counts the kept files at the end of
+its summary: `; {kept} settings file(s) this version could not read
+kept`.
 
 ### Scanning limitations
 
@@ -957,7 +960,10 @@ running finishes, and the summary wording is pinned — every finished
 run reports `Preset "{name}": {ok} of {total} files saved`, while a
 run that stops early reports `Stopped — {ok} of {total} files saved;
 the file already running finished` instead. A stop must say it
-stopped.
+stopped. Either summary ends with `; {kept} settings file(s) this version
+could not read kept` when some files had settings this version could
+not read (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### Queued scan jobs (the job manager)
 
@@ -1161,7 +1167,10 @@ to every file open in the pane, saving a new edited copy and sidecar
 for each. The status line counts the work as
 `Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
 honestly — the file already running finishes — with `Stopped — {ok} of
-{total} files saved; the file already running finished`.
+{total} files saved; the file already running finished`. Either
+summary ends with `; {kept} settings file(s) this version could not
+read kept` when some files had settings this version could not read
+(see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### The guided workflow (`Guide`)
 

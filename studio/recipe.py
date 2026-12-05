@@ -408,19 +408,30 @@ def _is_unreadable(target):
 
 
 def _copy_to_backup(target, capture_path):
-    """Copy ``target``'s bytes to the first free backup path; return it.
+    """Keep ``target``'s bytes at the first free backup path; return it.
 
-    Exclusive create, so an earlier backup is never overwritten; a
+    A hard link first: atomic, no data copied, and the backup holds the
+    original file itself once :func:`save` replaces ``target``. Where
+    the folder cannot hold hard links (e.g. a FAT/exFAT scan drive), a
+    byte copy instead. Either way the backup name is created
+    exclusively, so an earlier backup is never overwritten, and a
     half-written copy is removed. ``target`` itself is left in place.
-    Raises OSError when the bytes cannot be copied.
+    Raises OSError when the bytes cannot be kept.
     """
-    data = target.read_bytes()
     while True:
         backup = unreadable_backup_path(capture_path)
         try:
-            handle = open(backup, "xb")
+            os.link(target, backup)
+            return backup
         except FileExistsError:
             continue  # created since the check: take the next number
+        except OSError:
+            pass  # no hard links here: copy the bytes below
+        data = target.read_bytes()
+        try:
+            handle = open(backup, "xb")
+        except FileExistsError:
+            continue
         try:
             with handle:
                 handle.write(data)
@@ -437,12 +448,14 @@ def save_sidecar_with_backup(recipe, capture_path):
     build (an op id or op version this one does not have) or was edited
     by hand. Replacing it would destroy those settings (issue #144), so:
 
-    1. its bytes are first copied to the first free
-       ``<capture>.densilume.unreadable-<n>.json`` (``backup``); if that
-       copy cannot be made, OSError is raised and nothing is written;
+    1. its bytes are first kept at the first free
+       ``<capture>.densilume.unreadable-<n>.json`` (``backup``, a hard
+       link or a byte copy); if they cannot be kept, including when the
+       file itself cannot be read, OSError is raised and nothing is
+       written;
     2. the new sidecar is written atomically (:func:`save`). Only that
        completed write replaces the original;
-    3. if the write fails, the copy is removed again and the error
+    3. if the write fails, the backup is removed again and the error
        re-raised: the original stays where it was, untouched, and a
        retry does not pile up duplicate copies.
 

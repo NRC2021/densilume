@@ -56,6 +56,16 @@ UNREADABLE_KEPT_NOTE = (
     "the settings file this version could not read was kept as {backup}"
 )
 
+#: Appended to an Apply-preset batch summary (Edit pane and Queue) when
+#: its saves kept settings files this build could not read (issue #144).
+BATCH_KEPT_PART = "; {kept} settings file(s) this version could not read kept"
+
+
+def batch_kept_part(results) -> str:
+    """:data:`BATCH_KEPT_PART` for ``results`` with a ``backup``, else ``""``."""
+    kept = sum(1 for item in results if isinstance(item, dict) and item.get("backup"))
+    return BATCH_KEPT_PART.format(kept=kept) if kept else ""
+
 
 @dataclass(frozen=True)
 class EditTarget:
@@ -152,11 +162,13 @@ def save_edit(src, recipe, render_file=None) -> dict:
        once the new one is written (issue #144), and ``message`` says
        so; if the write fails, the old sidecar stays where it was.
 
-    Returns ``{"ok", "render", "sidecar", "message"}``: ``render`` is the
-    new file's path (``None`` when no render was written), ``sidecar``
-    the sidecar path (``None`` when not saved), ``message`` empty on a
-    clean success and the failure reason (or the renderer's honest
-    note) otherwise. A ValueError/OSError anywhere becomes
+    Returns ``{"ok", "render", "sidecar", "backup", "message"}``:
+    ``render`` is the new file's path (``None`` when no render was
+    written), ``sidecar`` the sidecar path (``None`` when not saved),
+    ``backup`` the kept unreadable sidecar's path (``None`` when nothing
+    was kept), ``message`` empty on a clean success and the failure
+    reason (or the renderer's honest note, or the kept file's note)
+    otherwise. A ValueError/OSError anywhere becomes
     ``ok=False`` with that message.
     """
     if render_file is None:
@@ -168,6 +180,7 @@ def save_edit(src, recipe, render_file=None) -> dict:
             "ok": False,
             "render": None,
             "sidecar": None,
+            "backup": None,
             "message": f"save_edit needs a Recipe, got {recipe!r}",
         }
     render_name = None
@@ -186,7 +199,13 @@ def save_edit(src, recipe, render_file=None) -> dict:
                 if isinstance(result, dict) and result.get("error")
                 else "the render did not succeed"
             )
-            return {"ok": False, "render": None, "sidecar": None, "message": message}
+            return {
+                "ok": False,
+                "render": None,
+                "sidecar": None,
+                "backup": None,
+                "message": message,
+            }
         render_name = str(out)
         sidecar, backup = save_sidecar_with_backup(saved, src)
         notes = []
@@ -199,6 +218,7 @@ def save_edit(src, recipe, render_file=None) -> dict:
             "ok": True,
             "render": render_name,
             "sidecar": str(sidecar),
+            "backup": str(backup) if backup is not None else None,
             "message": "; ".join(notes),
         }
     except Exception as exc:
@@ -206,6 +226,7 @@ def save_edit(src, recipe, render_file=None) -> dict:
             "ok": False,
             "render": render_name,
             "sidecar": None,
+            "backup": None,
             "message": str(exc) or repr(exc),
         }
 
@@ -215,8 +236,8 @@ def save_target(target, recipe, render_file=None) -> dict:
 
     With no custom ``save`` hook this is exactly
     :func:`save_edit` on ``target.image_path``, and returns its result
-    dict (``ok``, ``render``, ``sidecar``, ``message``). With a custom
-    ``save`` the hook is called with ``recipe`` and its result is
+    dict (``ok``, ``render``, ``sidecar``, ``backup``, ``message``).
+    With a custom ``save`` the hook is called with ``recipe`` and its result is
     returned unchanged. When the hook raises — or ``target`` is not an
     :class:`EditTarget` at all — the failure becomes the same result
     dict with ``ok=False`` and the reason in ``message``; nothing
@@ -231,6 +252,7 @@ def save_target(target, recipe, render_file=None) -> dict:
             "ok": False,
             "render": None,
             "sidecar": None,
+            "backup": None,
             "message": str(exc) or repr(exc),
         }
 
@@ -270,6 +292,7 @@ def apply_preset_to_files(
                 "ok": False,
                 "render": None,
                 "sidecar": None,
+                "backup": None,
                 "message": str(exc) or repr(exc),
             }
         result["path"] = str(path)
