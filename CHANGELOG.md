@@ -11,6 +11,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Densitometer: pinned measurement points with before → after
+  readouts** (GitHub #81, PAR-14). New pure module `studio/measure.py`
+  samples a point with a 1 × 1, 3 × 3 or 5 × 5 px averaging box
+  (clamped at the image edges) and converts it to RGB 0–255, RGB %,
+  HSL, CIE LAB relative to **D50** (sRGB colorants and white point from
+  `PIL.ImageCms`'s built-in profiles, computed in floats; within 0.5 ΔE
+  of published values) and density `−log10(v/255)`, capped at
+  `log10(255)` ≈ 2.41 below one level (never inf or NaN). New op
+  `densitometer` v1 stores up to 8 points as normalised `[x, y,
+  radius]` and is **measurement-only** (`MEASUREMENT_ONLY`,
+  `ops.is_measurement_only`): `apply_ops`, `step_labels` and
+  `studio.render` skip it, so it is never a processing step, never
+  breaks a LUT run, and 16/48-bit renders do not refuse a recipe that
+  holds it. Points are file-specific (`NON_TRANSFERABLE_OPS`). The Edit
+  pane gains a `Pick` canvas toggle (`Shift+click` pins a point) and a
+  `Densitometer` section with `Units`, `Sample`, the cursor readout and
+  one `before → after` row per point; pin and remove are one undo step
+  each, and the points survive `Save Edited Copy` and reopening.
+  `Pick` and the Retouch brush share the canvas through the new
+  `tools._common.claim_canvas`; the canvas draws the points on their own
+  layer (`set_measure_points`); `EditPage.add_render_callback` is a new
+  extension seam. The scan path and its golden test are unchanged.
+
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
   (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at
