@@ -42,8 +42,9 @@ class AdjustmentPanel(Gtk.Box):
     __gsignals__ = {
         "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         #: A view-only setting changed (the Levels card's clipping
-        #: overlay, issue #77): redraw the last live result. Never a
-        #: recipe change, so "changed" does not fire.
+        #: overlay, issue #77; Selective colour's affected-area mask,
+        #: issue #83): redraw the last live result. Never a recipe
+        #: change, so "changed" does not fire.
         "view-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
@@ -67,8 +68,7 @@ class AdjustmentPanel(Gtk.Box):
             self.tools[tool.OP_ID] = tool
             for row in tool.rows:
                 self._group.add(row)
-            if hasattr(tool, "on_view_changed"):
-                tool.on_view_changed = self._on_tool_view_changed
+            tool.on_view_changed = self._on_tool_view_changed
 
     # --- recipe I/O -------------------------------------------------------
 
@@ -160,8 +160,9 @@ class AdjustmentPanel(Gtk.Box):
     def set_source_image(self, image):
         """Feed every histogram-bearing tool (a PIL image or None); never emits.
 
-        Levels and Curves both draw a histogram of the same crop; a
-        tool without ``set_source_image`` is simply skipped.
+        Levels and Curves both draw a histogram of the same crop, and
+        Selective colour computes its affected-area mask from it (issue
+        #83); a tool without ``set_source_image`` is simply skipped.
         """
         for tool in self.tools.values():
             feed = getattr(tool, "set_source_image", None)
@@ -185,14 +186,28 @@ class AdjustmentPanel(Gtk.Box):
         levels_tool = self.tools.get("levels")
         return bool(levels_tool is not None and levels_tool.show_clipping())
 
+    def show_affected_area(self):
+        """True while Selective colour's ``Show affected area`` is on."""
+        tool = self.tools.get("selective_color")
+        return bool(tool is not None and tool.show_affected_area())
+
     def decorate_live_result(self, image):
         """What a page should DISPLAY for a live render ``image``.
 
-        ``image`` itself, or a NEW image with the clipped pixels marked
-        while ``Show clipping`` is on (issue #77). Display only: the
-        recipe, the render and every saved file are unaffected.
+        ``image`` itself; or, while Selective colour's ``Show affected
+        area`` is on, a NEW grey image of the selected colour range's
+        weight (issue #83), which takes precedence; or a NEW image with
+        the clipped pixels marked while ``Show clipping`` is on (issue
+        #77). Display only: the recipe, the render and every saved file
+        are unaffected.
         """
-        if image is None or not self.show_clipping():
+        if image is None:
+            return image
+        if self.show_affected_area():
+            return self.tools["selective_color"].affected_area_preview(
+                image, self.get_recipe()
+            )
+        if not self.show_clipping():
             return image
         return ops.levels.overlay_clipping(image)
 
