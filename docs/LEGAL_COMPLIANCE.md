@@ -31,6 +31,7 @@ under GPL-3.0 to eliminate any ambiguity.
 | **FilmScanKit** (local) | GPL-3.0 (own code); bundled LaMa ONNX model: Apache-2.0 | Invoke via venv Python | ✅ Own clean-room code, licensed by its copyright holders (Luz and River); the model keeps its upstream Apache-2.0 — see FilmScanKit `THIRD_PARTY.md` |
 | GTK4 / libadwaita | LGPL-2.1+ | Via PyGObject (system-installed) | ✅ Dynamic linking; LGPL permits this |
 | Python / PIL | PSF / MIT-CMU | System-installed interpreter and library | ✅ Permissive |
+| Ruff (0.17.6, development only) | MIT | Linter run by developers and CI (`scripts/install_ruff.sh`, `scripts/lint.sh`); a standalone release binary installed user-locally under `~/.local` | ✅ Permissive; never shipped with, bundled into or invoked by the app (GitHub #146) |
 
 ---
 

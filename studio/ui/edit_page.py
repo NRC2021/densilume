@@ -181,6 +181,9 @@ class EditPage(Gtk.Box):
         )
         self._panel = AdjustmentPanel()
         self._panel.connect("changed", self._on_panel_changed)
+        # Show clipping (issue #77) is view-only: re-request the live
+        # render so the overlay follows the current file and recipe.
+        self._panel.connect("view-changed", lambda _panel: self._request_render())
         self._toolbar = RecipeToolbar(
             get_recipe=self._get_panel_recipe,
             set_recipe=self._on_settings_applied,
@@ -470,6 +473,9 @@ class EditPage(Gtk.Box):
                 self._file_list.select_row(row)
             self._update_undo_buttons()
             if doc["base"] is None:
+                # No histogram from the previous file while this one loads.
+                self._panel.set_source_image(None)
+                self._panel.set_single_band(False)
                 self._start_load(path)
             else:
                 self._show_base(doc)
@@ -701,7 +707,8 @@ class EditPage(Gtk.Box):
             self._canvas.clear_overlay()
             return
         width, height = doc["base"].size
-        self._canvas.set_overlay(pil_to_texture(image), (0, 0, width, height))
+        shown = self._panel.decorate_live_result(image)
+        self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
 
     def _on_live_error(self, message):
         self._canvas.clear_overlay()
@@ -719,17 +726,22 @@ class EditPage(Gtk.Box):
             try:
                 with Image.open(image_path) as handle:
                     dpi = _dpi_pair(handle.info)
+                    # A single-band "L" file renders as one grey channel
+                    # (studio.render); the live preview works on RGB.
+                    single_band = handle.mode == "L"
                     base = handle.convert("RGB")
             except Exception as exc:
                 GLib.idle_add(
                     self._on_load_done, generation, path, None, None, str(exc)
                 )
                 return
-            GLib.idle_add(self._on_load_done, generation, path, base, dpi, None)
+            GLib.idle_add(
+                self._on_load_done, generation, path, base, dpi, None, single_band
+            )
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_load_done(self, generation, path, base, dpi, error):
+    def _on_load_done(self, generation, path, base, dpi, error, single_band=False):
         if generation != self._load_generation:
             return False
         doc = self._docs.get(path)
@@ -740,6 +752,7 @@ class EditPage(Gtk.Box):
             return False
         doc["base"] = base
         doc["dpi"] = dpi
+        doc["single_band"] = bool(single_band)
         self._show_base(doc)
         self._request_render()
         return False
@@ -750,6 +763,10 @@ class EditPage(Gtk.Box):
             return
         self._canvas.set_preview(pil_to_texture(base), base.size, doc["dpi"])
         self._canvas.set_compare_mode(self._active_view_mode())
+        # The Levels/Curves histograms show this file; a grey file locks
+        # the per-channel controls (issue #78 review).
+        self._panel.set_source_image(base)
+        self._panel.set_single_band(doc.get("single_band", False))
 
     def _active_view_mode(self):
         if self._view_buttons["before"].get_active():

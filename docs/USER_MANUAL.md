@@ -455,9 +455,10 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the six SOFTWARE adjustments — the `Levels` card,
-`Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal` (with
-`Heal sensitivity`) and `White balance` — in the order listed below.
+`Adjustments` holds the seven SOFTWARE adjustments — the `Levels` card,
+the `Curves` card, `Film profile`, `Sharpen`, `Grain reduction`,
+`Smart Heal` (with `Heal sensitivity`) and `White balance` — in the
+order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -475,10 +476,50 @@ a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
-- `Levels — drag the black / mid / white markers` — a live R/G/B
-  histogram of this exposure's preview crop; the three markers set
-  the black point, mid gamma and white point of a per-channel levels
-  curve. It grades pixels — it does not recover clipped detail.
+- `Levels — drag the black / mid / white markers` — a live histogram
+  of this exposure's preview crop; the three markers set the black
+  point, mid gamma and white point. It grades pixels — it does not
+  recover clipped detail. Above the histogram:
+  - `Channel:` picks the histogram view: `RGB` (the three channels
+    overlaid, the default), `R`, `G` or `B` (one channel on its own) or
+    `Luma` (brightness). With `R`, `G` or `B` chosen, the markers move
+    that channel's own levels.
+  - `Stacked` shows R, G and B as three stacked rows instead of one
+    overlay. It only changes the view.
+  - `Show clipping` marks the pixels the live preview clips: red where
+    a channel is at 0, blue where a channel is at 255. It only changes
+    what the preview shows. Saved files and scans never carry the marks.
+
+  Below the histogram, `Black point` (0–255), `Mid gamma` (0.1–10) and
+  `White point` (0–255) set the master values exactly; they apply to
+  R, G and B together. Choosing `R`, `G` or `B` under `Channel:` also
+  shows that channel's own rows (`Red levels`, `Green levels` or `Blue
+  levels`) with a `Use master levels` checkbox. Untick it, or edit those
+  rows, to give that channel its own black point, mid gamma and white
+  point; tick it again to make the channel follow the master values.
+  Levels on one channel leave the other two channels exactly as they
+  were. Per-channel values are applied in the Edit pane; see the
+  limitation below for the Preview window. In the Edit pane, a
+  greyscale file has one grey channel, so `Channel:` stays on `RGB`,
+  the per-channel rows stay hidden, and the tooltip reads `This file
+  has one grey channel, so only the master levels apply`.
+- `Curves — click the curve to add, drag to move, right-click to
+  delete` — a gradation curve drawn over a histogram of this
+  exposure's preview crop (all three colours behind `Master`, the one
+  colour behind each channel). `Channel` picks the curve being edited:
+  `Master`, `Red`, `Green` or `Blue` (the three colour-channel curves
+  apply first, then the `Master` curve). `Preset` offers `Linear` (the
+  straight line — no change), `Light S` and `Strong S` (a gentle and a
+  strong contrast curve) and applies the choice to the selected
+  channel. Click the curve to add a point, drag a point to move it and
+  right-click a point to delete it; the two end points never move.
+  With a point selected, `In` and `Out` (0–255) set its position
+  exactly; a point's `In` value is a whole number and stays at least
+  one step from its neighbours. A curve never overshoots: between two
+  of its points it only rises or stays level. In the Edit pane, a
+  greyscale file has one grey channel, so `Channel` stays on `Master`
+  and its tooltip reads `This file has one grey channel, so only the
+  Master curve applies`.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -506,6 +547,36 @@ unaffected.
   resolution.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
+
+**Curves and scanning — a limitation of this build.** A curve takes
+effect in the Edit pane, where it is saved with the file's settings
+(see [Editing existing files](#editing-existing-files-the-edit-pane)).
+The Preview window shows the `Curves` card too, and a curve drawn there
+shows in the live preview, but an exposure cannot store a curve yet:
+`Test Scan` and `Scan Selected Exposures…` do not apply it, and it is
+cleared when you select another exposure. `Save Settings to Capture`
+does save it with the capture's settings, so it reaches the Edit pane,
+and its confirmation says `saved but not applied to scans from this
+window: curves`. The other `Adjustments` cards keep working normally
+while a curve is drawn. Until this is fixed, set curves in the Edit
+pane after scanning, or save them from the Preview window and finish in
+the Edit pane.
+
+**Per-channel levels and scanning — a limitation of this build.** An
+exposure stores one set of levels shared by R, G and B. Per-channel
+values set in the Preview window (`Red levels`, `Green levels`, `Blue
+levels`) show in the live preview, but `Test Scan` and `Scan Selected
+Exposures…` apply only the master `Black point`, `Mid gamma` and
+`White point`, and the per-channel values are cleared when you select
+another exposure. `Load Settings from Capture…` names them as
+`per-channel levels` in its `not applied in this window` list.
+`Save Settings to Capture` saves the per-channel values shown in the
+window (naming them in its `saved but not applied to scans from this
+window` list) and keeps per-channel values already saved beside the
+capture for any channel the window leaves on `Use master levels`
+(naming them in its `kept from the existing settings` list). Set
+per-channel levels in the Edit pane after scanning, or save them from
+the Preview window and finish in the Edit pane.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -664,13 +735,31 @@ The `Saved settings` row in the settings group holds the two buttons:
   that exposure has been scanned in this session; its subtitle reads
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
-  `Settings saved beside <name>`; a failure toasts
+  `Settings saved beside <name>`. When the settings already saved
+  beside that capture hold tools this window has no control for (for
+  example Retouch strokes painted in the `Edit` pane), those tools are
+  kept rather than overwritten, and the confirmation names them:
+  `Settings saved beside <name> — kept from the existing settings: <tools>`.
+  The file holds what the `Adjustments` panel shows, including tools
+  an exposure cannot store (for example a curve). Those reach the
+  `Edit` pane, but scans from this window do not apply them, and the
+  confirmation says so:
+  `— saved but not applied to scans from this window: <tools>`. Where
+  the panel and the saved settings hold the same tool, the panel's
+  version is saved. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
-  exposure. `Settings loaded from <name>` confirms it. A capture with
+  exposure. `Settings loaded from <name>` confirms it. Saved settings
+  can hold tools this window has no control for (for example Retouch
+  strokes painted in the `Edit` pane). They are left out, and the
+  confirmation names them:
+  `Settings loaded from <name> — not applied in this window: <tools>`.
+  The rest of the settings still load. Until the scan path learns those
+  tools, a scanned `_adjusted` file applies only this window's own
+  six software settings. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
@@ -942,7 +1031,12 @@ defaults` and shows the file with default settings.
 ### Live preview and Save Edited Copy
 
 The middle column is a live preview: move any slider and the image
-re-renders (debounced, on a background thread). The `Before`/`After`
+re-renders (debounced, on a background thread). The adjustments are
+the same `Adjustments` cards as in the Preview window — `Levels`,
+`Curves`, `Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal`
+and `White balance` — and every one of them, curves included, is
+rendered into the saved copy and stored in its settings file. The
+`Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the
 zoom. Each open file keeps its own settings while the app runs —

@@ -29,6 +29,7 @@ Issue: https://github.com/NRC2021/densilume/issues/71
 
 from . import (
     color_balance,
+    curves,
     defect_repair,
     film_look,
     grain,
@@ -76,6 +77,7 @@ REGISTRY = {
         neutral,
         film_look,
         levels,
+        curves,
         color_balance,
         saturation,
         grain,

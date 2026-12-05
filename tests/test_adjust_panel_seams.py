@@ -121,7 +121,9 @@ class AdjustmentPanelSeamsTests(unittest.TestCase):
 
     def test_has_tool(self):
         self.assertTrue(self.panel.has_tool("levels"))
-        self.assertFalse(self.panel.has_tool("curves"))
+        # "curves" gained a panel tool with issue #78; retouch is the
+        # registered op that stays without one (the passthrough seam).
+        self.assertFalse(self.panel.has_tool("retouch"))
         self.assertFalse(self.panel.has_tool(FAKE_OP_ID))
 
     def test_focus_tool(self):
@@ -133,7 +135,7 @@ class AdjustmentPanelSeamsTests(unittest.TestCase):
             self.assertFalse(row.has_css_class("guide-focus"))
         for row in self.panel.tools["sharpen"].rows:
             self.assertTrue(row.has_css_class("guide-focus"))
-        self.assertFalse(self.panel.focus_tool("curves"))
+        self.assertFalse(self.panel.focus_tool("retouch"))
         for row in self.panel.tools["sharpen"].rows:
             self.assertTrue(row.has_css_class("guide-focus"))
 
