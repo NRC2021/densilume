@@ -11,6 +11,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Auto tone: automatic levels, curves and colour-cast removal**
+  (GitHub #79, PAR-12). New pure module `studio/auto.py` (stdlib + PIL):
+  per-channel percentile black and white points with a clip % (default
+  0.1 % at each end, 0–5 % accepted), a midtone gamma aimed at mid-grey
+  (the shared estimate held to 0.5–2.0), and cast removal by `grey_world`
+  (each channel's own gamma so the average colour is neutral) or
+  `white_patch` (the per-channel end points, one shared gamma). Presets
+  `neutral` (levels only), `punchy` (a gentle S curve) and `soft` (a
+  gentle contrast-reducing curve). The result is ordinary `levels` and
+  `curves` op params, never a hidden op: master-only levels where the
+  channels agree, `r`/`g`/`b` overrides where they differ. Auto measures
+  the image `levels` actually receives — the source rendered through
+  the recipe's ops before `levels` (`measurement_image`,
+  `auto_tone_for_recipe`) — so a white balance or film look is taken
+  into account. The `AdjustmentPanel` gains `Auto tone` rows: an `Auto`
+  button (greyed out with an explanation when there is no image),
+  `Auto style` (`Neutral` / `Punchy` / `Soft`) and `Auto cast removal`
+  (`Grey world` / `White patch`). One click writes the values into the
+  Levels and Curves cards and emits one change (one undo step). On a
+  synthetic cast image the residual cast on neutral patches is under 2
+  levels, and the clip % holds within ±0.05 % (`tests/test_auto.py`).
+  Shared helper `sync_source_button` in `studio/ui/tools/_common.py`.
+  Documented in `docs/USER_MANUAL.md`. (#79)
+
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
   (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at

@@ -455,10 +455,10 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the seven SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Film profile`, `Sharpen`, `Grain reduction`,
-`Smart Heal` (with `Heal sensitivity`) and `White balance` — in the
-order listed below.
+`Adjustments` opens with the `Auto tone` rows, then holds the seven
+SOFTWARE adjustments — the `Levels` card, the `Curves` card, `Film
+profile`, `Sharpen`, `Grain reduction`, `Smart Heal` (with `Heal
+sensitivity`) and `White balance` — in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -476,6 +476,52 @@ a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
+- `Auto tone` (`Sets Levels and Curves below from this image — edit
+  them afterwards`) — the `Auto` button sets the `Levels` and `Curves`
+  cards automatically in one click. Its tooltip reads `Set levels and
+  curves automatically: per-channel black and white points (0.1 %
+  clipped at each end), mid gamma and colour-cast removal. The values
+  stay editable in Levels and Curves`. It is not a hidden effect: the
+  values it computes land in the cards' own controls, where you can
+  check and change them, and one `Auto` click is one step for `Undo`
+  in the Edit pane. What it does:
+  - for each of R, G and B, it sets the black point and white point so
+    that 0.1 % of that channel's pixels are clipped at each end (where
+    the channels differ, they get their own `Red levels` / `Green
+    levels` / `Blue levels`; where all three agree, only the master
+    values are set);
+  - it sets `Mid gamma` so the picture's average comes out near
+    mid-grey, held between 0.5 and 2.0 so a deliberately dark or light
+    picture is only nudged;
+  - it removes a colour cast with the method chosen under `Auto cast
+    removal`: `Grey world` (the default — the picture's average colour
+    becomes neutral, so each channel gets its own mid gamma) or `White
+    patch` (the brightest and darkest parts become neutral; one mid
+    gamma for all three). The tooltip reads `Used by the next Auto
+    click. Grey world: the picture's average colour becomes neutral.
+    White patch: its brightest and darkest parts become neutral`;
+  - `Auto style` picks the `Master` curve it writes: `Neutral` (the
+    default — levels only, every curve straight), `Punchy` (a gentle S
+    curve for more contrast) or `Soft` (a gentle curve with less
+    contrast). Its tooltip reads `Used by the next Auto click. Neutral:
+    levels only. Punchy: adds a gentle S curve. Soft: adds a gentle
+    contrast-reducing curve`. `Auto` resets the `Red`, `Green` and
+    `Blue` curves to straight lines.
+
+  `Auto` measures the image the `Levels` card actually receives: the
+  picture after `White balance` and `Film profile`, which run before
+  levels. Changing `Auto style` or `Auto cast removal` changes nothing
+  until you click `Auto` again. With no image (no file open, or no
+  exposure with a preview selected) the button is greyed out and reads
+  `Auto tone needs an image: open a file or select an exposure with a
+  preview`. If the image cannot be measured, the row says `Auto tone
+  could not measure this image: …` and nothing changes. On a greyscale
+  file in the Edit pane, `Auto` measures the grey values and sets the
+  master levels only. The method is a plain statistical one — percentiles,
+  an average and a gamma — not a content-aware or learned model. In the
+  Preview window the per-channel values and the curve it writes follow
+  the two limitations described below (they show in the live preview,
+  but scans apply the master levels only).
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not
