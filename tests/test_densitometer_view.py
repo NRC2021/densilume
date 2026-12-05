@@ -112,10 +112,16 @@ class DensitometerViewTests(unittest.TestCase):
         retouch_notify = mock.patch.object(retouch_brush, "_notify")
         retouch_notify.start()
         self.addCleanup(retouch_notify.stop)
+        self._pages = []
         self.page = self._open(self.src)
         self._expand(self.page)
 
     def tearDown(self):
+        # Leave nothing scheduled: a late live render from one of these
+        # pages must not land in a later test's patched render_proxy.
+        for page in self._pages:
+            page._live.cancel()
+        self._pump(0.1)
         for path, data in self.bytes_before.items():
             self.assertEqual(path.read_bytes(), data, f"{path.name} was modified")
 
@@ -131,6 +137,7 @@ class DensitometerViewTests(unittest.TestCase):
 
     def _open(self, path):
         page = self.EditPage(presets_dir=self.preset_dir)
+        self._pages.append(page)
         page.open_files([str(path)])
         context = self.GLib.MainContext.default()
         deadline = time.time() + 5.0

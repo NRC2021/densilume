@@ -21,8 +21,9 @@ file's settings sidecar. They are file-specific (decision D4): copy,
 paste and presets never carry them.
 
 **Before** is the file as opened, **after** the current live render.
-Both are read at preview size — the same ``render_proxy`` reduction
-the live preview renders (long edge at most 1200 px) — so a point's two
+Both are read at preview size — ``render.proxy_image``, the reduction
+``render_proxy`` renders the live preview from (long edge at most
+1200 px) — so a point's two
 readings always cover the same part of the photo. All maths is in
 :mod:`studio.measure`.
 
@@ -295,7 +296,7 @@ class _Densitometer:
             self._before_source = None
             return None
         if base is not self._before_source:
-            self._before = render.render_proxy(base, Recipe())
+            self._before = render.proxy_image(base)
             self._before_source = base
         return self._before
 

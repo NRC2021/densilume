@@ -99,6 +99,17 @@ def render_proxy(image, recipe, max_edge=1200):
     The image is only reduced, never enlarged. Reduction happens on a new
     image before the recipe runs, so the source remains untouched.
     """
+    return render(proxy_image(image, max_edge), recipe)[0]
+
+
+def proxy_image(image, max_edge=1200):
+    """The unrendered preview-size image :func:`render_proxy` starts from.
+
+    ``image`` itself when it already fits, otherwise a NEW copy reduced
+    to ``max_edge`` pixels on its long edge (never enlarged). The
+    densitometer (issue #81) reads its "before" values from this, so
+    they sit on the same pixel grid as the live render.
+    """
     if not isinstance(image, Image.Image):
         raise ValueError(f"render_proxy needs a PIL image, got {image!r}")
     if isinstance(max_edge, bool) or not isinstance(max_edge, int) or max_edge < 1:
@@ -107,7 +118,7 @@ def render_proxy(image, recipe, max_edge=1200):
     if max(image.size) > max_edge:
         preview = image.copy()
         preview.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
-    return render(preview, recipe)[0]
+    return preview
 
 
 def _fused_luts(recipe):

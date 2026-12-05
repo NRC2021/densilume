@@ -466,6 +466,29 @@ class NeverRendersTests(unittest.TestCase):
         self.assertEqual(sha256(source), digest)
 
 
+class ProxyGridTests(unittest.TestCase):
+    def test_before_and_after_share_the_preview_grid(self):
+        """The view's "before" (proxy_image) is render_proxy's starting image."""
+        large = scene((1500, 900))
+        before = large.tobytes()
+        proxy = render_module.proxy_image(large)
+        self.assertEqual(proxy.size, (1200, 720))
+        self.assertEqual(
+            proxy.tobytes(), render_module.render_proxy(large, Recipe()).tobytes()
+        )
+        self.assertEqual(
+            render_module.render_proxy(large, Recipe(ops=[LEVELS])).size, proxy.size
+        )
+        self.assertEqual(large.tobytes(), before)
+        small = scene()
+        self.assertIs(render_module.proxy_image(small), small)
+        for bad in (None, "image"):
+            with self.assertRaises(ValueError):
+                render_module.proxy_image(bad)
+        with self.assertRaises(ValueError):
+            render_module.proxy_image(small, 0)
+
+
 class ScanPathTests(unittest.TestCase):
     def test_the_exposure_path_never_holds_the_op(self):
         """The frozen golden scan path is untouched (tests/test_exposure_golden.py)."""
