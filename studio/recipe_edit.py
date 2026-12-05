@@ -39,6 +39,17 @@ HISTORY_LIMIT = 100
 #: them out of every transfer.
 NON_TRANSFERABLE_OPS = ("retouch",)
 
+#: Params that stay behind when their op travels (issue #80, the same
+#: reasoning as decision D4): the ``neutral`` op's ``points`` mark spots
+#: in ONE image, so a copied white balance carries its gains only.
+NON_TRANSFERABLE_PARAMS = {"neutral": ("points",)}
+
+
+def _transferable(op):
+    """A deep copy of ``op`` without its :data:`NON_TRANSFERABLE_PARAMS`."""
+    dropped = NON_TRANSFERABLE_PARAMS.get(op["op"], ())
+    return {key: copy.deepcopy(value) for key, value in op.items() if key not in dropped}
+
 
 def pick_ops(recipe, op_ids=None) -> list:
     """Deep copies of the recipe's transferable ops, in canonical order.
@@ -48,7 +59,9 @@ def pick_ops(recipe, op_ids=None) -> list:
     anything else); ids the recipe lacks are skipped.
     :data:`NON_TRANSFERABLE_OPS` are
     never returned (decision D4): a recipe's strokes stay with its
-    image, so they cannot be copied onto another. The result is always
+    image, so they cannot be copied onto another; for the same reason
+    a ``neutral`` op travels without its ``points`` markers
+    (:data:`NON_TRANSFERABLE_PARAMS`, issue #80). The result is always
     deep-copied, so the caller may mutate it without touching the
     recipe.
     """
@@ -73,7 +86,7 @@ def pick_ops(recipe, op_ids=None) -> list:
     # Recipe construction already enforces CANONICAL_ORDER, so the
     # recipe's own order is the canonical order.
     return [
-        copy.deepcopy(op)
+        _transferable(op)
         for op in recipe.ops
         if (wanted is None or op["op"] in wanted)
         and op["op"] not in NON_TRANSFERABLE_OPS

@@ -589,6 +589,66 @@ def white_balance_gains(sample_rgb) -> tuple:
     return (luma / max(r, 1.0), luma / max(g, 1.0), luma / max(b, 1.0))
 
 
+#: The most neutral points :func:`neutral_point_gains` accepts (issue #80).
+MAX_NEUTRAL_POINTS = 4
+
+
+def neutral_point_gains(samples) -> tuple:
+    """(r, g, b) gains neutralising 1..4 sampled colours at once (issue #80).
+
+    Each sample ``s_i`` has the target :func:`white_balance_gains` uses
+    for one point: its own Rec.601 luma ``t_i``. Per channel ``c`` the
+    gain minimises the squared error ``sum_i (gain_c * s'_ic - t_i)^2``
+    with ``s'_ic = max(s_ic, 1)`` (the same floor ``white_balance_gains``
+    divides by). Setting the derivative to zero gives
+
+        gain_c = sum_i s'_ic * t_i / sum_i s'_ic ** 2
+               = sum_i w_ic * (t_i / s'_ic) / sum_i w_ic,   w_ic = s'_ic ** 2
+
+    i.e. a weighted mean of the one-point gains ``t_i / s'_ic``. With one
+    sample the weights cancel and the gain IS ``t / max(s_c, 1)`` —
+    exactly :func:`white_balance_gains`. That branch is taken literally
+    (the function returns ``white_balance_gains(sample)``) so the
+    one-point result is bit-identical, not merely equal up to rounding.
+    Because each one-point gain lies in 0..255 (``t <= 255``,
+    ``s' >= 1``), so does their weighted mean: the result always fits
+    the ``neutral`` op's 0..255 bounds. When every sample carries the
+    same per-channel cast (``s_ic = k_c * v_i``) all one-point gains
+    agree and every sample renders exactly neutral.
+
+    Raises ValueError on a non-sequence, a count outside 1..4, or any
+    sample :func:`white_balance_gains` itself would reject (wrong
+    length, non-numeric, negative, non-finite or all-zero).
+    """
+    try:
+        items = list(samples)
+    except TypeError:
+        raise ValueError(
+            f"samples must be a sequence of RGB samples, got {samples!r}"
+        ) from None
+    if not 1 <= len(items) <= MAX_NEUTRAL_POINTS:
+        raise ValueError(
+            f"samples must hold 1..{MAX_NEUTRAL_POINTS} RGB samples, got {len(items)}"
+        )
+    for item in items:
+        white_balance_gains(item)  # the same validation, per sample
+    items = [tuple(item) for item in items]
+    if len(items) == 1:
+        return white_balance_gains(items[0])
+    gains = []
+    for channel in range(3):
+        numerator = 0.0
+        denominator = 0.0
+        for item in items:
+            r, g, b = (float(value) for value in item)
+            luma = 0.299 * r + 0.587 * g + 0.114 * b
+            floored = max(float(item[channel]), 1.0)
+            numerator += floored * luma
+            denominator += floored * floored
+        gains.append(min(255.0, max(0.0, numerator / denominator)))
+    return tuple(gains)
+
+
 def apply_white_balance(image, gains) -> Image:
     """Per-channel multiply by ``gains`` = (r, g, b) floats, clamped.
 

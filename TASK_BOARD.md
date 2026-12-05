@@ -87,6 +87,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 |----|------|--------------|----------|--------|
 | ARC-01 | Proposed architecture (`ARCHITECTURE.md`) | Bulk Loader | Dmax | Parked indefinitely by approved ADR-0003 |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Dmax | Retained as learning record; no further review required under ADR-0003 |
+| PAR-13 | Multiple neutral points and black/white-point pipettes ([GitHub #80](https://github.com/NRC2021/densilume/issues/80)) | Claude Opus 5.5 for River | Luz | Branch `feat/issue-80-neutral-points` pushed; PR not opened yet. `neutral` v1 + additive `points`; least-squares gains (one point = `white_balance_gains`, bit-identical); `Add Point` markers (move/remove); `Pick Black Point` / `Pick White Point` set per-channel levels; sampling after the ops before each target op (`studio/pipettes.py`); golden untouched; `tests/test_neutral_points.py` |
 | RES-07 | Combined professional feature baseline, triaged ([research/combined_feature_baseline.md](research/combined_feature_baseline.md)) | Owner-supplied external draft; Lab triage | Dmax | Reference record; owner-adjudicated 2026-11-30 (RAW = HARDWARE-GATED, calibration = PLANNED); no implementation authorized (ADR-0003, ADR-0005) |
 
 ## Backlog
