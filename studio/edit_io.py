@@ -32,9 +32,8 @@ from typing import Callable
 
 from .recipe import (
     Recipe,
-    keep_unreadable_sidecar,
     load_sidecar,
-    save_sidecar,
+    save_sidecar_with_backup,
     source_from_file,
 )
 from .recipe_edit import merge_ops
@@ -148,10 +147,10 @@ def save_edit(src, recipe, render_file=None) -> dict:
     2. ``out = edited_output_path(src)`` (never an existing file);
     3. ``render_file(src, saved, out, depth=saved.output["depth"])``;
     4. only when the render succeeded, write the sidecar
-       (``recipe.save_sidecar``). A sidecar this build cannot read is
-       first kept as ``<src>.densilume.unreadable-<n>.json``
-       (``recipe.keep_unreadable_sidecar``, issue #144), and
-       ``message`` says so.
+       (``recipe.save_sidecar_with_backup``). A sidecar this build
+       cannot read is kept as ``<src>.densilume.unreadable-<n>.json``
+       once the new one is written (issue #144), and ``message`` says
+       so; if the write fails, the old sidecar stays where it was.
 
     Returns ``{"ok", "render", "sidecar", "message"}``: ``render`` is the
     new file's path (``None`` when no render was written), ``sidecar``
@@ -189,8 +188,7 @@ def save_edit(src, recipe, render_file=None) -> dict:
             )
             return {"ok": False, "render": None, "sidecar": None, "message": message}
         render_name = str(out)
-        backup = keep_unreadable_sidecar(src)
-        sidecar = save_sidecar(saved, src)
+        sidecar, backup = save_sidecar_with_backup(saved, src)
         notes = []
         note = result.get("error") if isinstance(result, dict) else None
         if note:

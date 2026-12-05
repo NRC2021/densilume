@@ -380,8 +380,8 @@ def find_sidecar(image_path):
     return None
 
 
-#: Where :func:`keep_unreadable_sidecar` moves a sidecar this build
-#: cannot read: ``<capture>`` + this, with ``{n}`` the first free 1, 2, …
+#: Where a sidecar this build cannot read is kept (issue #144):
+#: ``<capture>`` + this, with ``{n}`` the first free 1, 2, …
 UNREADABLE_SUFFIX = ".densilume.unreadable-{n}.json"
 
 
@@ -396,30 +396,24 @@ def unreadable_backup_path(capture_path):
         n += 1
 
 
-def keep_unreadable_sidecar(capture_path):
-    """Move ``capture_path``'s own sidecar aside when this build cannot read it.
-
-    A sidecar can fail :func:`load` because it was written by a NEWER
-    build (an op id or op version this one does not have) or was edited
-    by hand. Replacing it would destroy those settings, so before a
-    writer replaces it, its bytes are copied to the first free
-    ``<capture>.densilume.unreadable-<n>.json`` (exclusive create: an
-    earlier backup is never overwritten) and only then removed (issue
-    #144).
-
-    Returns the backup Path, or None when there is nothing to keep (no
-    sidecar, or a readable one). Raises OSError when the bytes cannot be
-    kept: the caller must then NOT write the sidecar. The capture is
-    never opened.
-    """
-    target = sidecar_path(capture_path)
+def _is_unreadable(target):
+    """True when ``target`` is an existing file :func:`load` rejects."""
     if not target.is_file():
-        return None
+        return False
     try:
         load(target)
-        return None
+        return False
     except (OSError, ValueError, TypeError):
-        pass  # unreadable: keep its bytes below
+        return True
+
+
+def _copy_to_backup(target, capture_path):
+    """Copy ``target``'s bytes to the first free backup path; return it.
+
+    Exclusive create, so an earlier backup is never overwritten; a
+    half-written copy is removed. ``target`` itself is left in place.
+    Raises OSError when the bytes cannot be copied.
+    """
     data = target.read_bytes()
     while True:
         backup = unreadable_backup_path(capture_path)
@@ -433,24 +427,50 @@ def keep_unreadable_sidecar(capture_path):
         except BaseException:
             backup.unlink(missing_ok=True)  # no half-written backup
             raise
-        break
-    target.unlink()
-    return backup
+        return backup
+
+
+def save_sidecar_with_backup(recipe, capture_path):
+    """Write ``recipe`` beside ``capture_path``; return ``(sidecar, backup)``.
+
+    A sidecar can fail :func:`load` because it was written by a NEWER
+    build (an op id or op version this one does not have) or was edited
+    by hand. Replacing it would destroy those settings (issue #144), so:
+
+    1. its bytes are first copied to the first free
+       ``<capture>.densilume.unreadable-<n>.json`` (``backup``); if that
+       copy cannot be made, OSError is raised and nothing is written;
+    2. the new sidecar is written atomically (:func:`save`). Only that
+       completed write replaces the original;
+    3. if the write fails, the copy is removed again and the error
+       re-raised: the original stays where it was, untouched, and a
+       retry does not pile up duplicate copies.
+
+    ``backup`` is None when there was nothing to keep (no sidecar, or
+    a readable one). The capture itself is never opened for writing.
+    """
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"save_sidecar needs a Recipe, got {recipe!r}")
+    target = sidecar_path(capture_path)
+    if not _is_unreadable(target):
+        return save(recipe, target), None
+    backup = _copy_to_backup(target, capture_path)
+    try:
+        save(recipe, target)
+    except BaseException:
+        backup.unlink(missing_ok=True)  # the original is still in place
+        raise
+    return target, backup
 
 
 def save_sidecar(recipe, capture_path):
     """Write ``recipe`` beside ``capture_path``; return the sidecar Path.
 
     A NEW ``.json`` file: the capture itself is never opened for writing.
-    An existing sidecar this build cannot read is first kept aside by
-    :func:`keep_unreadable_sidecar` (issue #144), so no writer ever
-    destroys settings it could not read. Callers that report the backup
-    call that function themselves first; here it then finds nothing.
+    An existing sidecar this build cannot read is kept, never destroyed
+    (:func:`save_sidecar_with_backup`, issue #144).
     """
-    if not isinstance(recipe, Recipe):
-        raise ValueError(f"save_sidecar needs a Recipe, got {recipe!r}")
-    keep_unreadable_sidecar(capture_path)
-    return save(recipe, sidecar_path(capture_path))
+    return save_sidecar_with_backup(recipe, capture_path)[0]
 
 
 def load_sidecar(image_path):

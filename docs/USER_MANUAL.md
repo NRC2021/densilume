@@ -780,13 +780,15 @@ A settings file can hold a tool, or a newer version of a tool, that
 this version of Densilume does not have — for example one saved by a
 newer version on another computer — or it may have been edited by
 hand. This version cannot read it, so it opens the capture with
-default settings. It never throws that file away (GitHub #144): before
-any save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
-`Apply Preset to All Files…` or a scan), the file is moved, byte for
-byte, to `<capture>.densilume.unreadable-<n>.json` beside the capture
+default settings. It never throws that file away (GitHub #144): when
+a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
+`Apply Preset to All Files…` or a scan), the file is kept, byte for
+byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
 (`-1`, or the next free number: an earlier kept file is never
-replaced). The save then writes the new settings as usual, and its
-confirmation names the kept file. To go back to the old settings, open
+replaced), and the save's confirmation names the kept file. The old
+file is only replaced once the new settings have been written; if the
+save fails, the old file stays exactly where it was and no kept copy
+is left behind. To go back to the old settings, open
 the capture in the version that wrote them, or rename the kept file
 back to `<capture>.densilume.json`. If the old file cannot be kept
 (for example the folder is read-only), nothing is written and the save

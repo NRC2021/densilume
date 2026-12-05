@@ -3,8 +3,10 @@
 ``recipe.load`` rejects an unknown op id and an op version this build does
 not implement, so a sidecar written by a NEWER build (or edited by hand)
 looks unreadable to an older one. Before #144 every writer then replaced
-it. Now ``recipe.keep_unreadable_sidecar`` moves its bytes to the first
-free ``<capture>.densilume.unreadable-<n>.json`` before any write, and the
+it. Now ``recipe.save_sidecar_with_backup`` copies its bytes to the first
+free ``<capture>.densilume.unreadable-<n>.json``, and only a completed
+write of the new sidecar replaces the original (a failed write removes
+the copy and leaves the original in place). The
 Preview window's ``Save Settings to Capture`` and the Edit pane's
 ``Save Edited Copy`` toasts name that file. A readable sidecar saves
 exactly as before. ``Save Settings to Capture`` also keeps the existing
@@ -69,7 +71,7 @@ def write_raw_sidecar(capture, data):
 
 
 class KeepUnreadableSidecarTests(unittest.TestCase):
-    """The pure helper and the ``save_sidecar`` guard (``studio/recipe.py``)."""
+    """``save_sidecar_with_backup`` / ``save_sidecar`` (``studio/recipe.py``)."""
 
     def setUp(self):
         self.tmp = make_scratch_dir()
@@ -83,30 +85,40 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
     def backup(self, n):
         return self.tmp / f"frame.tiff.densilume.unreadable-{n}.json"
 
-    def test_unknown_op_sidecar_is_moved_with_identical_bytes(self):
+    def backups(self):
+        return sorted(self.tmp.glob("*.unreadable-*"))
+
+    def save(self, ops=(LEVELS,)):
+        return recipe_module.save_sidecar_with_backup(
+            Recipe(ops=list(ops)), self.capture
+        )
+
+    def test_unknown_op_sidecar_is_kept_with_identical_bytes(self):
         sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
-        kept = recipe_module.keep_unreadable_sidecar(self.capture)
+        written, kept = self.save()
+        self.assertEqual(written, sidecar)
         self.assertEqual(kept, self.backup(1))
         self.assertEqual(kept.read_bytes(), data)
-        self.assertFalse(sidecar.exists())
+        self.assertEqual(recipe_module.load(sidecar).ops, [LEVELS])
+        self.assertEqual(self.backups(), [self.backup(1)])
 
-    def test_newer_op_version_sidecar_is_moved_with_identical_bytes(self):
+    def test_newer_op_version_sidecar_is_kept_with_identical_bytes(self):
         _sidecar, data = write_raw_sidecar(self.capture, NEWER_VERSION_SIDECAR)
-        kept = recipe_module.keep_unreadable_sidecar(self.capture)
+        _written, kept = self.save()
         self.assertEqual(kept.read_bytes(), data)
 
-    def test_readable_or_missing_sidecar_is_left_alone(self):
-        self.assertIsNone(recipe_module.keep_unreadable_sidecar(self.capture))
-        sidecar = recipe_module.save_sidecar(Recipe(ops=[LEVELS]), self.capture)
-        data = sidecar.read_bytes()
-        self.assertIsNone(recipe_module.keep_unreadable_sidecar(self.capture))
-        self.assertEqual(sidecar.read_bytes(), data)
-        self.assertEqual(list(self.tmp.glob("*.unreadable-*")), [])
+    def test_readable_or_missing_sidecar_is_replaced_with_no_backup(self):
+        _written, kept = self.save(ops=[])
+        self.assertIsNone(kept)
+        written, kept = self.save()
+        self.assertIsNone(kept)
+        self.assertEqual(recipe_module.load(written).ops, [LEVELS])
+        self.assertEqual(self.backups(), [])
 
     def test_an_earlier_backup_is_never_overwritten(self):
         self.backup(1).write_text("earlier backup", encoding="utf-8")
         _sidecar, data = write_raw_sidecar(self.capture, "{not json")
-        kept = recipe_module.keep_unreadable_sidecar(self.capture)
+        _written, kept = self.save()
         self.assertEqual(kept, self.backup(2))
         self.assertEqual(kept.read_bytes(), data)
         self.assertEqual(self.backup(1).read_text(encoding="utf-8"), "earlier backup")
@@ -116,6 +128,28 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
         written = recipe_module.save_sidecar(Recipe(ops=[LEVELS]), self.capture)
         self.assertEqual(recipe_module.load(written).ops, [LEVELS])
         self.assertEqual(self.backup(1).read_bytes(), data)
+
+    def test_a_failed_write_leaves_the_original_and_no_backup(self):
+        # The original is only replaced once the new sidecar is written;
+        # until then the copy is removed again, so retries add nothing.
+        sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
+        with mock.patch.object(
+            recipe_module, "save", side_effect=OSError(28, "No space left on device")
+        ):
+            for _attempt in range(3):
+                with self.assertRaises(OSError):
+                    self.save()
+        self.assertEqual(sidecar.read_bytes(), data)
+        self.assertEqual(self.backups(), [])
+
+    def test_a_write_that_fails_on_disk_leaves_the_original(self):
+        # The real ``save`` failing (its temp path is a folder), not a mock.
+        sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
+        (self.tmp / (sidecar.name + ".tmp")).mkdir()
+        with self.assertRaises(OSError):
+            self.save()
+        self.assertEqual(sidecar.read_bytes(), data)
+        self.assertEqual(self.backups(), [])
 
     def test_a_backup_that_cannot_be_written_refuses_the_save(self):
         sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
@@ -130,7 +164,7 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 recipe_module.save_sidecar(Recipe(ops=[LEVELS]), self.capture)
         self.assertEqual(sidecar.read_bytes(), data)  # untouched
-        self.assertEqual(list(self.tmp.glob("*.unreadable-*")), [])
+        self.assertEqual(self.backups(), [])
 
     def test_a_half_written_backup_is_removed_and_the_sidecar_kept(self):
         sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
@@ -158,17 +192,18 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
 
         with mock.patch("builtins.open", full_disk_open):
             with self.assertRaises(OSError):
-                recipe_module.keep_unreadable_sidecar(self.capture)
+                self.save()
         self.assertEqual(sidecar.read_bytes(), data)
-        self.assertEqual(list(self.tmp.glob("*.unreadable-*")), [])
+        self.assertEqual(self.backups(), [])
 
     def test_bad_arguments_raise_value_error_and_keep_nothing(self):
         _sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
         with self.assertRaises(ValueError):
             recipe_module.save_sidecar({"ops": []}, self.capture)
         with self.assertRaises(ValueError):
-            recipe_module.keep_unreadable_sidecar("")
+            recipe_module.save_sidecar_with_backup(Recipe(), "")
         self.assertEqual(recipe_module.sidecar_path(self.capture).read_bytes(), data)
+        self.assertEqual(self.backups(), [])
 
 
 class EditPaneSaveTests(unittest.TestCase):
@@ -227,6 +262,15 @@ class EditPaneSaveTests(unittest.TestCase):
                 backup="scan.tiff.densilume.unreadable-1.json"
             ),
         )
+
+    def test_a_failed_sidecar_write_leaves_the_unreadable_sidecar_in_place(self):
+        sidecar, data = write_raw_sidecar(self.src, UNKNOWN_OP_SIDECAR)
+        with mock.patch.object(recipe_module, "save", side_effect=OSError("disk full")):
+            result = self.save()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["message"], "disk full")
+        self.assertEqual(sidecar.read_bytes(), data)
+        self.assertEqual(list(self.tmp.glob("*.unreadable-*")), [])
 
     def test_a_failed_render_leaves_the_unreadable_sidecar_in_place(self):
         sidecar, data = write_raw_sidecar(self.src, UNKNOWN_OP_SIDECAR)
@@ -311,6 +355,18 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
 
     def test_newer_op_version_sidecar_survives_save_settings_to_capture(self):
         self.check_kept(NEWER_VERSION_SIDECAR)
+
+    def test_a_failed_write_leaves_the_unreadable_sidecar_in_place(self):
+        capture = write_capture(self.tmp / "full.tiff")
+        sidecar, data = write_raw_sidecar(capture, UNKNOWN_OP_SIDECAR)
+        window = self.make_window()
+
+        with mock.patch.object(recipe_module, "save", side_effect=OSError("disk full")):
+            toasts = self.save(window, capture, sharpen=2.0)
+
+        self.assertEqual(toasts, ["Settings could not be saved: disk full"])
+        self.assertEqual(sidecar.read_bytes(), data)
+        self.assertEqual(list(self.tmp.glob("*.unreadable-*")), [])
 
     def test_the_existing_output_block_is_kept(self):
         capture = write_capture(self.tmp / "deep.tiff")

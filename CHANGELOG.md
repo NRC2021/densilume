@@ -454,11 +454,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (GitHub #144). `recipe.load` rejects an op id or an op version this
   build does not have, so a sidecar written by a newer build (or edited
   by hand) looked unreadable, and the next save replaced it. Now
-  `recipe.keep_unreadable_sidecar()` moves it, byte for byte, to the
-  first free `<capture>.densilume.unreadable-<n>.json` before any write
-  (exclusive create, so an earlier kept file is never replaced; if it
-  cannot be kept, nothing is written and the save reports why).
-  `recipe.save_sidecar()` does this itself, so every writer is covered:
+  `recipe.save_sidecar_with_backup()` copies it, byte for byte, to the
+  first free `<capture>.densilume.unreadable-<n>.json` (exclusive
+  create, so an earlier kept file is never replaced; if it cannot be
+  kept, nothing is written and the save reports why), and only a
+  completed write of the new settings replaces the original. If that
+  write fails, the copy is removed again and the original stays where
+  it was, so a failed save loses nothing and a retry adds no duplicate.
+  `recipe.save_sidecar()` goes through it, so every writer is covered:
   `Save Settings to Capture`, `Save Edited Copy`, `Apply Preset to All
   Files…`, scan jobs and the raw archive's re-edit. The two interactive
   saves name the kept file in their confirmation (`— the settings file
@@ -470,7 +473,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unavailable … writing the 8-bit path instead" fallback it used to
   drop. A readable sidecar saves exactly as before. `studio/recipe.py`
   (new helpers only), `studio/edit_io.py`, `studio/ui/preview_window.py`
-  and `studio/ui/edit_page.py`; 19 new tests in
+  and `studio/ui/edit_page.py`; 23 new tests in
   `tests/test_sidecar_keep.py`, and the #141 test that pinned the old
   overwrite now checks the kept file. Golden test untouched.
 

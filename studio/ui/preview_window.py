@@ -481,9 +481,9 @@ def _existing_sidecar_recipe(capture):
 
     Only the exact file Save Settings to Capture would replace is read
     (not :func:`studio.recipe.find_sidecar`'s fallbacks). A missing or
-    unreadable sidecar gives None. An unreadable one is then kept aside
-    (``recipe.keep_unreadable_sidecar``) before the save, never
-    overwritten (issue #144).
+    unreadable sidecar gives None. An unreadable one is then kept as a
+    backup by ``recipe.save_sidecar_with_backup``, never overwritten
+    (issue #144).
     """
     try:
         path = recipe.sidecar_path(capture)
@@ -2017,9 +2017,8 @@ class PreviewWindow(Adw.Window):
             if existing is not None:
                 kept = _kept_labels(rec, existing)
                 rec = _with_kept_ops(rec, existing)
-            kept_as = recipe.keep_unreadable_sidecar(capture)
+            _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
             backup = kept_as.name if kept_as is not None else None
-            recipe.save_sidecar(rec, capture)
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
