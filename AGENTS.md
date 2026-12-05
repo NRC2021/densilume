@@ -320,8 +320,19 @@ request their review. A PR opened by `LRobles917` goes to `NRC2021`; a PR opened
   is not a draft. A draft is not assigned. Assign it at the moment it leaves draft.
 - **Opening a finished PR:** pass the reviewer at creation:
   `gh pr create ... --assignee <other> --reviewer <other>`.
-- **Finishing a draft:** `gh pr ready <N>`, then
-  `gh pr edit <N> --add-assignee <other> --add-reviewer <other>`.
+- **Finishing a draft:** `gh pr ready <N>`, then assign and request the review through the
+  REST API:
+
+  ```bash
+  gh api -X POST repos/NRC2021/densilume/issues/<N>/assignees -f 'assignees[]=<other>'
+  gh api -X POST repos/NRC2021/densilume/pulls/<N>/requested_reviewers -f 'reviewers[]=<other>'
+  ```
+
+  Don't use `gh pr edit` for this. On the project host's `gh` (2.46) every `gh pr edit` fails
+  with `GraphQL: Projects (classic) is being deprecated …`, because it queries the retired
+  Projects (classic) API. The REST calls above do the same job without that query. The same
+  applies to any other `gh pr edit` change, such as retargeting a PR's base:
+  `gh api -X PATCH repos/NRC2021/densilume/pulls/<N> -f base=main`.
 - **Confirm it took:** `gh pr view <N> --json assignees,reviewRequests`. If the assignment
   fails (for example on a 403), report it and don't work around it with another token.
 - If the PR author is neither co-owner, don't guess. Ask a co-owner who should review it.
