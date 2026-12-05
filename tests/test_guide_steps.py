@@ -130,7 +130,8 @@ class StepModelTests(unittest.TestCase):
                 "negative": ("invert",),
                 "balance": ("neutral", "film_look"),
                 "tone": ("levels", "curves"),
-                "colour": ("color",),
+                # The real colour ops since issue #82 (was a placeholder).
+                "colour": ("color_balance", "saturation"),
                 "local_contrast": ("adaptive_contrast",),
                 "grain": ("grain",),
                 "sharpen": ("sharpen",),

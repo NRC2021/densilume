@@ -111,6 +111,8 @@ densilume/
 │       ├── preview_window.py    # SilverFast-style preview window (issue #55)
 │       ├── preview_canvas.py    # mm-space canvas: Draw/Pan/Pick tools
 │       ├── histogram_widget.py  # Histogram + levels markers
+│       ├── tools/               # Adjustments panel tools, one op each (issue #73)
+│       │   └── _common.py       # Tool base class: ALL behaviour shared by 2+ tools (rule below)
 │       ├── style.css            # Shared stylesheet (issue #56)
 │       └── recovery_options.py  # Shared "Recovery" settings group (issue #2)
 ├── docs/
@@ -127,6 +129,12 @@ densilume/
 ├── TASK_BOARD.md
 └── ROADMAP.md
 ```
+
+**Rule: shared tool behaviour lives in `studio/ui/tools/_common.py`.** When two or more
+Adjustments panel tools need the same behaviour, put it on the `Tool` base class (or a
+helper) in `_common.py` and have each tool call it. Do not copy it from one tool into
+another. Reviews reject the copy. (Set by Luz in the PR #153 review; the first case is
+`Tool._lock_rows`, which greys out a colour tool on a one-channel grey file.)
 
 ## Tool locations (persisted)
 
@@ -297,6 +305,11 @@ documentation typo follows it exactly as a release does.
   a direct written instruction naming it (e.g. `merge #139`), or a documented standing
   answer covering a named class of PR. What does **not** count: green CI, silence, no
   reply, or approval of a *plan* — a plan authorises the work, not the merge.
+- **Squash merges only.** The repository allows only squash merging (merge commits and
+  rebase merging are switched off, 2026-12-05), and a squash commit takes the PR's title
+  and description. So write the PR title in the commit-message form
+  (`type: description (issue #N)`) and keep the description accurate: it becomes the
+  commit message on `main`.
 - **With recorded approval** you may perform the merge yourself. The approval must be
   **visible on the PR** or in the run record, not merely in a conversation that later
   disappears.
