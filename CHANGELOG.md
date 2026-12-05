@@ -11,12 +11,102 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Global colour: colour balance by tonal range, saturation and
+  vibrance** (GitHub #82, PAR-15). Two new ops, both version 1, both
+  cross-channel (no `lut()`), so `studio.render` runs them through
+  `apply_pil` at 8-bit. `color_balance`: shadows, midtones and
+  highlights each take cyan–red, magenta–green and yellow–blue offsets
+  (−100..100) over smooth luminance windows (`(1 − t)²`, `4t(1 − t)`,
+  `t²`), so a full shadow shift leaves white untouched; `preserve
+  luminosity` (default on) projects each shift onto the Rec.601
+  constant-luminance plane. `saturation`: `S' = S × (1 + saturation +
+  vibrance × (1 − S))`, done in RGB space so the hue and the largest
+  channel are kept and neutral greys stay exactly grey; it runs per
+  band through `PIL.ImageMath` (about 0.05 s on a 1200 px proxy, ten
+  times faster than the first per-pixel loop). Panel tools `Colour
+  balance` (three cards, nine sliders and `Preserve luminosity`) and
+  `Saturation`/`Vibrance`, in the Preview window and the Edit pane; on
+  a greyscale file in the Edit pane both are greyed out, with a tooltip
+  saying why. The Guide's `Adjust the colour` step now focuses them
+  (it pointed at a placeholder op id). In the Preview window they show
+  in the live preview and are saved by `Save Settings to Capture`, but
+  scans from that window do not apply them yet (PAR-30, #88), and the
+  toasts say so. The op and panel work was started by a worker agent
+  (model mimo-v2.6-flash) and finished here. 38 tests in
+  `tests/test_color_ops.py`, which now also imports cleanly without
+  GTK (the venv test run). Documented in `docs/USER_MANUAL.md`.
+
+- **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
+  installs the pinned Ruff 0.17.6 standalone binary user-locally
+  (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at
+  `~/.local/bin/ruff`). There is no pip and no sudo; the script checks
+  the download's SHA-256, refuses a mismatch, and does nothing when
+  that version is already installed. `scripts/lint.sh` runs CI's exact
+  lint (`ruff check --select E9,F401,F821,F823 studio/ tests/`) and warns
+  when the installed ruff is not the pinned version. CI now
+  pins the same Ruff version. Ruff is MIT and development-only; its
+  licence note is in `docs/LEGAL_COMPLIANCE.md`.
+
+- **Per-channel levels, histogram views and clipping indicators**
+  (GitHub #77, PAR-10). The `levels` op gains optional `r`/`g`/`b`
+  overrides, each `[black, mid, white]` (absent or `None` means the
+  channel follows the master values). The op stays version 1, and the
+  new params are additive with identity defaults, so a master-only
+  recipe renders byte-identically to before (golden test untouched;
+  pinned again on all 256 inputs). Levels on R alone leave G and B
+  byte-identical. The Levels card gains `Channel:` (`RGB` / `R` / `G` /
+  `B` / `Luma`), a `Stacked` view, numeric `Black point` / `Mid gamma`
+  / `White point` rows, per-channel `Red levels` / `Green levels` /
+  `Blue levels` rows with `Use master levels`, and a `Show clipping`
+  toggle that marks the pixels the live preview clips (red at 0, blue
+  at 255) in both the Preview window and the Edit pane. Display only:
+  no saved file carries the marks (`levels.clipping_mask`,
+  `levels.overlay_clipping`, `AdjustmentPanel.decorate_live_result`).
+  **Preview window:** an exposure stores one shared set of levels, so
+  per-channel values show in the live preview but scans apply the
+  master values only. `Load Settings from Capture…` names them as
+  `per-channel levels`, and `Save Settings to Capture` saves the
+  window's R/G/B values and keeps those already in the capture's
+  sidecar for channels the window leaves on the master values (the
+  #141 seam, extended). In the Edit pane the Levels histogram now shows
+  the open file, and on a greyscale (`L`) file the view stays on `RGB`
+  with the per-channel rows hidden, since a grey file cannot render
+  per-channel levels. Documented in `docs/USER_MANUAL.md`.
+  Suite 1090 OK. (#77)
+
 - **Parity round 2 preparation (PAR-10..36):** the shared op-parameter
   schema gains `bool` and `points` kinds (bool rejects ints; points are
   lists of numbered entries with entry-count bounds), the canonical op
   order gains the tone/colour slots and a measurement-only
   `densitometer` slot, and the registry tests are future-proofed so the
   new ops can register without touching the pinned legacy fixtures.
+
+- **Tone curves, master and R/G/B** (GitHub #78, PAR-11). New `curves`
+  op (`studio/ops/curves.py`): four independent gradation curves —
+  `master` plus `r`/`g`/`b` — through control points `[in, out]`,
+  interpolated with a Fritsch–Carlson monotone cubic (monotone points
+  give a monotone curve with no overshoot) and sampled to 256 entries
+  per channel, so the op joins the render engine's fused LUT run
+  (render equals sequential application within 0.5 LSB). The
+  colour-channel curves apply first and the `Master` curve last. The
+  default is identity, and so is any curve whose points all sit on the
+  straight-through diagonal. The `AdjustmentPanel` gains a `Curves`
+  card (new `studio/ui/tools/curves_panel.py`): a curve drawn over the
+  live histogram — `Curves — click the curve to add, drag to move,
+  right-click to delete` — with a `Channel` dropdown (`Master`, `Red`,
+  `Green`, `Blue`), a `Preset` dropdown (`Linear`, `Light S`, `Strong
+  S`) and `In` / `Out` entries for the selected point. 55 new tests
+  (`tests/test_curves.py`). **Known limitation:** a curve takes effect
+  in the Edit pane only. The Preview window shows the card and the
+  curve in the live preview, but an exposure cannot store a curve yet,
+  so it is not applied to the scan and is cleared when another exposure
+  is selected; the other cards keep working (the #141 seam). `Save Settings to
+  Capture` saves the curve, and says scans from the window do not apply
+  it. In the Edit pane the Levels/Curves histograms now show the open
+  file, and on a greyscale (`L`) file `Channel` is locked to `Master`
+  (its tooltip says why), since a grey file cannot render per-channel
+  curves; curve points keep whole-number `In` values. The scan
+  path learns non-legacy ops with PAR-30 (#88). (#78)
 
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
@@ -385,6 +475,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Preview window: adjustment tools outside the original six no longer
+  raise in the exposure-settings seam** (GitHub #141). The window writes
+  the Adjustments panel's recipe back into the selected exposure through
+  `recipe.exposure_settings_from_recipe()` and reads a saved sidecar
+  through `recipe.recipe_to_exposure()`; both raise `ValueError` for any
+  op outside `defect_repair`, `neutral`, `film_look`, `levels`, `grain`
+  and `sharpen`, so a panel carrying an op the exposure dict cannot
+  express broke on every slider move, and a valid sidecar holding one
+  was reported as unreadable. The window now builds the exposure dict
+  from the six legacy ops and ignores the rest (new
+  `_legacy_exposure_recipe()` in `studio/ui/preview_window.py`): a
+  legacy-only recipe behaves exactly as before, and the live preview
+  still renders the whole recipe. A sidecar that holds such a tool now
+  loads its legacy settings, and the toast names what was left out:
+  `Settings loaded from <name> — not applied in this window: <tools>`
+  (documented in `docs/USER_MANUAL.md`). `Save Settings to Capture` no
+  longer overwrites such tools: ops in the capture's existing sidecar
+  that the window cannot express (e.g. Edit-pane retouch strokes) are
+  carried into the new sidecar, and the toast names them:
+  `Settings saved beside <name> — kept from the existing settings:
+  <tools>`. The saved file also holds the tools drawn in the window's
+  Adjustments panel that an exposure cannot store (for example a
+  curve), so they reach the Edit pane; the panel's version wins over
+  the same tool in the old file, and the toast adds `— saved but not
+  applied to scans from this window: <tools>`. Until the fused scan seam lands
+  (PAR-30, #88) a scanned `_adjusted` file applies the legacy six only,
+  and no status line claims otherwise. `studio/recipe.py`, the scan path
+  and the golden test are untouched; 23 new tests
+  (`tests/test_preview_seam.py`), suite 1037 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
 
 ### Governance

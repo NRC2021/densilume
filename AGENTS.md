@@ -16,9 +16,28 @@
 
 | Role | Who | Authority |
 |---|---|---|
-| **River / Luz** | Account owner (human) | Ultimate authority; owns the repo and the GitHub account |
-| **Dmax** | Project agent (AI coordinator) | Day-to-day implementation, task board, review, merges. Writes commits, but **every commit is authored by the human** — see Git conventions |
+| **River** (`NRC2021`) | Co-owner (human) | Ultimate authority, shared with Luz. The repository lives under River's GitHub account. Business-logic lead |
+| **Luz** (`LRobles917`) | Co-owner (human) | Ultimate authority, shared with River. Code lead |
+| **Dmax** | Project agent (AI coordinator) | Day-to-day implementation, task board, review, merges. Writes commits, but **every commit is authored by a human co-owner** — see Git conventions |
 | **Specialist agents** | Subagents | Research, testing, specific deliverables |
+
+### The co-owners
+
+River and Luz are **two different people** and **equal co-owners**. Older documents write
+"River / Luz" as though it were one person. Read that as "the co-owners". Either co-owner
+can authorize work, answer a question or approve a merge (see Merge policy). Their
+strengths differ, so send a question to the person best placed to answer it:
+
+- **River is the business-logic lead.** Ask River about product behaviour and scope: what a
+  feature should do, who it is for, how a workflow should feel, priorities and trade-offs,
+  and whether a result is right for a photographer.
+- **Luz is the code lead.** Ask Luz about how things are built: architecture, module
+  boundaries, the op registry and recipe schema, test strategy, tooling, CI, and code-level
+  trade-offs.
+
+When a question spans both (a feature whose behaviour and design are both open), say so
+and address both. Nobody is limited to their area: this guidance only tells you where to
+ask first. It does not limit what either co-owner may decide.
 
 Role charters live in `AGENTS/`: `AGENTS/dmax.md` (Dmax),
 `AGENTS/bulk-loader.md` (Bulk Loader — retired coordinator persona), and
@@ -206,6 +225,15 @@ python3 -m unittest discover -s tests -v
 /home/river/.venvs/filmscan/bin/python -m pytest tests/ -q
 ```
 
+Lint exactly as CI does before pushing (GitHub #146). Ruff is not
+pip-installed: `scripts/install_ruff.sh` fetches the pinned standalone
+release, checks its SHA-256 and installs it to `~/.local/bin/ruff`
+(user-local, idempotent); CI pins the same version.
+```bash
+scripts/install_ruff.sh   # once per machine
+scripts/lint.sh           # ruff check --select E9,F401,F821,F823 studio/ tests/
+```
+
 Note: the venv lacks PyGObject, so GUI-wiring tests (GitHub #3,
 `tests/test_settings.py`) skip under venv pytest and run under system
 `python3`. User settings persist at
@@ -215,10 +243,17 @@ the GUI to defaults.
 ## Git conventions
 
 - Git is at `~/.local/bin/git`
-- **Commit as the actual GitHub user — never as a persona.** Author is
-  `Luz <47083086+LRobles917@users.noreply.github.com>`, the account's
-  verified noreply address, so GitHub links the commit to the account.
-  Agent names (`Dmax`, `Boss Pickle`, `Big Pickle`) were an early
+- **Commit as the actual GitHub user — never as a persona.** The author
+  is the co-owner you are working for, which is the account your `gh`
+  session runs as (`gh api user --jq .login`). Use that co-owner's
+  verified noreply address, so GitHub links the commit to their account:
+
+  | Co-owner | Commit author |
+  |---|---|
+  | Luz | `Luz <47083086+LRobles917@users.noreply.github.com>` |
+  | River | `River <142902581+NRC2021@users.noreply.github.com>` |
+
+  Never author a commit as the other co-owner. Agent names (`Dmax`, `Boss Pickle`, `Big Pickle`) were an early
   mistake: they carry no provenance and cannot be traced to a model or
   a session. They appear in older history and must not be added to.
   Older plans under `docs/plans/` still name a persona in their Git
@@ -233,7 +268,8 @@ the GUI to defaults.
   Commit with `git commit --trailer "Model: <provider>/<model>"`. Add
   `Effort: <level>` the same way when a level is actually known and
   meaningful, and omit it when it cannot be determined — do not invent
-  one. The trailers are informational; the author is always the human.
+  one. The trailers are informational; the author is always a human
+  co-owner.
 - Message format: `type: description` (feat, docs, fix, refactor, test)
 - Always commit with `PATH="$HOME/.local/bin:$PATH" git ...`
 - GitHub auth (since #13): the default `gh` token — the fine-grained PAT
@@ -246,8 +282,10 @@ the GUI to defaults.
 
 ## Merge policy (binding — read before opening or merging a PR)
 
-**No agent merges a pull request, and no agent pushes to `main`, until the owner — River /
-Luz — has reviewed that PR and explicitly confirmed approval.** The authority for this is
+**No agent merges a pull request, and no agent pushes to `main`, until a co-owner (River
+or Luz) has reviewed that PR and explicitly confirmed approval.** Approval from either
+co-owner is enough. In practice it normally comes from the co-owner the PR is assigned to
+(see Review assignment). The authority for this is
 `GOVERNANCE.md` §1; it is not negotiable and has no exception for size or risk. A
 documentation typo follows it exactly as a release does.
 
@@ -262,6 +300,45 @@ documentation typo follows it exactly as a release does.
 - **With recorded approval** you may perform the merge yourself. The approval must be
   **visible on the PR** or in the run record, not merely in a conversation that later
   disappears.
+
+## Review assignment (binding — do this when a PR is ready for review)
+
+The two co-owners review each other's PRs:
+
+| Co-owner | GitHub login |
+|---|---|
+| River | `NRC2021` |
+| Luz | `LRobles917` |
+
+**Once a PR is ready for review, assign it to the co-owner who did not open it** and
+request their review. A PR opened by `LRobles917` goes to `NRC2021`; a PR opened by
+`NRC2021` goes to `LRobles917`. The PR's GitHub author decides this, not the commit author
+(older commits are all authored as Luz). Check it with
+`gh pr view <N> --json author --jq .author.login`.
+
+- **"Ready for review"** means the work is complete, the checks have been run, and the PR
+  is not a draft. A draft is not assigned. Assign it at the moment it leaves draft.
+- **Opening a finished PR:** pass the reviewer at creation:
+  `gh pr create ... --assignee <other> --reviewer <other>`.
+- **Finishing a draft:** `gh pr ready <N>`, then assign and request the review through the
+  REST API:
+
+  ```bash
+  gh api -X POST repos/NRC2021/densilume/issues/<N>/assignees -f 'assignees[]=<other>'
+  gh api -X POST repos/NRC2021/densilume/pulls/<N>/requested_reviewers -f 'reviewers[]=<other>'
+  ```
+
+  Don't use `gh pr edit` for this. On the project host's `gh` (2.46) every `gh pr edit` fails
+  with `GraphQL: Projects (classic) is being deprecated …`, because it queries the retired
+  Projects (classic) API. The REST calls above do the same job without that query. The same
+  applies to any other `gh pr edit` change, such as retargeting a PR's base:
+  `gh api -X PATCH repos/NRC2021/densilume/pulls/<N> -f base=main`.
+- **Confirm it took:** `gh pr view <N> --json assignees,reviewRequests`. If the assignment
+  fails (for example on a 403), report it and don't work around it with another token.
+- If the PR author is neither co-owner, don't guess. Ask a co-owner who should review it.
+
+Assignment only requests the review. The merge still waits for recorded approval under
+the merge policy above.
 
 ## Release policy
 

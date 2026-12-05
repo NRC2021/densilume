@@ -29,12 +29,15 @@ Issue: https://github.com/NRC2021/densilume/issues/71
 
 from . import (
     adaptive_contrast,
+    color_balance,
+    curves,
     defect_repair,
     film_look,
     grain,
     levels,
     neutral,
     retouch,
+    saturation,
     sharpen,
 )
 
@@ -65,7 +68,8 @@ CANONICAL_ORDER = (
     "densitometer",
 )
 
-#: Implemented ops by ID.
+#: Implemented ops by ID, in :data:`CANONICAL_ORDER` (colour balance
+#: after levels, saturation after the colour group, issue #82).
 REGISTRY = {
     module.ID: module
     for module in (
@@ -74,6 +78,9 @@ REGISTRY = {
         neutral,
         film_look,
         levels,
+        curves,
+        color_balance,
+        saturation,
         adaptive_contrast,
         grain,
         sharpen,
