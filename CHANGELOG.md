@@ -15,21 +15,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contrast** (GitHub #85, PAR-18). New `adaptive_contrast` op (v1,
   spatial, no `lut()`): dark pixels in a dark neighbourhood are lifted
   and bright pixels in a bright neighbourhood compressed, driven by a
-  large blurred-luminance mask; midtones stay put, the same delta goes
-  to every channel (greys stay neutral) and highlights only darken (no
-  new clipping). `mask_size` is a percentage of the image's long edge,
+  large blurred-luminance mask; midtones stay put and the same delta
+  goes to every channel (greys stay neutral), capped per pixel so no
+  channel reaches pure white or black that was not there already — a
+  dark saturated red no longer clips (PR #154 review). `mask_size` is a percentage of the image's long edge,
   not pixels, so the 1200 px live preview matches the full-size save
   (the worker's first version used a pixel radius, which covered a
   five times larger share of the picture in the preview). Optional
   `local_contrast` runs CLAHE on LAB L in the filmscan venv through the
-  persistent worker, with a labelled in-process PIL fallback; the panel
-  note always names the path. `Auto` (decision P3) writes explicit
+  persistent worker, with a labelled in-process PIL fallback (a per-channel
+  unsharp, at most 400 %). Every render records the engine it used
+  (`cv2-clahe` or `pil-usm`, `studio.ops.recording_engines`): the panel
+  note follows what each live preview really ran, `render_file` returns
+  it as `engines` and writes it into the TIFF description, a raw
+  archive's fingerprint records it, and a re-render from an archive
+  that used a different engine says so in its save toast (PR #154
+  review, option 3). An Edit-pane save that succeeds with a note now
+  shows it: `Saved {render_name} and its settings. {message}`. `Auto` (decision P3) writes explicit
   values from the preview's luma percentiles; nothing is analysed at
   render time. Panel tool `Adaptive contrast` in the Preview window and
   the Edit pane; the Guide's `local contrast` step now focuses it. In
   the Preview window it is previewed and saved but not applied by scans
   yet (PAR-30, #88). Started by a worker agent (model
-  mimo-v2.6-flash), finished here. 32 tests in
+  mimo-v2.6-flash), finished here. 49 tests in
   `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
   both paths apply). Documented in `docs/USER_MANUAL.md`.
 

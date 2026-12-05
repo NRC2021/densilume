@@ -60,6 +60,9 @@ STOP_LABEL = "Stop"
 UNDO_TOOLTIP = "Undo (Ctrl+Z)"
 REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
 SAVE_OK_TEXT = "Saved {render_name} and its settings"
+#: A save that succeeded with a note from the renderer (a fallback, or an
+#: archive re-render that used a different engine; issue #85 review).
+SAVE_OK_NOTE_TEXT = "Saved {render_name} and its settings. {message}"
 SAVE_FAIL_TEXT = "Could not save: {message}"
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
 BATCH_SKIPPED_TEXT = (
@@ -831,7 +834,12 @@ class EditPage(Gtk.Box):
     def _finish_save(self, result):
         if result.get("ok"):
             render = result.get("render") or ""
-            self._toast(SAVE_OK_TEXT.format(render_name=Path(render).name if render else ""))
+            name = Path(render).name if render else ""
+            message = result.get("message") or ""
+            if message:
+                self._toast(SAVE_OK_NOTE_TEXT.format(render_name=name, message=message))
+            else:
+                self._toast(SAVE_OK_TEXT.format(render_name=name))
         else:
             self._toast(SAVE_FAIL_TEXT.format(message=result.get("message", "")))
         return False

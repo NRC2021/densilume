@@ -241,10 +241,20 @@ def _adaptive_contrast(request, numpy, tifffile):
     mask = _mask_blur(luma, float(mask_radius), numpy)
     shadow_gate, highlight_gate = _gate_tables(numpy, luma)
     surround = mask / 255.0
-    delta = (
-        shadow_lift * shadow_gate * (1.0 - surround)
-        - highlight_comp * highlight_gate * surround
-    ) * _STRENGTH_SCALE
+    lift = shadow_lift * shadow_gate * (1.0 - surround) * _STRENGTH_SCALE
+    compress = highlight_comp * highlight_gate * surround * _STRENGTH_SCALE
+    # The same delta goes to every channel, so cap it per pixel: the lift
+    # at 254 - max(channel), the compression at min(channel) - 1, never
+    # below 0. No channel then reaches a clip it was not already on,
+    # exactly as in studio/ops/adaptive_contrast.py's _tone.
+    if pixels.ndim == 3:
+        top = pixels.max(axis=2).astype(numpy.float64)
+        bottom = pixels.min(axis=2).astype(numpy.float64)
+    else:
+        top = bottom = pixels.astype(numpy.float64)
+    delta = numpy.minimum(lift, numpy.maximum(254.0 - top, 0.0)) - numpy.minimum(
+        compress, numpy.maximum(bottom - 1.0, 0.0)
+    )
     if pixels.ndim == 3:
         adjusted = pixels.astype(numpy.float64) + delta[..., numpy.newaxis]
     else:

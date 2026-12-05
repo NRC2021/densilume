@@ -9,7 +9,10 @@ Nothing analyses an image at render time.
 
 The ``Local contrast`` note names the path that runs: CLAHE in the
 filmscan venv when it is available, otherwise the labelled in-process
-PIL fallback — the fallback is never silent (issue #85).
+PIL fallback — the fallback is never silent (issue #85). Until the first
+live render it shows the venv probe's guess; from then on each live
+result reports the engine that really ran (``set_live_engines``), so a
+venv without cv2, a crash or a timeout shows as the fallback.
 
 Issue: https://github.com/NRC2021/densilume/issues/85
 """
@@ -24,10 +27,11 @@ from ... import venv_worker  # noqa: E402
 from ...ops import adaptive_contrast  # noqa: E402
 from ._common import Tool, set_accessible_label  # noqa: E402
 
-#: Which local-contrast path runs, by filmscan-venv availability.
+#: Which local-contrast path runs: guessed from the venv probe until a
+#: live render reports the engine that really ran.
 VENV_NOTE = "Local contrast runs as CLAHE in the filmscan venv."
 FALLBACK_NOTE = (
-    "Local contrast: PIL fallback — the filmscan venv is unavailable."
+    "Local contrast: PIL fallback — CLAHE in the filmscan venv did not run."
 )
 
 #: The tool's first row: it names the tool and holds the Auto button.
@@ -172,6 +176,19 @@ class AdaptiveContrastTool(Tool):
             )
         else:
             self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
+
+    def set_live_engines(self, engines):
+        """Show the engine a live render used for local contrast; never emits.
+
+        ``engines`` is the render's ``{op_id: engine}`` record. A render
+        without local contrast records nothing for this op and leaves the
+        note as it was.
+        """
+        engine = (engines or {}).get(adaptive_contrast.ID)
+        if engine == adaptive_contrast.ENGINE_CLAHE:
+            self.note_label.set_label(VENV_NOTE)
+        elif engine == adaptive_contrast.ENGINE_FALLBACK:
+            self.note_label.set_label(FALLBACK_NOTE)
 
     def _on_local_changed(self, row, param):
         self.note_label.set_visible(float(row.get_value()) > 0.0)

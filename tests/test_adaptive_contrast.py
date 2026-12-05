@@ -39,7 +39,9 @@ if str(REPO_ROOT) not in sys.path:
 
 import studio.ops as ops
 import studio.ops.adaptive_contrast as ac
+import studio.raw_archive as raw_archive
 import studio.render as render_module
+import studio.ui.live_preview as live_preview
 import studio.venv_worker as venv_worker
 from studio.recipe import Recipe
 
@@ -440,6 +442,197 @@ class FallbackTests(unittest.TestCase):
             request.assert_not_called()
 
 
+def saturated_fixture(size=(200, 150)):
+    """Saturated colours in a dark (lifted) and a bright (compressed)
+    neighbourhood: the cases a luma-driven delta could clip."""
+    width, height = size
+    image = Image.new("RGB", size, (20, 20, 20))
+    draw = ImageDraw.Draw(image)
+    # A dark, saturated red: luma ~83, red channel 248 (review case).
+    draw.rectangle([40, 50, 80, 90], fill=(248, 8, 30))
+    # A bright yellow with a low blue channel, on a bright surround.
+    draw.rectangle([width // 2, 0, width - 1, height - 1], fill=(235, 235, 235))
+    draw.rectangle([140, 50, 180, 90], fill=(255, 250, 12))
+    return image
+
+
+class SaturatedColourTests(unittest.TestCase):
+    """Review of PR #154, finding 1: no channel may clip because of the op."""
+
+    FULL = {"shadow_lift": 1.0, "highlight_comp": 1.0, "mask_size": 5.0}
+
+    def _clipped(self, image, value):
+        return sum(1 for pixel in image.getdata() for c in pixel if c == value)
+
+    def test_shadow_lift_never_clips_a_saturated_channel(self):
+        image = saturated_fixture()
+        out = ac.apply_pil(image, self.FULL)
+        self.assertLessEqual(self._clipped(out, 255), self._clipped(image, 255))
+        # The red patch is still lifted where it has headroom.
+        before = image.getpixel((60, 70))
+        after = out.getpixel((60, 70))
+        self.assertLess(after[0], 255)
+        self.assertGreater(after[1], before[1])
+        # Every channel moved by the same amount (no hue bent by a clip).
+        moved = {a - b for a, b in zip(after, before)}
+        self.assertEqual(len(moved), 1, (before, after))
+
+    def test_highlight_compression_never_crushes_a_channel(self):
+        image = saturated_fixture()
+        out = ac.apply_pil(image, self.FULL)
+        self.assertLessEqual(self._clipped(out, 0), self._clipped(image, 0))
+        before = image.getpixel((160, 70))
+        after = out.getpixel((160, 70))
+        moved = {b - a for a, b in zip(after, before)}
+        self.assertEqual(len(moved), 1, (before, after))
+        # Capped by the blue channel: it stops at 1, never reaching 0.
+        self.assertGreater(after[2], 0)
+
+    def test_greys_are_unchanged_by_the_cap(self):
+        """The cap equals the final clamp on a grey, so greys render as before."""
+        grey = tone_fixture()
+        as_l = ac.apply_pil(grey.convert("L"), ACTIVE)
+        as_rgb = ac.apply_pil(grey, ACTIVE)
+        r, g, b = as_rgb.split()
+        self.assertEqual(r.tobytes(), g.tobytes())
+        self.assertEqual(g.tobytes(), b.tobytes())
+        self.assertLessEqual(max_channel_diff(r, as_l), 1)
+
+
+class FallbackAmountTests(unittest.TestCase):
+    """Review finding 4: the fallback unsharp tops out at 400 %."""
+
+    def test_amount_scales_to_four_at_full_strength(self):
+        self.assertEqual(ac._FALLBACK_MAX_AMOUNT, 4.0)
+        for strength, percent in ((1.0, 400), (0.5, 200), (0.25, 100)):
+            with self.subTest(strength=strength), mock.patch.object(
+                ac.ImageFilter, "UnsharpMask", wraps=ac.ImageFilter.UnsharpMask
+            ) as usm:
+                ac._pil_local_contrast(
+                    tone_fixture(), ac.validate({"local_contrast": strength})
+                )
+                self.assertEqual(usm.call_args.kwargs["percent"], percent)
+
+
+def _failing_worker():
+    return mock.patch.object(
+        venv_worker,
+        "request",
+        side_effect=venv_worker.VenvWorkerError("venv python not found"),
+    )
+
+
+def _fake_worker(backend):
+    """A worker stub that writes a plausible output and reports ``backend``."""
+
+    def request(operation, input, output, **params):
+        with Image.open(input) as source:
+            source.load()
+            source.save(output, format="TIFF")
+        return {"backend": backend}
+
+    return mock.patch.object(venv_worker, "request", side_effect=request)
+
+
+LOCAL = dict(ACTIVE, local_contrast=0.5)
+
+
+class EngineRecordTests(unittest.TestCase):
+    """Review finding 2 (option 3) and 3: every render records its engine."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ac-engines-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_fallback_records_pil_usm(self):
+        with _failing_worker(), ops.recording_engines() as engines:
+            ac.apply_pil(tone_fixture(), LOCAL)
+        self.assertEqual(engines, {"adaptive_contrast": ac.ENGINE_FALLBACK})
+
+    def test_clahe_records_cv2_clahe(self):
+        with _fake_worker("clahe"), ops.recording_engines() as engines:
+            ac.apply_pil(tone_fixture(), LOCAL)
+        self.assertEqual(engines, {"adaptive_contrast": ac.ENGINE_CLAHE})
+
+    def test_a_reply_that_did_not_run_clahe_is_the_fallback(self):
+        with _fake_worker("mask"), ops.recording_engines() as engines:
+            ac.apply_pil(tone_fixture(), LOCAL)
+        self.assertEqual(engines, {"adaptive_contrast": ac.ENGINE_FALLBACK})
+
+    def test_tone_only_and_identity_record_nothing(self):
+        with ops.recording_engines() as engines:
+            ac.apply_pil(tone_fixture(), ACTIVE)
+            ac.apply_pil(tone_fixture(), {})
+        self.assertEqual(engines, {})
+
+    def test_recording_outside_a_block_is_a_no_op(self):
+        with _failing_worker():
+            ac.apply_pil(tone_fixture(), LOCAL)   # must not raise
+
+    def test_render_file_reports_and_describes_the_engine(self):
+        src = self.tmp / "src.tiff"
+        tone_fixture().save(src, format="TIFF")
+        before = src.read_bytes()
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **LOCAL}])
+        with _failing_worker():
+            result = render_module.render_file(src, recipe, self.tmp / "out.tiff")
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["engines"], {"adaptive_contrast": "pil-usm"})
+        with Image.open(self.tmp / "out.tiff") as out:
+            description = out.tag_v2.get(270)
+        self.assertIn("engines adaptive_contrast=pil-usm", description)
+        self.assertEqual(src.read_bytes(), before)
+
+    def test_render_file_without_engines_keeps_its_description(self):
+        src = self.tmp / "src.tiff"
+        tone_fixture().save(src, format="TIFF")
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **ACTIVE}])
+        result = render_module.render_file(src, recipe, self.tmp / "out.tiff")
+        self.assertEqual(result["engines"], {})
+        with Image.open(self.tmp / "out.tiff") as out:
+            self.assertNotIn("engines", out.tag_v2.get(270))
+
+    def test_fingerprint_records_the_engine(self):
+        src = self.tmp / "src.tiff"
+        tone_fixture().save(src, format="TIFF")
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **LOCAL}])
+        with _failing_worker():
+            fingerprint = raw_archive.render_fingerprint(src, recipe)
+        self.assertEqual(fingerprint["engines"], {"adaptive_contrast": "pil-usm"})
+
+    def test_mismatch_note_names_both_engines(self):
+        note = raw_archive.engine_mismatch_note(
+            {"adaptive_contrast": "cv2-clahe"}, {"adaptive_contrast": "pil-usm"}
+        )
+        self.assertEqual(
+            note,
+            raw_archive.ENGINE_MISMATCH_NOTE.format(
+                step="adaptive contrast", now="pil-usm", then="cv2-clahe"
+            ),
+        )
+
+    def test_no_mismatch_when_equal_absent_or_unrecorded(self):
+        same = {"adaptive_contrast": "cv2-clahe"}
+        self.assertEqual(raw_archive.engine_mismatch_note(same, dict(same)), "")
+        self.assertEqual(raw_archive.engine_mismatch_note({}, same), "")
+        self.assertEqual(raw_archive.engine_mismatch_note(same, {}), "")
+        self.assertEqual(raw_archive.engine_mismatch_note(None, same), "")
+
+    def test_live_render_tags_its_result_with_the_engines(self):
+        image = tone_fixture()
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **LOCAL}])
+        with _failing_worker():
+            out = live_preview._default_render(image, recipe)
+        self.assertEqual(
+            out.info[ops.ENGINES_INFO_KEY], {"adaptive_contrast": "pil-usm"}
+        )
+        self.assertNotIn(ops.ENGINES_INFO_KEY, image.info)
+        tone_only = live_preview._default_render(
+            image, Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **ACTIVE}])
+        )
+        self.assertNotIn(ops.ENGINES_INFO_KEY, tone_only.info)
+
+
 def _gtk_available() -> bool:
     try:
         import gi
@@ -563,6 +756,27 @@ class AdaptiveContrastToolTests(_DisplayTestCase):
         self.assertTrue(self.tool.note_label.get_visible())
         self.tool.set_params(None)
         self.assertFalse(self.tool.note_label.get_visible())
+
+    def test_note_follows_the_engine_the_live_render_used(self):
+        self.tool.set_params({"local_contrast": 0.5})
+        self.tool.set_live_engines({"adaptive_contrast": ac.ENGINE_FALLBACK})
+        self.assertEqual(self.tool.note_label.get_text(), FALLBACK_NOTE)
+        self.tool.set_live_engines({"adaptive_contrast": ac.ENGINE_CLAHE})
+        self.assertEqual(self.tool.note_label.get_text(), VENV_NOTE)
+        # A render without local contrast leaves the note alone.
+        self.tool.set_live_engines({})
+        self.assertEqual(self.tool.note_label.get_text(), VENV_NOTE)
+
+    def test_panel_passes_live_engines_to_the_tool(self):
+        panel = AdjustmentPanel()
+        image = tone_fixture()
+        image.info[ops.ENGINES_INFO_KEY] = {
+            "adaptive_contrast": ac.ENGINE_FALLBACK
+        }
+        self.assertIs(panel.decorate_live_result(image), image)
+        self.assertEqual(
+            panel.tools["adaptive_contrast"].note_label.get_text(), FALLBACK_NOTE
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

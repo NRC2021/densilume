@@ -566,9 +566,10 @@ unaffected.
   - `Shadow lift` (`Raise dark areas (0 = off)`, 0–1) brightens dark
     pixels that sit in a dark neighbourhood; `Highlight compression`
     (`Hold back bright areas (0 = off)`, 0–1) darkens bright pixels in a
-    bright neighbourhood. Midtones are left alone, every channel moves
-    by the same amount (greys stay grey), and highlights are only ever
-    darkened, so no new pixels clip.
+    bright neighbourhood. Midtones are left alone and every channel moves
+    by the same amount (greys stay grey). That amount is capped so no
+    channel is pushed to pure white or pure black that was not there
+    already: even a saturated colour gains no clipped channel.
   - `Mask size` (`How far the brightness mask reaches, % of the long
     edge`, 0.5–25, default 5) sets how large a "neighbourhood" is. It
     is a share of the picture, not a number of pixels, so the live
@@ -579,9 +580,14 @@ unaffected.
     limited adaptive histogram equalisation on the lightness channel,
     run by the optional filmscan helper environment) or, when that
     helper is not installed or fails, `Local contrast: PIL fallback —
-    the filmscan venv is unavailable.` — a simpler built-in
-    sharpening-style approximation. The two methods look different; the
-    note always tells you which one you are seeing.
+    CLAHE in the filmscan venv did not run.` — a simpler built-in
+    sharpening-style approximation, applied to each colour channel. The
+    two methods look different. Before the first preview the note is a
+    guess from whether the helper is installed; after each preview it
+    names the method that preview really used. A saved file records the
+    method in its TIFF description (`engines
+    adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
+    records it in its fingerprint.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -1116,8 +1122,10 @@ byte-for-byte untouched:
   [Saved settings (recipes)](#saved-settings-recipes)), replaced on
   each save so it always describes the latest settings.
 
-A clean save toasts `Saved {render_name} and its settings`; anything
-that goes wrong is reported as `Could not save: {message}`.
+A clean save toasts `Saved {render_name} and its settings`. A save
+that worked but has something to tell you (for example a fallback the
+renderer used) toasts `Saved {render_name} and its settings. {message}`.
+Anything that goes wrong is reported as `Could not save: {message}`.
 
 ### Undo and redo
 
@@ -1348,7 +1356,12 @@ save, the render goes **beside** the archive — a sibling
 render's own `.densilume.json` sidecar. The archived capture is never
 touched: a re-edit never writes a byte inside the archive. A save
 reports like any Edit-pane save with
-`Saved {render_name} and its settings`, and anything that goes wrong
+`Saved {render_name} and its settings`. When the archive's fingerprint
+recorded a different engine than this render used — say the archive
+was made with local contrast as `cv2-clahe` and this machine fell back
+to `pil-usm` — the toast adds `This render ran {step} with {now}, but
+the archive was fingerprinted with {then}, so it will not match the
+archived render.` Anything that goes wrong
 surfaces as `Could not save: {message}` — including the defensive
 refusal `archive save needs a Recipe, got {recipe!r}`, which a normal
 re-edit never triggers.
