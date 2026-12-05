@@ -290,6 +290,15 @@ class AutoSuggestionTests(unittest.TestCase):
         default_clip = ac.suggest_params(tone_fixture())
         self.assertEqual(default_clip["auto_clip_pct"], 0.5)
 
+    def test_clip_zero_measures_the_real_brightest_value(self):
+        # Regression: the percentile returned 255 at a 100 % target, so a
+        # dark frame (brightest 100) got full highlight compression.
+        dark = Image.linear_gradient("L").resize((64, 64)).point(
+            lambda v: v * 100 // 255
+        )
+        self.assertEqual(ac.suggest_params(dark, clip_pct=0.0)["highlight_comp"], 0.0)
+        self.assertEqual(ac.suggest_params(dark, clip_pct=0.5)["highlight_comp"], 0.0)
+
     def test_bad_arguments_raise_value_error(self):
         with self.assertRaises(ValueError):
             ac.suggest_params(None)

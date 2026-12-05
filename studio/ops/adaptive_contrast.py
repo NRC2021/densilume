@@ -243,16 +243,18 @@ def apply_pil(image, params):
 
 
 def _percentile_value(histogram, total, fraction):
-    """The luma value where the cumulative count first passes ``fraction``.
+    """The luma value where the cumulative count reaches ``fraction``.
 
-    ``fraction`` is 0..1 of the total; returns 255 when it never does
-    (fraction >= 1).
+    ``fraction`` is 0..1 of the total. Only values that occur count:
+    ``fraction`` 0 gives the darkest value present and 1 the brightest
+    present. (It once returned 255 for ``fraction`` 1, so ``clip_pct=0``
+    on a dark frame suggested full highlight compression.)
     """
     target = fraction * total
     running = 0
     for value, count in enumerate(histogram):
         running += count
-        if running > target:
+        if count and running >= target:
             return value
     return 255
 

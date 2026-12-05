@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Edit pane; the Guide's `local contrast` step now focuses it. In
   the Preview window it is previewed and saved but not applied by scans
   yet (PAR-30, #88). Started by a worker agent (model
-  mimo-v2.6-flash), finished here. 31 tests in
+  mimo-v2.6-flash), finished here. 32 tests in
   `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
   both paths apply). Documented in `docs/USER_MANUAL.md`.
 
