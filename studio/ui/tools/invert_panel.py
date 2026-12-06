@@ -84,6 +84,9 @@ class InvertTool(Tool):
         self._source = None
         self._source_kind = None
         self._auto_clip_pct = 0.0
+        #: True while a one-channel grey file is open (set_single_band);
+        #: every sensitivity update respects it.
+        self._single_band = False
 
         self.switch_row = Adw.SwitchRow(title=TITLE)
         self.switch_row.set_subtitle(SUBTITLE)
@@ -153,10 +156,19 @@ class InvertTool(Tool):
         )
 
     def _sync_sensitivity(self):
+        """Row sensitivity from the switch, the frame and the grey lock.
+
+        On a grey file the values stay locked, and the switch is locked
+        too unless the conversion is on: a recipe pasted from a colour
+        frame (or a preset, a sidecar, an undo) can still be switched
+        off there, and once off it cannot be switched back on.
+        """
         on = self.switch_row.get_active()
+        editable = on and not self._single_band
+        self.switch_row.set_sensitive(on or not self._single_band)
         for row in self.value_rows:
-            row.set_sensitive(on)
-        self.auto_button.set_sensitive(on and self._source is not None)
+            row.set_sensitive(editable)
+        self.auto_button.set_sensitive(editable and self._source is not None)
 
     def _starting_values(self):
         """Auto on the frame when there is one, else the source kind's defaults."""
@@ -217,21 +229,19 @@ class InvertTool(Tool):
         """Grey out the tool on a one-channel grey file; never emits.
 
         A colour-negative conversion needs a colour scan (black-and-white
-        negatives are a separate issue, #92). Values are kept.
+        negatives are a separate issue, #92). Values are kept. The lock
+        is stored, so a later ``set_params`` (undo, paste, a preset)
+        keeps it; while the conversion is on the switch stays usable so
+        it can be switched off.
         """
-        single_band = bool(single_band)
+        self._single_band = bool(single_band)
         for row in self.rows:
             if not hasattr(row, "_densilume_tooltip"):
                 row._densilume_tooltip = row.get_tooltip_text()
             row.set_tooltip_text(
-                SINGLE_BAND_TOOLTIP if single_band else row._densilume_tooltip
+                SINGLE_BAND_TOOLTIP if self._single_band else row._densilume_tooltip
             )
-        self.switch_row.set_sensitive(not single_band)
-        if single_band:
-            for row in self.value_rows:
-                row.set_sensitive(False)
-        else:
-            self._sync_sensitivity()
+        self._sync_sensitivity()
 
     # --- Tool API ---------------------------------------------------------
 

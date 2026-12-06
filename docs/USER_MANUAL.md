@@ -507,7 +507,9 @@ unaffected.
   and `Colour balance`, which come after it. On a greyscale file in the
   Edit pane it is greyed out (`This file has one grey channel; colour
   negative conversion needs a colour scan`); black-and-white negatives
-  are a separate, later feature.
+  are a separate, later feature. If pasted, preset or saved settings
+  switch it on for a greyscale file, its values stay greyed out but the
+  switch still works, so you can switch it off; once off it stays off.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not

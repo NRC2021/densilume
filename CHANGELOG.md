@@ -26,7 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starting values when there is no frame to measure. Panel tool
   `Negative conversion`, first in the panel, labelled `In-house
   conversion of a colour negative — no film manufacturer data`; greyed
-  out on a greyscale file (black-and-white negatives are #92). The
+  out on a greyscale file (black-and-white negatives are #92), except
+  that a conversion pasted or loaded onto one can still be switched off,
+  and the lock holds through undo, paste and presets. The
   Guide's negative step now focuses it. A synthetic negative made from
   a known positive through the forward model round-trips with a mean
   absolute error under 1.5 levels (acceptance: under 3). Like the other
@@ -34,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not apply it; convert a scanned negative in the Edit pane. The code
   comments and `CLAUDE.md` that said this issue would teach the scan
   path the new tools are corrected: #88's scope is the op, and a
-  full-recipe scan path has no issue yet. 27 tests in
+  full-recipe scan path has no issue yet. 29 tests in
   `tests/test_invert.py`.
 
 - **Adaptive contrast: shadow lift, highlight compression and local

@@ -381,6 +381,44 @@ class PanelTests(_DisplayTestCase):
         self.assertTrue(self.tool.switch_row.get_sensitive())
         self.assertEqual(self.changes, [])
 
+    def test_set_recipe_after_the_grey_lock_keeps_the_values_locked(self):
+        # PR #155 review, item 2: undo, paste or a preset (set_recipe)
+        # once re-enabled the value rows while the switch stayed locked.
+        self.panel.set_single_band(True)
+        self.panel.set_recipe(Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]))
+        for row in self.tool.value_rows:
+            with self.subTest(row=row.get_title()):
+                self.assertFalse(row.get_sensitive())
+        self.assertFalse(self.tool.auto_button.get_sensitive())
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.assertFalse(self.tool.switch_row.get_sensitive())
+        for row in self.tool.value_rows:
+            self.assertFalse(row.get_sensitive())
+        self.assertEqual(self.changes, [])
+
+    def test_a_grey_file_with_the_conversion_on_can_switch_it_off(self):
+        # PR #155 review, item 2: a recipe with the conversion on (pasted
+        # from a colour frame, a preset, a sidecar) on a grey file once
+        # left the switch locked ON, and Save Edited Copy then failed.
+        from studio import edit_io
+
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src = tmp / "grey.tiff"
+        Image.linear_gradient("L").resize((32, 24)).save(src)
+        self.panel.set_recipe(Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]))
+        self.panel.set_single_band(True)
+        self.assertTrue(self.tool.switch_row.get_sensitive())
+        for row in self.tool.value_rows:
+            self.assertFalse(row.get_sensitive())
+        self.tool.switch_row.set_active(False)
+        self.assertEqual(len(self.changes), 1)
+        self.assertIsNone(self.tool.get_op())
+        # Off on a grey file: locked, so it cannot be switched back on.
+        self.assertFalse(self.tool.switch_row.get_sensitive())
+        result = edit_io.save_edit(src, self.panel.get_recipe())
+        self.assertTrue(result["ok"], result)
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class EditPaneSaveTests(_DisplayTestCase):
