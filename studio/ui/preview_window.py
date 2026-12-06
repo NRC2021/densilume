@@ -459,6 +459,22 @@ def _with_kept_ops(new_recipe, existing_recipe):
     )
 
 
+def _is_own_sidecar(exposure, loaded):
+    """True when ``loaded`` (a ``load_sidecar`` result) is ``exposure``'s own.
+
+    That is the sidecar of the capture this exposure was scanned to
+    (``capture_path``). Never raises: anything unknown is not its own.
+    """
+    capture = exposure.get("capture_path")
+    found = loaded.get("path")
+    if not capture or found is None:
+        return False
+    try:
+        return Path(found).resolve() == recipe.sidecar_path(capture).resolve()
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def _existing_sidecar_recipe(capture):
     """The Recipe in ``capture``'s own sidecar, or None. Never raises.
 
@@ -2085,6 +2101,11 @@ class PreviewWindow(Adw.Window):
         except ValueError as exc:
             loaded = {"status": "corrupt", "message": str(exc)}
             values = dict(recipe.EXPOSURE_DEFAULTS)
+        if not _is_own_sidecar(exposure, loaded):
+            # Issue #80: neutral points mark spots in ONE image
+            # (recipe_edit.NON_TRANSFERABLE_PARAMS), so another
+            # capture's settings bring their white-balance gains only.
+            values["wb_points"] = None
         exposure.update(values)
         self._update_exposure_settings()
         if loaded["status"] == "loaded":

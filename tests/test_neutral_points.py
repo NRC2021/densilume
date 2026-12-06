@@ -854,6 +854,44 @@ class PreviewWindowPipetteTests(_DisplayTestCase):
         self.assertIsNone(self.exposure().get("wb_points"))
         self.assertEqual(window._canvas.get_pins(), [])
 
+    def test_settings_loaded_from_another_capture_bring_gains_not_points(self):
+        """Load Settings from Capture… onto another frame: gains only.
+
+        Before the fix the other capture's neutral points landed on this
+        exposure as markers on spots of a different photo, and the next
+        point added here was fitted together with that foreign sample.
+        The exposure's OWN capture still brings its markers back.
+        """
+        points = [{"x": 0.9, "y": 0.1, "rgb": [200.0, 150.0, 120.0]}]
+        gains = pipettes.points_gains(points)
+        captures = {}
+        for name in ("frame05.tiff", "frame06.tiff"):
+            path = self.tmp / name
+            cast_patches().save(path)
+            recipe_module.save_sidecar(
+                Recipe(
+                    ops=[{"op": "neutral", "v": 1, "gains": gains, "points": points}],
+                    source=recipe_module.source_from_file(path),
+                ),
+                path,
+            )
+            captures[name] = path
+        before = {path: path.read_bytes() for path in captures.values()}
+        window = self.window
+        self.exposure()["capture_path"] = str(captures["frame06.tiff"])
+
+        window.apply_saved_settings(str(captures["frame05.tiff"]))
+        self.assertEqual(list(self.exposure()["wb_gains"]), gains)
+        self.assertIsNone(self.exposure().get("wb_points"))
+        self.assertEqual(window._canvas.get_pins(), [])
+        self.assertEqual(window._adjust_panel.tools["neutral"].points(), [])
+
+        window.apply_saved_settings(str(captures["frame06.tiff"]))  # its own
+        self.assertEqual(self.exposure()["wb_points"], points)
+        self.assertEqual(len(window._canvas.get_pins()), 1)
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data, f"{path.name} was modified")
+
     def test_add_point_pipette_markers_follow_the_selection(self):
         window = self.window
         tool = window._adjust_panel.tools["neutral"]

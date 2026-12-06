@@ -804,7 +804,10 @@ The `Saved settings` row in the settings group holds the two buttons:
   strokes painted in the `Edit` pane). They are left out, and the
   confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. Until the scan path learns those
+  The rest of the settings still load. Neutral-point markers belong to
+  one photo, so they come back only from this exposure's own capture;
+  another capture's settings bring their white-balance gains without
+  the markers. Until the scan path learns those
   tools, a scanned `_adjusted` file applies only this window's own
   six software settings. A capture with
   no sidecar falls back to defaults with
