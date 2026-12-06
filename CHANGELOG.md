@@ -488,6 +488,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two `tests/test_edit_io_seams.py` key lists include `backup`. Golden
   test untouched.
 
+- **Save Edited Copy no longer fails for a 16- or 48-bit recipe, and the
+  venv test run is clean** (GitHub #156, found by the post-round bug
+  probe). A recipe's `output.depth` uses the ids `8`, `16-gray`,
+  `48-rgb` and `64-rgba`, but `render.render_file` accepted only `8`,
+  `16` and `48`, so any recipe depth but `8` made `Save Edited Copy`
+  (and the raw archive's re-edit) fail with `render depth '16-gray' is
+  not supported`. `render_file` now maps `16-gray` → `16` and `48-rgb` →
+  `48`, which is exactly what the venv worker writes; `64-rgba` has no
+  render path and still fails, naming the depths that work. Separately,
+  `tests/test_curves.py`'s preset tests needed GTK but had no skip
+  guard, so the GTK-free venv run (`~/.venvs/filmscan/bin/python -m
+  pytest tests/`) failed three tests; they now skip there like the other
+  widget tests. In review (Luz) the mapping turned out to expose a wrong
+  `16-gray` render: the deep path converted the source to grey first
+  and applied only the red channel's table, so a white-balance recipe
+  with gains `[1.3, 1.0, 0.6]` turned mid-grey into 166 instead of 134.
+  A `16-gray` render now means what it means in `studio/depth.py`, the
+  colour render converted to grey at the end: the venv worker receives
+  the RGB image and all three tables and converts to grey after them
+  (its new `grey_output` flag), a grey source renders single-band as the
+  8-bit engine does, and the 8-bit fallback also converts after the
+  render. Tests compare the deep render with the 8-bit render converted
+  to grey, within one 8-bit step.
+
 - **Preview window: adjustment tools outside the original six no longer
   raise in the exposure-settings seam** (GitHub #141). The window writes
   the Adjustments panel's recipe back into the selected exposure through
