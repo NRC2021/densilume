@@ -948,7 +948,8 @@ different things:
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
-  carry.
+  carry. Retouch strokes are the exception: each file keeps its own,
+  and the picked file's strokes are never copied onto the others.
 
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's
@@ -1132,8 +1133,8 @@ One drag paints one stroke, and one stroke is exactly one undo step:
 Each stroke is stored as fractions of the image rather than pixels, so
 it stays where you put it at any zoom and the saved copy renders it
 exactly as previewed. Strokes are file-specific — they never travel
-with `Copy Settings`, `Paste Settings` or a preset (see [Copy, paste
-and presets](#copy-paste-and-presets)) — and switching to another
+with `Copy Settings`, `Paste Settings`, a preset or Queue's
+`Settings File…` (see [Copy, paste and presets](#copy-paste-and-presets)) — and switching to another
 file resets the brush and its markers. The original file is never
 modified: a stroke is applied when `Save Edited Copy` writes its new
 files.

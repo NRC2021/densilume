@@ -304,6 +304,46 @@ class ApplyPresetTests(unittest.TestCase):
             self.assertIsNone(note)
             self.assertEqual(reopened.ops, [LEVELS, GRAIN])
 
+    def test_a_settings_file_never_carries_strokes_between_files(self):
+        """Issue #165: Queue's Settings File… (replace_all) applies A's
+        sidecar to every file. B keeps its OWN strokes, C (none) gets
+        none, and A's strokes never land anywhere else (decision D4)."""
+        strokes_a = {"op": "retouch", "v": 1, "strokes": [
+            {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.05, "hardness": 1.0}
+        ]}
+        strokes_b = {"op": "retouch", "v": 1, "strokes": [
+            {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.03, "hardness": 0.5}
+        ]}
+        a, b, c = self.sources
+        for path, ops in ((a, [strokes_a, LEVELS]), (b, [strokes_b, GRAIN])):
+            opened, _note = edit_io.open_for_edit(path)
+            saved = edit_io.save_edit(
+                path, Recipe(ops=ops, source=opened.source), stub_render()
+            )
+            self.assertTrue(saved["ok"], saved["message"])
+        from studio import recipe as recipe_module
+
+        a_ops = recipe_module.load(sidecar_path(a)).ops
+        self.assertEqual(a_ops, [strokes_a, LEVELS])
+
+        results = edit_io.apply_preset_to_files(
+            [b, c], a_ops, render_file=stub_render(), replace_all=True
+        )
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(edit_io.open_for_edit(b)[0].ops, [strokes_b, LEVELS])
+        self.assertEqual(edit_io.open_for_edit(c)[0].ops, [LEVELS])
+
+    def test_a_preset_carrying_strokes_adds_none(self):
+        """A hand-written preset with a retouch op (issue #165)."""
+        stray = {"op": "retouch", "v": 1, "strokes": [
+            {"mode": "heal", "points": [[0.5, 0.5]], "radius": 0.05, "hardness": 1.0}
+        ]}
+        results = edit_io.apply_preset_to_files(
+            self.sources[:1], [stray, GRAIN], render_file=stub_render()
+        )
+        self.assertTrue(results[0]["ok"], results[0]["message"])
+        self.assertEqual(edit_io.open_for_edit(self.sources[0])[0].ops, [GRAIN])
+
     def test_stop_between_files_is_honest(self):
         """stop_check True after the first file: 1 result, 1 render."""
         state = {"count": 0}

@@ -7,6 +7,8 @@ bad parameter and never mutates its inputs:
 - :func:`pick_ops` deep-copies a recipe's ops, whole or by id;
 - :func:`merge_ops` builds a NEW recipe with pasted/preset ops merged in
   (plan decision E4: a partial merge adds or replaces, never removes);
+- :func:`transfer_ops` is :func:`merge_ops` for ops that come from ANOTHER
+  image (paste, presets, a settings file): it enforces decision D4;
 - :class:`RecipeHistory` is the Edit pane's undo/redo stack (decision E6),
   storing ``to_dict()`` snapshots so an undo restores states exactly;
 - :class:`RecipeClipboard` (one app-wide :data:`CLIPBOARD`) carries a whole
@@ -15,8 +17,10 @@ bad parameter and never mutates its inputs:
 
 :data:`NON_TRANSFERABLE_OPS` never travel between images (decision D4,
 issue #96): ``pick_ops`` — and therefore :class:`RecipeClipboard` and
-presets saved through it — leaves them out, and a whole paste keeps the
-target's own of them.
+presets saved through it — leaves them out, and :func:`transfer_ops`,
+which every paste, preset and settings-file path goes through, drops any
+that arrive (a hand-written preset, another file's sidecar) and keeps the
+target's own of them even on a whole replace (issue #165).
 
 Issue: https://github.com/NRC2021/densilume/issues/75
 
@@ -107,6 +111,29 @@ def merge_ops(recipe, ops, replace_all=False) -> Recipe:
     return Recipe(
         ops=merged, source=recipe.source, output=recipe.output, app=recipe.app
     )
+
+
+def transfer_ops(recipe, ops, replace_all=False) -> Recipe:
+    """:func:`merge_ops` for ops taken from ANOTHER image; a NEW Recipe.
+
+    Every path that carries settings between images — a paste, a preset,
+    Queue's ``Settings File…`` — goes through here, so decision D4 holds
+    whatever the source (issue #165): incoming :data:`NON_TRANSFERABLE_OPS`
+    are dropped, and the target's own are kept, even when ``replace_all``
+    replaces every other op. Inputs are never mutated; bad ops raise
+    ``ValueError`` as in :func:`merge_ops`.
+    """
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"transfer_ops needs a Recipe, got {recipe!r}")
+    incoming = [
+        op for op in oplib.validate_ops(ops) if op["op"] not in NON_TRANSFERABLE_OPS
+    ]
+    merged = merge_ops(recipe, incoming, replace_all=replace_all)
+    if replace_all:
+        own = [op for op in recipe.ops if op["op"] in NON_TRANSFERABLE_OPS]
+        if own:
+            merged = merge_ops(merged, own)
+    return merged
 
 
 class RecipeHistory:
@@ -238,16 +265,7 @@ class RecipeClipboard:
         """
         if not self._has_content:
             raise ValueError("nothing to paste")
-        merged = merge_ops(recipe, self._held, replace_all=self._whole)
-        if self._whole:
-            own = [
-                copy.deepcopy(op)
-                for op in recipe.ops
-                if op["op"] in NON_TRANSFERABLE_OPS
-            ]
-            if own:
-                merged = merge_ops(merged, own)
-        return merged
+        return transfer_ops(recipe, self._held, replace_all=self._whole)
 
     def clear(self) -> None:
         """Drop the held ops."""
