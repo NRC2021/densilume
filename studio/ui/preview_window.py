@@ -201,10 +201,19 @@ SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
 #: apply them (the fused scan seam is PAR-30, #88).
 SAVED_UNAPPLIED_PART = "saved but not applied to scans from this window: {tools}"
 
+#: Save Settings to Capture over a sidecar this build cannot read (e.g.
+#: one written by a newer version, issue #144): the old file is kept
+#: under a new name, never overwritten, and the toast names that file.
+SAVED_UNREADABLE_PART = (
+    "the settings file this version could not read was kept as {backup}"
+)
 
-def _saved_message(name, kept, unapplied):
+
+def _saved_message(name, kept, unapplied, backup=None):
     """The Save Settings to Capture toast: the base line plus any parts."""
     parts = [SETTINGS_SAVED.format(name=name)]
+    if backup:
+        parts.append(SAVED_UNREADABLE_PART.format(backup=backup))
     if kept:
         parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
     if unapplied:
@@ -440,8 +449,11 @@ def _with_kept_ops(new_recipe, existing_recipe):
     The ops this window cannot express (e.g. Edit-pane retouch strokes)
     are carried over in :data:`studio.ops.CANONICAL_ORDER`, so Save
     Settings to Capture never drops them (issue #141). The legacy ops,
-    source, output and app all come from ``new_recipe``; an op id
-    ``new_recipe`` already holds is not duplicated (the new one wins).
+    source and app come from ``new_recipe``; an op id ``new_recipe``
+    already holds is not duplicated (the new one wins). The ``output``
+    block (e.g. an Edit-pane depth choice) comes from
+    ``existing_recipe``: this window has no output controls, so it has
+    nothing to replace it with (issue #144).
 
     Per-channel levels overrides (issue #77) are carried the same way:
     they go onto ``new_recipe``'s ``levels`` op (whose master values
@@ -453,8 +465,14 @@ def _with_kept_ops(new_recipe, existing_recipe):
         _overrides_to_keep(new_recipe, existing_recipe),
         fill_only=True,
     )
-    return _sorted_recipe(
+    merged = _sorted_recipe(
         ops_list + _kept_from_existing(new_recipe, existing_recipe), new_recipe
+    )
+    return recipe.Recipe(
+        ops=merged.ops,
+        source=merged.source,
+        output=existing_recipe.output,
+        app=merged.app,
     )
 
 
@@ -463,7 +481,9 @@ def _existing_sidecar_recipe(capture):
 
     Only the exact file Save Settings to Capture would replace is read
     (not :func:`studio.recipe.find_sidecar`'s fallbacks). A missing or
-    unreadable sidecar gives None and is overwritten as before.
+    unreadable sidecar gives None. An unreadable one is then kept as a
+    backup by ``recipe.save_sidecar_with_backup``, never overwritten
+    (issue #144).
     """
     try:
         path = recipe.sidecar_path(capture)
@@ -1985,6 +2005,7 @@ class PreviewWindow(Adw.Window):
         name = Path(capture).name
         kept = []
         unapplied = []
+        backup = None
         try:
             rec = recipe.exposure_to_recipe(
                 exposure, source=recipe.source_from_file(capture)
@@ -1996,11 +2017,12 @@ class PreviewWindow(Adw.Window):
             if existing is not None:
                 kept = _kept_labels(rec, existing)
                 rec = _with_kept_ops(rec, existing)
-            recipe.save_sidecar(rec, capture)
+            _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
+            backup = kept_as.name if kept_as is not None else None
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
-        self._toast(_saved_message(name, kept, unapplied))
+        self._toast(_saved_message(name, kept, unapplied, backup))
 
     def _on_load_recipe_clicked(self, button):
         """Pick a capture whose saved settings to apply (issue #74)."""

@@ -462,7 +462,9 @@ class NeverRendersTests(unittest.TestCase):
                 self.assertEqual(result["steps"], ["levels"])
         levels_luts = render_module._fused_luts(Recipe(ops=[LEVELS]))
         self.assertEqual(sent["48"], levels_luts)
-        self.assertEqual(sent["16"], [levels_luts[0]])
+        # A colour source at depth 16 sends all three tables and the worker
+        # converts to grey afterwards (issue #156), so both depths match.
+        self.assertEqual(sent["16"], levels_luts)
         self.assertEqual(sha256(source), digest)
 
 
