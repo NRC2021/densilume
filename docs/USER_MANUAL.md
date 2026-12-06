@@ -463,8 +463,10 @@ order listed below.
 **Beginner and Expert.** Two buttons in the `Adjustments` header choose
 how much of the panel you see; the Edit pane's panel has the same two.
 `Beginner` (`Show only the essential controls`) shows the essentials
-only: the `Black point`, `Mid gamma` and `White point` rows of Levels
-(no histogram card and no per-channel rows), `White balance` and
+only: the Levels histogram (`Levels — drag the black / mid / white
+markers`) and its `Black point`, `Mid gamma` and `White point` rows
+(no `Channel:` row and no per-channel rows; the histogram shows the
+`RGB` view, so its markers move the master levels), `White balance` and
 `Sharpen`. `Expert` (`Show every control, each setting with a number
 field and a reset`) shows every control, and every setting of every
 adjustment has a number field you can type into. Expert is the default.

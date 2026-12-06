@@ -14,7 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Beginner / Expert adjustments mode** (GitHub #87, PAR-20). The
   `Adjustments` panel header in both the Preview window and the Edit
   pane has `Beginner` and `Expert` buttons. Beginner shows the essentials
-  only: the Levels `Black point` / `Mid gamma` / `White point` rows,
+  only: the Levels histogram (in its `RGB` view, without the `Channel:`
+  row) and the `Black point` / `Mid gamma` / `White point` rows,
   `White balance` and `Sharpen`. Expert shows every control, and every op
   parameter there has a number field. The new `Gain (red)` / `Gain (green)` /
   `Gain (blue)` rows give the white-balance gains as numbers, and the new

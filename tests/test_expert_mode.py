@@ -87,9 +87,10 @@ NOT_NUMERIC = {
 NOT_NUMERIC_KINDS = ("choice", "bool", "points")
 
 #: River's decision (issue #87): the rows Beginner mode shows, per tool
-#: on main — the Levels master rows, White balance and Sharpen.
+#: on main — the Levels histogram card and master rows, White balance and
+#: Sharpen. (The histogram joined Beginner by River's decision on PR #166.)
 BEGINNER_ROWS = {
-    "levels": ("black_row", "mid_row", "white_row"),
+    "levels": ("card", "black_row", "mid_row", "white_row"),
     "neutral": ("row",),
     "sharpen": ("row",),
 }
@@ -358,6 +359,33 @@ class BeginnerModeTests(_DisplayTestCase):
         self.assertTrue(levels.channel_rows["red"]["black"].get_visible())
         self.assertFalse(levels.channel_rows["green"]["black"].get_visible())
         self.assertFalse(heal.note_label.get_visible())
+        self.assertEqual(self.changes, [])
+
+    def test_levels_histogram_shows_in_beginner_and_expert(self):
+        # River's decision on PR #166: Beginner shows the Levels histogram;
+        # the card's Channel: view row stays Expert-only.
+        levels = self.panel.tools["levels"]
+        for mode in ("beginner", "expert", "beginner"):
+            self.panel.set_mode(mode)
+            with self.subTest(mode=mode):
+                self.assertTrue(self.shown(levels.histogram, self.panel))
+                self.assertEqual(
+                    self.shown(levels.view_row, self.panel), mode == "expert"
+                )
+        self.assertEqual(self.changes, [])
+
+    def test_beginner_histogram_drags_the_master_levels(self):
+        # A per-channel view picked in Expert would make the markers edit
+        # a hidden per-channel override: Beginner shows the RGB view, and
+        # Expert brings the dropdown's view back.
+        levels = self.panel.tools["levels"]
+        levels.channel_dropdown.set_selected(1)   # R
+        self.assertEqual(levels.histogram.get_channel(), "red")
+        self.panel.set_mode("beginner")
+        self.assertEqual(levels.histogram.get_channel(), "rgb")
+        self.assertFalse(self.shown(levels.channel_rows["red"]["black"], self.panel))
+        self.panel.set_mode("expert")
+        self.assertEqual(levels.histogram.get_channel(), "red")
         self.assertEqual(self.changes, [])
 
     def test_focus_tool_takes_no_hidden_row_in_beginner(self):
