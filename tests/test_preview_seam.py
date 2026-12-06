@@ -565,8 +565,14 @@ class SidecarSeamTests(_SidecarWindowCase):
         self.assertEqual(window._canvas.exposures[0]["sharpen"], 0.0)
         self.assertIn("could not be read — using defaults", toasts[0])
 
-    def test_film_look_at_partial_strength_still_falls_back(self):
-        """The tolerance is narrow: only ops outside the six are dropped."""
+    def test_film_look_at_partial_strength_is_named_not_applied(self):
+        """A film look below full strength is beyond the exposure dict.
+
+        Issue #87: Expert mode's ``Profile strength`` row can set any
+        strength, so such an op is treated like a non-legacy tool — the
+        exposure keeps no profile and the toast names it as not applied
+        (it used to fall back to the defaults).
+        """
         capture = write_capture(self.tmp / "saved.tiff")
         recipe_module.save_sidecar(
             recipe_module.Recipe(
@@ -586,7 +592,7 @@ class SidecarSeamTests(_SidecarWindowCase):
         toasts = self.apply(window, capture)
 
         self.assertIsNone(window._canvas.exposures[0]["profile"])
-        self.assertIn("could not be read — using defaults", toasts[0])
+        self.assertIn("not applied in this window: film profile", toasts[0])
 
     def test_legacy_only_sidecar_loads_as_before(self):
         capture = write_capture(self.tmp / "saved.tiff")

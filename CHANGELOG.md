@@ -11,6 +11,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Beginner / Expert adjustments mode** (GitHub #87, PAR-20). The
+  `Adjustments` panel header in both the Preview window and the Edit
+  pane has `Beginner` and `Expert` buttons. Beginner shows the essentials
+  only: the Levels histogram (in its `RGB` view, without the `Channel:`
+  row) and the `Black point` / `Mid gamma` / `White point` rows,
+  `White balance` and `Sharpen`. Expert shows every control, and every op
+  parameter there has a number field. The new `Gain (red)` / `Gain (green)` /
+  `Gain (blue)` rows give the white-balance gains as numbers, and the new
+  `Profile strength` row (0–1) sets the film profile's strength. The mode
+  persists as the `adjust_mode` setting. It defaults to `expert`, so
+  existing panels lose no controls. Switching modes only changes what is
+  shown: it never changes the recipe or the render. Every number row has a
+  reset button (`Reset to default`), and every adjustment has a `Reset`
+  that turns it back off. Each reset counts as one change.
+  Tools declare their Beginner rows (`ESSENTIAL_ROWS`) and numeric
+  controls (`NUMERIC_CONTROLS`) as data in `studio/ui/tools/_common.py`.
+  Unlisted `int`/`number`/`number3` params get an automatic number row
+  built from the op's `PARAMS`, so a new tool is covered without extra
+  code. `tests/test_expert_mode.py` walks `ops.REGISTRY` against the
+  reviewed exemption lists. In the Preview window, a film profile below
+  full strength cannot be stored on an exposure. It is handled like the
+  other tools an exposure cannot hold: the live preview shows it, the
+  scan leaves it out and the messages name it.
+
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
   (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at

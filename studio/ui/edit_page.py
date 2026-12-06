@@ -183,7 +183,7 @@ class EditPage(Gtk.Box):
         self._live = LivePreviewController(
             self._on_live_result, self._on_live_error, debounce_ms=0
         )
-        self._panel = AdjustmentPanel()
+        self._panel = AdjustmentPanel(settings=settings)
         self._panel.connect("changed", self._on_panel_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current file and recipe.

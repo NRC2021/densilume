@@ -64,6 +64,17 @@ CLIPPING_TOOLTIP = (
 
 class LevelsTool(Tool):
     OP_ID = "levels"
+    #: Beginner shows the histogram card and the master rows (River's
+    #: decisions, issue #87, PR #166): no per-channel rows, and the card's
+    #: ``Channel:`` view row stays hidden (see :meth:`set_expert`).
+    ESSENTIAL_ROWS = ("card", "black_row", "mid_row", "white_row")
+    NUMERIC_CONTROLS = {
+        "black": ("black_row",),
+        "mid": ("mid_row",),
+        "white": ("white_row",),
+    }
+    #: The tool's Reset button sits on the Channel: row of the card.
+    RESET_ANCHOR = "view_row"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -77,6 +88,7 @@ class LevelsTool(Tool):
 
         # --- view row: channel selector + stacked toggle (issue #77) ------
         view_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.view_row = view_row
         channel_label = Gtk.Label(label="Channel:")
         channel_label.add_css_class("dim-label")
         view_row.append(channel_label)
@@ -273,6 +285,29 @@ class LevelsTool(Tool):
         finally:
             self._loading = was_loading
 
+    def refresh_visibility(self):
+        """Show the selected channel's rows again after Beginner mode (#87)."""
+        self._sync_channel_visibility()
+
+    def set_expert(self, expert):
+        """Beginner keeps the histogram but not its view row (issue #87).
+
+        The ``Channel:`` / ``Stacked`` / ``Show clipping`` row stays
+        Expert-only, and the histogram shows the RGB view so its markers
+        drag the master levels, never a hidden per-channel override.
+        Expert brings back the view the ``Channel:`` dropdown selects.
+        View only: never emits.
+        """
+        super().set_expert(expert)
+        self.view_row.set_visible(self.is_expert())
+        self.histogram.set_channel(self._histogram_view())
+
+    def _histogram_view(self):
+        """The histogram's view: the dropdown's in Expert, RGB in Beginner."""
+        if not self.is_expert():
+            return "rgb"
+        return CHANNEL_BY_INDEX.get(int(self.channel_dropdown.get_selected()), "rgb")
+
     def _sync_channel_visibility(self):
         """Show only the selected channel's rows (issue #77)."""
         view = CHANNEL_BY_INDEX.get(
@@ -289,8 +324,7 @@ class LevelsTool(Tool):
     def _on_channel_selected(self, dropdown, _pspec):
         if self._loading:
             return
-        view = CHANNEL_BY_INDEX.get(int(dropdown.get_selected()), "rgb")
-        self.histogram.set_channel(view)
+        self.histogram.set_channel(self._histogram_view())
         self._sync_channel_visibility()
         # View-only: no _emit() — the recipe is unchanged.
 
