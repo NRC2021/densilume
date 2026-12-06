@@ -23,7 +23,7 @@
 
 Feature matrix complete with source URLs and access dates; verified vs.
 marketing claims separated; gaps and innovation opportunities listed;
-Dmax acknowledgment.
+co-owner acknowledgment.
 
 ## Current assignment
 

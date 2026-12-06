@@ -15,7 +15,7 @@
 
 - Owns the UI crate and UI research/spec material.
 - UI edits pipeline parameters only; no image math in the UI layer.
-- Does not redefine processing semantics; proposes interface changes to Dmax.
+- Does not redefine processing semantics; proposes interface changes to the co-owners.
 
 ## Definition of done
 
