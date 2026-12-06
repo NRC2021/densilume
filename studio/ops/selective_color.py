@@ -186,8 +186,13 @@ def is_identity(params):
 
 
 def hue_distance(a_deg, b_deg):
-    """The angular distance between two hues in degrees, 0..180."""
-    diff = abs(float(a_deg) - float(b_deg)) % 360.0
+    """The angular distance between two hues in degrees, 0..180.
+
+    Raises ValueError unless both hues are finite numbers.
+    """
+    a = adjust._number(a_deg, "a_deg", -math.inf, math.inf)
+    b = adjust._number(b_deg, "b_deg", -math.inf, math.inf)
+    diff = abs(a - b) % 360.0
     return min(diff, 360.0 - diff)
 
 
@@ -213,7 +218,10 @@ def rgb_hue(r, g, b):
     """The HSV hue of an 8-bit pixel in degrees, 0 <= H < 360 (0 for a grey).
 
     The hexagonal hue PIL's "HSV" mode quantises; here unquantised.
+    Raises ValueError unless every channel is a number in 0..255 (a
+    bool is not a channel).
     """
+    r, g, b = _channels((r, g, b))
     high = max(r, g, b)
     low = min(r, g, b)
     chroma = high - low
@@ -235,12 +243,27 @@ def chroma_factor(chroma):
 
 
 def pixel_weight(rgb, center_deg, width_deg=DEFAULT_WIDTH):
-    """One pixel's weight (0..1) for a range: hue weight × chroma factor."""
-    r, g, b = rgb
+    """One pixel's weight (0..1) for a range: hue weight × chroma factor.
+
+    ``rgb`` is a list or tuple of three 0..255 numbers. A grey is
+    exactly 0.0. Raises ValueError on a bad pixel, centre or width
+    (checked for greys too).
+    """
+    r, g, b = _channels(rgb)
+    weight = hue_weight(rgb_hue(r, g, b), center_deg, width_deg)
     chroma = max(r, g, b) - min(r, g, b)
     if chroma == 0:
         return 0.0
-    return hue_weight(rgb_hue(r, g, b), center_deg, width_deg) * chroma_factor(chroma)
+    return weight * chroma_factor(chroma)
+
+
+def _channels(rgb):
+    """``rgb`` as three floats in 0..255; ValueError otherwise."""
+    if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
+        raise ValueError(f"rgb must be a list or tuple of 3 numbers, got {rgb!r}")
+    return tuple(
+        adjust._number(value, name, 0.0, 255.0) for value, name in zip(rgb, "rgb")
+    )
 
 
 # --- per-image helpers (ImageMath, 32-bit float) ---------------------------

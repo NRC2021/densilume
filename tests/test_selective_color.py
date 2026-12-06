@@ -162,6 +162,40 @@ class WeightingTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 sc.hue_weight(*args)
 
+    def test_pixel_helpers_value_error_contract(self):
+        """rgb_hue, pixel_weight and hue_distance raise ValueError, like hue_weight.
+
+        Before the fix they raised TypeError (``None``, strings) or
+        silently returned a number for an impossible pixel: a negative
+        channel gave a hue of 180, NaN gave a NaN hue, and a bool was
+        taken as a channel.
+        """
+        for args in (
+            ("a", "b", "c"), (None, 0, 0), (-10, 0, 0), (256, 0, 0),
+            (True, False, False), (math.nan, 0, 0), (0, math.inf, 0),
+        ):
+            with self.subTest(rgb_hue=args), self.assertRaises(ValueError):
+                sc.rgb_hue(*args)
+        for rgb in (
+            None, "abc", (1, 2), (1, 2, 3, 4), ("a", "b", "c"), (-50, 0, 0),
+            (True, False, False), (math.nan, 0, 0), (300, 0, 0),
+        ):
+            with self.subTest(pixel_weight=rgb), self.assertRaises(ValueError):
+                sc.pixel_weight(rgb, 0)
+        # A grey pixel no longer skips the centre/width checks.
+        for args in (((5, 5, 5), "x"), ((5, 5, 5), 0, 9.9)):
+            with self.subTest(pixel_weight=args), self.assertRaises(ValueError):
+                sc.pixel_weight(*args)
+        for args in ((None, 0), ("a", 0), (math.nan, 0), (0, math.inf), (True, 0)):
+            with self.subTest(hue_distance=args), self.assertRaises(ValueError):
+                sc.hue_distance(*args)
+        # Valid input is unchanged.
+        self.assertEqual(sc.rgb_hue(255, 0, 0), 0.0)
+        self.assertEqual(sc.rgb_hue(0.0, 0.0, 255.0), 240.0)
+        self.assertEqual(sc.pixel_weight([255, 0, 0], 0), 1.0)
+        self.assertEqual(sc.pixel_weight((9, 9, 9), 0), 0.0)
+        self.assertEqual(sc.hue_distance(350, 10), 20.0)
+
     def test_rgb_hue_matches_colorsys(self):
         rng = random.Random(7)
         for _ in range(500):
