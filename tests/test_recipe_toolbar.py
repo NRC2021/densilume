@@ -17,6 +17,7 @@ Run from the repo root:
 
 import os
 import sys
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +32,14 @@ LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 LEVELS_B = {"op": "levels", "v": 1, "black": 20, "mid": 1.2, "white": 200}
 GRAIN = {"op": "grain", "v": 1, "strength": 2}
 SHARPEN = {"op": "sharpen", "v": 1, "amount": 1.5}
+
+#: Retouch strokes are file-specific (decision D4) and never travel (#165).
+STROKES_A = {"op": "retouch", "v": 1, "strokes": [
+    {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.05, "hardness": 1.0}
+]}
+STROKES_B = {"op": "retouch", "v": 1, "strokes": [
+    {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.03, "hardness": 0.5}
+]}
 
 
 def make_scratch_dir() -> Path:
@@ -156,6 +165,24 @@ class RecipeToolbarTests(unittest.TestCase):
         )
         self.assertEqual(self.holder["recipe"].ops[0], LEVELS_B)
         self.assertEqual(self.messages[-1], 'Applied preset "Warm"')
+
+    def test_apply_preset_never_brings_strokes_and_keeps_the_images_own(self):
+        """Issue #165: a hand-written preset file holding retouch strokes."""
+        from studio import presets
+
+        presets.save_preset(self.presets_dir, "Stray", [GRAIN])
+        path = self.presets_dir / "Stray.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["ops"].insert(0, STROKES_A)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(presets.load_preset(self.presets_dir, "Stray")["ops"][0], STROKES_A)
+
+        self.holder["recipe"] = self._recipe(STROKES_B, LEVELS)
+        self.assertTrue(self.toolbar.apply_preset("Stray"))
+        self.assertEqual(self.holder["recipe"].ops, [STROKES_B, LEVELS, GRAIN])
+        self.holder["recipe"] = self._recipe(LEVELS)
+        self.assertTrue(self.toolbar.apply_preset("Stray"))
+        self.assertEqual(self.holder["recipe"].ops, [LEVELS, GRAIN])
 
     def test_apply_unknown_preset_notifies(self):
         """A missing preset: False and the ValueError message, no crash."""

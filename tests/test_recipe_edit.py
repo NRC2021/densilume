@@ -30,6 +30,7 @@ from studio.recipe_edit import (  # noqa: E402
     RecipeHistory,
     merge_ops,
     pick_ops,
+    transfer_ops,
 )
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
@@ -382,6 +383,55 @@ class RecipeClipboardTests(unittest.TestCase):
         """CLIPBOARD is one app-wide instance."""
         self.assertIsInstance(CLIPBOARD, RecipeClipboard)
         CLIPBOARD.clear()
+
+
+class TransferOpsTests(unittest.TestCase):
+    """transfer_ops: decision D4 on every cross-image path (issue #165)."""
+
+    OTHER_STROKES = {
+        "op": "retouch",
+        "v": 1,
+        "strokes": [
+            {"mode": "clone", "points": [[0.1, 0.2]], "radius": 0.02,
+             "hardness": 0.5, "offset": [0.1, 0.0]}
+        ],
+    }
+
+    def test_a_partial_merge_drops_incoming_strokes(self):
+        merged = transfer_ops(recipe(LEVELS), [self.OTHER_STROKES, GRAIN])
+        self.assertEqual(merged.ops, [LEVELS, GRAIN])
+
+    def test_a_partial_merge_keeps_the_targets_strokes(self):
+        merged = transfer_ops(recipe(RETOUCH_OP, LEVELS), [self.OTHER_STROKES, GRAIN])
+        self.assertEqual(merged.ops, [RETOUCH_OP, LEVELS, GRAIN])
+
+    def test_a_whole_replace_keeps_the_targets_strokes_only(self):
+        merged = transfer_ops(
+            recipe(RETOUCH_OP, LEVELS), [self.OTHER_STROKES, NEUTRAL], replace_all=True
+        )
+        self.assertEqual(merged.ops, [RETOUCH_OP, NEUTRAL])
+
+    def test_a_whole_replace_onto_a_file_without_strokes_adds_none(self):
+        merged = transfer_ops(recipe(LEVELS), [self.OTHER_STROKES, GRAIN], replace_all=True)
+        self.assertEqual(merged.ops, [GRAIN])
+
+    def test_keeps_source_and_never_mutates_inputs(self):
+        import copy
+
+        target = recipe(RETOUCH_OP, LEVELS)
+        incoming = [self.OTHER_STROKES, GRAIN]
+        before = (copy.deepcopy(target.to_dict()), copy.deepcopy(incoming))
+        merged = transfer_ops(target, incoming, replace_all=True)
+        self.assertEqual((target.to_dict(), incoming), before)
+        self.assertEqual(merged.source, target.source)
+        merged.ops[0]["strokes"].clear()
+        self.assertEqual(target.ops[0], RETOUCH_OP)
+
+    def test_bad_input_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            transfer_ops({"ops": []}, [GRAIN])
+        with self.assertRaises(ValueError):
+            transfer_ops(recipe(LEVELS), [{"op": "nope", "v": 1}])
 
 
 if __name__ == "__main__":

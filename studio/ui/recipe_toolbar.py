@@ -31,7 +31,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import ops as oplib  # noqa: E402
 from .. import presets  # noqa: E402
-from ..recipe_edit import CLIPBOARD, merge_ops, pick_ops  # noqa: E402
+from ..recipe_edit import CLIPBOARD, pick_ops, transfer_ops  # noqa: E402
 
 #: Toolbar button labels (plan §3, used verbatim).
 COPY_ALL_LABEL = "Copy Settings"
@@ -190,7 +190,7 @@ class RecipeToolbar(Gtk.Box):
         """Merge the named preset into the current recipe; toast the result."""
         try:
             loaded = presets.load_preset(self._presets_dir, name)
-            merged = merge_ops(self._get_recipe(), loaded["ops"])
+            merged = transfer_ops(self._get_recipe(), loaded["ops"])
             self._set_recipe(merged)
         except (ValueError, OSError) as exc:
             self._notify(str(exc))

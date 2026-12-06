@@ -450,6 +450,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Queue's `Settings File…` and presets no longer copy one file's
+  retouch strokes onto others** (GitHub #165). Applying another image's
+  sidecar as a whole recipe replayed its strokes on every file and
+  dropped each file's own; a hand-written preset holding a `retouch` op
+  added its strokes too. Every path that carries settings between images
+  (paste, `Apply Preset`, `Apply Preset to All Files…`, Queue's preset
+  and `Settings File…`) now goes through `recipe_edit.transfer_ops`,
+  which drops incoming file-specific ops (`NON_TRANSFERABLE_OPS`,
+  decision D4) and keeps the target's own, even on a whole replace.
+  Tests in `tests/test_recipe_edit.py`, `tests/test_edit_io.py`,
+  `tests/test_queue_page.py` and `tests/test_recipe_toolbar.py`.
 - **A settings file this version cannot read is kept, never overwritten**
   (GitHub #144). `recipe.load` rejects an op id or an op version this
   build does not have, so a sidecar written by a newer build (or edited
