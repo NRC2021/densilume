@@ -455,10 +455,11 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the seven SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Film profile`, `Sharpen`, `Grain reduction`,
-`Smart Heal` (with `Heal sensitivity`) and `White balance` — in the
-order listed below.
+`Adjustments` holds the nine SOFTWARE adjustments — the `Levels` card,
+the `Curves` card, `Film profile`, the three `Colour balance` cards,
+`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal`
+(with `Heal sensitivity`) and `White balance` — in the order listed
+below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -525,6 +526,37 @@ unaffected.
   400). The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
   after stocks, not measured manufacturer curves.
+- `Colour balance` — three cards, `Colour balance — Shadows (dark
+  areas)`, `Colour balance — Midtones (middle tones)` and `Colour
+  balance — Highlights (bright areas)`, each with three sliders from
+  −100 to 100: `Cyan–Red`, `Magenta–Green` and `Yellow–Blue` (each
+  slider's tooltip reads, for example, `Shadows Cyan–Red offset, -100
+  to 100 (0 = unchanged)`). A slider pushes its tonal range toward the
+  named colour; 0 leaves it alone. The ranges overlap smoothly by
+  brightness: a shadow shift is strongest in black and fades to nothing
+  at white, and a highlight shift the other way round, so correcting
+  the shadows never tints the brightest highlights. `Preserve
+  luminosity` (on by default; subtitle `Keep each range's brightness
+  while its colour shifts`, tooltip `Hold the picture's luminance while
+  the colour offsets apply`) keeps each pixel's brightness while its
+  colour moves, so pure black and pure white stay exactly as they are;
+  turn it off and a shift also lightens or darkens its range, and
+  tints black and white too.
+- `Saturation` (`-1 to 1 — negative mutes every colour, 0 is off`;
+  tooltip `Colour saturation, -1 to 1 (0 = unchanged)`) — scales every
+  colour's saturation: −1 makes the picture fully grey at the same
+  brightness (a deep blue sky becomes a dark grey, not white), +1
+  doubles the saturation where no channel would clip. `Vibrance` (`0 to 1 — boosts muted colours, saturated
+  ones stay`; tooltip `Vibrance boost, 0 to 1 (weight 1 − S per
+  pixel)`) boosts muted colours more than already-strong ones: a
+  pixel's boost is weighted by `1 − S`, where S is its saturation, so
+  a fully saturated colour gets none. Both keep each pixel's
+  brightness and hue, and neutral greys stay exactly grey.
+  On a greyscale file in the Edit pane, the colour-balance and
+  saturation controls are greyed out — a grey file has no colour for
+  them to change — and their tooltip reads `This file has one grey
+  channel, so colour balance has no effect` or `This file has one grey
+  channel, so saturation has no effect`.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -557,7 +589,11 @@ shows in the live preview, but an exposure cannot store a curve yet:
 cleared when you select another exposure. `Save Settings to Capture`
 does save it with the capture's settings, so it reaches the Edit pane,
 and its confirmation says `saved but not applied to scans from this
-window: curves`. The other `Adjustments` cards keep working normally
+window: curves`. `Colour balance`, `Saturation` and `Vibrance` work
+the same way (shown in the live preview, saved with the capture's
+settings, not applied by scans from this window; the confirmation
+names them as `colour balance` and `saturation`). The other
+`Adjustments` cards keep working normally
 while a curve is drawn. Until this is fixed, set curves in the Edit
 pane after scanning, or save them from the Preview window and finish in
 the Edit pane.
@@ -1068,8 +1104,9 @@ defaults` and shows the file with default settings.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal`
-and `White balance` — and every one of them, curves included, is
+`Curves`, `Film profile`, `Colour balance`, `Saturation` and
+`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` and `White
+balance` — and every one of them, curves and colour included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the

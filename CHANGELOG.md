@@ -11,6 +11,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Global colour: colour balance by tonal range, saturation and
+  vibrance** (GitHub #82, PAR-15). Two new ops, both version 1, both
+  cross-channel (no `lut()`), so `studio.render` runs them through
+  `apply_pil` at 8-bit. `color_balance`: shadows, midtones and
+  highlights each take cyan–red, magenta–green and yellow–blue offsets
+  (−100..100) over smooth luminance windows (`(1 − t)²`, `4t(1 − t)`,
+  `t²`), so a full shadow shift leaves white untouched; `preserve
+  luminosity` (default on) projects each shift onto the Rec.601
+  constant-luminance plane, then hands any brightness the 0..255 clamp
+  cut off back to the channels with room, so pure black and white stay
+  put and every pixel keeps its brightness within rounding (the first
+  draft lost it exactly where the shadow and highlight windows are
+  strongest; fixed in the PR #153 review). `saturation`: each pixel's colour scales around
+  its own Rec.601 brightness by `k = 1 + saturation + vibrance × (1 −
+  S)` (S its HSV saturation), capped so no channel clips, so brightness
+  and hue are kept and neutral greys stay exactly grey. Saturation −1
+  gives a grey at the same brightness, as in SilverFast and Lightroom
+  (the first draft kept the brightest channel instead, which turned a
+  pure blue white; changed in the PR #153 review). It runs per
+  band through `PIL.ImageMath` (about 0.05 s on a 1200 px proxy, ten
+  times faster than the first per-pixel loop). Panel tools `Colour
+  balance` (three cards, nine sliders and `Preserve luminosity`) and
+  `Saturation`/`Vibrance`, in the Preview window and the Edit pane; on
+  a greyscale file in the Edit pane both are greyed out, with a tooltip
+  saying why. The Guide's `Adjust the colour` step now focuses them
+  (it pointed at a placeholder op id). In the Preview window they show
+  in the live preview and are saved by `Save Settings to Capture`, but
+  scans from that window do not apply them yet (PAR-30, #88), and the
+  toasts say so. The op and panel work was started by a worker agent
+  (model mimo-v2.6-flash) and finished here. 38 tests in
+  `tests/test_color_ops.py`, which now also imports cleanly without
+  GTK (the venv test run). Documented in `docs/USER_MANUAL.md`.
+
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
   (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at
