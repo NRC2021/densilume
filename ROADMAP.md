@@ -1,7 +1,7 @@
 # Densilume Master Roadmap
 
 **Co-owners:** River and Luz (two people)  
-**Maintained by:** Dmax (agent)  
+**Maintained by:** the co-owners  
 **Current state (2026-11-29):** Implementation is authorized (ADR-0005)
 and shipped as **Densilume Studio** — GTK4/libadwaita, five
 converter adapters, SANE `epkowa` acquisition: the "reuse existing

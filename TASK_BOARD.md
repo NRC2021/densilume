@@ -1,6 +1,6 @@
 # Densilume Task Board
 
-**Maintainer / reviewer:** Dmax (agent)  
+**Maintainer:** whichever agent lands the work, for its co-owner  
 **Co-owners:** River and Luz (two people)  
 **Columns:** Backlog · Assigned · In progress · Awaiting review · Blocked · Completed
 
@@ -202,9 +202,9 @@ Future notes from PAR-52 (built-in frame layouts, 2026-12-01):
 ## Update rules
 
 - Blockers are added immediately by whichever agent discovers them.
-- Bulk Loader maintains this board and escalates blockers to Dmax.
-- Under approved ADR-0003, no new implementation task may be created without an
-  explicit superseding decision by Dmax.
+- The agent that lands a piece of work updates its row, and reports blockers to the
+  co-owner it works for.
+- New work starts from a GitHub issue that a co-owner has accepted.
 - New rows are named by their GitHub issue: the ID column holds `#<issue>` (e.g. `#169`),
   not a new code such as `BUG-…`, `PAR-…` or `LIVE-…` (#169; `AGENTS.md` → Issues,
   branches and PRs). Existing rows keep their old IDs.

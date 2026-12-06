@@ -25,7 +25,8 @@ SilverFast-style preview window.
 ## Where the truth lives
 
 - `AGENTS.md`: hard constraints, tool locations, roles. Claude Code does not load it on its
-  own, so read it. "Dmax" is the coordinating agent persona the docs refer to.
+  own, so read it. Older docs name agent personas (Dmax, Bulk Loader). They are retired,
+  and wherever those docs ask for a persona's approval, read it as the co-owners'.
 - **The project has two human co-owners, River and Luz.** They are two different people
   with equal authority, even though older docs write "River / Luz" as if they were one.
   River (`NRC2021`, whose account holds the repo) is the **CEO and QA tester**: the

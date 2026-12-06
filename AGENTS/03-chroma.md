@@ -17,7 +17,7 @@
 - Does not implement inversion algorithms or restoration.
 - Must preserve high bit depth and embed profiles on output.
 - Relies on Little CMS; any alternative dependency requires license audit and
-  Dmax approval.
+  co-owner approval.
 
 ## Definition of done
 

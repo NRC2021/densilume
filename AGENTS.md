@@ -18,8 +18,7 @@
 |---|---|---|
 | **River** (`NRC2021`) | Co-owner (human): **CEO and QA tester** | Ultimate authority, shared with Luz. The repository lives under River's GitHub account. Business-logic lead; tries finished work in the running app |
 | **Luz** (`LRobles917`) | Co-owner (human): **CSE (Chief Software Engineer)** | Ultimate authority, shared with River. Code lead |
-| **Dmax** | Project agent (AI coordinator) | Day-to-day implementation, task board, review, merges. Writes commits, but **every commit is authored by a human co-owner** — see Git conventions |
-| **Specialist agents** | Subagents | Research, testing, specific deliverables |
+| **AI agents** | Claude or another model, working for the co-owner whose `gh` account they run as | Implementation, tests, task board, PRs. **Every commit is authored by that human co-owner** (see Git conventions); no agent merges without a co-owner's approval (see Merge policy) |
 
 ### The co-owners
 
@@ -42,9 +41,9 @@ When a question spans both (a feature whose behaviour and design are both open),
 and address both. Nobody is limited to their area: this guidance only tells you where to
 ask first. It does not limit what either co-owner may decide.
 
-Role charters live in `AGENTS/`: `AGENTS/dmax.md` (Dmax),
-`AGENTS/bulk-loader.md` (Bulk Loader — retired coordinator persona), and
-the specialist charters `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,
+There is no agent coordinator persona. Dmax and Bulk Loader, named in older documents,
+were retired on 2026-12-06; where an older document asks for their approval, read it as
+the co-owners'. The specialist charters, dormant under ADR-0003, are `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,
 `AGENTS/03-chroma.md`, `AGENTS/04-fixer.md`, `AGENTS/05-sleeve.md`,
 `AGENTS/06-platen.md`, `AGENTS/07-lab.md`, `AGENTS/08-loupe.md`,
 `AGENTS/09-rebate.md`.
