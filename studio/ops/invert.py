@@ -214,6 +214,9 @@ def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
     film shows as black; ``density_max`` is the density of the
     ``clip_pct`` percentile (the densest film), so it shows as white.
     Measuring each channel separately removes the orange mask's cast.
+    Densities are rounded to 2 places, the precision the panel's spin
+    boxes show, so a spin box's own update (focus-out, Enter) never
+    rewrites a measured value (PR #155 review).
 
     Returns ``base_rgb``, ``density_min``, ``density_max``, ``gamma`` and
     the informational ``auto_clip_pct``. Raises ValueError on a non-image,
@@ -238,7 +241,7 @@ def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
         density = -math.log10(min(1.0, densest / clearest))
         base.append(float(clearest))
         low.append(0.0)
-        high.append(round(max(MIN_RANGE, density), 3))
+        high.append(round(max(MIN_RANGE, density), 2))
     return validate(
         {
             "base_rgb": base,

@@ -212,6 +212,20 @@ class AutoTests(unittest.TestCase):
         self.assertEqual(suggested["auto_clip_pct"], invert.DEFAULT_CLIP_PCT)
         invert.validate(suggested)
 
+    def test_densities_fit_the_two_digit_spin_boxes(self):
+        # PR #155 review, item 6: a density such as 0.992 showed as
+        # 0.99, and the spin box's own update (focus-out, Enter) then
+        # rewrote the recipe and added an undo step.
+        positive = positive_fixture()
+        for base, dmax in ((BASE, DMAX), ((225.0, 150.0, 95.0), (1.2, 1.1, 1.0))):
+            negative = forward_negative(positive, base, dmax=dmax)
+            for clip in (0.0, 0.5, 2.0):
+                with self.subTest(base=base, clip=clip):
+                    suggested = invert.suggest_params(negative, clip_pct=clip)
+                    for key in ("density_min", "density_max"):
+                        for value in suggested[key]:
+                            self.assertEqual(value, round(value, 2), (key, value))
+
     def test_bad_arguments_raise(self):
         for args in (("x",), (Image.new("RGB", (4, 4)), -1), (Image.new("RGB", (4, 4)), True)):
             with self.subTest(args=args):
@@ -408,6 +422,19 @@ class PanelTests(_DisplayTestCase):
             for low, high in zip(op["density_min"], op["density_max"]):
                 self.assertAlmostEqual(high - low, invert.MIN_RANGE, places=6)
         self.assertEqual(failures, [])
+
+    def test_spin_box_updates_leave_auto_values_alone(self):
+        # PR #155 review, item 6: Tab through the panel after Auto (each
+        # spin box updates from its 2-digit text on focus-out) must not
+        # edit the recipe or emit a change.
+        self.panel.set_source_image(forward_negative(positive_fixture()))
+        self.tool.switch_row.set_active(True)
+        measured = self.tool.get_op()
+        self.changes.clear()
+        for spin in self.tool.base_spins + self.tool.black_spins + self.tool.white_spins:
+            spin.update()
+        self.assertEqual(self.tool.get_op(), measured)
+        self.assertEqual(self.changes, [])
 
     def test_set_recipe_round_trips_and_emits_nothing(self):
         op = dict({"op": "invert", "v": 1}, **KNOWN)
