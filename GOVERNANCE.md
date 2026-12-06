@@ -108,7 +108,7 @@ Titles, branch names, templates and labels: `AGENTS.md` → Issues, branches and
 | Interface spec | Contract, version, error behavior and ownership documented in `spec/`; approved by Luz |
 | Module code | Unit + integration tests pass; no untested path; API docs updated; license audit recorded |
 | Integration | Cross-module tests pass; reproducibility check; Luz's approval recorded in `docs/decisions/` |
-| Documentation | Reviewed by Rebate; examples verified against current behavior |
+| Documentation | Reviewed by a co-owner; examples verified against current behavior |
 
 ## 6. Licensing and distribution policy
 

@@ -37,4 +37,4 @@ Done when the PR's code has been reviewed and is as airtight as we can get it wi
 <!-- The tests the PR should add or change. For pure process work, "None:" and why. -->
 - 
 
-Done when all unit tests (`xvfb-run -a python3 -m unittest discover -s tests`), `scripts/lint.sh` and the required CI checks pass as expected.
+Done when all unit tests (`xvfb-run -a python3 -m unittest discover -s tests`, or `GTK_A11Y=none python3 -m unittest discover -s tests` without `xvfb-run`), `scripts/lint.sh` and the required CI checks pass as expected.

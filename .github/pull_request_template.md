@@ -31,6 +31,6 @@ Closes #<issue>
 <!-- One line per test added or changed: the test module and class, how many tests, what it proves, and whether it failed before this change (a regression test should). Tick off each acceptance criterion from the issue's Tests section and name the test that proves it. For docs or chore with no new tests, write "None:" and why. -->
 - `tests/test_<module>.py` `<TestClass>` (<n> tests): <what it proves>. Regression: fails without this change.
 
-- [ ] All unit tests and required CI checks passed as expected. `xvfb-run -a python3 -m unittest discover -s tests`: <n> tests OK; `scripts/lint.sh` clean; `timeout 5 python3 -m studio` exited 124 with no `GLib-GIO-CRITICAL`.
+- [ ] All unit tests and required CI checks passed as expected. `xvfb-run -a python3 -m unittest discover -s tests` (or, on a desktop session without `xvfb-run`, `GTK_A11Y=none python3 -m unittest discover -s tests`): <n> tests OK; `scripts/lint.sh` clean; `timeout 5 python3 -m studio` exited 124 with no `GLib-GIO-CRITICAL`.
 
 <!-- Not verified: anything only a hands-on check can confirm that wasn't checked (the real V550, a real roll of film, the installed app). River's QA pass picks these up. Delete if none. -->

@@ -15,7 +15,7 @@ live in `backlog/implementation_backlog.md`.
 Activities: establish repository, architecture documentation, VueScan/SilverFast
 feature research, parity matrix, SANE investigation, Epson V550 investigation,
 development standards, inversion/restoration/color/QA requirement research,
-Dmax review.
+co-owner review.
 
 **Exit requirement:** Approved technical architecture (ADR-0002) plus completed
 Phase 1 research deliverables and detailed implementation backlog.
