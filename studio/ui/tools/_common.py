@@ -12,8 +12,6 @@ ever active.
 Issue: https://github.com/NRC2021/densilume/issues/73
 """
 
-import weakref
-
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -22,8 +20,12 @@ from gi.repository import Gtk  # noqa: E402
 from ... import ops  # noqa: E402
 
 
-#: canvas -> the canvas tool that owns its left button (issue #81).
-_CANVAS_OWNERS = weakref.WeakKeyDictionary()
+#: The canvas attribute naming the canvas tool that owns its left button
+#: (issue #81). A plain attribute, not a module-level weak map: each owner
+#: holds a strong reference back to its canvas, so a weak-keyed map kept
+#: discarded canvases alive (Luz, PR #164 review). On the canvas itself the
+#: entry lives exactly as long as the canvas does.
+_OWNER_ATTR = "_densilume_tool_owner"
 
 
 def claim_canvas(canvas, owner):
@@ -34,21 +36,21 @@ def claim_canvas(canvas, owner):
     so it turns its own toggle off (and may reset the canvas) before the
     new owner sets its mode; two tool groups never both show as active.
     """
-    previous = _CANVAS_OWNERS.get(canvas)
-    _CANVAS_OWNERS[canvas] = owner
+    previous = getattr(canvas, _OWNER_ATTR, None)
+    setattr(canvas, _OWNER_ATTR, owner)
     if previous is not None and previous is not owner:
         previous.release_canvas()
 
 
 def release_canvas(canvas, owner):
     """Forget ``owner`` as ``canvas``'s tool, if it still is (issue #81)."""
-    if _CANVAS_OWNERS.get(canvas) is owner:
-        del _CANVAS_OWNERS[canvas]
+    if getattr(canvas, _OWNER_ATTR, None) is owner:
+        setattr(canvas, _OWNER_ATTR, None)
 
 
 def canvas_owner(canvas):
     """The canvas tool that owns ``canvas``'s left button, or None."""
-    return _CANVAS_OWNERS.get(canvas)
+    return getattr(canvas, _OWNER_ATTR, None)
 
 
 def set_accessible_label(widget, label):

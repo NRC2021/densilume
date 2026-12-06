@@ -426,5 +426,52 @@ class DensitometerViewTests(unittest.TestCase):
         self.assertIsNone(self.page.canvas.on_pick)
 
 
+@unittest.skipUnless(GTK_AVAILABLE, "GTK 4 / libadwaita not available")
+class CanvasOwnerTests(unittest.TestCase):
+    """``tools._common.claim_canvas`` / ``release_canvas`` (issue #81)."""
+
+    class _Canvas:
+        pass
+
+    class _Owner:
+        def __init__(self, canvas):
+            self.canvas = canvas  # as a real tool does (owner -> page -> canvas)
+            self.released = 0
+
+        def release_canvas(self):
+            self.released += 1
+
+    def test_claiming_releases_the_previous_owner_only(self):
+        from studio.ui.tools import _common
+
+        canvas = self._Canvas()
+        first, second = self._Owner(canvas), self._Owner(canvas)
+        _common.claim_canvas(canvas, first)
+        _common.claim_canvas(canvas, first)
+        self.assertEqual(first.released, 0)
+        _common.claim_canvas(canvas, second)
+        self.assertEqual(first.released, 1)
+        self.assertIs(_common.canvas_owner(canvas), second)
+        _common.release_canvas(canvas, first)  # not the owner: no change
+        self.assertIs(_common.canvas_owner(canvas), second)
+        _common.release_canvas(canvas, second)
+        self.assertIsNone(_common.canvas_owner(canvas))
+
+    def test_a_discarded_canvas_and_its_owner_are_freed(self):
+        # Luz, PR #164 review: a weak-keyed module map kept the canvas
+        # alive, because its owner refers back to it.
+        import gc
+        import weakref
+
+        from studio.ui.tools import _common
+
+        canvas = self._Canvas()
+        _common.claim_canvas(canvas, self._Owner(canvas))
+        alive = weakref.ref(canvas)
+        del canvas
+        gc.collect()
+        self.assertIsNone(alive())
+
+
 if __name__ == "__main__":
     unittest.main()
