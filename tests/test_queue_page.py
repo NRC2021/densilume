@@ -46,6 +46,13 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 GRAIN = {"op": "grain", "v": 1, "strength": 2}
+#: Retouch strokes are file-specific (decision D4) and never travel (#165).
+STROKES_A = {"op": "retouch", "v": 1, "strokes": [
+    {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.05, "hardness": 1.0}
+]}
+STROKES_B = {"op": "retouch", "v": 1, "strokes": [
+    {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.03, "hardness": 0.5}
+]}
 
 
 def make_scratch_dir() -> Path:
@@ -406,6 +413,46 @@ class ApplyPresetTests(_QueuePageTestCase):
             self.page._preset_summary_label.get_text(),
             'Preset "settings_recipe.json": 1 of 1 files saved',
         )
+
+    def test_settings_file_keeps_each_files_own_strokes(self):
+        """Issue #165: Settings File… with another file's sidecar.
+
+        A's sidecar holds strokes and levels. B keeps its own strokes and
+        gets A's levels; C (no strokes) gets none of A's. The originals'
+        bytes are checked in tearDown.
+        """
+        from studio.recipe import Recipe, load_sidecar, save_sidecar, sidecar_path
+
+        save_sidecar(Recipe(ops=[STROKES_A, LEVELS]), self.src)
+        save_sidecar(Recipe(ops=[STROKES_B, GRAIN]), self.src2)
+        self.page._add_preset_file(str(self.src2))
+        self.page._add_preset_file(str(self.src3))
+        results = self.page.apply_settings_file(str(sidecar_path(self.src)), run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(load_sidecar(self.src2)["recipe"].ops, [STROKES_B, LEVELS])
+        self.assertEqual(load_sidecar(self.src3)["recipe"].ops, [LEVELS])
+
+    def test_apply_preset_holding_strokes_adds_none(self):
+        """Issue #165: a hand-written preset file with retouch strokes."""
+        import json
+
+        from studio import presets
+        from studio.recipe import Recipe, load_sidecar, save_sidecar
+
+        presets.save_preset(self.preset_dir, "Stray", [GRAIN])
+        path = self.preset_dir / "Stray.json"
+        self.assertTrue(path.is_file())
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["ops"].insert(0, STROKES_A)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        save_sidecar(Recipe(ops=[STROKES_B, LEVELS]), self.src)
+        self.page._add_preset_file(str(self.src))
+        self.page._add_preset_file(str(self.src2))
+        results = self.page.apply_preset("Stray", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(load_sidecar(self.src)["recipe"].ops, [STROKES_B, LEVELS, GRAIN])
+        self.assertEqual(load_sidecar(self.src2)["recipe"].ops, [GRAIN])
 
     def test_apply_unknown_preset_reports(self):
         """A missing preset fails in the summary line, never a crash."""

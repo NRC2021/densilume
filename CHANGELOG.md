@@ -459,7 +459,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `Settings File…`) now goes through `recipe_edit.transfer_ops`,
   which drops incoming file-specific ops (`NON_TRANSFERABLE_OPS`,
   decision D4) and keeps the target's own, even on a whole replace.
-  Tests in `tests/test_recipe_edit.py` and `tests/test_edit_io.py`.
+  Tests in `tests/test_recipe_edit.py`, `tests/test_edit_io.py`,
+  `tests/test_queue_page.py` and `tests/test_recipe_toolbar.py`.
 - **A settings file this version cannot read is kept, never overwritten**
   (GitHub #144). `recipe.load` rejects an op id or an op version this
   build does not have, so a sidecar written by a newer build (or edited
