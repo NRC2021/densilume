@@ -860,6 +860,24 @@ class PanelTests(_DisplayTestCase):
         saturation_tool.set_params({"vibrance": 0.2})
         self.assertEqual(len(self.changes), 3)
 
+    def test_a_dragged_colour_balance_slider_stores_the_value_it_shows(self):
+        # Probe of PR #153: a mouse drag reaches the slider as an unrounded
+        # change-value (33.714285…), so the recipe stored a value the label
+        # showed as "34", and dragging back to what read "0" (0.04) left
+        # the colour balance op on: still rendered, copied, pasted and
+        # listed as unapplied in the Preview window.
+        balance = self.panel.tools["color_balance"]
+        scale = balance.scales[("shadows", 0)]
+        scale.emit("change-value", self.Gtk.ScrollType.JUMP, 33.714285)
+        self.assertEqual(balance.value_labels[("shadows", 0)].get_text(), "34")
+        self.assertEqual(balance.get_op()["shadows"], [34.0, 0.0, 0.0])
+        scale.emit("change-value", self.Gtk.ScrollType.JUMP, 0.04)
+        self.assertEqual(balance.value_labels[("shadows", 0)].get_text(), "0")
+        self.assertIsNone(balance.get_op())
+        # A loaded value is shown as it is: rounding is for the hand only.
+        balance.set_params({"shadows": [12.5, 0, 0]})
+        self.assertEqual(balance.get_op()["shadows"], [12.5, 0.0, 0.0])
+
     def test_set_recipe_round_trips_and_emits_nothing(self):
         recipe = Recipe(
             ops=[
