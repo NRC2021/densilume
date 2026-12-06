@@ -374,15 +374,20 @@ class _Densitometer:
             canvas.set_measure_points([])
             return
         width, height = base.size
-        # A preview-size pixel spans this many file pixels.
-        scale = width / before.width if before is not None and before.width else 1.0
+        # The readings come from the preview-size image, so each square is
+        # centred on the preview pixel actually sampled, scaled back to file
+        # px. Centring on the clicked file pixel instead put it up to half a
+        # preview pixel off on a large scan (Luz, PR #164 review).
+        grid = before if before is not None and before.width and before.height else base
+        scale_x = width / grid.width
+        scale_y = height / grid.height
         marks = []
         for index, (u, v, radius) in enumerate(points):
-            column, row = measure.pixel_of(u, v, base.size)
+            column, row = measure.pixel_of(u, v, grid.size)
             marks.append({
-                "x": column + 0.5,
-                "y": row + 0.5,
-                "size": radius * scale,
+                "x": (column + 0.5) * scale_x,
+                "y": (row + 0.5) * scale_y,
+                "size": radius * scale_x,
                 "label": str(index + 1),
             })
         canvas.set_measure_points(marks)

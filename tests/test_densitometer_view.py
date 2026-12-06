@@ -96,6 +96,7 @@ class DensitometerViewTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        self._proxy_patcher = patcher
         self.shift = False
         modifier = mock.patch.object(
             densitometer_view,
@@ -332,6 +333,49 @@ class DensitometerViewTests(unittest.TestCase):
         self.page.undo()
         self._pump(0.15)
         self.assertEqual(self.page.canvas.get_measure_points(), [])
+
+    def test_a_scan_above_the_preview_edge_reads_and_marks_the_preview_grid(self):
+        # Luz, PR #164 review: every other fixture is below the 1200 px
+        # proxy edge, so the view never ran with scale != 1. This scan is
+        # 2400 x 1800 and renders through the REAL render_proxy, so the
+        # preview is 1200 x 900 and one preview pixel spans 2 x 2 file px.
+        from PIL import Image
+
+        self._proxy_patcher.stop()
+        ramp = Image.linear_gradient("L").transpose(Image.Transpose.ROTATE_90)
+        red = ramp.resize((2400, 1800))
+        blue = Image.linear_gradient("L").resize((2400, 1800))
+        big = self.tmp / "big.tiff"
+        Image.merge("RGB", (red, Image.new("L", (2400, 1800), 128), blue)).save(big)
+        self.bytes_before[big] = big.read_bytes()
+
+        page = self._open(big)
+        self._expand(page)
+        page.commit_recipe(self.render.Recipe(ops=[LEVELS]))
+        self._pump(1.5)
+        self._toggle("Pick", page).set_active(True)
+        # File px (1001, 601) falls in preview px (500, 300), whose centre
+        # is file px (1001.0, 601.0), not the clicked pixel's (1001.5, 601.5).
+        self._pin(1001.0, 601.0, page)
+        self.assertEqual(self._points(page), [[1001.0 / 2400, 601.0 / 1800, 3]])
+
+        [mark] = page.canvas.get_measure_points()
+        self.assertEqual((mark["x"], mark["y"]), (1001.0, 601.0))
+        self.assertEqual(mark["size"], 6.0)  # 3 preview px = 6 file px
+
+        base = page.get_current_base()
+        preview = self.render.proxy_image(base)
+        self.assertEqual(preview.size, (1200, 900))
+        after_image = self.render.render_proxy(base, self.render.Recipe(ops=[LEVELS]))
+        before_rgb = self.measure.sample(preview, 500, 300, 3)
+        after_rgb = self.measure.sample(after_image, 500, 300, 3)
+        self.assertNotEqual(before_rgb, after_rgb)
+        expected = self.view.POINT_TEXT.format(
+            number=1,
+            before=self.measure.format_reading(before_rgb, "rgb"),
+            after=self.measure.format_reading(after_rgb, "rgb"),
+        )
+        self.assertIn(expected, self._labels(page))
 
     # --- persistence and file switches -------------------------------------
 
