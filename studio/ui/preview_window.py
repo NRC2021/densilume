@@ -277,6 +277,20 @@ LEGACY_EXPOSURE_OPS = frozenset(
 PER_CHANNEL_LEVELS_LABEL = "per-channel levels"
 
 
+def _exposure_expressible(op):
+    """True when the exposure dict can hold ``op`` (issues #141, #87).
+
+    One of the six legacy ops — except a ``film_look`` whose strength
+    is not 1.0: Expert mode's ``Profile strength`` row (issue #87) can
+    set any strength, and the exposure dict stores the profile only.
+    Such an op is treated like a non-legacy tool: the live preview
+    renders it, the toasts name it and the scan path leaves it out.
+    """
+    if op["op"] not in LEGACY_EXPOSURE_OPS:
+        return False
+    return not (op["op"] == "film_look" and op.get("strength", 1.0) != 1.0)
+
+
 def _channel_overrides(op):
     """The set ``r``/``g``/``b`` overrides of a ``levels`` op, else ``{}``."""
     if op["op"] != levels_op.ID:
@@ -315,7 +329,7 @@ def _legacy_exposure_recipe(source_recipe):
         ops=[
             _master_only(op)
             for op in source_recipe.ops
-            if op["op"] in LEGACY_EXPOSURE_OPS
+            if _exposure_expressible(op)
         ]
     )
 
@@ -330,7 +344,7 @@ def _dropped_tool_labels(source_recipe):
     """
     labels = []
     for op in source_recipe.ops:
-        if op["op"] not in LEGACY_EXPOSURE_OPS:
+        if not _exposure_expressible(op):
             labels.extend(step_labels([op]))
         elif _channel_overrides(op):
             labels.append(PER_CHANNEL_LEVELS_LABEL)
@@ -391,7 +405,7 @@ def _with_panel_ops(new_recipe, panel_recipe):
     writes what the window shows (issue #141 review). Source, output
     and app come from ``new_recipe``.
     """
-    extra = [op for op in panel_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
+    extra = [op for op in panel_recipe.ops if not _exposure_expressible(op)]
     ops_list = _with_overrides(
         new_recipe.ops, _panel_overrides(panel_recipe), fill_only=False
     )
@@ -408,7 +422,7 @@ def _kept_from_existing(new_recipe, existing_recipe):
     return [
         op
         for op in existing_recipe.ops
-        if op["op"] not in LEGACY_EXPOSURE_OPS and op["op"] not in present
+        if not _exposure_expressible(op) and op["op"] not in present
     ]
 
 
@@ -927,7 +941,7 @@ class PreviewWindow(Adw.Window):
         self._settings_group.add(self._multisample_row)
 
         # --- adjustments: a reusable recipe panel (issue #73) -----------
-        self._adjust_panel = AdjustmentPanel()
+        self._adjust_panel = AdjustmentPanel(settings=self._settings)
         self._adjust_panel.connect("changed", self._on_adjustments_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current recipe and box.

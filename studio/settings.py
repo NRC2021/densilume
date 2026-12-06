@@ -48,6 +48,10 @@ DEFAULTS = {
     # Edit/Queue page seams (issue #75).
     "guide_dismissed": False,  # the one-time guide was dismissed for good
     "queue_mode": "convert",   # queue pane mode: convert | preset | scan
+    # Adjustments panel mode (issue #87): "beginner" shows the essential
+    # controls only, "expert" every control with numeric entry. Expert by
+    # default, so an existing panel keeps every control it showed before.
+    "adjust_mode": "expert",
 }
 
 

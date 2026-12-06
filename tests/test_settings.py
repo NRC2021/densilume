@@ -148,6 +148,14 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(settings.get("guide_dismissed"), False)
         self.assertEqual(settings.get("queue_mode"), "convert")
 
+    def test_adjust_mode_defaults_to_expert_and_survives_a_restart(self):
+        """Issue #87: the Beginner/Expert mode is a DEFAULTS key that persists."""
+        self.assertEqual(DEFAULTS["adjust_mode"], "expert")
+        settings = Settings(path=self.path)
+        self.assertEqual(settings.get("adjust_mode"), "expert")
+        settings.set("adjust_mode", "beginner")
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
+
     def test_default_path_is_the_documented_location(self):
         """The issue's required location: ~/.config/densilume/."""
         self.assertEqual(
@@ -311,6 +319,20 @@ class SettingsGuiWiringTests(unittest.TestCase):
         export = window._pages["export"]
         self.assertEqual(getattr(export, "_output_dir", None), str(destination))
         self.assertEqual(export._output_label.get_text(), str(destination))
+
+    def test_adjustments_mode_survives_a_restart(self):
+        """Issue #87: the Edit pane's Beginner toggle is restored on restart."""
+        first = self.make_window()
+        panel = first._pages["edit"]._panel
+        self.assertEqual(panel.get_mode(), "expert")
+        panel.mode_buttons["beginner"].set_active(True)
+        self.assertEqual(self.on_disk()["adjust_mode"], "beginner")
+
+        second = self.make_window()  # fresh window, same settings file
+        panel2 = second._pages["edit"]._panel
+        self.assertEqual(panel2.get_mode(), "beginner")
+        self.assertTrue(panel2.mode_buttons["beginner"].get_active())
+        self.assertFalse(panel2.tools["curves"].card.get_visible())
 
     def test_library_directory_is_remembered(self):
         """The Library page reopens at the last browsed directory."""

@@ -64,6 +64,16 @@ CLIPPING_TOOLTIP = (
 
 class LevelsTool(Tool):
     OP_ID = "levels"
+    #: Beginner shows the master rows only (River's decision, issue #87):
+    #: no histogram card, no per-channel rows.
+    ESSENTIAL_ROWS = ("black_row", "mid_row", "white_row")
+    NUMERIC_CONTROLS = {
+        "black": ("black_row",),
+        "mid": ("mid_row",),
+        "white": ("white_row",),
+    }
+    #: The tool's Reset button sits on the Channel: row of the card.
+    RESET_ANCHOR = "view_row"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -77,6 +87,7 @@ class LevelsTool(Tool):
 
         # --- view row: channel selector + stacked toggle (issue #77) ------
         view_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.view_row = view_row
         channel_label = Gtk.Label(label="Channel:")
         channel_label.add_css_class("dim-label")
         view_row.append(channel_label)
@@ -272,6 +283,10 @@ class LevelsTool(Tool):
                 entry["use_master"].set_active(triple is None)
         finally:
             self._loading = was_loading
+
+    def refresh_visibility(self):
+        """Show the selected channel's rows again after Beginner mode (#87)."""
+        self._sync_channel_visibility()
 
     def _sync_channel_visibility(self):
         """Show only the selected channel's rows (issue #77)."""

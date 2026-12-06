@@ -461,6 +461,11 @@ class CurvesTool(Tool):
     """The AdjustmentPanel card: channel selector, plot, in/out, presets."""
 
     OP_ID = "curves"
+    #: Every curve's points are typed through the In / Out fields of the
+    #: selected point, after picking the curve in Channel (issue #87).
+    NUMERIC_CONTROLS = {name: ("in_spin", "out_spin") for name in CHANNELS}
+    #: The tool's Reset button sits on the Channel / Preset row.
+    RESET_ANCHOR = "controls"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -478,6 +483,7 @@ class CurvesTool(Tool):
         self.card.append(header)
 
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.controls = controls
         controls.set_halign(Gtk.Align.START)
         channel_label = Gtk.Label(label="Channel")
         controls.append(channel_label)

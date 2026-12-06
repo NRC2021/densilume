@@ -460,6 +460,32 @@ the `Curves` card, `Film profile`, `Sharpen`, `Grain reduction`,
 `Smart Heal` (with `Heal sensitivity`) and `White balance` — in the
 order listed below.
 
+**Beginner and Expert.** Two buttons in the `Adjustments` header choose
+how much of the panel you see; the Edit pane's panel has the same two.
+`Beginner` (`Show only the essential controls`) shows the essentials
+only: the `Black point`, `Mid gamma` and `White point` rows of Levels
+(no histogram card and no per-channel rows), `White balance` and
+`Sharpen`. `Expert` (`Show every control, each setting with a number
+field and a reset`) shows every control, and every setting of every
+adjustment has a number field you can type into. Expert is the default.
+The choice is remembered across restarts. Switching modes only hides or
+shows controls: a hidden control keeps its value and still applies to
+the live preview, the scan and the saved copy, and switching never
+changes or undoes a setting.
+
+**Reset.** Each number field has a reset button (tooltip `Reset to
+default`) that puts that one value back to its default. Each adjustment
+also has a `Reset` button (tooltip `Reset every {adjustment} setting to
+its default`, for example `Reset every levels setting to its default`)
+that turns the whole adjustment back off: on the `Channel:` row of the
+Levels card, on the `Channel` / `Preset` row of the Curves card, on the
+`Film profile` and `Smart Heal` rows, and the existing `Reset` of
+`White balance`. `Sharpen` and `Grain reduction` have a single value,
+so their reset button does both jobs. A curve has no default point
+position, so its `In` / `Out` fields have no reset of their own: use
+`Preset` → `Linear` to reset one curve, or the card's `Reset` for all
+four.
+
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
 after you stop moving it — with NO scan: the live result is drawn as
@@ -524,7 +550,15 @@ unaffected.
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
-  after stocks, not measured manufacturer curves.
+  after stocks, not measured manufacturer curves. In Expert mode,
+  `Profile strength` (`1.00 = the full look; lower blends it out`,
+  0–1) sets how much of the look applies; it can be changed once a
+  profile is chosen, and a new profile starts at 1.00. In the Preview
+  window an exposure stores only full-strength profiles: below 1.00
+  the live preview shows the blended look, but `Test Scan` and `Scan
+  Selected Exposures…` leave the profile out, and the saved-settings
+  messages name `film profile` as not applied in this window. The Edit
+  pane applies any strength.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -546,7 +580,10 @@ unaffected.
   full-resolution scan — the scan itself always renders at full
   resolution.
 - `White balance` — the gains stored by `Use as white balance`;
-  `Reset` removes them.
+  `Reset` removes them. In Expert mode, `Gain (red)`, `Gain (green)`
+  and `Gain (blue)` (subtitle `White balance · 0 to 255`) show the
+  three gains as numbers; typing one sets the white balance even
+  without a pick (the other two stay at 1.00).
 
 **Curves and scanning — a limitation of this build.** A curve takes
 effect in the Edit pane, where it is saved with the file's settings

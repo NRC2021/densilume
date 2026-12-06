@@ -1,0 +1,518 @@
+"""Issue #87 (PAR-20) — Expert numeric entry and the Beginner/Expert toggle.
+
+Acceptance:
+
+1. ``ExpertModeRegistryTests`` walks ``studio.ops.REGISTRY`` and asserts
+   that every parameter of every op with a panel tool has a numeric
+   control (``Adw.SpinRow`` / ``Gtk.SpinButton``) shown in Expert mode.
+   The only exceptions are the two REVIEWED lists below — never a silent
+   skip: ``NO_PANEL_TOOL`` (registered ops edited somewhere other than
+   the Adjustments panel) and ``NOT_NUMERIC`` (``choice``/``bool``/
+   ``points`` params whose control is not a number field).
+2. The toggle persists across a restart (``ModePersistenceTests`` here,
+   plus ``tests/test_settings.py``).
+
+Also: Beginner shows exactly the essential rows (River's decision),
+switching modes never emits "changed" nor alters ``get_recipe()``, and
+per-control / per-tool reset each emit once and restore the defaults.
+
+A tool merged later is covered automatically when its params are
+``int``/``number``/``number3`` (an automatic Expert row is built from the
+op's ``PARAMS``). When this test names an op and param, see the
+``Tool`` docstring in ``studio/ui/tools/_common.py`` for the fix.
+
+GUI tests skip without a display; nothing touches the scanner or an
+installed converter.
+
+Issue: https://github.com/NRC2021/densilume/issues/87
+
+Run from the repo root:
+
+    xvfb-run -a python3 -m unittest tests.test_expert_mode -v
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+
+def _gtk_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        return True
+    except Exception:
+        return False
+
+
+GTK_AVAILABLE = _gtk_available()
+
+if GTK_AVAILABLE:
+    from gi.repository import Adw, Gtk
+
+    from studio import filmprofiles, ops
+    from studio import recipe as recipe_module
+    from studio.settings import Settings
+    from studio.ui import preview_window as preview_window_module
+    from studio.ui.adjust_panel import AdjustmentPanel
+    from studio.ui.tools import _common as tools_common
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+#: Registered ops that have NO Adjustments-panel tool, and where they are
+#: edited instead. Reviewed list (issue #87): a new op without a tool
+#: must be added here with its reason, or get a tool in TOOL_CLASSES.
+NO_PANEL_TOOL = {
+    "retouch": "clone/heal strokes painted on the Edit pane's canvas "
+    "(studio/ui/retouch_brush.py); its PARAMS are empty",
+}
+
+#: (op, param) pairs that are not numbers, so Expert mode has no number
+#: field for them. Reviewed list (issue #87): only choice/bool/points
+#: kinds may appear, each with the control that edits it.
+NOT_NUMERIC = {
+    ("film_look", "profile"): "choice: picked in the Film profile dropdown",
+}
+
+#: The kinds that may be listed in NOT_NUMERIC.
+NOT_NUMERIC_KINDS = ("choice", "bool", "points")
+
+#: River's decision (issue #87): the rows Beginner mode shows, per tool
+#: on main — the Levels master rows, White balance and Sharpen.
+BEGINNER_ROWS = {
+    "levels": ("black_row", "mid_row", "white_row"),
+    "neutral": ("row",),
+    "sharpen": ("row",),
+}
+
+#: Ops River also named for Beginner whose tools arrive in open PRs
+#: (Saturation, #153; Auto tone rows, #160): they may opt rows in.
+BEGINNER_OPS_PENDING = frozenset(("saturation", "auto_tone"))
+
+#: The numeric widget types that count as a "numeric control".
+#: (Resolved lazily: Gtk/Adw are only importable with GTK.)
+def _numeric_types():
+    return (Adw.SpinRow, Gtk.SpinButton)
+
+
+def full_recipe():
+    """Every tool on: the six legacy ops plus a curve."""
+    built = recipe_module.exposure_to_recipe(
+        {
+            "levels": (10, 2.0, 200),
+            "profile": filmprofiles.PROFILES[0]["id"],
+            "sharpen": 2.5,
+            "grain": 3,
+            "heal": True,
+            "heal_sensitivity": 62.5,
+            "wb_gains": (1.15, 0.95, 0.9),
+        }
+    )
+    curve = {
+        "op": "curves",
+        "v": 1,
+        "master": [[0, 0], [128, 150], [255, 255]],
+        "r": [[0, 0], [255, 255]],
+        "g": [[0, 0], [255, 255]],
+        "b": [[0, 0], [255, 255]],
+    }
+    ops_list = sorted(
+        [*built.ops, ops.validate_op(curve)],
+        key=lambda op: ops.CANONICAL_ORDER.index(op["op"]),
+    )
+    return recipe_module.Recipe(ops=ops_list)
+
+
+class _DisplayTestCase(unittest.TestCase):
+    """Shared display canary for widget-building test classes."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"no usable display for GUI tests: {exc}")
+
+    def make_panel(self, settings=None):
+        panel = AdjustmentPanel(settings=settings)
+        self.changes = []
+        panel.connect("changed", lambda _panel: self.changes.append(1))
+        return panel
+
+    def shown(self, widget, panel):
+        """True when ``widget`` and every ancestor up to ``panel`` is visible."""
+        while widget is not None and widget is not panel:
+            if not widget.get_visible():
+                return False
+            widget = widget.get_parent()
+        return True
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ExpertModeRegistryTests(_DisplayTestCase):
+    """Acceptance 1: every registry param has a numeric control in Expert mode."""
+
+    def setUp(self):
+        self.panel = self.make_panel()
+        self.panel.set_mode("expert")
+
+    def test_every_registry_param_has_a_numeric_control(self):
+        for op_id, module in ops.REGISTRY.items():
+            tool = self.panel.tools.get(op_id)
+            if tool is None:
+                self.assertIn(
+                    op_id,
+                    NO_PANEL_TOOL,
+                    f"op {op_id!r} is in ops.REGISTRY but has no AdjustmentPanel "
+                    "tool: add a Tool to studio/ui/tools TOOL_CLASSES, or list "
+                    "it in NO_PANEL_TOOL (tests/test_expert_mode.py) with the "
+                    "reason",
+                )
+                continue
+            controls = tool.numeric_controls()
+            for param in module.PARAMS:
+                with self.subTest(op=op_id, param=param.name):
+                    if (op_id, param.name) in NOT_NUMERIC:
+                        continue
+                    widgets = controls.get(param.name, [])
+                    self.assertTrue(
+                        widgets,
+                        f"{op_id}.{param.name} ({param.kind}) has no numeric "
+                        f"control in Expert mode: map it to the tool's own "
+                        f"SpinRow/SpinButton in {type(tool).__name__}."
+                        "NUMERIC_CONTROLS, or — choice/bool/points only — list "
+                        "it in NOT_NUMERIC (tests/test_expert_mode.py) with "
+                        "the control that edits it",
+                    )
+                    for widget in widgets:
+                        self.assertIsInstance(
+                            widget,
+                            _numeric_types(),
+                            f"{op_id}.{param.name}: {type(widget).__name__} is "
+                            "not a numeric field (Adw.SpinRow / Gtk.SpinButton)",
+                        )
+                        self.assertTrue(
+                            self.shown(widget, self.panel),
+                            f"{op_id}.{param.name}: its numeric control is "
+                            "hidden in Expert mode",
+                        )
+
+    def test_reviewed_lists_are_not_stale(self):
+        for op_id in NO_PANEL_TOOL:
+            self.assertIn(op_id, ops.REGISTRY, f"NO_PANEL_TOOL names {op_id!r}")
+            self.assertNotIn(
+                op_id, self.panel.tools, f"{op_id!r} has a tool now: drop it"
+            )
+        for (op_id, name), _reason in NOT_NUMERIC.items():
+            params = {param.name: param for param in ops.get(op_id).PARAMS}
+            self.assertIn(name, params, f"NOT_NUMERIC names {op_id}.{name}")
+            self.assertIn(
+                params[name].kind,
+                NOT_NUMERIC_KINDS,
+                f"{op_id}.{name} is a {params[name].kind}: it needs a number field",
+            )
+
+    def test_each_numeric_control_edits_its_param_once(self):
+        """Typing a value in any scalar control changes that param, one emit."""
+        for op_id, tool in self.panel.tools.items():
+            module = ops.get(op_id)
+            schema = {param.name: param for param in module.PARAMS}
+            for name, widgets in tool.numeric_controls().items():
+                param = schema.get(name)
+                if param is None or param.kind not in ("int", "number", "number3"):
+                    continue   # points: the curve tests drive In / Out
+                for index, widget in enumerate(widgets):
+                    with self.subTest(op=op_id, param=name, control=index):
+                        tool.load_params(module.validate({}))
+                        target = param.lo + (param.hi - param.lo) / 4.0
+                        if param.kind == "int":
+                            target = round(target)
+                        self.changes.clear()
+                        widget.set_value(target)
+                        self.assertEqual(len(self.changes), 1)
+                        value = tool.get_op()[name]
+                        if param.kind == "number3":
+                            value = value[index]
+                        self.assertAlmostEqual(value, target, places=1)
+
+    def test_a_new_tool_gets_an_automatic_numeric_row(self):
+        """A Tool with only a slider still gets Expert numeric entry."""
+
+        class SliderOnlyGrain(tools_common.Tool):
+            OP_ID = "grain"
+
+            def __init__(self, on_changed):
+                super().__init__(on_changed)
+                self.scale = Gtk.Scale.new_with_range(
+                    Gtk.Orientation.HORIZONTAL, 0, 7, 1
+                )
+                self.scale.connect("value-changed", lambda _s: self._emit())
+                self.rows = [self.scale]
+
+            def set_params(self, params):
+                self._loading = True
+                try:
+                    self.scale.set_value((params or {}).get("strength", 0))
+                finally:
+                    self._loading = False
+
+            def _params(self):
+                strength = int(self.scale.get_value())
+                return {"strength": strength} if strength else None
+
+        changes = []
+        tool = SliderOnlyGrain(lambda: changes.append(1))
+        tool.setup_expert_controls()
+        rows = tool.numeric_controls()["strength"]
+        self.assertEqual(len(rows), 1)
+        self.assertIsInstance(rows[0], Adw.SpinRow)
+        self.assertIn(rows[0], tool.rows)
+        rows[0].set_value(4)
+        self.assertEqual(changes, [1])
+        self.assertEqual(tool.get_op(), {"op": "grain", "v": 1, "strength": 4})
+        tool.scale.set_value(2)   # the slider moves the number too
+        self.assertEqual(rows[0].get_value(), 2)
+        self.assertEqual(tool.ESSENTIAL_ROWS, ())   # Expert-only by default
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class BeginnerModeTests(_DisplayTestCase):
+    """Beginner shows the essentials; a mode switch is view-only."""
+
+    def setUp(self):
+        self.panel = self.make_panel()
+
+    def test_beginner_shows_exactly_the_essential_rows(self):
+        self.panel.set_mode("beginner")
+        for op_id, tool in self.panel.tools.items():
+            with self.subTest(op=op_id):
+                shown = [row for row in tool.rows if row.get_visible()]
+                self.assertEqual(shown, tool.essential_rows())
+
+    def test_essential_rows_follow_rivers_decision(self):
+        for op_id, tool in self.panel.tools.items():
+            with self.subTest(op=op_id):
+                if op_id in BEGINNER_ROWS:
+                    self.assertEqual(tool.ESSENTIAL_ROWS, BEGINNER_ROWS[op_id])
+                elif op_id not in BEGINNER_OPS_PENDING:
+                    self.assertEqual(
+                        tool.ESSENTIAL_ROWS,
+                        (),
+                        f"{op_id!r} is Expert-only by River's decision (#87): "
+                        "Beginner is Auto tone, Levels master, White balance, "
+                        "Saturation and Sharpen",
+                    )
+                for row in tool.essential_rows():
+                    self.assertIn(row, tool.rows)
+
+    def test_expert_shows_every_row_again(self):
+        self.panel.set_mode("beginner")
+        self.panel.set_mode("expert")
+        self.assertTrue(self.panel.tools["curves"].card.get_visible())
+        self.assertTrue(self.panel.tools["levels"].card.get_visible())
+        for row in self.panel.tools["neutral"].numeric_controls()["gains"]:
+            self.assertTrue(row.get_visible())
+
+    def test_mode_switch_never_emits_or_changes_the_recipe(self):
+        self.panel.set_recipe(full_recipe())
+        before = self.panel.get_recipe().to_dict()
+        for mode in ("beginner", "expert", "beginner"):
+            self.panel.set_mode(mode)
+            self.assertEqual(self.panel.get_recipe().to_dict(), before)
+        self.panel.mode_buttons["expert"].set_active(True)
+        self.panel.mode_buttons["beginner"].set_active(True)
+        self.assertEqual(self.panel.get_mode(), "beginner")
+        self.assertEqual(self.panel.get_recipe().to_dict(), before)
+        self.assertEqual(self.changes, [])
+
+    def test_set_mode_rejects_an_unknown_mode(self):
+        with self.assertRaises(ValueError):
+            self.panel.set_mode("novice")
+
+    def test_tool_visibility_survives_a_beginner_round_trip(self):
+        levels = self.panel.tools["levels"]
+        heal = self.panel.tools["defect_repair"]
+        levels.channel_dropdown.set_selected(1)   # R: the red rows show
+        self.panel.set_recipe(recipe_module.exposure_to_recipe({"heal": True}))
+        self.assertTrue(heal.note_label.get_visible())
+
+        self.panel.set_mode("beginner")
+        # The tool asks to show a row while Beginner hides it: stays hidden.
+        levels.set_single_band(False)
+        self.assertFalse(levels.channel_rows["red"]["black"].get_visible())
+        # Heal turns off while hidden: its note must not come back.
+        self.panel.set_recipe(recipe_module.Recipe())
+        self.panel.set_mode("expert")
+
+        self.assertTrue(levels.channel_rows["red"]["black"].get_visible())
+        self.assertFalse(levels.channel_rows["green"]["black"].get_visible())
+        self.assertFalse(heal.note_label.get_visible())
+        self.assertEqual(self.changes, [])
+
+    def test_focus_tool_takes_no_hidden_row_in_beginner(self):
+        self.panel.set_mode("beginner")
+        self.assertTrue(self.panel.focus_tool("curves"))
+        self.assertTrue(self.panel.focus_tool("sharpen"))
+        self.assertEqual(self.changes, [])
+        self.assertEqual(self.panel.get_mode(), "beginner")
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ResetTests(_DisplayTestCase):
+    """Per-control and per-tool reset: defaults back, one "changed" each."""
+
+    def setUp(self):
+        self.panel = self.make_panel()
+
+    def test_every_numeric_row_has_a_reset(self):
+        for op_id, tool in self.panel.tools.items():
+            for name, widgets in tool.numeric_controls().items():
+                for widget in widgets:
+                    if isinstance(widget, Adw.SpinRow):
+                        with self.subTest(op=op_id, param=name):
+                            self.assertIn(widget, tool.control_reset_buttons)
+
+    def test_per_control_reset_restores_the_default_with_one_change(self):
+        defaults = {
+            widget: widget.get_value()
+            for tool in self.panel.tools.values()
+            for widget in tool.control_reset_buttons
+        }
+        for op_id, tool in self.panel.tools.items():
+            module = ops.get(op_id)
+            for widget, button in tool.control_reset_buttons.items():
+                with self.subTest(op=op_id, control=widget.get_title()):
+                    tool.load_params(module.validate({}))
+                    adjustment = widget.get_adjustment()
+                    other = (
+                        adjustment.get_lower()
+                        if defaults[widget] != adjustment.get_lower()
+                        else adjustment.get_upper()
+                    )
+                    widget.set_value(other)
+                    self.changes.clear()
+                    button.emit("clicked")
+                    self.assertEqual(len(self.changes), 1)
+                    self.assertEqual(widget.get_value(), defaults[widget])
+                    self.changes.clear()
+                    button.emit("clicked")   # already at the default
+                    self.assertEqual(self.changes, [])
+
+    def test_per_tool_reset_loads_the_off_state_with_one_change(self):
+        self.panel.set_recipe(full_recipe())
+        for op_id, tool in self.panel.tools.items():
+            with self.subTest(op=op_id):
+                self.assertIsNotNone(tool.tool_reset_button)
+                self.assertIsNotNone(tool.get_op())
+                self.changes.clear()
+                tool.tool_reset_button.emit("clicked")
+                self.assertEqual(len(self.changes), 1)
+                self.assertIsNone(tool.get_op())
+                self.changes.clear()
+                tool.tool_reset_button.emit("clicked")   # already off
+                self.assertEqual(self.changes, [])
+        self.assertEqual(self.panel.get_recipe().ops, [])
+
+    def test_per_tool_reset_leaves_other_tools_alone(self):
+        self.panel.set_recipe(full_recipe())
+        before = {
+            op["op"]: op for op in self.panel.get_recipe().ops if op["op"] != "curves"
+        }
+        self.panel.tools["curves"].tool_reset_button.emit("clicked")
+        after = {op["op"]: op for op in self.panel.get_recipe().ops}
+        self.assertEqual(after, before)
+
+    def test_neutral_reset_still_reports_through_on_reset(self):
+        calls = []
+        neutral = self.panel.tools["neutral"]
+        neutral.on_reset = lambda: calls.append("reset")
+        neutral.set_gains([1.2, 1.0, 0.8])
+        self.assertIs(neutral.tool_reset_button, neutral.reset_button)
+        self.changes.clear()
+        neutral.reset_button.emit("clicked")
+        self.assertEqual(calls, ["reset"])
+        self.assertEqual(len(self.changes), 1)
+        for row in neutral.numeric_controls()["gains"]:
+            self.assertEqual(row.get_value(), 1.0)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class FilmStrengthTests(_DisplayTestCase):
+    """The new ``Profile strength`` row (the film_look op's strength)."""
+
+    def setUp(self):
+        self.panel = self.make_panel()
+        self.tool = self.panel.tools["film_look"]
+
+    def test_strength_starts_at_full_and_edits_the_op(self):
+        self.assertFalse(self.tool.strength_row.get_sensitive())
+        self.tool.dropdown.set_selected(1)
+        self.assertTrue(self.tool.strength_row.get_sensitive())
+        self.assertEqual(self.tool.get_op()["strength"], 1.0)
+        self.tool.strength_row.set_value(0.5)
+        self.assertEqual(self.tool.get_op()["strength"], 0.5)
+        self.assertEqual(len(self.changes), 2)
+
+    def test_round_trip_keeps_a_partial_strength(self):
+        op = {"op": "film_look", "v": 1,
+              "profile": filmprofiles.PROFILES[0]["id"], "strength": 0.4}
+        self.panel.set_recipe(recipe_module.Recipe(ops=[op]))
+        self.assertEqual(self.panel.get_recipe().ops, [op])
+
+    def test_preview_window_leaves_a_partial_strength_out_of_the_exposure(self):
+        partial = {"op": "film_look", "v": 1,
+                   "profile": filmprofiles.PROFILES[0]["id"], "strength": 0.4}
+        full = dict(partial, strength=1.0)
+        self.assertFalse(preview_window_module._exposure_expressible(partial))
+        self.assertTrue(preview_window_module._exposure_expressible(full))
+        legacy = preview_window_module._legacy_exposure_recipe(
+            recipe_module.Recipe(ops=[partial])
+        )
+        self.assertEqual(legacy.ops, [])
+        self.assertEqual(
+            recipe_module.exposure_settings_from_recipe(legacy)["profile"], None
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ModePersistenceTests(_DisplayTestCase):
+    """Acceptance 2: the toggle persists across a restart."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pn-expert-mode-", dir=_SCRATCH_BASE))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = self.tmp / "settings.json"
+
+    def test_the_toggle_persists_across_a_restart(self):
+        first = self.make_panel(Settings(path=self.path))
+        self.assertEqual(first.get_mode(), "expert")   # the DEFAULTS value
+        first.mode_buttons["beginner"].set_active(True)
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
+
+        second = self.make_panel(Settings(path=self.path))   # "restart"
+        self.assertEqual(second.get_mode(), "beginner")
+        self.assertFalse(second.tools["curves"].card.get_visible())
+        self.assertTrue(second.tools["sharpen"].row.get_visible())
+
+    def test_an_unknown_stored_mode_falls_back_to_expert(self):
+        settings = Settings(path=self.path)
+        settings.set("adjust_mode", "wizard")
+        panel = self.make_panel(Settings(path=self.path))
+        self.assertEqual(panel.get_mode(), "expert")
+        # Loading never writes: the stored value is only replaced on a toggle.
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "wizard")
+
+
+if __name__ == "__main__":
+    unittest.main()
