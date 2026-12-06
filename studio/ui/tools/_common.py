@@ -5,7 +5,6 @@ scanners or windows, so the same tools serve the Preview window now and
 the Edit workspace later (#75).
 
 Issue: https://github.com/NRC2021/densilume/issues/73
-Issue: https://github.com/NRC2021/densilume/issues/79
 """
 
 import gi
@@ -22,18 +21,6 @@ def set_accessible_label(widget, label):
         widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
     except Exception:
         pass
-
-
-def sync_source_button(button, has_source, tooltip, missing_tooltip):
-    """Enable a button that measures the panel's source image, or explain why not.
-
-    Shared by every control that computes settings from the image (the
-    panel's Auto tone, issue #79): with a source the button is
-    sensitive and shows ``tooltip``; without one it is insensitive and
-    its tooltip says what is missing (``missing_tooltip``).
-    """
-    button.set_sensitive(bool(has_source))
-    button.set_tooltip_text(tooltip if has_source else missing_tooltip)
 
 
 class Tool:
