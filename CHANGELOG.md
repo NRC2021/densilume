@@ -11,6 +11,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Multiple neutral points and black/white-point pipettes** (GitHub
+  #80, PAR-13). The `White balance` card has a new `Add Point` pipette.
+  Pick up to four neutral greys: each one becomes a numbered marker on
+  the canvas (drag it to move it) and a `Neutral point N` row with a
+  remove button. The gains are recomputed on every add, move or
+  removal, and each of those is one change (one undo step in the Edit
+  pane). The gains come from `adjust.neutral_point_gains`, a per-channel
+  least-squares fit to each point's own Rec.601 luma: `gain_c = Σ
+  s'_c·luma / Σ s'_c²`, where `s' = max(s, 1)`. With one point this is
+  exactly `adjust.white_balance_gains`; that case returns that function
+  itself, so the result is bit-identical. With several greys under a
+  pure per-channel cast, every point renders neutral (within 1 level on
+  the fixture). The `Levels` card gains `Pick Black Point` and `Pick
+  White Point`, which set ordinary per-channel `r`/`g`/`b` levels so the
+  picked spot renders 0 or 255 on each channel. Every pipette samples a
+  5 × 5 mean of the image as its op sees it: the source rendered through
+  the recipe ops before `neutral` or before `levels`
+  (`studio/pipettes.py`). The `neutral` op stays version 1. Its new
+  `points` param (`[{"x", "y", "rgb"}]`, normalised coordinates) is
+  additive and never changes pixels, so recipes without it render and
+  hash exactly as before (golden test untouched). Copy/paste and presets
+  carry the gains but not the markers. In the Preview window, `Use as
+  white balance` on a pixel inside the selected exposure now replaces
+  that exposure's points with one marker, with the same one-pixel gains
+  as before. Points stay with the exposure (`wb_points`). The
+  black/white pipettes set per-channel levels, so the Preview window's
+  existing per-channel limitation applies to them.
+
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
   (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at

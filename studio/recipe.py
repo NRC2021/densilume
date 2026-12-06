@@ -252,7 +252,9 @@ def exposure_to_recipe(exposure, source=None):
     output bytes and step names do not change:
 
     - ``heal`` truthy: ``defect_repair`` at ``heal_sensitivity`` (default 50);
-    - ``wb_gains`` truthy: ``neutral`` with those gains;
+    - ``wb_gains`` truthy: ``neutral`` with those gains (plus the
+      ``wb_points`` neutral-point markers as its ``points``, when the
+      exposure has any — issue #80; they never change pixels);
     - ``profile`` truthy: ``film_look`` at strength 1.0;
     - ``levels`` after ``adjust.clamp_levels``, when not ``(0, 1.0, 255)``;
     - ``int(grain) > 0``: ``grain``;
@@ -268,7 +270,13 @@ def exposure_to_recipe(exposure, source=None):
         )
     gains = exposure.get("wb_gains")
     if gains:
-        ops.append({"op": "neutral", "v": 1, "gains": gains})
+        neutral = {"op": "neutral", "v": 1, "gains": gains}
+        points = exposure.get("wb_points")
+        if points:
+            # Issue #80: the markers' positions travel with the gains;
+            # they never change pixels.
+            neutral["points"] = copy.deepcopy(list(points))
+        ops.append(neutral)
     profile = exposure.get("profile")
     if profile:
         ops.append({"op": "film_look", "v": 1, "profile": profile, "strength": 1.0})
@@ -289,7 +297,8 @@ def exposure_settings_from_recipe(recipe):
 
     Returns a NEW dict with exactly the keys heal, wb_gains, profile, levels,
     grain and sharpen, plus heal_sensitivity only when the recipe has a
-    defect_repair op. Absent ops give the "off" value: heal False,
+    defect_repair op and wb_points (the neutral-point markers, or None;
+    issue #80) only when it has a neutral op. Absent ops give the "off" value: heal False,
     wb_gains None, profile None, levels (0, 1.0, 255), grain 0, sharpen 0.0.
     Raises ValueError when the exposure dict cannot express the recipe:
     a film_look whose strength is not 1.0, or an op other than the six.
@@ -309,6 +318,7 @@ def exposure_settings_from_recipe(recipe):
             values["heal_sensitivity"] = op["sensitivity"]
         elif op_id == "neutral":
             values["wb_gains"] = list(op["gains"])
+            values["wb_points"] = copy.deepcopy(op.get("points"))
         elif op_id == "film_look":
             strength = op["strength"]
             if strength != 1.0:
@@ -539,6 +549,7 @@ def recipe_to_exposure(recipe):
             values["heal_sensitivity"] = op["sensitivity"]
         elif name == "neutral":
             values["wb_gains"] = tuple(op["gains"])
+            values["wb_points"] = copy.deepcopy(op.get("points"))
         elif name == "film_look":
             if op["strength"] != 1.0:
                 raise ValueError(

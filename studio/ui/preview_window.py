@@ -86,6 +86,7 @@ from ..export import (
 )
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
+from .pipette_controller import PipetteController
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
     MM_PER_INCH,
@@ -536,6 +537,7 @@ class PreviewWindow(Adw.Window):
         self._syncing_tools = False
         self._pulse_source = None
         self._picked = None          # last picked (r, g, b) sample
+        self._picked_at = None       # its preview-px point (issue #80)
         self._default_wb_gains = None  # pipette default for new exposures
         self._test_window = None     # keep the Test Scan result alive
         # Batch counter fallback when no Settings is wired (issue #105).
@@ -956,6 +958,16 @@ class PreviewWindow(Adw.Window):
         )
         self._adjust_panel.tools["neutral"].on_reset = lambda: self.set_status(
             "White balance removed from the selected exposure."
+        )
+        # Issue #80: the panel's pipettes pick inside the selected
+        # exposure's box, sampling its preview crop where each op acts.
+        self._pipettes = PipetteController(
+            self._canvas,
+            self._adjust_panel,
+            get_image=self._pipette_image,
+            get_box=self._pipette_box,
+            set_status=self.set_status,
+            set_tool=self._select_canvas_tool,
         )
 
         # --- copy/paste/presets of exposure settings (issue #75) --------
@@ -1900,6 +1912,34 @@ class PreviewWindow(Adw.Window):
                 crop = self._preview_image.crop((x0, y0, x1, y1))
         return crop
 
+    # --- pipettes (issue #80) --------------------------------------------
+
+    def _pipette_image(self):
+        """The image the selected exposure's recipe acts on: its preview crop."""
+        exposure = self._selected_exposure()
+        return self._selected_crop(exposure) if exposure is not None else None
+
+    def _pipette_box(self):
+        """The selected crop's place on the canvas, ``(x0, y0, w, h)`` preview px."""
+        exposure = self._selected_exposure()
+        if exposure is None or self._preview_image is None:
+            return None
+        px = exposure.get("px")
+        if px is None:
+            return None
+        x0, y0, x1, y1 = (int(v) for v in px)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return (x0, y0, x1 - x0, y1 - y0)
+
+    def _select_canvas_tool(self, tool):
+        """Switch the canvas tool through its toggle, so the buttons follow."""
+        button = self._tool_buttons.get(tool)
+        if button is not None:
+            button.set_active(True)
+        else:
+            self._canvas.set_tool(tool)
+
     def _on_brightness_changed(self, row, param):
         if self._loading:
             return
@@ -2164,10 +2204,12 @@ class PreviewWindow(Adw.Window):
         self._update_readout(px_x, px_y)
         if sample is None:
             self._picked = None
+            self._picked_at = None
             self._use_wb_button.set_sensitive(False)
             self.set_status("No preview pixel under that click.")
             return
         self._picked = sample
+        self._picked_at = (float(px_x), float(px_y))
         self._use_wb_button.set_sensitive(True)
         r, g, b = sample
         self.set_status(
@@ -2176,6 +2218,17 @@ class PreviewWindow(Adw.Window):
         )
 
     def _on_use_wb(self, button):
+        """Store white balance from the last pick (issues #55, #80).
+
+        Inside the selected exposure's box the pick REPLACES every
+        neutral point with this one (a numbered marker): the pixel is
+        re-read from the crop as the white-balance step sees it (after
+        defect repair), and one point gives exactly
+        ``adjust.white_balance_gains`` of it — today's result whenever
+        no op runs before white balance. Outside the box (or with no
+        selection) it stores plain gains from the picked preview pixel,
+        with no marker, exactly as before.
+        """
         if self._picked is None:
             return
         try:
@@ -2185,9 +2238,23 @@ class PreviewWindow(Adw.Window):
             return
         exposure = self._selected_exposure()
         if exposure is not None:
-            # Emits "changed": the window writes the gains to the
-            # exposure and requests a live render (issue #73).
-            self._adjust_panel.tools["neutral"].set_gains(gains)
+            neutral = self._adjust_panel.tools["neutral"]
+            point = None
+            if self._picked_at is not None:
+                try:
+                    point = self._pipettes.neutral_point_at(
+                        *self._picked_at, radius=0
+                    )
+                except ValueError as exc:
+                    self.set_status(f"Could not compute white balance: {exc}")
+                    return
+            # Either call emits "changed" ONCE: the window writes the
+            # gains to the exposure and requests a live render (#73).
+            if point is not None:
+                neutral.replace_points([point])
+                gains = neutral.get_op()["gains"]
+            else:
+                neutral.set_gains(gains)
             where = (
                 f"Exposure {self._canvas.get_selected_index() + 1}"
             )

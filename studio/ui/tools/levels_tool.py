@@ -15,6 +15,11 @@ The Levels card of the reusable AdjustmentPanel:
   rows) creates the per-channel override, ticking it clears it back to
   the master values.
 
+- ``Pick Black Point`` / ``Pick White Point`` (issue #80) are pipettes:
+  the page samples the clicked spot where ``levels`` acts and calls
+  :meth:`LevelsTool.apply_pick`, which sets every channel's own black
+  (or white) point — ordinary ``r``/``g``/``b`` overrides, ONE change.
+
 Every edit path funnels through ``_params()``: the master triple plus
 any explicit ``r``/``g``/``b`` overrides, or ``None`` when nothing is
 set — so an untouched tool contributes no levels op at all.
@@ -29,6 +34,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
+from ... import pipettes  # noqa: E402
 from ...adjust import clamp_levels  # noqa: E402
 from ..histogram_widget import CHANNEL_VIEWS, HistogramWidget  # noqa: E402
 from ._common import Tool, set_accessible_label  # noqa: E402
@@ -56,6 +62,19 @@ CHANNEL_SINGLE_BAND_TOOLTIP = (
 #: The clipping-overlay toggle (issue #77), documented verbatim in
 #: the user manual.
 CLIPPING_LABEL = "Show clipping"
+#: The black/white-point pipettes (issue #80), documented verbatim in
+#: the user manual.
+PICK_BLACK_LABEL = "Pick Black Point"
+PICK_WHITE_LABEL = "Pick White Point"
+PICK_BLACK_TOOLTIP = (
+    "Click the darkest spot that should be black: its red, green and blue "
+    "become each channel's black point"
+)
+PICK_WHITE_TOOLTIP = (
+    "Click the brightest spot that should be white: its red, green and blue "
+    "become each channel's white point"
+)
+
 CLIPPING_TOOLTIP = (
     "Mark the pixels the live preview clips: red where a channel is at 0, "
     "blue where a channel is at 255. View only — saved files never carry it"
@@ -119,6 +138,18 @@ class LevelsTool(Tool):
         set_accessible_label(self.histogram, "Histogram with level markers")
         self.histogram.on_levels_changed = self._on_levels
         self.card.append(self.histogram)
+
+        # --- black/white-point pipettes (issue #80, PAR-13) ---------------
+        pipette_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.black_pipette = self._make_pipette(
+            "black", PICK_BLACK_LABEL, PICK_BLACK_TOOLTIP, "Pick the black point"
+        )
+        self.white_pipette = self._make_pipette(
+            "white", PICK_WHITE_LABEL, PICK_WHITE_TOOLTIP, "Pick the white point"
+        )
+        pipette_row.append(self.black_pipette)
+        pipette_row.append(self.white_pipette)
+        self.card.append(pipette_row)
 
         # --- numeric master rows (issue #77) ------------------------------
         self.black_row = self._spin_row(
@@ -238,6 +269,20 @@ class LevelsTool(Tool):
             self._sync_rows()
         finally:
             self._loading = False
+
+    def apply_pick(self, kind, rgb):
+        """A black (``kind="black"``) or white pipette pick; emits ONCE.
+
+        ``rgb`` is the colour sampled where ``levels`` acts (the page
+        renders the ops before it). Each channel's own black (or white)
+        point becomes that channel's value
+        (:func:`studio.pipettes.levels_with_pick`), so the picked spot
+        renders to 0 (or 255) on R, G and B. The result is ordinary
+        per-channel levels, visible in the R/G/B rows.
+        """
+        params = pipettes.levels_with_pick(self._params(), kind, rgb)
+        self.set_params(params)
+        self._emit()
 
     def _params(self):
         black, mid, white = clamp_levels(*self.histogram.get_levels())
