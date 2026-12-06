@@ -466,6 +466,9 @@ class CurvesApplyTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), before)
 
 
+# PRESETS lives in the GTK panel module, so these need GTK too: without
+# this guard the GTK-free venv run failed with a NameError (issue #156).
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class CurvesPresetTests(unittest.TestCase):
     def test_presets_are_valid_and_monotone(self):
         for name, points in PRESETS:
