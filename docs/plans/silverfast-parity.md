@@ -7,6 +7,37 @@
   [#70](https://github.com/NRC2021/densilume/issues/70), grouped into
   GitHub milestones M0–M6. The dependencies in §5 are recorded on each
   issue as GitHub "blocked by" links.
+- **Names (2026-12-06, #169):** every work item is now named only by its GitHub issue
+  number. The PAR-xx codes below are this plan's original labels; don't use them in new
+  titles, branches, commits or PRs. This table is the one place they are mapped:
+
+  | Old code | Issue | | Old code | Issue |
+  |---|---|---|---|---|
+  | PAR-01 | #71 | | PAR-40 | #95 |
+  | PAR-02 | #72 | | PAR-41 | #96 |
+  | PAR-03 | #73 | | PAR-42 | #97 |
+  | PAR-04 | #74 | | PAR-43 | #98 |
+  | PAR-05 | #75 | | PAR-44 | #99 |
+  | PAR-06 | #76 | | PAR-50 | #100 |
+  | PAR-10 | #77 | | PAR-51 | #101 |
+  | PAR-11 | #78 | | PAR-52 | #102 |
+  | PAR-12 | #79 | | PAR-53 | #103 |
+  | PAR-13 | #80 | | PAR-54 | #104 |
+  | PAR-14 | #81 | | PAR-55 | #105 |
+  | PAR-15 | #82 | | PAR-56 | #106 |
+  | PAR-16 | #83 | | PAR-57 | #107 |
+  | PAR-17 | #84 | | PAR-60 | #108 |
+  | PAR-18 | #85 | | PAR-61 | #109 |
+  | PAR-19 | #86 | | PAR-62 | #110 |
+  | PAR-20 | #87 | | PAR-63 | #111 |
+  | PAR-30 | #88 | | PAR-64 | #112 |
+  | PAR-31 | #89 | | PAR-65 | #113 |
+  | PAR-32 | #90 | | PAR-70 | #114 |
+  | PAR-33 | #91 | | PAR-71 | #115 |
+  | PAR-34 | #92 | | PAR-72 | #116 |
+  | PAR-35 | #93 | | PAR-73 | #117 |
+  | PAR-36 | #94 | |  |  |
+
 - **Date:** 2026-11-30
 - **Baseline:** `main` @ `8b60721` (release 1.1.2)
 - **Supersedes nothing.** This plan builds on RES-01
@@ -402,6 +433,19 @@ Each item is sized to be one GitHub Issue. "Accept" lists the
 acceptance criteria, which must hold in addition to the standing
 invariants (originals untouched, honest labels, scanner stubbed in
 tests).
+
+### Standing requirements (every parity issue)
+
+Every parity issue's acceptance includes these. The issues summarise
+them in their Assumptions Made; this is the full list.
+
+- Originals are never modified: a test compares the source file's bytes before and after.
+- Honest labels: no "AI", "ICE" or "infrared" claims for software features. No LaserSoft trademarks (NegaFix, SRDx, GANE, AACO, …) in UI strings or code; name features for what they do.
+- App-process code is stdlib + PIL + PyGObject only. numpy/cv2 only inside a `*_venv_script.py` subprocess under the filmscan venv, with a PIL fallback or an honest failure result.
+- Pure modules raise `ValueError` on bad parameters and are headless-testable. Tests never touch the scanner or installed tools; GUI tests use the `GTK_AVAILABLE` skip.
+- New UI strings are documented in `docs/USER_MANUAL.md`; `CHANGELOG.md` [Unreleased] and `TASK_BOARD.md` are updated.
+- Issue titles, branches, PR titles and commits follow `AGENTS.md` →
+  Issues, branches and PRs; the PR says `Closes #<N>`; CI is green.
 
 ### M0: Editing foundation (blocks everything else)
 

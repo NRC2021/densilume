@@ -205,3 +205,6 @@ Future notes from PAR-52 (built-in frame layouts, 2026-12-01):
 - Bulk Loader maintains this board and escalates blockers to Dmax.
 - Under approved ADR-0003, no new implementation task may be created without an
   explicit superseding decision by Dmax.
+- New rows are named by their GitHub issue: the ID column holds `#<issue>` (e.g. `#169`),
+  not a new code such as `BUG-…`, `PAR-…` or `LIVE-…` (#169; `AGENTS.md` → Issues,
+  branches and PRs). Existing rows keep their old IDs.

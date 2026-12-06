@@ -18,9 +18,9 @@ SilverFast-style preview window.
 - **Active effort: SilverFast editing parity.** Gap analysis and phased plan:
   `docs/plans/silverfast-parity.md`. It is governed by `ADR-0011` (accepted 2026-11-30),
   which authorizes an in-house editing and inversion engine. The work is split into
-  GitHub Issues #71–#117, under tracking issue #70 (label `silverfast-parity`, milestones
-  M0–M6). Pick up an issue only once every issue in its "blocked by" list is closed. M0
-  (#71–#76) is the critical path.
+  GitHub Issues #71–#117, under tracking issue #70 (label `silverfast-parity`, one GitHub
+  milestone per phase). Pick up an issue only once every issue in its "Blocked by" list is
+  closed.
 
 ## Where the truth lives
 
@@ -28,10 +28,12 @@ SilverFast-style preview window.
   own, so read it. "Dmax" is the coordinating agent persona the docs refer to.
 - **The project has two human co-owners, River and Luz.** They are two different people
   with equal authority, even though older docs write "River / Luz" as if they were one.
-  River (`NRC2021`, whose account holds the repo) is the business-logic lead: ask River
-  about product behaviour, scope, priorities and workflow. Luz (`LRobles917`) is the code
-  lead: ask Luz about architecture, implementation, tests and tooling. Either may decide
-  anything; this only tells you who to ask first. See `AGENTS.md` → The co-owners.
+  River (`NRC2021`, whose account holds the repo) is the **CEO and QA tester**: the
+  business-logic lead, and the one who tries finished work in the running app. Ask River
+  about product behaviour, scope, priorities and workflow. Luz (`LRobles917`) is the
+  **CSE (Chief Software Engineer)**: the code lead. Ask Luz about architecture,
+  implementation, tests and tooling. Either may decide anything; this only tells you who
+  to ask first. See `AGENTS.md` → The co-owners.
 - `TASK_BOARD.md`, `CHANGELOG.md` (Keep a Changelog; new work goes under `[Unreleased]`).
 - `docs/decisions/ADR-*.md` (numbered; scope changes need one) and `docs/plans/` (one plan
   per round).
@@ -114,25 +116,25 @@ already running always finishes. Keep that "honest stop" wording.
 | `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
 | `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
-| `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (PAR-01, #71) |
+| `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
-| `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (PAR-41, #96) |
-| `recipe_edit.py` | Recipe history/clipboard + op merge for the Edit pane: `pick_ops`, `merge_ops`, `RecipeHistory`, `RecipeClipboard` (PAR-05, #75) |
-| `presets.py` | Named partial recipes — one atomic JSON file each under `~/.config/densilume/presets/` (PAR-05, #75) |
-| `edit_io.py` | Edit-pane file I/O: `edited_output_path`, `open_for_edit`, never-raise `save_edit`/`apply_preset_to_files`; originals are never modified (PAR-05, #75) |
-| `guide_steps.py` | Guided-edit step model: `STEPS` (ten steps in the op registry's canonical order) and `GuideState` navigation (PAR-54, #104) |
+| `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (#96) |
+| `recipe_edit.py` | Recipe history/clipboard + op merge for the Edit pane: `pick_ops`, `merge_ops`, `RecipeHistory`, `RecipeClipboard` (#75) |
+| `presets.py` | Named partial recipes — one atomic JSON file each under `~/.config/densilume/presets/` (#75) |
+| `edit_io.py` | Edit-pane file I/O: `edited_output_path`, `open_for_edit`, never-raise `save_edit`/`apply_preset_to_files`; originals are never modified (#75) |
+| `guide_steps.py` | Guided-edit step model: `STEPS` (ten steps in the op registry's canonical order) and `GuideState` navigation (#104) |
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
-| `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (PAR-64, #112) |
+| `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (#112) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
-| `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (PAR-05, #75) |
-| `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (PAR-05, #75) |
-| `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (PAR-41, #96) |
-| `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (PAR-53, #103) |
-| `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (PAR-53, #103) |
-| `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (PAR-54, #104) |
+| `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (#75) |
+| `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (#75) |
+| `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (#96) |
+| `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (#103) |
+| `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (#103) |
+| `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (#104) |
 
 ### How adjustments work today (the main limitation for parity)
 
@@ -142,13 +144,13 @@ software settings `levels`, `profile`, `sharpen`, `grain`, `heal`, `heal_sensiti
 `wb_gains`. They are applied **once, at scan time**, by
 `apply_exposure_adjustments()`, which turns the dict into an edit recipe
 (`recipe.exposure_to_recipe`) and runs its ops (`ops.apply_ops`) in the canonical order:
-smart heal → white balance → film profile → levels → grain → sharpen (PAR-01, #71). The
-recipe is persisted beside the capture as its `.densilume.json` sidecar (PAR-04), and the
-same settings can be re-applied by editing the file in the `Edit` pane (PAR-05, #75). The
+smart heal → white balance → film profile → levels → grain → sharpen (#71). The
+recipe is persisted beside the capture as its `.densilume.json` sidecar (#74), and the
+same settings can be re-applied by editing the file in the `Edit` pane (#75). The
 work is 8-bit PIL, and the result is written to
 `<stem>_exposureNN_adjusted.tiff` beside the untouched capture.
 
-The `retouch` op (PAR-41, #96) is native — no pre-recipe function wraps it. Clone and
+The `retouch` op (#96) is native — no pre-recipe function wraps it. Clone and
 heal brush strokes painted on the `Edit` pane's canvas (`ui/retouch_brush.py`) are kept
 in the recipe as normalised stroke geometry (decision D2: points and offset as fractions
 of the image, radius as a fraction of the long edge) and replayed on every render, so one
@@ -207,10 +209,46 @@ output needs a new op version, not an edit to a v1 op.
 
 ## Process
 
-- Work is issue-driven: a GitHub Issue with acceptance criteria, then a branch
-  `feat/issue-N-slug`, `fix/issue-N-slug` or `docs/<slug>`, then a PR and merge. After the
-  merge, update `TASK_BOARD.md` and `CHANGELOG.md`. Don't close an issue without a passing
-  test.
+### Issues, branches and PRs
+
+Full rules: `AGENTS.md` → Issues, branches and PRs. In short:
+
+- **Each piece of work has one name: its issue number.** Write `#82`. Don't put PAR-xx, the
+  milestone codes (M0–M6) or the older board IDs (OFR-, BLK-, ADJ-, …) in new titles,
+  branches, commits or PR text. The PAR-xx → issue table in `docs/plans/silverfast-parity.md`
+  is the only place the old codes are kept.
+- **The issue comes first.** Planning starts with the issues: check the open ones and create
+  one for every work item that lacks one, before any branch or worktree exists. Issue
+  titles start with `#<issue> ` (`#82 Global colour balance, saturation and vibrance`).
+  GitHub assigns the number on creation, so create the issue, then rename it with
+  `gh api -X PATCH repos/NRC2021/densilume/issues/<n> -f title="#<n> <title>"`.
+- **Branch `<initials><issue>-dsl`**, one per issue, each in its own worktree: `lr82-dsl`
+  for Luz's work, `rc82-dsl` for River's. The initials belong to the co-owner `gh` runs as.
+- **PR title `#<issue> <what it does for the user> (<branch>)`**, e.g.
+  `#82 Global colour balance, saturation and vibrance (rc82-dsl)`. The body starts with
+  its `# Type:` line, then `Closes #<issue>`.
+- **The squash commit drops the leading `#<issue> `.** Only squash merging is enabled. The
+  subject is `Global colour balance, saturation and vibrance (rc82-dsl)`: set it with
+  `gh pr merge <N> --squash --subject "<subject>"` or in the web merge box. Left alone,
+  GitHub copies the PR title as it stands, and git treats a line starting with `#` as a
+  comment whenever a message is edited. Commits on the branch use the same
+  `<what it does> (<branch>)` form.
+- **Bodies follow the templates.** Issues use `.github/ISSUE_TEMPLATE/<type>.md` and PRs
+  use `.github/pull_request_template.md`, with the same sections: `# Type:`,
+  `## What this does for the user` (plain language, no file names), `## Changes`,
+  `### Assumptions Made` (numbered) and `## Tests`. `gh issue create --body` and
+  `gh pr create --body` skip the templates, so write the body from the template, pass it
+  with `--body-file`, and delete its comments.
+- **Exactly one `type:` label** on each issue and PR, matching its `# Type:` line:
+  `type: bug`, `type: feature`, `type: performance`, `type: docs` or `type: chore`
+  (meanings in `AGENTS.md`). Topic labels (`silverfast-parity`, `color-management`, `UX`,
+  `needs-scanner`, …) go on top, never instead.
+- An issue's acceptance criteria are the checkboxes in its `## Tests` section. Don't close
+  an issue without a passing test. After the merge, update `TASK_BOARD.md` and
+  `CHANGELOG.md`.
+
+### Review, merge and commits
+
 - **Nobody merges a PR without a co-owner.** River or Luz reviews the PR and confirms
   approval first — a GitHub review approval, or a direct written instruction naming the PR.
   Either co-owner's approval counts; normally it comes from the one the PR is assigned to.
@@ -229,8 +267,6 @@ output needs a new op version, not an edit to a v1 op.
   always fails with a `Projects (classic) is being deprecated` GraphQL error.
   Assignment only requests the review; the merge still waits for approval. Full rule:
   `AGENTS.md` → Review assignment.
-- Commit messages use the form `type: description (issue #N)`, where type is feat, fix,
-  docs, refactor, test or chore.
 - On the project host, git is `~/.local/bin/git`. Commits are **authored by the co-owner
   you are working for**, which is the account `gh` runs as (`gh api user --jq .login`):
   `Luz <47083086+LRobles917@users.noreply.github.com>` or

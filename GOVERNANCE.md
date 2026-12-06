@@ -5,9 +5,10 @@
 ### River and Luz — Co-owners (human)
 
 River (`NRC2021`) and Luz (`LRobles917`) are two different people and equal co-owners of
-the project. River is the business-logic lead and Luz is the code lead (`AGENTS.md` → The
-co-owners). Older documents write "River / Luz" and "the owner". Read both as "the
-co-owners".
+the project. River is the **CEO and QA tester**: the business-logic lead, who also tries
+finished work in the running app. Luz is the **CSE (Chief Software Engineer)**: the code
+lead (`AGENTS.md` → The co-owners). Older documents write "River / Luz" and "the owner".
+Read both as "the co-owners".
 
 The co-owners are the **only** authority that may land work on `main`. Everything below is
 delegated from them; this one is not.
@@ -101,8 +102,9 @@ Full charters are in [`AGENTS/`](AGENTS/README.md).
    claims (see [`research/SOURCES.md`](research/SOURCES.md)).
 8. Agents report blockers immediately by adding a `BLK-` entry to
    `TASK_BOARD.md` and notifying Bulk Loader.
-9. Independent work uses separate branches: `agent/<agent-id>/<short-name>`.
-   No two agents may simultaneously modify the same shared file.
+9. Independent work uses separate branches: one per GitHub issue, named
+   `<initials><issue>-dsl` (`AGENTS.md` → Issues, branches and PRs). No two agents may
+   simultaneously modify the same shared file.
 10. `main` receives reviewed work only. Integration commits are presented by
     Bulk Loader, technically approved by Dmax, and **merged only with the
     explicit sign-off of a co-owner** (§1). An agent that merges without it has
@@ -111,10 +113,11 @@ Full charters are in [`AGENTS/`](AGENTS/README.md).
 ## 4. Branch and review flow
 
 ```
-agent/01-emulsion/v550-discovery  ─┐
-agent/07-lab/parity-matrix ├─→ integration/<milestone> → main
-agent/08-loupe/benchmarks        ─┘    (Dmax review, OWNER MERGE)
+issue #82 → branch rc82-dsl → PR "#82 … (rc82-dsl)" → co-owner review → squash merge → main
+                                                       (OWNER APPROVAL, §1)
 ```
+
+Titles, branch names, templates and labels: `AGENTS.md` → Issues, branches and PRs.
 
 - Research deliverables are merged as documentation when sources and review
   status are complete.
