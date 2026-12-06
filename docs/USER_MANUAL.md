@@ -482,9 +482,11 @@ unaffected.
   colour negative into a positive. Its subtitle says what it is: `In-house
   conversion of a colour negative — no film manufacturer data`. It does
   not imitate any film stock or any of the external converters on the
-  Convert page. Switch it on and it measures the frame at once (as
-  `Auto` does), or, with no frame to measure, starts from generic
-  values. The rows below the switch:
+  Convert page. The first time you switch it on it measures the frame
+  at once (as `Auto` does), or, with no frame to measure, starts from
+  generic values. Switching it off and on again keeps your values, so
+  you can compare before and after without losing edits; press `Auto`
+  to measure again. The rows below the switch:
   - `Auto` (`Measure this frame's film base and density range`) measures
     the clearest film in the frame as the film base (the orange mask)
     and the frame's density range, per channel, and writes the numbers

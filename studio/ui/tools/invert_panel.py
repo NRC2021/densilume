@@ -1,8 +1,11 @@
 """Negative conversion tool: the in-house ``invert`` op (issue #88, PAR-30).
 
-One switch turns the conversion on. Turning it on fills the values from
-``Auto`` when the panel has a frame to measure, otherwise from the
-recipe source kind's starting values (``invert.default_params``).
+One switch turns the conversion on. The first switch-on fills the
+values from ``Auto`` when the panel has a frame to measure, otherwise
+from the recipe source kind's starting values (``invert.default_params``).
+Switching off and on again keeps the values (PR #155 review), so a
+before/after toggle never throws edits away; only a recipe without the
+conversion (another file, an undo to before it) measures afresh.
 ``Auto`` writes explicit numbers (decision P3): film base, black and
 white density per channel, and the clip percentage it used. Every value
 can then be edited. The subtitle says what this is: an in-house
@@ -87,6 +90,12 @@ class InvertTool(Tool):
         #: True while a one-channel grey file is open (set_single_band);
         #: every sensitivity update respects it.
         self._single_band = False
+        #: True once the values belong to this recipe (measured on the
+        #: first switch-on, loaded by set_params, Auto, or edited); a
+        #: later switch-on keeps them instead of measuring again. The
+        #: generic starting values used while there is no frame do not
+        #: count, so the first switch-on with a frame still measures it.
+        self._values_set = False
 
         self.switch_row = Adw.SwitchRow(title=TITLE)
         self.switch_row.set_subtitle(SUBTITLE)
@@ -188,12 +197,13 @@ class InvertTool(Tool):
     def _on_switch(self, row, param):
         if self._loading:
             return
-        if row.get_active():
+        if row.get_active() and not self._values_set:
             self._loading = True
             try:
                 self._show_values(self._starting_values())
             finally:
                 self._loading = False
+            self._values_set = self._source is not None
         self._sync_sensitivity()
         self._emit()
 
@@ -209,9 +219,12 @@ class InvertTool(Tool):
             self._show_values(suggested)
         finally:
             self._loading = False
+        self._values_set = True
         self._emit()
 
     def _on_value_changed(self, *args):
+        if not self._loading:
+            self._values_set = True
         self._emit()
 
     # --- panel hooks ------------------------------------------------------
@@ -246,14 +259,20 @@ class InvertTool(Tool):
     # --- Tool API ---------------------------------------------------------
 
     def set_params(self, params):
-        """Show ``params`` (normalised op params) or the off state."""
+        """Show ``params`` (normalised op params) or the off state.
+
+        The off state (a recipe without the conversion) forgets the
+        shown values, so the next switch-on measures this frame.
+        """
         self._loading = True
         try:
             if params is None:
                 self.switch_row.set_active(False)
+                self._values_set = False
             else:
                 self._show_values(invert.validate(params))
                 self.switch_row.set_active(True)
+                self._values_set = True
             self._sync_sensitivity()
         finally:
             self._loading = False

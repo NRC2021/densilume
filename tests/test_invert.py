@@ -324,6 +324,50 @@ class PanelTests(_DisplayTestCase):
         self.assertEqual(op["density_max"], expected["density_max"])
         self.assertEqual(op["auto_clip_pct"], invert.DEFAULT_CLIP_PCT)
 
+    def test_switching_off_and_on_again_keeps_edited_values(self):
+        # PR #155 review, item 4: every switch-on re-ran Auto, so a
+        # before/after toggle threw manual edits away.
+        negative = forward_negative(positive_fixture(64, 48))
+        self.panel.set_source_image(negative)
+        self.tool.switch_row.set_active(True)
+        self.tool.black_spins[0].set_value(0.12)
+        self.tool.base_spins[1].set_value(150.0)
+        edited = self.tool.get_op()
+        self.tool.switch_row.set_active(False)
+        self.assertIsNone(self.tool.get_op())
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(self.tool.get_op(), edited)
+        # A recipe without the conversion (another file, an undo to
+        # before it) forgets the values: the next switch-on measures.
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.tool.switch_row.set_active(True)
+        measured = invert.suggest_params(negative)
+        self.assertEqual(self.tool.get_op()["density_min"], measured["density_min"])
+        self.assertEqual(self.tool.get_op()["base_rgb"], measured["base_rgb"])
+
+    def test_generic_values_before_the_frame_loads_do_not_stick(self):
+        # Switched on before the frame arrived (generic values), then off:
+        # the next switch-on with a frame measures it, unless the
+        # photographer edited the generic values in between.
+        negative = forward_negative(positive_fixture(64, 48))
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(self.tool.get_op()["base_rgb"], [255.0, 255.0, 255.0])
+        self.tool.switch_row.set_active(False)
+        self.panel.set_source_image(negative)
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(
+            self.tool.get_op()["base_rgb"], invert.suggest_params(negative)["base_rgb"]
+        )
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.panel.set_source_image(None)
+        self.tool.switch_row.set_active(True)
+        self.tool.gamma_row.set_value(1.5)
+        self.tool.switch_row.set_active(False)
+        self.panel.set_source_image(negative)
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(self.tool.get_op()["gamma"], 1.5)
+        self.assertEqual(self.tool.get_op()["base_rgb"], [255.0, 255.0, 255.0])
+
     def test_switching_on_without_a_frame_uses_the_kind_defaults(self):
         self.panel.set_recipe(
             Recipe(ops=[], source={"path": "/scans/neg.tiff", "sha256": "0" * 64,
