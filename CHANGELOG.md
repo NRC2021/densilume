@@ -450,6 +450,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A settings file this version cannot read is kept, never overwritten**
+  (GitHub #144). `recipe.load` rejects an op id or an op version this
+  build does not have, so a sidecar written by a newer build (or edited
+  by hand) looked unreadable, and the next save replaced it. Now
+  `recipe.save_sidecar_with_backup()` keeps it, byte for byte, as the
+  first free `<capture>.densilume.unreadable-<n>.json` (exclusive
+  create, so an earlier kept file is never replaced; if it cannot be
+  kept, nothing is written and the save reports why), and only a
+  completed write of the new settings replaces the original. If that
+  write fails, the kept file is removed again and the original stays
+  where it was, so a failed save loses nothing and a retry adds no
+  duplicate. The kept file is a hard link to the original where the
+  folder allows it (so even a file this user cannot read is kept), and
+  a byte copy elsewhere (e.g. a FAT/exFAT drive). `recipe.save_sidecar()`
+  goes through it, so every writer is covered: `Save Settings to
+  Capture`, `Save Edited Copy`, `Apply Preset to All Files…`, scan jobs
+  and the raw archive's re-edit. The two interactive saves name the
+  kept file in their confirmation (`— the settings file this version
+  could not read was kept as <file>`). `Apply Preset to All Files…`
+  (Edit pane and Queue) ends its summary with `; {kept} settings
+  file(s) this version could not read kept`, and every Edit-pane save
+  result (`edit_io.save_edit()`, `save_target()` and the raw archive's
+  save hook) carries a `backup` key (the kept file's path, or `None`).
+  `Save Settings to Capture` also keeps the existing sidecar's `output`
+  block instead of resetting it, since the Preview window has no output
+  controls. The Edit pane's `Save Edited Copy` toast now shows a
+  successful save's note after a dash, which also surfaces the honest
+  "deep render unavailable … writing the 8-bit path instead" fallback
+  it used to drop. A readable sidecar saves exactly as before.
+  `studio/recipe.py` (new helpers only), `studio/edit_io.py`,
+  `studio/ui/preview_window.py`, `studio/ui/edit_page.py`,
+  `studio/ui/queue_page.py` and `studio/raw_archive.py` (result shape
+  only); 28 new tests in `tests/test_sidecar_keep.py`, one each in
+  `tests/test_edit_page.py` and `tests/test_queue_page.py`; the #141
+  test that pinned the old overwrite now checks the kept file, and the
+  two `tests/test_edit_io_seams.py` key lists include `backup`. Golden
+  test untouched.
+
 - **Save Edited Copy no longer fails for a 16- or 48-bit recipe, and the
   venv test run is clean** (GitHub #156, found by the post-round bug
   probe). A recipe's `output.depth` uses the ids `8`, `16-gray`,

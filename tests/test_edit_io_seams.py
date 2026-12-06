@@ -133,7 +133,7 @@ class SaveTargetTests(unittest.TestCase):
         via_target = edit_io.save_target(target, recipe, render_file=stub_render())
         via_save = edit_io.save_edit(self.src, recipe, render_file=stub_render())
         self.assertTrue(via_target["ok"], via_target["message"])
-        self.assertEqual(sorted(via_target), ["message", "ok", "render", "sidecar"])
+        self.assertEqual(sorted(via_target), ["backup", "message", "ok", "render", "sidecar"])
         self.assertEqual(via_target, via_save)
 
     def test_no_custom_save_writes_the_same_file_as_save_edit(self):
@@ -197,7 +197,7 @@ class SaveTargetTests(unittest.TestCase):
         """A target that is not an EditTarget gives ok=False, not a crash."""
         result = edit_io.save_target(object(), Recipe(ops=[LEVELS]))
         self.assertFalse(result["ok"])
-        self.assertEqual(sorted(result), ["message", "ok", "render", "sidecar"])
+        self.assertEqual(sorted(result), ["backup", "message", "ok", "render", "sidecar"])
 
 
 class ApplyPresetReplaceAllTests(unittest.TestCase):

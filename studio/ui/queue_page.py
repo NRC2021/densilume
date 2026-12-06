@@ -703,7 +703,8 @@ class QueuePage(Gtk.Box):
             summary = PRESET_STATUS_TEXT.format(
                 name=display, ok=ok, total=total
             )
-        self._set_preset_summary(summary)
+        # Settings files this version could not read were kept (#144).
+        self._set_preset_summary(summary + edit_io.batch_kept_part(results))
         self._running = False
         self._preset_progress_bar.set_visible(False)
         self._update_preset_controls()
