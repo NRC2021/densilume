@@ -1138,6 +1138,66 @@ file resets the brush and its markers. The original file is never
 modified: a stroke is applied when `Save Edited Copy` writes its new
 files.
 
+### The densitometer (measuring points)
+
+The densitometer reads exact colour values from the image while you
+adjust it: up to 8 pinned points, each showing its value **before**
+(the file as opened) **→ after** (the current render).
+
+- `Pick` — the toggle on the canvas toolbar (tooltip `Pick:
+  Shift+click pins a densitometer point (up to 8); the Cursor line
+  reads under the pointer`). With it on, **`Shift+click` pins the
+  point** under the pointer; the cursor line reads wherever you point.
+  `Pick` and the `Retouch` brush share the canvas: turning one on turns
+  the other off. Turning `Pick` off returns the canvas to panning.
+- `Densitometer` — the section above the settings toolbar. It opens by
+  itself when you turn `Pick` on or a file has pinned points.
+- `Units` — how every reading is shown: `RGB 0–255`, `RGB %`, `HSL`,
+  `LAB (D50)` or `Density`.
+- `Sample` — how many pixels a reading averages: `1 × 1 preview px`
+  (one pixel), `3 × 3 preview px` (the default) or `5 × 5 preview px`,
+  a square centred on the point. Readings are taken at preview size
+  (long edge at most 1200 px), so on a larger scan one preview pixel
+  already covers several pixels of the file. At an image edge the square is cut to the pixels inside
+  the image. The choice applies to the cursor readout and to the points
+  you pin next; each pinned point keeps the size it was pinned with.
+- The cursor line, `Cursor: {before} → {after}`, follows the pointer
+  (`—` off the image).
+- Each pinned point is a row `{n}: {before} → {after}` with a remove
+  button (tooltip `Remove point {n}`). On the image a numbered magenta
+  square marks the point and the area it averages. With no points the
+  section says `No pinned points. Turn on Pick and Shift+click the
+  image to pin up to 8.`; a ninth pin is refused with the toast `Up to
+  8 points can be pinned — remove one first`.
+
+What the units mean:
+
+- `RGB 0–255` — `R 128 G 64 B 32`; an average of several pixels shows
+  one decimal.
+- `RGB %` — each channel as a percentage of 255.
+- `HSL` — hue in degrees, saturation and lightness in %.
+- `LAB (D50)` — CIE L\*a\*b\* with the value read as sRGB, relative to
+  the **D50** illuminant (the reference white of ICC colour
+  management), computed from the sRGB and LAB profiles built into the
+  imaging library.
+- `Density` — `DR DG DB`, the optical density `−log10(value / 255)` of
+  each channel: 0.00 is white, 0.30 is half the light. An 8-bit value
+  cannot measure more than one level above black, so a value below 1
+  shows as `≥2.41`.
+
+The section's note says how the readings are taken: `Before is the
+file as opened, after is the current render, both read at preview
+size. LAB is relative to D50.` Preview size is the image the live
+preview renders (its long edge is at most 1200 px), so on a large file
+each preview pixel already averages several file pixels — and a
+point's before and after always cover the same part of the photo.
+
+Pinning or removing a point is one undo step. Points are part of the
+file's settings, so `Save Edited Copy` keeps them in the sidecar and
+they come back when you open the file again. They never change a pixel
+of the saved copy, and like Retouch strokes they are file-specific:
+`Copy Settings`, `Paste Settings` and presets never carry them.
+
 ### Copy, paste and presets
 
 `Copy Settings`, `Copy Selected Settings…`, `Paste Settings` and the

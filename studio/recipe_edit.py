@@ -36,8 +36,9 @@ HISTORY_LIMIT = 100
 #: Ops that never travel between images (decision D4, issue #96):
 #: strokes are tied to positions in one image. ``pick_ops`` — and so
 #: :class:`RecipeClipboard` and every preset saved through it — leaves
-#: them out of every transfer.
-NON_TRANSFERABLE_OPS = ("retouch",)
+#: them out of every transfer. The densitometer's pinned points
+#: (issue #81) name positions in one image too, so they stay with it.
+NON_TRANSFERABLE_OPS = ("retouch", "densitometer")
 
 
 def pick_ops(recipe, op_ids=None) -> list:

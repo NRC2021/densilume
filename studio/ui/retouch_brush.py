@@ -42,6 +42,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from .. import ops as oplib  # noqa: E402
 from ..ops import retouch  # noqa: E402
 from ..recipe import Recipe  # noqa: E402
+from .tools._common import claim_canvas, release_canvas  # noqa: E402
 
 # --- fixed UI strings (issue #96 — quote these into the manual verbatim) ---
 
@@ -193,14 +194,22 @@ class _RetouchBrush:
         self._points = []
         canvas = self._page.canvas
         if mode == "off":
+            release_canvas(canvas, self)
             canvas.set_custom_handler(None)
             canvas.set_tool("pan")
             self._pointer = None
             canvas.clear_marks()
             return
+        # One canvas tool at a time (issue #81): another tool's toggle
+        # (e.g. the densitometer's Pick) turns off before this one runs.
+        claim_canvas(canvas, self)
         canvas.set_tool("custom")
         canvas.set_custom_handler(self)
         self._sync_marks()
+
+    def release_canvas(self):
+        """Another canvas tool took the canvas (issue #81): go to ``Off``."""
+        self._buttons["off"].set_active(True)
 
     def _on_radius_changed(self, scale):
         self._radius = float(scale.get_value())
