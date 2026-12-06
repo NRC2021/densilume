@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pure per-channel cast, every point renders neutral (within 1 level on
   the fixture). The `Levels` card gains `Pick Black Point` and `Pick
   White Point`, which set ordinary per-channel `r`/`g`/`b` levels so the
-  picked spot renders 0 or 255 on each channel. Every pipette samples a
+  picked spot renders 0 or 255 on each channel; on a greyscale file,
+  where only the master levels apply, they set the master black or
+  white point instead. Every pipette samples a
   5 × 5 mean of the image as its op sees it: the source rendered through
   the recipe ops before `neutral` or before `levels`
   (`studio/pipettes.py`). The `neutral` op stays version 1. Its new

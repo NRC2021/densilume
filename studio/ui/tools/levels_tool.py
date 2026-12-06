@@ -86,6 +86,9 @@ class LevelsTool(Tool):
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
+        #: True on a grey file (``set_single_band``): only the master
+        #: levels apply, so the pipettes set those (issue #80).
+        self._single_band = False
         self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.card.add_css_class("card")
         self.card.add_css_class("levels-card")
@@ -222,6 +225,7 @@ class LevelsTool(Tool):
 
     def set_single_band(self, single_band):
         """Lock the view to RGB on a grey file (no per-channel rows); never emits."""
+        self._single_band = bool(single_band)
         self._loading = True
         try:
             if single_band:
@@ -278,9 +282,13 @@ class LevelsTool(Tool):
         point becomes that channel's value
         (:func:`studio.pipettes.levels_with_pick`), so the picked spot
         renders to 0 (or 255) on R, G and B. The result is ordinary
-        per-channel levels, visible in the R/G/B rows.
+        per-channel levels, visible in the R/G/B rows. On a grey file
+        (``set_single_band``) the pick sets the master black (or white)
+        point instead: that file shows only the master rows.
         """
-        params = pipettes.levels_with_pick(self._params(), kind, rgb)
+        params = pipettes.levels_with_pick(
+            self._params(), kind, rgb, single_band=self._single_band
+        )
         self.set_params(params)
         self._emit()
 

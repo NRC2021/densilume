@@ -366,6 +366,41 @@ class SamplingTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 pipettes.levels_with_pick(None, *bad)
 
+    def test_a_grey_file_pick_sets_the_master_levels(self):
+        """One grey channel: the pick moves the master point, no override.
+
+        Per-channel overrides on a grey file hide the master values, and
+        the Levels card locks them away there, so a pick that wrote
+        overrides would be invisible and would leave the master rows
+        doing nothing.
+        """
+        params = pipettes.levels_with_pick(None, "black", (30, 30, 30), single_band=True)
+        self.assertEqual(params, {"black": 30, "mid": 1.0, "white": 255})
+        params = pipettes.levels_with_pick(params, "white", (200, 200, 200), single_band=True)
+        self.assertEqual(params, {"black": 30, "mid": 1.0, "white": 200})
+        # Equal overrides (all a grey file can render) fold into the master.
+        folded = pipettes.levels_with_pick(
+            {"black": 0, "mid": 1.0, "white": 255,
+             "r": [10, 1.5, 250], "g": [10, 1.5, 250], "b": [10, 1.5, 250]},
+            "white", (120, 120, 120), single_band=True,
+        )
+        self.assertEqual(folded, {"black": 10, "mid": 1.5, "white": 120})
+        # Black stays below white on the master triple too.
+        self.assertEqual(
+            pipettes.levels_with_pick(
+                {"black": 0, "mid": 1.0, "white": 100}, "black", (150, 150, 150),
+                single_band=True,
+            ),
+            {"black": 99, "mid": 1.0, "white": 100},
+        )
+        grey = Image.new("L", (4, 1), 30)
+        grey.putpixel((3, 0), 200)
+        params = pipettes.levels_with_pick(None, "black", (30, 30, 30), single_band=True)
+        params = pipettes.levels_with_pick(params, "white", (200, 200, 200), single_band=True)
+        out = render(grey, Recipe(ops=[{"op": "levels", "v": 1, **params}]))[0]
+        self.assertEqual(out.mode, "L")
+        self.assertEqual((out.getpixel((0, 0)), out.getpixel((3, 0))), (0, 255))
+
     def test_pipette_value_errors(self):
         image = cast_patches()
         with self.assertRaises(ValueError):
@@ -687,6 +722,41 @@ class EditPanePipetteTests(_DisplayTestCase):
         out = render(self.page.get_current_base(), self.page.get_current_recipe())[0]
         self.assertEqual(out.getpixel((1, 1)), (0, 0, 0))
         self.assertEqual(out.getpixel((70, 10)), (255, 255, 255))
+
+    def test_on_a_grey_file_the_pipettes_set_the_master_levels(self):
+        """A grey file shows only the master rows, so a pick must move them.
+
+        Before the fix the pick wrote hidden R/G/B overrides: the master
+        rows still read 0 / 255 and changing them did nothing.
+        """
+        grey_src = self.tmp / "grey.tiff"
+        grey = Image.new("L", (80, 20), 120)
+        grey.paste(30, (0, 0, 4, 4))
+        grey.save(grey_src)
+        grey_before = grey_src.read_bytes()
+        self.page.open_files([str(grey_src)])
+        with Image.open(grey_src) as handle:
+            base = handle.convert("RGB")
+        self.page._on_load_done(
+            self.page._load_generation, str(grey_src), base, (300.0, 300.0), None, True
+        )
+        levels = self.panel.tools["levels"]
+        levels.black_pipette.set_active(True)
+        self.canvas.on_pick(1.0, 1.0)
+        op = next(op for op in self.page.get_current_recipe().ops if op["op"] == "levels")
+        self.assertEqual(
+            {key: op.get(key) for key in ("black", "mid", "white", "r", "g", "b")},
+            {"black": 30, "mid": 1.0, "white": 255, "r": None, "g": None, "b": None},
+        )
+        self.assertEqual(levels.black_row.get_value(), 30.0)
+        # The master rows still drive the render after the pick.
+        levels.white_row.set_value(150)
+        op = next(op for op in self.page.get_current_recipe().ops if op["op"] == "levels")
+        with Image.open(grey_src) as handle:
+            out = render(handle.copy(), Recipe(ops=[op]))[0]
+        self.assertEqual(out.getpixel((40, 10)), round(255 * (120 - 30) / (150 - 30)))
+        self.page._flush_pending_edit()
+        self.assertEqual(grey_src.read_bytes(), grey_before, "the original was modified")
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

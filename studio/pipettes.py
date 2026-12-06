@@ -116,7 +116,17 @@ def points_gains(points):
     return list(adjust.neutral_point_gains([point["rgb"] for point in points]))
 
 
-def levels_with_pick(params, kind, rgb):
+def _picked_triple(triple, kind, level):
+    """``triple`` with its black (or white) point at ``level``, black < white."""
+    black, mid, white = triple
+    if kind == "black":
+        black = min(level, white - 1)
+    else:
+        white = max(level, black + 1)
+    return [int(black), float(mid), int(white)]
+
+
+def levels_with_pick(params, kind, rgb, single_band=False):
     """NEW ``levels`` params with per-channel black or white set from ``rgb``.
 
     ``params`` are the current ``levels`` params (``None`` = identity).
@@ -127,6 +137,14 @@ def levels_with_pick(params, kind, rgb):
     current effective ones. Each channel keeps ``black < white``: a
     black pick at or above the channel's white point stops one level
     below it, a white pick at or below the black point one level above.
+
+    ``single_band=True`` is a grey ("L") file, where only the master
+    levels apply (the Levels card locks the per-channel rows away): the
+    pick moves the MASTER black (or white) point to the sample's mean
+    level and leaves no ``r``/``g``/``b`` override, which would hide the
+    master values. Overrides that all agree — the only ones a grey file
+    can render — are folded into the master first, so the pick starts
+    from what the file shows.
     """
     if kind not in ("black", "white"):
         raise ValueError(f"levels pipette kind must be 'black' or 'white', got {kind!r}")
@@ -134,16 +152,18 @@ def levels_with_pick(params, kind, rgb):
         raise ValueError(f"rgb must be 3 numbers, got {rgb!r}")
     values = [adjust._number(value, "rgb", 0.0, 255.0) for value in rgb]
     p = levels_op.validate(dict(params or {}))
+    master = [p["black"], p["mid"], p["white"]]
+    effective = [
+        p.get(key) if p.get(key) is not None else master
+        for key in levels_op.CHANNEL_PARAMS
+    ]
+    if single_band:
+        current = effective[0] if effective[0] == effective[1] == effective[2] else master
+        level = int(round(sum(values) / 3.0))
+        black, mid, white = _picked_triple(current, kind, level)
+        return levels_op.validate({"black": black, "mid": mid, "white": white})
     result = dict(p)
     for channel, key in enumerate(levels_op.CHANNEL_PARAMS):
-        override = p.get(key)
-        black, mid, white = (
-            override if override is not None else (p["black"], p["mid"], p["white"])
-        )
         level = int(round(values[channel]))
-        if kind == "black":
-            black = min(level, white - 1)
-        else:
-            white = max(level, black + 1)
-        result[key] = [int(black), float(mid), int(white)]
+        result[key] = _picked_triple(effective[channel], kind, level)
     return levels_op.validate(result)
