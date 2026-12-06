@@ -723,6 +723,51 @@ class EditPanePipetteTests(_DisplayTestCase):
         self.assertEqual(out.getpixel((1, 1)), (0, 0, 0))
         self.assertEqual(out.getpixel((70, 10)), (255, 255, 255))
 
+    def _brush_toggle(self, label):
+        from gi.repository import Gtk
+
+        stack = [self.page._canvas_toolbar]
+        while stack:
+            widget = stack.pop()
+            if isinstance(widget, Gtk.ToggleButton) and widget.get_label() == label:
+                return widget
+            child = widget.get_first_child()
+            while child is not None:
+                stack.append(child)
+                child = child.get_next_sibling()
+        self.fail(f"no {label!r} toggle on the canvas toolbar")
+
+    def test_disarming_never_undoes_a_tool_chosen_while_armed(self):
+        """Turning a pipette off keeps the canvas tool picked meanwhile.
+
+        Before the fix, disarming always restored the tool from arming
+        time: the Retouch brush showed Clone on a pan canvas (it could
+        not paint), or showed Off on a "custom" canvas with no handler
+        (the left button did nothing at all, not even pan).
+        """
+        add_point = self.panel.tools["neutral"].add_point_button
+        # Armed, then the brush is turned on; turning the pipette off
+        # leaves the brush working.
+        add_point.set_active(True)
+        self._brush_toggle("Clone").set_active(True)
+        add_point.set_active(False)
+        self.assertEqual(self.canvas.get_tool(), "custom")
+        self.assertIsNotNone(self.canvas._custom_handler)
+        # Armed over the brush, then the brush is turned off; turning
+        # the pipette off leaves the plain pan canvas.
+        add_point.set_active(True)
+        self._brush_toggle("Off").set_active(True)
+        add_point.set_active(False)
+        self.assertEqual(self.canvas.get_tool(), "pan")
+        self.assertIsNone(self.canvas._custom_handler)
+        # A pick still hands the canvas back to the brush it interrupted.
+        self._brush_toggle("Clone").set_active(True)
+        add_point.set_active(True)
+        self.assertEqual(self.canvas.get_tool(), "pick")
+        self.canvas.on_pick(*self.centre_px(1))
+        self.assertEqual(self.canvas.get_tool(), "custom")
+        self._brush_toggle("Off").set_active(True)
+
     def test_on_a_grey_file_the_pipettes_set_the_master_levels(self):
         """A grey file shows only the master rows, so a pick must move them.
 

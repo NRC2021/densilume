@@ -102,12 +102,23 @@ class PipetteController:
         self._set_status(ARMED_TEXT[kind].format(number=number))
 
     def disarm(self):
-        """Stop waiting; the canvas gets its previous tool back."""
+        """Stop waiting; the canvas gets its previous tool back.
+
+        Only while the canvas is still on the pick tool this pipette
+        switched to: a tool chosen while the pipette waited (the Retouch
+        brush, the Preview window's tool buttons) is the user's newer
+        choice and stays.
+        """
         restore = self._restore_tool
         was_armed = self._armed is not None
         self._armed = None
         self._restore_tool = None
-        if was_armed and restore is not None and restore != self._canvas.get_tool():
+        if (
+            was_armed
+            and restore is not None
+            and self._canvas.get_tool() == "pick"
+            and restore != "pick"
+        ):
             self._set_tool(restore)
         self._panel.show_armed(None)
 
