@@ -492,6 +492,25 @@ class FilmStrengthTests(_DisplayTestCase):
         self.assertEqual(self.tool.get_op()["strength"], 0.5)
         self.assertEqual(len(self.changes), 2)
 
+    def test_a_newly_chosen_profile_starts_at_full_strength(self):
+        # The manual: "a new profile starts at 1.00". A strength left over
+        # from the previous profile would also drop the new profile from a
+        # Preview-window scan (only full strength fits the exposure).
+        self.tool.dropdown.set_selected(1)
+        self.tool.strength_row.set_value(0.5)
+        self.changes.clear()
+        self.tool.dropdown.set_selected(2)           # another profile
+        self.assertEqual(self.tool.get_op()["strength"], 1.0)
+        self.assertEqual(self.tool.strength_row.get_value(), 1.0)
+        self.assertEqual(len(self.changes), 1)       # one choice, one change
+
+        self.tool.strength_row.set_value(0.4)
+        self.tool.dropdown.set_selected(0)           # None
+        self.changes.clear()
+        self.tool.dropdown.set_selected(3)           # a profile again
+        self.assertEqual(self.tool.get_op()["strength"], 1.0)
+        self.assertEqual(len(self.changes), 1)
+
     def test_round_trip_keeps_a_partial_strength(self):
         op = {"op": "film_look", "v": 1,
               "profile": filmprofiles.PROFILES[0]["id"], "strength": 0.4}

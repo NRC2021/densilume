@@ -68,6 +68,15 @@ class FilmLookTool(Tool):
         self.strength_row.set_sensitive(self.dropdown.get_selected() > 0)
 
     def _on_profile_selected(self, _dropdown, _param):
+        if not self._loading:
+            # A newly chosen profile starts at full strength (the manual's
+            # promise), never at the previous profile's leftover value.
+            # Under the loading guard: the choice stays ONE change.
+            self._loading = True
+            try:
+                self.strength_row.set_value(DEFAULT_STRENGTH)
+            finally:
+                self._loading = False
         self._update_sensitivity()
         self._emit()
 
