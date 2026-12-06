@@ -291,6 +291,23 @@ class DensitometerViewTests(unittest.TestCase):
         self._pin(10.0, 10.0)
         self.assertEqual(self._points()[0][2], 5)
 
+    def test_labels_say_preview_px_and_the_tooltip_promises_only_shift_click(self):
+        # Readings are taken at preview size, so the Sample sizes say so
+        # (River's answer on PR #164); a plain click adds nothing the
+        # cursor line doesn't already show, so the tooltip doesn't claim it.
+        dropdown = self._find(
+            self.page._header_slot,
+            lambda w: isinstance(w, self.Gtk.DropDown) and w.get_tooltip_text() == "Sample",
+        )
+        model = dropdown.get_model()
+        self.assertEqual(
+            [model.get_string(index) for index in range(model.get_n_items())],
+            ["1 × 1 preview px", "3 × 3 preview px", "5 × 5 preview px"],
+        )
+        tooltip = self._toggle("Pick").get_tooltip_text()
+        self.assertIn("Shift+click pins", tooltip)
+        self.assertNotIn("click to read", tooltip)
+
     # --- readouts -----------------------------------------------------------
 
     def test_rows_show_before_and_after_in_the_chosen_units(self):

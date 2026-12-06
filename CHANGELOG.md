@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   breaks a LUT run, and 16/48-bit renders do not refuse a recipe that
   holds it. Points are file-specific (`NON_TRANSFERABLE_OPS`). The Edit
   pane gains a `Pick` canvas toggle (`Shift+click` pins a point) and a
-  `Densitometer` section with `Units`, `Sample`, the cursor readout and
+  `Densitometer` section with `Units`, `Sample` (sizes in preview px,
+  since readings are taken at preview size), the cursor readout and
   one `before → after` row per point; pin and remove are one undo step
   each, and the points survive `Save Edited Copy` and reopening.
   `Pick` and the Retouch brush share the canvas through the new

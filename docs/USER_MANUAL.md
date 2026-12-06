@@ -1144,18 +1144,21 @@ The densitometer reads exact colour values from the image while you
 adjust it: up to 8 pinned points, each showing its value **before**
 (the file as opened) **→ after** (the current render).
 
-- `Pick` — the toggle on the canvas toolbar (tooltip `Pick: click to
-  read a point, Shift+click to pin it (up to 8 densitometer points)`).
-  With it on, a click reads that point and **`Shift+click` pins it**.
+- `Pick` — the toggle on the canvas toolbar (tooltip `Pick:
+  Shift+click pins a densitometer point (up to 8); the Cursor line
+  reads under the pointer`). With it on, **`Shift+click` pins the
+  point** under the pointer; the cursor line reads wherever you point.
   `Pick` and the `Retouch` brush share the canvas: turning one on turns
   the other off. Turning `Pick` off returns the canvas to panning.
 - `Densitometer` — the section above the settings toolbar. It opens by
   itself when you turn `Pick` on or a file has pinned points.
 - `Units` — how every reading is shown: `RGB 0–255`, `RGB %`, `HSL`,
   `LAB (D50)` or `Density`.
-- `Sample` — how many pixels a reading averages: `1 × 1 px` (the one
-  pixel), `3 × 3 px` (the default) or `5 × 5 px`, a square centred on
-  the point. At an image edge the square is cut to the pixels inside
+- `Sample` — how many pixels a reading averages: `1 × 1 preview px`
+  (one pixel), `3 × 3 preview px` (the default) or `5 × 5 preview px`,
+  a square centred on the point. Readings are taken at preview size
+  (long edge at most 1200 px), so on a larger scan one preview pixel
+  already covers several pixels of the file. At an image edge the square is cut to the pixels inside
   the image. The choice applies to the cursor readout and to the points
   you pin next; each pinned point keeps the size it was pinned with.
 - The cursor line, `Cursor: {before} → {after}`, follows the pointer

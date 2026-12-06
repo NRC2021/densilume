@@ -2,14 +2,14 @@
 
 An Edit-pane extension (issue #75's ``attach_to_edit_page`` seam):
 
-- the canvas toolbar gains a ``Pick`` toggle. With it on, a click shows
-  the reading at that point and **Shift+click pins** the point (up to
+- the canvas toolbar gains a ``Pick`` toggle. With it on, the cursor
+  line reads under the pointer and **Shift+click pins** the point (up to
   :data:`studio.ops.densitometer.MAX_POINTS`, 8). Pick shares the canvas
   with the Retouch brush through ``tools._common.claim_canvas``, so
   turning one on turns the other off;
 - the settings column gains a ``Densitometer`` section: ``Units``
   (RGB 0–255, RGB %, HSL, LAB (D50), Density) and ``Sample`` (the
-  1 × 1, 3 × 3 or 5 × 5 px averaging box for new points and the cursor
+  1 × 1, 3 × 3 or 5 × 5 preview px averaging box for new points and the cursor
   readout), the cursor readout, and one row per pinned point showing
   ``before → after`` with a remove button.
 
@@ -58,14 +58,17 @@ from .tools._common import (  # noqa: E402
 
 PICK_LABEL = "Pick"
 PICK_TOOLTIP = (
-    "Pick: click to read a point, Shift+click to pin it "
-    "(up to 8 densitometer points)"
+    "Pick: Shift+click pins a densitometer point (up to 8); "
+    "the Cursor line reads under the pointer"
 )
 SECTION_TITLE = "Densitometer"
 UNITS_LABEL = "Units"
 SAMPLE_LABEL = "Sample"
 #: The ``Sample`` choices, one per ``measure.RADII`` entry.
-SAMPLE_LABELS = {1: "1 × 1 px", 3: "3 × 3 px", 5: "5 × 5 px"}
+#: Preview px, because readings are taken at preview size: on a scan
+#: above 1200 px one preview pixel already averages several file pixels
+#: (honest labelling; River's answer on PR #164).
+SAMPLE_LABELS = {1: "1 × 1 preview px", 3: "3 × 3 preview px", 5: "5 × 5 preview px"}
 CURSOR_TEXT = "Cursor: {before} → {after}"
 POINT_TEXT = "{number}: {before} → {after}"
 REMOVE_TOOLTIP = "Remove point {number}"
