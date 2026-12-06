@@ -391,7 +391,9 @@ def unreadable_backup_path(capture_path):
     n = 1
     while True:
         candidate = Path(str(capture_path) + UNREADABLE_SUFFIX.format(n=n))
-        if not candidate.exists():
+        # lexists: a broken symlink is a taken name too, or the
+        # exclusive create below would loop on it forever.
+        if not os.path.lexists(candidate):
             return candidate
         n += 1
 
