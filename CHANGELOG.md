@@ -83,6 +83,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   curves; curve points keep whole-number `In` values. The scan
   path learns non-legacy ops with PAR-30 (#88). (#78)
 
+- **Selective colour: six hue ranges plus two custom hues** (GitHub
+  #83, PAR-16). New `selective_color` op (`studio/ops/selective_color.py`):
+  red, yellow, green, cyan, blue and magenta ranges plus `custom1` /
+  `custom2` with a settable centre hue, each with a hue shift
+  (degrees), a saturation and a lightness change, and one shared
+  falloff `width` (default 60°). A pixel's weight for a range is a
+  raised-cosine hue falloff (exactly 0 from `width` degrees on) times a
+  chroma factor `min(1, (max − min) / 64)`, so neutral greys are never
+  touched, and a pixel with zero weight comes back byte-identical:
+  shifting "red" leaves a pure-blue patch unchanged. The weighting is a
+  public API (`hue_weight`, `rgb_hue`, `pixel_weight`, `weight_image`,
+  `weight_mask`) for colour to grey (#84). Cross-channel, so the op has
+  no `lut()`: it breaks a LUT run, runs in-process at 8-bit (PIL
+  ImageMath, 32-bit float), and a 16/48-bit render refuses it by name
+  and falls back to 8-bit honestly. The `AdjustmentPanel` gains
+  `Selective colour` (new `studio/ui/tools/selective_color_panel.py`):
+  `Colour range` (`Reds` … `Magentas`, `Custom 1`, `Custom 2`), `Hue
+  shift`, `Saturation`, `Lightness`, `Custom hue`, `Range width` and a
+  view-only `Show affected area` switch that shows the chosen range's
+  weight as grey levels on the live preview
+  (`AdjustmentPanel.decorate_live_result`; saved files never carry it).
+  The view-change hook the Levels card's `Show clipping` used is now
+  shared by every tool (`Tool._emit_view_changed` in
+  `studio/ui/tools/_common.py`). 39 new tests
+  (`tests/test_selective_color.py`). **Known limitation:** as with
+  curves, the Preview window shows it live but does not apply it to
+  scans; picking a custom hue from the image is not in this build.
+  (#83)
+
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
   (`Ctrl+8`) opens TIFFs from its own `Open Files…` button and from
