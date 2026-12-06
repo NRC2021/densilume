@@ -85,6 +85,12 @@ PARAMS = (
 #: The smallest allowed ``density_max − density_min`` per channel.
 MIN_RANGE = 0.05
 
+#: Float slack for the :data:`MIN_RANGE` check: ``0.06 − 0.01`` is
+#: ``0.0499…`` in binary floating point, so white set exactly
+#: ``MIN_RANGE`` above black (the panel's clamp, or a sidecar) must
+#: still pass (PR #155 review).
+_RANGE_TOLERANCE = 1e-9
+
 #: Transmittance floor, so ``log10`` never sees 0.
 _T_FLOOR = 1e-6
 
@@ -108,7 +114,7 @@ def validate(params):
     """Normalised params; raises ValueError naming the bad parameter."""
     p = check_params(ID, params, PARAMS)
     for channel, (low, high) in enumerate(zip(p["density_min"], p["density_max"])):
-        if high - low < MIN_RANGE:
+        if high - low < MIN_RANGE - _RANGE_TOLERANCE:
             raise ValueError(
                 f"{ID}.density_max must exceed {ID}.density_min by at least "
                 f"{MIN_RANGE} (channel {'RGB'[channel]}: {low} .. {high})"

@@ -131,6 +131,23 @@ class RegistryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "invert"):
                     invert.validate(params)
 
+    def test_white_exactly_min_range_above_black_is_valid_on_the_whole_grid(self):
+        # PR #155 review, item 1: 0.06 - 0.01 is 0.0499… in floats, so a
+        # sidecar (or the panel's clamp) with white exactly MIN_RANGE above
+        # black was rejected for 133 of the 301 black values on the
+        # 0.01 grid.
+        failures = []
+        for step in range(301):
+            black = round(step * 0.01, 2)
+            white = round(black + invert.MIN_RANGE, 2)
+            try:
+                invert.validate(
+                    {"density_min": [black] * 3, "density_max": [white] * 3}
+                )
+            except ValueError:
+                failures.append(black)
+        self.assertEqual(failures, [])
+
     def test_is_never_identity(self):
         self.assertFalse(invert.is_identity({}))
 
@@ -325,6 +342,28 @@ class PanelTests(_DisplayTestCase):
         recipe = self.panel.get_recipe()   # must not raise
         op = recipe.ops[0]
         self.assertAlmostEqual(op["density_max"][0] - op["density_min"][0], invert.MIN_RANGE)
+
+    def test_white_clamp_is_valid_for_every_black_on_the_grid(self):
+        # PR #155 review, item 1: walk every black density the spin boxes
+        # can show (0 to 3 in 0.01 steps) with white at its minimum, so
+        # the clamp decides white; the real panel's recipe must build
+        # and keep white MIN_RANGE above black on every channel.
+        self.tool.switch_row.set_active(True)
+        for spin in self.tool.white_spins:
+            spin.set_value(0.05)
+        failures = []
+        for step in range(301):
+            black = round(step * 0.01, 2)
+            for spin in self.tool.black_spins:
+                spin.set_value(black)
+            try:
+                op = self.panel.get_recipe().ops[0]
+            except ValueError:
+                failures.append(black)
+                continue
+            for low, high in zip(op["density_min"], op["density_max"]):
+                self.assertAlmostEqual(high - low, invert.MIN_RANGE, places=6)
+        self.assertEqual(failures, [])
 
     def test_set_recipe_round_trips_and_emits_nothing(self):
         op = dict({"op": "invert", "v": 1}, **KNOWN)
