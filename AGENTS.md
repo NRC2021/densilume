@@ -305,11 +305,6 @@ documentation typo follows it exactly as a release does.
   a direct written instruction naming it (e.g. `merge #139`), or a documented standing
   answer covering a named class of PR. What does **not** count: green CI, silence, no
   reply, or approval of a *plan* — a plan authorises the work, not the merge.
-- **Squash merges only.** The repository allows only squash merging (merge commits and
-  rebase merging are switched off, 2026-12-05), and a squash commit takes the PR's title
-  and description. So write the PR title in the commit-message form
-  (`type: description (issue #N)`) and keep the description accurate: it becomes the
-  commit message on `main`.
 - **With recorded approval** you may perform the merge yourself. The approval must be
   **visible on the PR** or in the run record, not merely in a conversation that later
   disappears.
