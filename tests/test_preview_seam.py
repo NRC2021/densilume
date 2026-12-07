@@ -759,15 +759,27 @@ class SaveSeamTests(_SidecarWindowCase):
             "Settings saved beside a.tiff",
         )
 
-    def test_save_over_an_unreadable_sidecar_overwrites_it_as_before(self):
+    def test_save_over_an_unreadable_sidecar_keeps_its_bytes(self):
+        # Before issue #144 this overwrote the unreadable file. Now its
+        # bytes move to a backup the toast names, and the save goes on.
         capture = write_capture(self.tmp / "saved.tiff")
-        recipe_module.sidecar_path(capture).write_text("{not json", encoding="utf-8")
+        sidecar = recipe_module.sidecar_path(capture)
+        sidecar.write_text("{not json", encoding="utf-8")
         window = self.make_window()
 
         toasts = self.save(window, capture, sharpen=2.0)
 
         self.assertEqual([op["op"] for op in self.saved_ops(capture)], ["sharpen"])
-        self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
+        backup = self.tmp / "saved.tiff.densilume.unreadable-1.json"
+        self.assertEqual(backup.read_text(encoding="utf-8"), "{not json")
+        self.assertEqual(
+            toasts,
+            [
+                "Settings saved beside saved.tiff — the settings file this "
+                "version could not read was kept as "
+                "saved.tiff.densilume.unreadable-1.json"
+            ],
+        )
 
 
 #: A levels op with a red override (issue #77).

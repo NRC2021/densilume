@@ -17,7 +17,7 @@
 
 - Owns the scanner acquisition crate and hardware research files.
 - Does not define image-processing, color or UI behavior.
-- May propose changes to the shared types crate only via spec change request approved by Dmax.
+- May propose changes to the shared types crate only via spec change request approved by the co-owners.
 - Must record exact device/firmware/SANE versions in research and test reports.
 
 ## Definition of done

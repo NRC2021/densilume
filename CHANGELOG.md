@@ -508,6 +508,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A settings file this version cannot read is kept, never overwritten**
+  (GitHub #144). `recipe.load` rejects an op id or an op version this
+  build does not have, so a sidecar written by a newer build (or edited
+  by hand) looked unreadable, and the next save replaced it. Now
+  `recipe.save_sidecar_with_backup()` keeps it, byte for byte, as the
+  first free `<capture>.densilume.unreadable-<n>.json` (exclusive
+  create, so an earlier kept file is never replaced; if it cannot be
+  kept, nothing is written and the save reports why), and only a
+  completed write of the new settings replaces the original. If that
+  write fails, the kept file is removed again and the original stays
+  where it was, so a failed save loses nothing and a retry adds no
+  duplicate. The kept file is a hard link to the original where the
+  folder allows it (so even a file this user cannot read is kept), and
+  a byte copy elsewhere (e.g. a FAT/exFAT drive). `recipe.save_sidecar()`
+  goes through it, so every writer is covered: `Save Settings to
+  Capture`, `Save Edited Copy`, `Apply Preset to All Files…`, scan jobs
+  and the raw archive's re-edit. The two interactive saves name the
+  kept file in their confirmation (`— the settings file this version
+  could not read was kept as <file>`). `Apply Preset to All Files…`
+  (Edit pane and Queue) ends its summary with `; {kept} settings
+  file(s) this version could not read kept`, and every Edit-pane save
+  result (`edit_io.save_edit()`, `save_target()` and the raw archive's
+  save hook) carries a `backup` key (the kept file's path, or `None`).
+  `Save Settings to Capture` also keeps the existing sidecar's `output`
+  block instead of resetting it, since the Preview window has no output
+  controls. The Edit pane's `Save Edited Copy` toast now shows a
+  successful save's note after a dash, which also surfaces the honest
+  "deep render unavailable … writing the 8-bit path instead" fallback
+  it used to drop. A readable sidecar saves exactly as before.
+  `studio/recipe.py` (new helpers only), `studio/edit_io.py`,
+  `studio/ui/preview_window.py`, `studio/ui/edit_page.py`,
+  `studio/ui/queue_page.py` and `studio/raw_archive.py` (result shape
+  only); 28 new tests in `tests/test_sidecar_keep.py`, one each in
+  `tests/test_edit_page.py` and `tests/test_queue_page.py`; the #141
+  test that pinned the old overwrite now checks the kept file, and the
+  two `tests/test_edit_io_seams.py` key lists include `backup`. Golden
+  test untouched.
+
+- **Save Edited Copy no longer fails for a 16- or 48-bit recipe, and the
+  venv test run is clean** (GitHub #156, found by the post-round bug
+  probe). A recipe's `output.depth` uses the ids `8`, `16-gray`,
+  `48-rgb` and `64-rgba`, but `render.render_file` accepted only `8`,
+  `16` and `48`, so any recipe depth but `8` made `Save Edited Copy`
+  (and the raw archive's re-edit) fail with `render depth '16-gray' is
+  not supported`. `render_file` now maps `16-gray` → `16` and `48-rgb` →
+  `48`, which is exactly what the venv worker writes; `64-rgba` has no
+  render path and still fails, naming the depths that work. Separately,
+  `tests/test_curves.py`'s preset tests needed GTK but had no skip
+  guard, so the GTK-free venv run (`~/.venvs/filmscan/bin/python -m
+  pytest tests/`) failed three tests; they now skip there like the other
+  widget tests. In review (Luz) the mapping turned out to expose a wrong
+  `16-gray` render: the deep path converted the source to grey first
+  and applied only the red channel's table, so a white-balance recipe
+  with gains `[1.3, 1.0, 0.6]` turned mid-grey into 166 instead of 134.
+  A `16-gray` render now means what it means in `studio/depth.py`, the
+  colour render converted to grey at the end: the venv worker receives
+  the RGB image and all three tables and converts to grey after them
+  (its new `grey_output` flag), a grey source renders single-band as the
+  8-bit engine does, and the 8-bit fallback also converts after the
+  render. Tests compare the deep render with the 8-bit render converted
+  to grey, within one 8-bit step.
+
 - **Preview window: adjustment tools outside the original six no longer
   raise in the exposure-settings seam** (GitHub #141). The window writes
   the Adjustments panel's recipe back into the selected exposure through
