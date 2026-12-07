@@ -31,14 +31,19 @@ Parameters
     in ``tests/test_color_ops.py``).
 
 ``preserve_luminosity``
-    ``bool``, default ``True``. When set, each pixel's shift is
-    projected onto the plane that leaves its Rec.601 luminance
-    unchanged: with luma weights ``w = (0.299, 0.587, 0.114)`` and the
-    raw shift ``d``,
+    ``bool``, default ``True``. When set, the brightness part of each
+    pixel's shift is taken out along the grey axis: with luma weights
+    ``w = (0.299, 0.587, 0.114)`` (they sum to 1) and the raw shift
+    ``d``,
 
-    ``d' = d − w · (w·d) / ‖w‖²``  so  ``w·d' = 0``
+    ``d' = d − (w·d) · (1, 1, 1)``  so  ``w·d' = 0``
 
-    — the colour moves, the brightness does not. Where the 0..255
+    — the colour moves, the brightness does not. What is removed is a
+    grey, so the shift keeps its own hue: a Cyan–Red push stays a pure
+    red/cyan move (the other two channels move together), and an equal
+    push on all three axes, which is pure brightness, changes nothing.
+    (The first draft removed it along ``w`` itself, which is not grey
+    and tinted the result; PR #153 probe.) Where the 0..255
     clamp then cuts a channel's share of the shift off (the shadows
     window is strongest at black, the highlights window at white), the
     brightness the clamp lost is handed back to the channels that
@@ -88,7 +93,6 @@ _OFFSET_UNIT = 1.27
 
 #: Rec.601 luminance weights, the float form of Pillow's "L" band.
 _LUMA = (0.299, 0.587, 0.114)
-_LUMA_NORM = sum(weight * weight for weight in _LUMA)
 
 #: The three tonal ranges, in ``PARAMS`` order.
 _RANGES = ("shadows", "midtones", "highlights")
@@ -121,9 +125,10 @@ def _windows(luma):
 
 
 def _delta_tables(p):
-    """Per-channel ``(pos, neg)`` int LUT pairs carrying the signed shift.
+    """Per-channel ``(pos, neg)`` int LUT pairs carrying the raw signed shift.
 
-    Each pixel's shift is a function of its luma alone, so it is one
+    Used only with ``preserve_luminosity`` off (that path is
+    :func:`_preserved`). Each pixel's shift is a function of its luma alone, so it is one
     256-entry table per channel: ``pos`` holds the clamped positive
     part, ``neg`` the clamped negative part, both in 0..255. A band
     then moves as ``band + pos − neg`` through ImageChops, which
@@ -131,7 +136,6 @@ def _delta_tables(p):
     sign, the staged add/subtract equals the exact clamped result.
     """
     ranges = tuple(p[name] for name in _RANGES)
-    preserve = p["preserve_luminosity"]
     pos = [[], [], []]
     neg = [[], [], []]
     for luma in range(256):
@@ -141,9 +145,6 @@ def _delta_tables(p):
             * sum(ranges[k][channel] * windows[k] for k in range(3))
             for channel in range(3)
         ]
-        if preserve:
-            shift = sum(_LUMA[c] * delta[c] for c in range(3)) / _LUMA_NORM
-            delta = [delta[c] - _LUMA[c] * shift for c in range(3)]
         for channel in range(3):
             value = int(round(delta[channel]))
             value = min(255, max(-255, value))
@@ -179,7 +180,7 @@ _REDISTRIBUTE_PASSES = 3
 
 
 def _preserved(rgb, p):
-    """The ``preserve_luminosity`` path: projected shift, clamp, give back.
+    """The ``preserve_luminosity`` path: grey-axis shift, clamp, give back.
 
     Per band in 32-bit float through ``PIL.ImageMath``. See the module
     docstring for the method; every pixel is rounded half up once, at
@@ -211,17 +212,17 @@ def _preserved(rgb, p):
                 wh=windows[2],
             )
         )
-    # Project onto the constant-luminance plane: w·d' = 0.
+    # Take the shift's brightness w·d out along the grey axis (1, 1, 1):
+    # w·d' = 0 because the weights sum to 1, and no hue is added.
     along = ImageMath.lambda_eval(
-        lambda a: (_LUMA[0] * a["d0"] + _LUMA[1] * a["d1"] + _LUMA[2] * a["d2"])
-        / _LUMA_NORM,
+        lambda a: _LUMA[0] * a["d0"] + _LUMA[1] * a["d1"] + _LUMA[2] * a["d2"],
         d0=raw[0],
         d1=raw[1],
         d2=raw[2],
     )
     new = [
         ImageMath.lambda_eval(
-            lambda a, w=_LUMA[c]: _clamp(a, a["c"] + a["d"] - w * a["k"]),
+            lambda a: _clamp(a, a["c"] + a["d"] - a["k"]),
             c=bands[c],
             d=raw[c],
             k=along,

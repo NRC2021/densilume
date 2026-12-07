@@ -422,8 +422,12 @@ class ColorBalanceTests(unittest.TestCase):
 
     def test_preserve_luminosity_holds_brightness_across_a_ramp(self):
         """Every grey of a full ramp keeps its brightness within one
-        level under strong shifts in every range, clipped or not, and
-        Luz's measured samples land where the prototype put them.
+        level under strong shifts in every range, clipped or not. Luz's
+        three review samples are pinned: (20, 20, 20) lands where her
+        prototype put it; the other two moved when the brightness came
+        out along the grey axis (PR #153 probe), and now keep the hue of
+        the shift — (153, 116, 126) became (150, 119, 119) and
+        (238, 245, 130) became (242, 242, 138).
         """
         ramp = grey_ramp()
         for params in (
@@ -440,13 +444,64 @@ class ColorBalanceTests(unittest.TestCase):
                     )
         samples = (
             ((20, 20, 20), {"shadows": [100, 0, 0]}, (67, 0, 0)),
-            ((128, 128, 128), {"shadows": [100, 0, 0]}, (153, 116, 126)),
-            ((230, 230, 230), {"highlights": [0, 0, -100]}, (238, 245, 130)),
+            ((128, 128, 128), {"shadows": [100, 0, 0]}, (150, 119, 119)),
+            ((230, 230, 230), {"highlights": [0, 0, -100]}, (242, 242, 138)),
         )
         for pixel, params, expected in samples:
             with self.subTest(pixel=pixel):
                 out = color_balance.apply_pil(Image.new("RGB", (1, 1), pixel), params)
                 self.assertEqual(out.getpixel((0, 0)), expected)
+
+    def test_preserve_luminosity_leaves_a_neutral_push_alone(self):
+        """PR #153 probe: an equal push on all three axes is pure
+        brightness, so with the flag on every grey of a ramp stays
+        exactly as it was (the first draft turned grey 50 purple,
+        (77, 24, 111)). With the flag off the greys stay grey but
+        brighten or darken.
+        """
+        ramp = grey_ramp()
+        for name in ("shadows", "midtones", "highlights"):
+            for value in (100, -60):
+                params = {name: [value, value, value]}
+                with self.subTest(params=params):
+                    kept = color_balance.apply_pil(
+                        ramp, {**params, "preserve_luminosity": True}
+                    )
+                    self.assertEqual(kept.tobytes(), ramp.tobytes())
+                    moved = color_balance.apply_pil(
+                        ramp, {**params, "preserve_luminosity": False}
+                    )
+                    for pixel in moved.getdata():
+                        self.assertEqual(pixel[0], pixel[1], pixel)
+                        self.assertEqual(pixel[1], pixel[2], pixel)
+                    self.assertNotEqual(moved.tobytes(), ramp.tobytes())
+
+    def test_preserve_luminosity_keeps_the_hue_of_a_single_axis_shift(self):
+        """PR #153 probe: a one-axis shift on a grey moves only along
+        that axis's hue — the other two channels stay equal — instead of
+        picking up a second hue (midtones Cyan–Red +50 on grey 128 gave
+        the magenta-red (179, 103, 123)).
+        """
+        grey = Image.new("RGB", (1, 1), (128, 128, 128))
+        cases = (
+            ({"midtones": [50, 0, 0]}, 0, 1),
+            ({"midtones": [-50, 0, 0]}, 0, -1),
+            ({"midtones": [0, 50, 0]}, 1, 1),
+            ({"midtones": [0, 0, -50]}, 2, -1),
+            ({"shadows": [0, -80, 0]}, 1, -1),
+            ({"highlights": [0, 0, 80]}, 2, 1),
+        )
+        for params, axis, sign in cases:
+            with self.subTest(params=params):
+                pixel = color_balance.apply_pil(grey, params).getpixel((0, 0))
+                others = [pixel[c] for c in range(3) if c != axis]
+                self.assertEqual(others[0], others[1], pixel)
+                self.assertGreater(sign * (pixel[axis] - 128), 0, pixel)
+                self.assertLessEqual(abs(luminance(pixel) - 128), 1.0, pixel)
+        self.assertEqual(
+            color_balance.apply_pil(grey, {"midtones": [50, 0, 0]}).getpixel((0, 0)),
+            (173, 109, 109),
+        )
 
     def test_l_mode_is_returned_unchanged(self):
         """An "L" input has no chroma to rebalance: an equal copy."""
@@ -990,7 +1045,6 @@ class SingleBandLockTests(_DisplayTestCase):
         for op_id in ("color_balance", "saturation"):
             self.assertFalse(page._panel.tools[op_id].rows[0].get_sensitive())
         self.assertEqual(grey.read_bytes(), before)
-
 
 class GuideColourStepTests(unittest.TestCase):
     """The Guide's colour step points at the real colour ops."""
