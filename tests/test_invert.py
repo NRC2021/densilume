@@ -423,6 +423,22 @@ class PanelTests(_DisplayTestCase):
                 self.assertAlmostEqual(high - low, invert.MIN_RANGE, places=6)
         self.assertEqual(failures, [])
 
+    def test_white_clamp_writes_back_into_the_spin_box(self):
+        # PR #155 probe note: the range clamp raised White density in
+        # the recipe but left the spin box at the old number, so the
+        # panel showed one value while another rendered, and a later
+        # nudge started from the stale number. (White density's spin
+        # box floor is 0.05, so 0.02 arrives as 0.05; the clamp then
+        # raises it to black + MIN_RANGE = 0.06.)
+        self.tool.switch_row.set_active(True)
+        self.tool.black_spins[0].set_value(0.01)
+        self.tool.white_spins[0].set_value(0.02)
+        self.changes.clear()
+        op = self.panel.get_recipe().ops[0]
+        self.assertEqual(op["density_max"][0], 0.06)
+        self.assertEqual(round(self.tool.white_spins[0].get_value(), 3), 0.06)
+        self.assertEqual(self.changes, [])
+
     def test_spin_box_updates_leave_auto_values_alone(self):
         # PR #155 review, item 6: Tab through the panel after Auto (each
         # spin box updates from its 2-digit text on focus-out) must not

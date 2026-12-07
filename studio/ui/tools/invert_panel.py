@@ -282,7 +282,11 @@ class InvertTool(Tool):
 
         White density is kept at least ``invert.MIN_RANGE`` above black
         density per channel, so a half-finished edit never produces an
-        invalid recipe.
+        invalid recipe. Each clamped value is written back into its spin
+        box (PR #155 probe notes): what the panel shows is what renders,
+        and a later nudge starts from that number. The write-back runs
+        under the ``_loading`` guard, so it emits no ``"changed"`` and
+        adds no undo step.
         """
         if not self.switch_row.get_active():
             return None
@@ -291,6 +295,13 @@ class InvertTool(Tool):
             round(max(spin.get_value(), low + invert.MIN_RANGE), 3)
             for spin, low in zip(self.white_spins, black)
         ]
+        loading = self._loading
+        self._loading = True
+        try:
+            for spin, value in zip(self.white_spins, white):
+                spin.set_value(value)
+        finally:
+            self._loading = loading
         params = {
             "base_rgb": [round(spin.get_value(), 1) for spin in self.base_spins],
             "density_min": black,
