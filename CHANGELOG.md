@@ -88,7 +88,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   red, yellow, green, cyan, blue and magenta ranges plus `custom1` /
   `custom2` with a settable centre hue, each with a hue shift
   (degrees), a saturation and a lightness change, and one shared
-  falloff `width` (default 60°). A pixel's weight for a range is a
+  falloff `width` (default 60°). The applied hue shift is capped at
+  `0.9 × 2 × width / π` (`hue_shift_cap`; 34.4° at the default width,
+  103.1° at 180°), 90 % of the shift at which the raised cosine's
+  steepest slope would make neighbouring hues cross and band a
+  gradient; the schema keeps −180..180, so a pasted or older recipe
+  loads unchanged and renders at the cap. Two overlapping ranges pushed
+  toward each other add up and can still make hues meet; that is
+  inherent in combining ranges. A pixel's weight for a range is a
   raised-cosine hue falloff (exactly 0 from `width` degrees on) times a
   chroma factor `min(1, (max − min) / 64)`, so neutral greys are never
   touched, and a pixel with zero weight comes back byte-identical:
@@ -100,13 +107,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and falls back to 8-bit honestly. The `AdjustmentPanel` gains
   `Selective colour` (new `studio/ui/tools/selective_color_panel.py`):
   `Colour range` (`Reds` … `Magentas`, `Custom 1`, `Custom 2`), `Hue
-  shift`, `Saturation`, `Lightness`, `Custom hue`, `Range width` and a
+  shift` (its bounds follow `Range width`; narrowing the width clamps
+  stored shifts to the new cap in the same single change),
+  `Saturation`, `Lightness`, `Custom hue`, `Range width` and a
   view-only `Show affected area` switch that shows the chosen range's
   weight as grey levels on the live preview
   (`AdjustmentPanel.decorate_live_result`; saved files never carry it).
   The view-change hook the Levels card's `Show clipping` used is now
   shared by every tool (`Tool._emit_view_changed` in
-  `studio/ui/tools/_common.py`). 39 new tests
+  `studio/ui/tools/_common.py`). 46 new tests
   (`tests/test_selective_color.py`). **Known limitation:** as with
   curves, the Preview window shows it live but does not apply it to
   scans; picking a custom hue from the image is not in this build.

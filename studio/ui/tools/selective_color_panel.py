@@ -7,10 +7,17 @@ The ``Selective colour`` rows of the reusable AdjustmentPanel:
   ``Custom 1`` or ``Custom 2``. Choosing a range is view-only — it
   never emits a change;
 - ``Hue shift`` (degrees), ``Saturation`` and ``Lightness`` (percent)
-  edit the selected range;
+  edit the selected range. ``Hue shift`` reaches only
+  ``±hue_shift_cap(width)``
+  (:func:`studio.ops.selective_color.hue_shift_cap`; 34° at the
+  default width 60°), the largest shift the op applies, which keeps
+  neighbouring hues from crossing;
 - ``Custom hue`` (degrees) sets a custom range's centre; it shows only
   while ``Custom 1`` or ``Custom 2`` is selected;
-- ``Range width`` (degrees) is the falloff shared by every range;
+- ``Range width`` (degrees) is the falloff shared by every range.
+  Changing it moves the ``Hue shift`` bounds; narrowing it below a
+  range's stored shift clamps that shift to the new cap, in the same
+  single change;
 - ``Show affected area`` is a view-only switch: while it is on, the
   live preview shows the selected range's weight as grey levels (white
   = fully affected, black = untouched). It never changes the recipe or
@@ -85,11 +92,15 @@ class SelectiveColorTool(Tool):
         set_accessible_label(self.range_row, "Selective colour range")
         self.range_row.connect("notify::selected", self._on_range_selected)
 
+        # Bounds are ±hue_shift_cap(width), set by _sync_rows.
+        cap = sc.hue_shift_cap(sc.DEFAULT_WIDTH)
         self.hue_row = spin_row(
             "Hue shift", "Degrees; positive turns red toward yellow",
-            0, -180, 180, 1, 10,
+            0, -cap, cap, 1, 10,
         )
-        self.hue_row.set_tooltip_text("Rotate the selected range's hue, -180 to 180 degrees")
+        self.hue_row.set_tooltip_text(
+            "Rotate the selected range's hue; the wider the range, the further it can turn"
+        )
         set_accessible_label(self.hue_row, "Selective colour hue shift")
         self.saturation_row = spin_row(
             "Saturation", "Percent; -100 turns the range grey", 0, -100, 100, 1, 10
@@ -168,7 +179,12 @@ class SelectiveColorTool(Tool):
         self._loading = True
         try:
             name = self.selected_range()
-            self.hue_row.set_value(self._values[f"{name}_hue"])
+            # Bounds first, so the value is shown inside them. A loaded
+            # shift beyond the cap shows as the cap (what renders) and
+            # stays stored as it is: loading never rewrites a recipe.
+            cap = sc.hue_shift_cap(self._values["width"])
+            self.hue_row.set_range(-cap, cap)
+            self.hue_row.set_value(max(-cap, min(cap, self._values[f"{name}_hue"])))
             self.saturation_row.set_value(self._values[f"{name}_saturation"] * 100.0)
             self.lightness_row.set_value(self._values[f"{name}_lightness"] * 100.0)
             custom = name in CUSTOM_RANGES
@@ -291,7 +307,16 @@ class SelectiveColorTool(Tool):
     def _on_width_changed(self, row, _pspec):
         if self._loading:
             return
-        self._values["width"] = float(row.get_value())
+        width = float(row.get_value())
+        self._values["width"] = width
+        # A narrower width lowers every range's hue cap: clamp the stored
+        # shifts with it, so this stays ONE change (_sync_rows moves the
+        # Hue shift bounds under the loading guard).
+        cap = sc.hue_shift_cap(width)
+        for name in sc.RANGES:
+            key = f"{name}_hue"
+            self._values[key] = max(-cap, min(cap, self._values[key]))
+        self._sync_rows()
         self._emit()
 
     def _on_mask_toggled(self, _row, _pspec):

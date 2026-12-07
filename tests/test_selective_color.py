@@ -17,6 +17,12 @@ Layers (scanner never involved; GUI classes use the display canary):
    on a random fixture, the hue/saturation/lightness semantics, custom
    ranges, and inputs (pixels in memory and a TIFF on disk) untouched.
 
+   ``HueShiftCapTests`` (headless) -- the applied hue shift is capped at
+   ``0.9 × 2 × width / π``: the cap formula against the raised cosine's
+   steepest slope, hue order never folding on the full 8-bit hue ring at
+   every schema width with the shift at ±180, and a shift beyond the cap
+   rendering byte-identical to the cap.
+
 3. ``RenderIntegrationTests`` (headless) -- ``studio.render.render``
    runs the op between LUT runs and matches sequential ``apply_pil``;
    a 16/48-bit render refuses the op BY NAME and ``render_file`` falls
@@ -24,7 +30,9 @@ Layers (scanner never involved; GUI classes use the display canary):
 
 4. ``SelectiveColorToolTests`` / ``AffectedAreaTests`` (display canary)
    -- the panel tool: identity defaults, one edit = one change, range
-   switching is view-only, the custom hue row, a recipe round trip
+   switching is view-only, the custom hue row, the ``Hue shift`` bounds
+   following ``Range width`` (narrowing it clamps stored shifts in ONE
+   change; loading emits nothing), a recipe round trip
    through the AdjustmentPanel, the grey-file lock, and the view-only
    ``Show affected area`` mask driven through
    ``AdjustmentPanel.decorate_live_result``.
@@ -107,6 +115,59 @@ def random_rgb(size=(64, 48), seed=83):
         ]
     )
     return image
+
+
+def full_saturation_ring():
+    """1530x1: every fully saturated 8-bit hue once, in hue order.
+
+    Max 255 and min 0 on every pixel (full saturation, HSL lightness
+    one half); the third channel steps through all 255 values in each
+    of the six sextants, so consecutive hues are 60/255 degrees apart.
+    """
+    data = []
+    for sextant in range(6):
+        for t in range(255):
+            up, down = t, 255 - t
+            data.append(
+                (
+                    (255, up, 0), (down, 255, 0), (0, 255, up),
+                    (0, down, 255), (up, 0, 255), (255, 0, down),
+                )[sextant]
+            )
+    image = Image.new("RGB", (len(data), 1))
+    image.putdata(data)
+    return image
+
+
+def worst_hue_fold(image):
+    """The largest backward step (degrees) of a 1-row image's hue sequence.
+
+    The hues are unwrapped around 360 (each step taken as the shorter
+    way round), then the result is the largest drop below the running
+    maximum: 0 for a sequence that only rises or stays level, however
+    slowly a fold creeps back.
+    """
+    raw = image.tobytes()
+    hues = [sc.rgb_hue(*raw[i:i + 3]) for i in range(0, len(raw), 3)]
+    unwrapped = [hues[0]]
+    for before, after in zip(hues, hues[1:]):
+        unwrapped.append(unwrapped[-1] + (after - before + 180.0) % 360.0 - 180.0)
+    peak = unwrapped[0]
+    worst = 0.0
+    for value in unwrapped:
+        peak = max(peak, value)
+        worst = max(worst, peak - value)
+    return worst
+
+
+def cap_for(width):
+    """The applied hue shift's cap, written out independently of the op."""
+    return 0.9 * 2.0 * width / math.pi
+
+
+#: One 8-bit level of a fully saturated pixel's moving channel, in hue
+#: degrees: the most that rounding noise may step a hue backwards.
+ONE_LEVEL_DEG = 60.0 / 255.0
 
 
 def expected_mask_value(rgb, centers, width):
@@ -414,10 +475,15 @@ class SelectiveColorOpTests(unittest.TestCase):
         return sc.apply_pil(Image.new("RGB", (1, 1), rgb), params).getpixel((0, 0))
 
     def test_hue_shift_rotates_toward_the_next_primary(self):
-        self.assertEqual(self.apply_to((255, 0, 0), {"red_hue": 60}), (255, 255, 0))
-        self.assertEqual(self.apply_to((255, 0, 0), {"red_hue": 120}), (0, 255, 0))
-        self.assertEqual(self.apply_to((255, 0, 0), {"red_hue": -60}), (255, 0, 255))
-        self.assertEqual(self.apply_to((0, 0, 255), {"blue_hue": 180}), (255, 255, 0))
+        # At the widest falloff the cap is 103.1 degrees: 60 is applied whole.
+        wide = {"width": 180}
+        self.assertEqual(self.apply_to((255, 0, 0), {"red_hue": 60, **wide}), (255, 255, 0))
+        self.assertEqual(self.apply_to((255, 0, 0), {"red_hue": -60, **wide}), (255, 0, 255))
+        # 120 and 180 stop at the cap, 103.1 degrees on.
+        self.assertEqual(self.apply_to((255, 0, 0), {"red_hue": 120, **wide}), (72, 255, 0))
+        self.assertEqual(self.apply_to((0, 0, 255), {"blue_hue": 180, **wide}), (255, 0, 72))
+        # At the default width the cap is 34.4 degrees: red turns orange.
+        self.assertEqual(self.apply_to((255, 0, 0), {"red_hue": 60}), (255, 146, 0))
 
     def test_saturation_and_lightness(self):
         # -1 saturation: a grey at the pixel's Rec.601 brightness.
@@ -469,6 +535,72 @@ class SelectiveColorOpTests(unittest.TestCase):
             sc.apply_pil(image, EVERYTHING)
             sc.weight_mask(image, EVERYTHING)
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+
+class HueShiftCapTests(unittest.TestCase):
+    """The applied hue shift stops before neighbouring hues cross."""
+
+    def test_cap_is_ninety_percent_of_the_raised_cosine_limit(self):
+        # The exact limit is 1 / max|w'(d)|: measure the steepest slope
+        # of the op's own weight function and compare with pi / (2 width).
+        for width in (10.0, 60.0, 180.0):
+            step = width / 4000.0
+            steepest = max(
+                abs(sc.hue_weight(d + step, 0, width) - sc.hue_weight(d - step, 0, width))
+                / (2.0 * step)
+                for d in (i * step for i in range(1, 4000))
+            )
+            with self.subTest(width=width):
+                self.assertAlmostEqual(steepest, math.pi / (2.0 * width), places=7)
+                self.assertAlmostEqual(
+                    sc.hue_shift_cap(width), 0.9 / steepest, delta=1e-5 * width
+                )
+                self.assertEqual(sc.hue_shift_cap(width), cap_for(width))
+        self.assertAlmostEqual(sc.hue_shift_cap(), 34.377467707849, places=9)
+        self.assertEqual(sc.hue_shift_cap(), sc.hue_shift_cap(sc.DEFAULT_WIDTH))
+        for bad in (9.9, 180.1, "60", True, None, math.nan):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sc.hue_shift_cap(bad)
+
+    def test_hue_order_never_folds_at_any_width(self):
+        """Every range, every schema width, shift at ±180: no hue crosses.
+
+        Tolerance: one 8-bit level (60/255 degrees on this ring). The
+        capped mapping rises at least 0.1 degree per degree and rounding
+        each channel half up is monotonic, so exact arithmetic gives a
+        sequence that never steps back; 32-bit float noise can only flip
+        one rounding at a .5 boundary, which is one level.
+        """
+        ring = full_saturation_ring()
+        self.assertEqual(worst_hue_fold(ring), 0.0)  # the input rises strictly
+        for width in range(10, 181, 5):
+            for name in sc.RANGES:
+                for shift in (180.0, -180.0):
+                    params = {f"{name}_hue": shift, "width": float(width)}
+                    fold = worst_hue_fold(sc.apply_pil(ring, params))
+                    with self.subTest(width=width, range=name, shift=shift):
+                        self.assertLessEqual(fold, ONE_LEVEL_DEG + 1e-9)
+
+    def test_shift_beyond_the_cap_renders_like_the_cap(self):
+        wheel = hue_wheel()
+        for width in (10.0, 45.0, 60.0, 120.0, 180.0):
+            cap = cap_for(width)
+            for name in ("red", "cyan", "custom1"):
+                for sign in (1.0, -1.0):
+                    at_cap = sc.apply_pil(
+                        wheel, {f"{name}_hue": sign * cap, "width": width}
+                    ).tobytes()
+                    with self.subTest(width=width, range=name, sign=sign):
+                        for beyond in (cap + 1.0, 180.0):
+                            out = sc.apply_pil(
+                                wheel, {f"{name}_hue": sign * beyond, "width": width}
+                            )
+                            self.assertEqual(out.tobytes(), at_cap)
+                        # Below the cap the shift is applied as given.
+                        below = sc.apply_pil(
+                            wheel, {f"{name}_hue": sign * (cap - 3.0), "width": width}
+                        )
+                        self.assertNotEqual(below.tobytes(), at_cap)
 
 
 class RenderIntegrationTests(unittest.TestCase):
@@ -641,6 +773,72 @@ class SelectiveColorToolTests(_DisplayTestCase):
         self.assertEqual(op["custom1_center"], 30.0)
         self.select(tool, "Greens")
         self.assertFalse(tool.center_row.get_visible())
+
+    def assert_hue_bounds(self, tool, width):
+        adjustment = tool.hue_row.get_adjustment()
+        self.assertAlmostEqual(adjustment.get_lower(), -cap_for(width), places=9)
+        self.assertAlmostEqual(adjustment.get_upper(), cap_for(width), places=9)
+
+    def test_hue_bounds_follow_the_width(self):
+        tool = self.make_tool()
+        self.assert_hue_bounds(tool, 60)
+        for width in (10, 25, 90, 180, 60):
+            tool.width_row.set_value(width)
+            with self.subTest(width=width):
+                self.assert_hue_bounds(tool, width)
+        self.assertEqual(self.events, [1] * 5)
+        # The row cannot go past the cap.
+        tool.hue_row.set_value(180)
+        self.assertAlmostEqual(tool.get_op()["red_hue"], cap_for(60), places=9)
+        tool.hue_row.set_value(-180)
+        self.assertAlmostEqual(tool.get_op()["red_hue"], -cap_for(60), places=9)
+        # Every range shares the width, so every range shows the same bounds.
+        self.select(tool, "Custom 1")
+        self.assert_hue_bounds(tool, 60)
+
+    def test_narrowing_the_width_clamps_stored_shifts_in_one_change(self):
+        tool = self.make_tool()
+        self.select(tool, "Blues")
+        tool.hue_row.set_value(-30)
+        self.select(tool, "Reds")
+        tool.hue_row.set_value(25)
+        tool.saturation_row.set_value(10)
+        self.events.clear()
+        tool.width_row.set_value(30)  # cap 17.2: both shifts are past it
+        self.assertEqual(self.events, [1])
+        op = tool.get_op()
+        self.assertEqual(op["width"], 30.0)
+        self.assertAlmostEqual(op["red_hue"], cap_for(30), places=9)
+        self.assertAlmostEqual(op["blue_hue"], -cap_for(30), places=9)
+        self.assertAlmostEqual(op["red_saturation"], 0.1)
+        self.assertAlmostEqual(tool.hue_row.get_value(), cap_for(30), places=9)
+        self.assert_hue_bounds(tool, 30)
+        ops.validate_op(op)
+        # Widening again moves the bounds but never a stored shift.
+        tool.width_row.set_value(120)
+        self.assertEqual(self.events, [1, 1])
+        self.assert_hue_bounds(tool, 120)
+        self.assertAlmostEqual(tool.get_op()["red_hue"], cap_for(30), places=9)
+
+    def test_loading_sets_the_hue_bounds_without_emitting(self):
+        panel = AdjustmentPanel()
+        events = []
+        panel.connect("changed", lambda _p: events.append("changed"))
+        panel.connect("view-changed", lambda _p: events.append("view"))
+        # green_hue is past cap(20) = 11.5, as in a pasted or older recipe.
+        op = sc.validate({"red_hue": 10, "green_hue": -150, "width": 20})
+        recipe = Recipe(ops=[{"op": "selective_color", "v": 1, **op}])
+        panel.set_recipe(recipe)
+        tool = panel.tools["selective_color"]
+        self.assert_hue_bounds(tool, 20)
+        self.assertEqual(tool.hue_row.get_value(), 10)
+        # The row shows what renders; loading never rewrites the recipe.
+        tool.range_row.set_selected(RANGE_LABELS.index("Greens"))
+        self.assertAlmostEqual(tool.hue_row.get_value(), -cap_for(20), places=9)
+        self.assertEqual(panel.get_recipe().to_dict(), recipe.to_dict())
+        panel.set_recipe(Recipe())
+        self.assert_hue_bounds(tool, 60)
+        self.assertEqual(events, [])
 
     def test_panel_round_trip_never_emits(self):
         panel = AdjustmentPanel()

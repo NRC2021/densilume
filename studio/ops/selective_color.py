@@ -13,7 +13,8 @@ For every range ``<r>`` in :data:`RANGES`:
 
 ``<r>_hue``
     Hue shift in degrees, −180..180, default 0. Positive turns red
-    toward yellow (the HSV hue direction).
+    toward yellow (the HSV hue direction). The shift actually applied
+    is capped by ``width`` -- see "The applied hue shift" below.
 ``<r>_saturation``
     −1..1, default 0. −1 turns the range grey at each pixel's own
     Rec.601 brightness, +1 doubles its colour (capped so that no
@@ -57,7 +58,8 @@ grey, see :func:`rgb_hue`). For a range with centre ``c``:
   product of the two.
 
 Every active range's weight ``W`` scales its own adjustments, and the
-pixel's totals are the sums: hue shift ``Σ W·hue``, saturation factor
+pixel's totals are the sums: hue shift ``Σ W·hue`` (each range's
+*applied* shift, below), saturation factor
 ``1 + Σ W·saturation`` (at least 0), lightness ``Σ W·lightness``
 (clamped to −1..1). The pixel is then changed in three steps, in 32-bit
 float with one rounding (half up) at the end:
@@ -73,6 +75,29 @@ float with one rounding (half up) at the end:
 A pixel whose total weight over the active ranges is 0 is copied from
 the input, byte for byte: shifting "red" leaves a pure-blue patch and
 every neutral pixel untouched (the acceptance criteria).
+
+The applied hue shift
+---------------------
+
+One range moves a hue ``H`` to ``H + s × w(d)`` (``s`` its shift,
+``w`` the raised cosine above, chroma factor 1 at worst). The raised
+cosine's steepest slope is ``|w'(d)| = π / (2 × width)`` per degree, at
+``d = width / 2``, so that mapping keeps the order of hues -- no two
+neighbouring hues cross, and a smooth gradient never bands -- exactly
+while ``|s| < 2 × width / π`` (38.2° at the default width 60°). Each
+range's shift is therefore applied clamped to 90 % of that limit::
+
+    cap(width) = 0.9 × 2 × width / π = 1.8 × width / π
+    applied    = max(−cap, min(cap, <r>_hue))
+
+(:func:`hue_shift_cap`: 5.7° at width 10, 34.4° at 60, 103.1° at
+180), which leaves every hue moving forward at least 0.1° per degree.
+The schema still accepts −180..180, so pasted and older recipes load
+unchanged; a shift beyond the cap renders byte-identical to the cap,
+and the panel's ``Hue shift`` row never goes past it. The cap holds
+per range: where two ranges overlap, their shifts add, so two ranges
+pushed toward each other (or stacked on the same hues) can still make
+hues meet -- an effect of combining ranges, not a fault.
 
 Implementation
 --------------
@@ -93,6 +118,7 @@ The weighting is a public API: :func:`hue_weight`, :func:`rgb_hue`,
 :func:`chroma_factor`, :func:`pixel_weight` (pure Python) and their
 image forms :class:`HuePlanes`, :func:`weight_image` /
 :func:`weight_mask`. Colour to grey (issue #84) reuses them.
+:func:`hue_shift_cap` is public too (the panel's ``Hue shift`` bounds).
 
 Issue: https://github.com/NRC2021/densilume/issues/83
 """
@@ -135,6 +161,10 @@ DEFAULT_WIDTH = 60.0
 
 #: Chroma (max − min, 0..255) at which a pixel's colour counts fully.
 CHROMA_FULL = 64.0
+
+#: The applied hue shift's cap as a fraction of the exact limit
+#: ``2 × width / π`` past which neighbouring hues cross.
+HUE_SHIFT_CAP_FRACTION = 0.9
 
 
 def _build_params():
@@ -212,6 +242,19 @@ def hue_weight(hue_deg, center_deg, width_deg=DEFAULT_WIDTH):
     if distance >= width:
         return 0.0
     return 0.5 * (1.0 + math.cos(math.pi * distance / width))
+
+
+def hue_shift_cap(width_deg=DEFAULT_WIDTH):
+    """The largest hue shift (degrees) the op applies at falloff ``width_deg``.
+
+    ``0.9 × 2 × width / π``: 90 % of the shift at which the raised
+    cosine's steepest slope would make neighbouring hues cross (see
+    "The applied hue shift" in the module docstring). 34.4° at the
+    default width 60°. Raises ValueError unless ``width_deg`` is a
+    number in 10..180.
+    """
+    width = adjust._number(width_deg, "width_deg", 10.0, 180.0)
+    return HUE_SHIFT_CAP_FRACTION * 2.0 * width / math.pi
 
 
 def rgb_hue(r, g, b):
@@ -444,12 +487,15 @@ def _selective(rgb, p, names):
     """See the module docstring; pixels with total weight 0 stay byte-identical."""
     planes = HuePlanes(rgb)
     width = p["width"]
+    cap = hue_shift_cap(width)
     total = shift = sat = light = None
     for name in names:
         plane = planes.weight(range_center(p, name) % 360.0, width)
         total = _accumulate(total, plane, 1.0)
-        if p[f"{name}_hue"]:
-            shift = _accumulate(shift, plane, p[f"{name}_hue"])
+        # The applied shift (module docstring): clamped so hues never cross.
+        hue = max(-cap, min(cap, p[f"{name}_hue"]))
+        if hue:
+            shift = _accumulate(shift, plane, hue)
         if p[f"{name}_saturation"]:
             sat = _accumulate(sat, plane, p[f"{name}_saturation"])
         if p[f"{name}_lightness"]:
@@ -459,7 +505,7 @@ def _selective(rgb, p, names):
     if shift is not None:
         # Hue rotation in HSV: V and C are kept, the hue moves by the
         # weighted shift. Sextants are offset positive for the modulo
-        # (|shift| <= 8 x 180 degrees, far inside the 300-sextant offset).
+        # (|shift| <= 8 x cap(180) degrees, far inside the 300-sextant offset).
         sextant = ImageMath.lambda_eval(
             lambda a: (a["h"] + a["d"]) / 60.0 + 300.0, h=planes.hue, d=shift
         )
