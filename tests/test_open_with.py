@@ -114,8 +114,14 @@ class OpenWithToastTests(unittest.TestCase):
     # ---------------------------------------------------------------- helpers
 
     def make_window(self):
+        # Issue #176: stub the startup probes, then let the loading
+        # overlay close before the panes and shortcuts are used.
+        from tests.startup_support import stub_startup_probes, wait_for_startup
+
+        stub_startup_probes(self)
         window = self.StudioWindow()
         self._windows.append(window)
+        self.assertTrue(wait_for_startup(window), "startup never finished")
         return window
 
     def toast_titles(self):

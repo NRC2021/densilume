@@ -120,8 +120,32 @@ to install nothing).
 
 The window opens (about 1200 × 800) with the eight panes in the
 sidebar; Scan is selected. The header-bar menu (top right) has
-**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit). Scan checks for
-the scanner immediately; Convert and Queue detect available adapters.
+**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
+
+#### The loading screen
+
+While the app starts, a dark overlay covers the sidebar and the panes.
+In front of it, a card shows a spinner, the heading `Starting
+Densilume Studio…` and a list of what the app is checking. The three
+checks run at the same time, and each adds a line when it starts and
+another when it finishes:
+
+| Check | While it runs | When it finishes |
+|---|---|---|
+| The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see the Scan pane` or `No scanner detected` |
+| The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
+| 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
+
+A check that goes wrong adds a warning line instead, such as
+`Scanner check failed: no answer after 45 s`, and the app carries on
+without that answer. The overlay disappears once all three checks have
+finished, usually within a few seconds; the slowest case is about 30
+seconds, when the scanner does not answer. Until then the panes and
+the keyboard shortcuts do not respond. The header bar stays usable, so
+you can still close the window.
+
+The checks no longer hold up the window, so the desktop no longer
+reports the app as "not responding" while it starts.
 
 Choices are remembered in `~/.config/densilume/settings.json`,
 written on every change: scan resolution and source (defaults 400 dpi,
@@ -160,7 +184,9 @@ file instead, click `Open in Edit` on the Convert pane's input row
 
 ### Scanner status
 
-"Scanner Status" shows one of three states:
+"Scanner Status" reads `Checking…` while the app looks for the
+scanner (at startup, and after `Refresh`), then shows one of three
+states:
 
 1. **`Epson Perfection V550 — Ready`** (device name beneath) —
    `Start Scan` is enabled.
@@ -169,6 +195,12 @@ file instead, click `Open in Edit` on the Convert pane's input row
    report). Power-cycle, wait for the solid green light, `Refresh`.
 3. **`No scanner detected`** — connect the scanner, power it on,
    click `Refresh`.
+
+If the check itself fails (for example, the scanner does not answer
+in time), the row reads **`Scanner check failed`** and its subtitle
+gives the reason and asks you to click `Refresh`. `Refresh` runs in
+the background: the window keeps responding while it waits, and the
+button is greyed out until the answer arrives.
 
 ### Scan settings
 
@@ -180,7 +212,9 @@ file instead, click `Open in Edit` on the Convert pane's input row
 - **`Output Bit Depth`**: what the OUTPUT file contains — `8-bit RGB
   (no conversion)`, `16-bit grayscale`, `48-bit RGB (16-bit per
   channel)` or `64-bit RGBA (16-bit per channel)` (the 48/64-bit
-  options appear only when the FilmScanKit venv is present). The
+  options appear only when the FilmScanKit venv is present; they are
+  added, and a saved 48/64-bit choice is restored, once the startup
+  check has found it). The
   row's subtitle is the honest contract: `Capture is 8-bit (verified
   V550/epkowa limit); output files are upconverted after the scan.`
   See [Output bit depth](#output-bit-depth) below.

@@ -42,6 +42,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from studio import startup  # noqa: E402  (GTK-free)
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
@@ -101,7 +103,6 @@ def stub_scanner_probes(test_case):
 
     for name, stub in (
         ("list_scanners", lambda timeout=30: []),
-        ("is_scanner_healthy", lambda timeout=30: True),
     ):
         probe = mock.patch.object(scan_module, name, stub)
         probe.start()
@@ -180,10 +181,16 @@ class _QueuePageTestCase(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def make_page(self, settings=None, job_queue=None):
-        return self.queue_module.QueuePage(
+        page = self.queue_module.QueuePage(
             settings=settings if settings is not None else self.settings,
             job_queue=job_queue,
         )
+        # The window asks the converters at startup (issue #176); a
+        # standalone page gets the stubbed answer applied directly.
+        page.apply_adapter_availability(
+            startup.check_converter_availability(page.get_adapters())
+        )
+        return page
 
 
 class ModeSwitcherTests(_QueuePageTestCase):

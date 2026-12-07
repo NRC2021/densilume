@@ -40,6 +40,10 @@ REQUIRED_CLASSES = (
     ".status-bar",
     ".levels-card",
     ".compare-card-selected",
+    ".loading-scrim",
+    ".loading-card",
+    ".loading-message",
+    ".loading-message-failed",
 )
 
 

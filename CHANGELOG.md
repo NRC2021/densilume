@@ -11,6 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Loading screen while the app starts** (GitHub #176). The window
+  now opens at once under a dark overlay with a spinner and a list of
+  what the app is checking: the scanner, the converters and 48/64-bit
+  output support. Each check adds a line when it starts and one when
+  it finishes (or fails), and the overlay closes when the last one has
+  answered. The checks used to run on the UI thread, where the
+  scanner's `scanimage -L` (run twice, up to 30 s each) froze the
+  window until GNOME offered to force-quit it. They now run in
+  parallel on worker threads (`studio/startup.py`, GTK-free, 45 s
+  deadline per check), and the overlay is `studio/ui/loading_overlay.py`
+  (`Adw.Spinner`, or `Gtk.Spinner` before libadwaita 1.6; no GIF
+  asset). The scanner check runs `scanimage -L` once
+  (`acquire.find_ready_scanner`); `Refresh` also runs off the UI
+  thread; the Convert and Queue panes share one converter check, so
+  `minilab --version` runs once per startup instead of twice; and a
+  saved 48/64-bit output depth is restored once the venv check has
+  found it. While the overlay is up the panes are insensitive and the
+  window shortcuts are disabled; the header bar stays live. Tests:
+  `tests/test_startup.py` (15), `tests/test_loading_overlay.py` (17).
+
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
   (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at

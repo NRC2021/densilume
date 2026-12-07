@@ -752,7 +752,6 @@ class FramesGuiWiringTests(unittest.TestCase):
         # layer so no test ever touches the scanner (hard constraint).
         for name, stub in (
             ("list_scanners", lambda: []),
-            ("is_scanner_healthy", lambda: False),
         ):
             patcher = mock.patch.object(scan_module, name, stub)
             patcher.start()
@@ -775,8 +774,14 @@ class FramesGuiWiringTests(unittest.TestCase):
     def make_window(self, settings=None):
         """Build the full 7-page window against a settings instance."""
         settings = settings if settings is not None else self.Settings(path=self.path)
+        # Issue #176: stub the startup probes, then let the loading
+        # overlay close before the panes and shortcuts are used.
+        from tests.startup_support import stub_startup_probes, wait_for_startup
+
+        stub_startup_probes(self)
         window = self.StudioWindow(settings=settings)
         self._windows.append(window)
+        self.assertTrue(wait_for_startup(window), "startup never finished")
         return window
 
     def detect_frames_on(self, convert, horizontal=True):
