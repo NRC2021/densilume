@@ -491,8 +491,11 @@ unaffected.
     the clearest film in the frame as the film base (the orange mask)
     and the frame's density range, per channel, and writes the numbers
     into the rows below; afterwards its subtitle reads, for example,
-    `Clip 0.5% — wrote explicit values`. Nothing is measured when the
-    file is rendered: the numbers you see are what is saved.
+    `Clip 0.5% — wrote explicit values`. Change any value by hand and
+    the subtitle reads `Edited by hand — values below are not from
+    Auto` instead, and reloading those settings keeps that text.
+    Nothing is measured when the file is rendered: the numbers you see
+    are what is saved.
   - `Film base` (R, G, B, 1–255) — the scanner value of clear film.
   - `Black density` and `White density` (R, G, B) — the film density
     above the base that becomes black and white in the positive.

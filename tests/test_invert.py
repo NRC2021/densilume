@@ -452,6 +452,43 @@ class PanelTests(_DisplayTestCase):
         self.assertEqual(self.tool.get_op(), measured)
         self.assertEqual(self.changes, [])
 
+    def test_a_hand_edit_stops_the_auto_row_claiming_auto_values(self):
+        # Luz's PR #155 nit: after Auto, editing any value left the Auto
+        # row at "Clip {clip:g}% — wrote explicit values", which claims
+        # the shown values are what Auto wrote.
+        from studio.ui.tools import invert_panel
+
+        self.panel.set_source_image(forward_negative(positive_fixture(64, 48)))
+        self.tool.switch_row.set_active(True)
+        self.tool.auto_button.emit("clicked")
+        self.tool.black_spins[0].set_value(0.12)
+        self.assertNotIn("wrote explicit values", self.tool.auto_row.get_subtitle())
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_EDITED_SUBTITLE
+        )
+        self.assertNotIn("auto_clip_pct", self.tool.get_op())
+        # validate_op fills every param, so "no clip recorded" reads
+        # back from a Recipe as the schema's 0.0 default.
+        self.assertEqual(self.panel.get_recipe().ops[0]["auto_clip_pct"], 0.0)
+
+    def test_a_reload_of_the_edited_values_keeps_the_edited_subtitle(self):
+        from studio.ui.tools import invert_panel
+
+        self.panel.set_source_image(forward_negative(positive_fixture(64, 48)))
+        self.tool.switch_row.set_active(True)
+        self.tool.auto_button.emit("clicked")
+        self.tool.black_spins[0].set_value(0.12)
+        recipe = self.panel.get_recipe()
+        self.changes.clear()
+        self.tool.set_params(
+            {k: v for k, v in recipe.ops[0].items() if k not in ("op", "v")}
+        )
+        self.assertNotIn("wrote explicit values", self.tool.auto_row.get_subtitle())
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_EDITED_SUBTITLE
+        )
+        self.assertEqual(self.changes, [])
+
     def test_set_recipe_round_trips_and_emits_nothing(self):
         op = dict({"op": "invert", "v": 1}, **KNOWN)
         self.panel.set_recipe(Recipe(ops=[op]))

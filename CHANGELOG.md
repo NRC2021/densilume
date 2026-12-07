@@ -25,7 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   explicit numbers; the recipe source kind `negative-color` selects the
   starting values when there is no frame to measure. The first
   switch-on measures the frame; switching off and on again keeps the
-  values, so a before/after toggle never discards edits. Panel tool
+  values, so a before/after toggle never discards edits. Editing a
+  value by hand makes the `Auto` row say so (`Edited by hand — values
+  below are not from Auto`) and drops the recorded clip percentage, so
+  reloaded settings never claim the values are Auto's. Panel tool
   `Negative conversion`, first in the panel, labelled `In-house
   conversion of a colour negative — no film manufacturer data`; greyed
   out on a greyscale file (black-and-white negatives are #92), except
@@ -38,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not apply it; convert a scanned negative in the Edit pane. The code
   comments and `CLAUDE.md` that said this issue would teach the scan
   path the new tools are corrected: #88's scope is the op, and a
-  full-recipe scan path has no issue yet. 33 tests in
+  full-recipe scan path has no issue yet. 36 tests in
   `tests/test_invert.py`.
 
 - **Adaptive contrast: shadow lift, highlight compression and local

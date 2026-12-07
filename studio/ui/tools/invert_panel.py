@@ -8,8 +8,10 @@ before/after toggle never throws edits away; only a recipe without the
 conversion (another file, an undo to before it) measures afresh.
 ``Auto`` writes explicit numbers (decision P3): film base, black and
 white density per channel, and the clip percentage it used. Every value
-can then be edited. The subtitle says what this is: an in-house
-conversion with no film manufacturer's data.
+can then be edited. Editing one by hand makes the Auto row say the
+values are the photographer's (and stops the recipe recording the clip
+percentage), until ``Auto`` measures again. The subtitle says what this
+is: an in-house conversion with no film manufacturer's data.
 
 Issue: https://github.com/NRC2021/densilume/issues/88
 """
@@ -34,6 +36,7 @@ SWITCH_TOOLTIP = (
 AUTO_TITLE = "Auto"
 AUTO_IDLE_SUBTITLE = "Measure this frame's film base and density range"
 AUTO_DONE_SUBTITLE = "Clip {clip:g}% — wrote explicit values"
+AUTO_EDITED_SUBTITLE = "Edited by hand — values below are not from Auto"
 AUTO_TOOLTIP = (
     "Measure the film base (the clearest film) and the density range of "
     "this frame, per channel, and write the values below"
@@ -87,6 +90,11 @@ class InvertTool(Tool):
         self._source = None
         self._source_kind = None
         self._auto_clip_pct = 0.0
+        #: True once a value was edited by hand (or loaded from a recipe
+        #: with no Auto record): the shown values are no longer Auto's,
+        #: so the Auto row must not claim they are and the recipe keeps
+        #: no auto_clip_pct (PR #155 review).
+        self._auto_edited = False
         #: True while a one-channel grey file is open (set_single_band);
         #: every sensitivity update respects it.
         self._single_band = False
@@ -147,8 +155,14 @@ class InvertTool(Tool):
 
     # --- helpers ----------------------------------------------------------
 
-    def _show_values(self, params):
-        """Put normalised params into the widgets (caller handles _loading)."""
+    def _show_values(self, params, edited=False):
+        """Put normalised params into the widgets (caller handles _loading).
+
+        ``edited`` is True when the params come from a recipe
+        (``set_params``) rather than a measurement or the starting
+        values: without a clip record those values are not Auto's, and
+        the Auto row must not claim they are.
+        """
         for spins, key in (
             (self.base_spins, "base_rgb"),
             (self.black_spins, "density_min"),
@@ -158,11 +172,22 @@ class InvertTool(Tool):
                 spin.set_value(float(value))
         self.gamma_row.set_value(float(params["gamma"]))
         self._auto_clip_pct = float(params.get("auto_clip_pct", 0.0))
-        self.auto_row.set_subtitle(
-            AUTO_DONE_SUBTITLE.format(clip=self._auto_clip_pct)
-            if self._auto_clip_pct > 0.0
-            else AUTO_IDLE_SUBTITLE
-        )
+        if self._auto_clip_pct > 0.0:
+            self._auto_edited = False
+        elif edited:
+            self._auto_edited = True
+        self._refresh_auto_subtitle()
+
+    def _refresh_auto_subtitle(self):
+        """The Auto row states where the shown values came from."""
+        if self._auto_clip_pct > 0.0 and not self._auto_edited:
+            self.auto_row.set_subtitle(
+                AUTO_DONE_SUBTITLE.format(clip=self._auto_clip_pct)
+            )
+        elif self._auto_edited:
+            self.auto_row.set_subtitle(AUTO_EDITED_SUBTITLE)
+        else:
+            self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
 
     def _sync_sensitivity(self):
         """Row sensitivity from the switch, the frame and the grey lock.
@@ -225,6 +250,11 @@ class InvertTool(Tool):
     def _on_value_changed(self, *args):
         if not self._loading:
             self._values_set = True
+            # A hand edit makes the shown values the photographer's,
+            # no longer Auto's: the Auto row says so and the recipe
+            # stops carrying the stale auto_clip_pct (PR #155 review).
+            self._auto_edited = True
+            self._refresh_auto_subtitle()
         self._emit()
 
     # --- panel hooks ------------------------------------------------------
@@ -262,15 +292,20 @@ class InvertTool(Tool):
         """Show ``params`` (normalised op params) or the off state.
 
         The off state (a recipe without the conversion) forgets the
-        shown values, so the next switch-on measures this frame.
+        shown values and their provenance, so the next switch-on
+        measures this frame. Recipe values without an Auto record are
+        the photographer's own, and the Auto row says so.
         """
         self._loading = True
         try:
             if params is None:
                 self.switch_row.set_active(False)
                 self._values_set = False
+                self._auto_clip_pct = 0.0
+                self._auto_edited = False
+                self._refresh_auto_subtitle()
             else:
-                self._show_values(invert.validate(params))
+                self._show_values(invert.validate(params), edited=True)
                 self.switch_row.set_active(True)
                 self._values_set = True
             self._sync_sensitivity()
@@ -286,7 +321,8 @@ class InvertTool(Tool):
         box (PR #155 probe notes): what the panel shows is what renders,
         and a later nudge starts from that number. The write-back runs
         under the ``_loading`` guard, so it emits no ``"changed"`` and
-        adds no undo step.
+        adds no undo step. ``auto_clip_pct`` rides along only while the
+        shown values are still Auto's.
         """
         if not self.switch_row.get_active():
             return None
@@ -308,6 +344,6 @@ class InvertTool(Tool):
             "density_max": white,
             "gamma": round(self.gamma_row.get_value(), 2),
         }
-        if self._auto_clip_pct > 0.0:
+        if self._auto_clip_pct > 0.0 and not self._auto_edited:
             params["auto_clip_pct"] = self._auto_clip_pct
         return params
