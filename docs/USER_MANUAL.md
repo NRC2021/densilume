@@ -491,8 +491,10 @@ unaffected.
     levels` / `Blue levels`; where all three agree, only the master
     values are set);
   - it sets `Mid gamma` so the picture's average comes out near
-    mid-grey, held between 0.5 and 2.0 so a deliberately dark or light
-    picture is only nudged;
+    mid-grey. The shared estimate is held between 0.5 and 2.0 so a
+    deliberately dark or light picture is only nudged; with `Grey
+    world` each channel's own mid gamma runs wider (0.1 to 10), because
+    it is what removes the cast;
   - it removes a colour cast with the method chosen under `Auto cast
     removal`: `Grey world` (the default — the picture's average colour
     becomes neutral, so each channel gets its own mid gamma) or `White
@@ -510,18 +512,30 @@ unaffected.
 
   `Auto` measures the image the `Levels` card actually receives: the
   picture after `White balance` and `Film profile`, which run before
-  levels. Changing `Auto style` or `Auto cast removal` changes nothing
-  until you click `Auto` again. With no image (no file open, or no
-  exposure with a preview selected) the button is greyed out and reads
-  `Auto tone needs an image: open a file or select an exposure with a
-  preview`. If the image cannot be measured, the row says `Auto tone
-  could not measure this image: …` and nothing changes. On a greyscale
-  file in the Edit pane, `Auto` measures the grey values and sets the
-  master levels only. The method is a plain statistical one — percentiles,
-  an average and a gamma — not a content-aware or learned model. In the
-  Preview window the per-channel values and the curve it writes follow
-  the two limitations described below (they show in the live preview,
-  but scans apply the master levels only).
+  levels — and it measures the whole image, not a thumbnail, so the
+  saved file clips the same 0.1 % per end the tooltip promises. It
+  measures away from the interface thread: while it works the button is
+  greyed out and the row reads `Measuring this image…`. If the image or
+  its settings change while it measures, that run is dropped and the
+  row says `Auto tone was cancelled: the image or its settings changed
+  while it measured. Click Auto again`. Changing `Auto style` or `Auto
+  cast removal` changes nothing until you click `Auto` again. With no
+  image (no file open, or no exposure with a preview selected) the
+  button is greyed out and reads `Auto tone needs an image: open a file
+  or select an exposure with a preview`. If the image cannot be
+  measured, the row says `Auto tone could not measure this image: …`
+  and nothing changes. When the picture leaves nothing to change — a
+  single colour, or a pure black-and-white image — nothing is written,
+  the settings already there are left alone, and the row reads `Auto
+  tone found nothing to change in this image`. A channel with no tone
+  range of its own (a flat colour) is left alone rather than stretched,
+  so a blank crop can never grade the scan that follows it. On a
+  greyscale file in the Edit pane, `Auto` measures the grey values and
+  sets the master levels only. The method is a plain statistical one —
+  percentiles, an average and a gamma — not a content-aware or learned
+  model. In the Preview window the per-channel values and the curve it
+  writes follow the two limitations described below (they show in the
+  live preview, but scans apply the master levels only).
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not

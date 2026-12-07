@@ -50,6 +50,7 @@ from studio import ops  # noqa: E402
 from studio.ops import curves, levels  # noqa: E402
 from studio.recipe import Recipe  # noqa: E402
 from studio.render import render  # noqa: E402
+from studio.ui import auto_runner  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -76,6 +77,16 @@ if GTK_AVAILABLE:
 
 
 # --- fixtures -----------------------------------------------------------------
+
+
+def _run_inline(fn):
+    """The runner's worker seam, synchronous: the job runs at request()."""
+    fn()
+
+
+def _post_inline(fn, *args):
+    """The runner's main-thread seam, synchronous: delivered at once."""
+    fn(*args)
 
 
 def neutral_scene():
@@ -594,10 +605,18 @@ class AutoToneUITests(unittest.TestCase):
             raise unittest.SkipTest(f"no usable display for GUI wiring tests: {exc}")
 
     def setUp(self):
-        self.panel = AdjustmentPanel()
+        self.panel = self.make_panel()
         self.changes = []
         self.panel.connect("changed", lambda _panel: self.changes.append(1))
         self.source = with_cast(neutral_scene(), CASTS["mixed"])
+
+    @staticmethod
+    def make_panel(jobs=None):
+        """A panel whose Auto runs inline, or is queued in ``jobs`` when given."""
+        return AdjustmentPanel(
+            auto_start_worker=(jobs.append if jobs is not None else _run_inline),
+            auto_post_to_main=_post_inline,
+        )
 
     def _select(self, row, ids, value):
         row.set_selected(ids.index(value))
@@ -708,6 +727,120 @@ class AutoToneUITests(unittest.TestCase):
         self.panel.apply_auto_tone()
         self.assertEqual(self.panel.auto_row.get_subtitle(), panel_module.AUTO_ROW_SUBTITLE)
 
+    def test_a_single_colour_image_reports_nothing_to_change(self):
+        panel = self.make_panel()
+        changes = []
+        panel.connect("changed", lambda _p: changes.append(1))
+        panel.set_recipe(
+            Recipe(ops=[{"op": "levels", "v": 1, "black": 5, "mid": 1.0, "white": 250}])
+        )
+        panel.set_source_image(Image.new("RGB", (16, 16), (90, 120, 60)))
+        panel.apply_auto_tone()
+        self.assertEqual(changes, [])
+        self.assertEqual(
+            panel.auto_row.get_subtitle(), panel_module.AUTO_NOTHING_SUBTITLE
+        )
+        # The settings already there are left exactly as they are.
+        kept = {op["op"]: op for op in panel.get_recipe().ops}
+        self.assertEqual((kept["levels"]["black"], kept["levels"]["white"]), (5, 250))
+
+    def test_auto_measures_at_full_resolution(self):
+        grainy = gaussian_image(seed=11, size=480)
+        panel = self.make_panel()
+        changes = []
+        panel.connect("changed", lambda _p: changes.append(1))
+        panel.set_source_image(grainy)
+        self.assertTrue(panel.apply_auto_tone())
+        self.assertEqual(len(changes), 1)
+        applied = {
+            key: value
+            for key, value in {
+                op["op"]: op for op in panel.get_recipe().ops
+            }["levels"].items()
+            if key not in ("op", "v")
+        }
+        # Measured whole, not on a 1200 px copy: the thumbnail averages
+        # grain away and the saved file then clips far more than the
+        # promised 0.1 % per end (issue #79's probe).
+        self.assertEqual(applied, auto.auto_tone_for_recipe(grainy, Recipe())["levels"])
+        self.assertNotEqual(
+            applied, auto.auto_tone_for_recipe(grainy, Recipe(), max_edge=120)["levels"]
+        )
+
+    def test_a_settings_change_while_measuring_drops_the_run(self):
+        jobs = []
+        panel = self.make_panel(jobs=jobs)
+        changes = []
+        panel.connect("changed", lambda _p: changes.append(1))
+        panel.set_source_image(self.source)
+        self.assertTrue(panel.apply_auto_tone())
+        self.assertEqual(len(jobs), 1)
+        self.assertFalse(panel.auto_button.get_sensitive())
+        self.assertEqual(
+            panel.auto_row.get_subtitle(), panel_module.AUTO_MEASURING_SUBTITLE
+        )
+        # The user edits a setting while Auto measures.
+        panel._on_tool_changed()
+        self.assertEqual(
+            panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+        self.assertTrue(panel.auto_button.get_sensitive())
+        del changes[:]  # keep only what the stale run would emit
+        jobs[0]()  # the worker finally finishes
+        self.assertEqual(changes, [])
+        self.assertEqual(panel.get_recipe().ops, [])
+
+
+class AutoToneRunnerTests(unittest.TestCase):
+    """The off-thread run's rules, headless (issue #79's probe fix)."""
+
+    @staticmethod
+    def make_runner(jobs=None):
+        results, errors = [], []
+        runner = auto_runner.AutoToneRunner(
+            results.append,
+            errors.append,
+            start_worker=(jobs.append if jobs is not None else _run_inline),
+            post_to_main=_post_inline,
+        )
+        return runner, results, errors
+
+    def test_a_result_is_delivered(self):
+        runner, results, errors = self.make_runner()
+        runner.request(lambda: "measured")
+        self.assertEqual(results, ["measured"])
+        self.assertEqual(errors, [])
+
+    def test_a_failure_reports_its_message(self):
+        runner, results, errors = self.make_runner()
+
+        def boom():
+            raise ValueError("bad image")
+
+        runner.request(boom)
+        self.assertEqual(results, [])
+        self.assertEqual(errors, ["bad image"])
+
+    def test_a_newer_request_drops_the_older_result(self):
+        jobs = []
+        runner, results, errors = self.make_runner(jobs=jobs)
+        runner.request(lambda: "old")
+        runner.request(lambda: "new")
+        jobs.pop(0)()  # the first run finishes late
+        self.assertEqual(results, [])
+        self.assertEqual(runner.dropped, 1)
+        jobs.pop(0)()
+        self.assertEqual(results, ["new"])
+
+    def test_cancel_drops_the_result(self):
+        jobs = []
+        runner, results, errors = self.make_runner(jobs=jobs)
+        runner.request(lambda: "measured")
+        runner.cancel()
+        jobs.pop(0)()
+        self.assertEqual(results, [])
+        self.assertEqual(runner.dropped, 1)
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class ManualStringsTests(unittest.TestCase):
@@ -728,6 +861,9 @@ class ManualStringsTests(unittest.TestCase):
             panel_module.AUTO_CAST_TITLE,
             panel_module.AUTO_CAST_TOOLTIP,
             panel_module.AUTO_FAILED_SUBTITLE.split("{")[0].strip(),
+            panel_module.AUTO_MEASURING_SUBTITLE,
+            panel_module.AUTO_CANCELLED_SUBTITLE,
+            panel_module.AUTO_NOTHING_SUBTITLE,
         ]
         strings += [auto.PRESETS[key]["label"] for key in auto.PRESETS]
         strings += list(auto.CAST_METHODS.values())
