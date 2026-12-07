@@ -502,7 +502,7 @@ class RenderIntegrationTests(unittest.TestCase):
         hue_wheel().save(source, format="TIFF")
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         recipe = Recipe(ops=self.OPS)
-        for depth in ("8", "16"):
+        for depth in ("8", "16", "48"):
             with self.subTest(depth=depth):
                 out = scratch / f"out_{depth}.tiff"
                 result = render_module.render_file(source, recipe, out, depth=depth)
@@ -510,11 +510,16 @@ class RenderIntegrationTests(unittest.TestCase):
                 self.assertEqual(result["backend"], "pil")
                 self.assertEqual(result["bits_per_sample"], 8)
                 self.assertTrue(result["input_unchanged"])
-                if depth == "16":
+                if depth != "8":
                     self.assertIn("selective_color", result["error"])
                 with Image.open(source) as image:
                     expected, _ = render_module.render(image, recipe)
+                    if depth == "16":
+                        # Depth 16 is grey: the render, then grey (issue #156).
+                        expected = expected.convert("L")
                 with Image.open(out) as written:
+                    if depth == "16":
+                        self.assertEqual(written.mode, "L")
                     self.assertEqual(written.tobytes(), expected.tobytes())
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), digest)
 
