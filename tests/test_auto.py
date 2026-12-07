@@ -242,10 +242,61 @@ class ClipTests(unittest.TestCase):
     def test_clip_points_flat_or_two_level_channel_is_left_alone(self):
         flat = [0] * 256
         flat[128] = 100
-        self.assertEqual(auto.clip_points(flat), (127, 129))
+        self.assertEqual(auto.clip_points(flat), (0, 255))
         two = [0] * 256
         two[0] = two[255] = 50
         self.assertEqual(auto.clip_points(two), (0, 255))
+        for level in (0, 90, 255):
+            single = [0] * 256
+            single[level] = 10
+            with self.subTest(level=level):
+                self.assertEqual(auto.clip_points(single), (0, 255))
+
+
+# --- flat channels (issue #79's probe) ---------------------------------------
+
+
+class FlatChannelTests(unittest.TestCase):
+    """A channel with no tone range of its own is left alone."""
+
+    def test_a_flat_channel_keeps_its_level(self):
+        # A 1 × 1 pixel must not be stretched or turned grey: the probe
+        # found three overrides rendering it as grey 128.
+        pixel = Image.new("RGB", (1, 1), (10, 200, 30))
+        result = auto.auto_tone(pixel)
+        self.assertEqual(auto.to_ops(result), [])
+        self.assertEqual(render_result(pixel, result).getpixel((0, 0)), (10, 200, 30))
+
+    def test_a_flat_channel_among_others_is_left_alone(self):
+        # R is constant 90; G and B share one cast, so R keeps (0, 1, 255)
+        # and the two varied channels use the master values.
+        grey = neutral_scene()
+        cast = grey.point(lambda v: min(255, int(v * 0.85)))
+        image = Image.merge("RGB", (Image.new("L", grey.size, 90), cast, cast.copy()))
+        result = auto.auto_tone(image)
+        params = result["levels"]
+        self.assertEqual(tuple(params["r"]), (0.0, 1.0, 255.0))
+        self.assertNotIn("g", params)
+        self.assertNotIn("b", params)
+        # The flat channel renders exactly as it came in.
+        rendered = render_result(image, result).convert("RGB")
+        self.assertEqual(rendered.getpixel((64, 150))[0], 90)
+
+    def test_a_single_colour_image_gives_nothing_to_write(self):
+        flat = Image.new("RGB", (32, 32), (90, 120, 60))
+        result = auto.auto_tone(flat)
+        self.assertEqual(auto.to_ops(result), [])
+        self.assertEqual(render_result(flat, result).getpixel((0, 0)), (90, 120, 60))
+
+    def test_a_flat_channel_gets_no_gamma(self):
+        # Grey world must not solve a gamma for a channel it cannot shape.
+        grey = neutral_scene()
+        cast = grey.point(lambda v: min(255, int(v * 0.85)))
+        image = Image.merge("RGB", (Image.new("L", grey.size, 90), cast, cast.copy()))
+        result = auto.auto_tone(image, cast="white_patch")
+        self.assertEqual(tuple(result["levels"]["r"]), (0.0, 1.0, 255.0))
+        result = auto.auto_tone(image, cast="grey_world")
+        self.assertEqual(tuple(result["levels"]["r"]), (0.0, 1.0, 255.0))
 
 
 # --- midtone gamma --------------------------------------------------------------

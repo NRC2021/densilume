@@ -16,7 +16,9 @@ The estimate, per channel R, G and B:
    point to 255, so the black point is the level whose cumulative
    count is nearest ``clip`` % (ties: the higher level) and the white
    point the level whose upper-tail count is nearest ``clip`` % (ties:
-   the lower level).
+   the lower level). A channel holding a single level is left alone at
+   ``(0, 255)``, with gamma 1.0: a flat crop must never grade the
+   full-resolution scan.
 2. **Midtone gamma** (:func:`solve_gamma`): the levels ``mid`` gamma
    that brings the mean output of the stretched channels to the mid-
    grey target :data:`MID_GREY` (128), clamped to
@@ -183,6 +185,11 @@ def channel_histograms(image):
     return [counts[0:256], counts[256:512], counts[512:768]]
 
 
+def _occupied_levels(histogram):
+    """How many of the 256 levels hold at least one pixel."""
+    return sum(1 for count in histogram if count)
+
+
 def clip_points(histogram, clip=DEFAULT_CLIP):
     """Percentile ``(black, white)`` for one 256-bin channel histogram.
 
@@ -192,9 +199,9 @@ def clip_points(histogram, clip=DEFAULT_CLIP):
     stretched over); the white point is the level ``w`` whose count of
     pixels ``>= w`` is nearest ``clip`` % (ties go to the lower level).
     Those are exactly the pixels ``levels`` maps to 0 and 255. When no
-    stretch is possible (``black >= white``: a flat or two-level
-    channel) the channel is left alone: ``(0, 255)``. Raises ValueError
-    on a bad histogram or clip.
+    stretch is possible — a channel holding a single level, or
+    ``black >= white`` — the channel is left alone: ``(0, 255)``.
+    Raises ValueError on a bad histogram or clip.
     """
     clip = check_clip(clip)
     if not isinstance(histogram, (list, tuple)) or len(histogram) != 256:
@@ -202,6 +209,12 @@ def clip_points(histogram, clip=DEFAULT_CLIP):
     total = sum(histogram)
     if total <= 0:
         raise ValueError("histogram is empty")
+    if _occupied_levels(histogram) < 2:
+        # A single-level channel has no stretch in it. Giving it a
+        # two-level window (the flat 90 -> 89..91 of the issue #79
+        # probe) would posterise the full-resolution scan the same
+        # settings later grade: the channel is left alone as promised.
+        return 0, 255
     target = clip / 100.0 * total
 
     black, best = 0, None
@@ -329,28 +342,48 @@ def auto_tone(image, clip=DEFAULT_CLIP, cast=DEFAULT_CAST, preset=DEFAULT_PRESET
     :data:`CAST_METHODS`, ``preset`` one of :data:`PRESETS`. Both
     values are normalised op params (no ``"op"``/``"v"`` keys). Raises
     ValueError on bad parameters; the image is never modified.
+
+    A channel holding a single level is left alone entirely — ``(0,
+    255)`` with gamma 1.0 — so a flat crop never grades the
+    full-resolution scan its settings later apply to (issue #79's
+    probe). When every channel is flat (a single-colour image, or a
+    1 × 1 pixel) the result is identity: there is nothing to measure,
+    and :func:`to_ops` then returns no op at all.
     """
     clip = check_clip(clip)
     _check_choice("cast", cast, CAST_METHODS)
     _check_choice("preset", preset, PRESETS)
     histograms = channel_histograms(image)
     points = [clip_points(hist, clip) for hist in histograms]
+    # A single-level channel has no tone range to work with: clip_points
+    # leaves it at (0, 255), and a gamma would only move its one level,
+    # so it keeps gamma 1.0 and stays out of every solve below.
+    movable = [
+        index for index, hist in enumerate(histograms) if _occupied_levels(hist) > 1
+    ]
 
-    # The shared midtone estimate: one gamma over all three channels,
-    # clamped so the picture's own key survives.
-    shared = solve_gamma(histograms, points, MID_GREY, GAMMA_LIMITS)
-    if cast == "white_patch":
-        gammas = [shared] * 3
-    else:
-        # Grey world: every channel's mean meets the level the shared
-        # gamma reaches, so the average colour comes out neutral.
-        target = sum(
-            _mean_output(hist, black, white, shared)
-            for hist, (black, white) in zip(histograms, points)
-        ) / 3.0
-        gammas = [
-            solve_gamma([hist], [pair], target) for hist, pair in zip(histograms, points)
-        ]
+    gammas = [1.0, 1.0, 1.0]
+    if movable:
+        # The shared midtone estimate: one gamma over the movable
+        # channels, clamped so the picture's own key survives.
+        shared = solve_gamma(
+            [histograms[i] for i in movable],
+            [points[i] for i in movable],
+            MID_GREY,
+            GAMMA_LIMITS,
+        )
+        if cast == "white_patch":
+            for i in movable:
+                gammas[i] = shared
+        else:
+            # Grey world: every movable channel's mean meets the level
+            # the shared gamma reaches, so the average colour comes out
+            # neutral.
+            target = sum(
+                _mean_output(histograms[i], *points[i], shared) for i in movable
+            ) / len(movable)
+            for i in movable:
+                gammas[i] = solve_gamma([histograms[i]], [points[i]], target)
     triples = [
         (black, gamma, white) for (black, white), gamma in zip(points, gammas)
     ]
