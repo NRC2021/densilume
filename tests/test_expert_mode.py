@@ -517,6 +517,56 @@ class FilmStrengthTests(_DisplayTestCase):
         self.panel.set_recipe(recipe_module.Recipe(ops=[op]))
         self.assertEqual(self.panel.get_recipe().ops, [op])
 
+    def test_a_hidden_strength_row_stays_hidden_in_every_mode(self):
+        """The Preview window hides ``Profile strength`` (River,
+        2026-12-07): hiding never emits or changes the op, and neither
+        Beginner -> Expert nor Expert -> Beginner -> Expert brings the row
+        back. Offering it again shows it in Expert.
+        """
+        self.tool.dropdown.set_selected(1)
+        self.tool.strength_row.set_value(0.4)
+        self.changes.clear()
+        self.tool.set_strength_offered(False)
+        self.assertFalse(self.tool.strength_row.get_visible())
+        for mode in ("beginner", "expert", "beginner", "expert"):
+            self.panel.set_mode(mode, persist=False)
+            self.assertFalse(self.tool.strength_row.get_visible(), mode)
+        self.assertTrue(self.tool.row.get_visible())
+        self.assertEqual(self.tool.get_op()["strength"], 0.4)
+        self.assertEqual(self.changes, [])
+        self.tool.set_strength_offered(True)
+        self.assertTrue(self.tool.strength_row.get_visible())
+        self.panel.set_mode("beginner", persist=False)
+        self.assertFalse(self.tool.strength_row.get_visible())
+        self.panel.set_mode("expert", persist=False)
+        self.assertTrue(self.tool.strength_row.get_visible())
+        self.assertEqual(self.changes, [])
+
+    def test_only_the_preview_window_hides_profile_strength(self):
+        """River (2026-12-07): an exposure stores only a full-strength
+        profile, so the Preview window does not offer the row at all,
+        in Expert mode either; a plain panel (the Edit pane's) does.
+        """
+        from tests.test_preview_seam import stub_scanner_probes
+
+        stub_scanner_probes(self)
+        tmp = Path(tempfile.mkdtemp(dir=_SCRATCH_BASE))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        window = preview_window_module.PreviewWindow(
+            settings=Settings(path=tmp / "settings.json")
+        )
+        self.addCleanup(window.destroy)
+        self.addCleanup(window._live.cancel)
+        panel = window._adjust_panel
+        panel.set_mode("expert", persist=False)
+        tool = panel.tools["film_look"]
+        self.assertFalse(tool.strength_row.get_visible())
+        self.assertTrue(tool.row.get_visible())
+        tool.dropdown.set_selected(1)
+        self.assertFalse(tool.strength_row.get_visible())
+        self.assertEqual(tool.get_op()["strength"], 1.0)
+        self.assertTrue(self.panel.tools["film_look"].strength_row.get_visible())
+
     def test_preview_window_leaves_a_partial_strength_out_of_the_exposure(self):
         partial = {"op": "film_look", "v": 1,
                    "profile": filmprofiles.PROFILES[0]["id"], "strength": 0.4}

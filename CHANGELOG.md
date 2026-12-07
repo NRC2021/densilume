@@ -31,9 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   built from the op's `PARAMS`, so a new tool is covered without extra
   code. `tests/test_expert_mode.py` walks `ops.REGISTRY` against the
   reviewed exemption lists. In the Preview window, a film profile below
-  full strength cannot be stored on an exposure. It is handled like the
-  other tools an exposure cannot hold: the live preview shows it, the
-  scan leaves it out and the messages name it.
+  full strength cannot be stored on an exposure, so that window does not
+  offer `Profile strength` (the Edit pane does). A partial strength that
+  arrives by paste or load is handled like the other tools an exposure
+  cannot hold: the live preview shows it, the scan leaves it out and the
+  messages name it.
 
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally

@@ -61,7 +61,29 @@ class FilmLookTool(Tool):
         set_accessible_label(self.strength_row, "Film profile strength")
         self.strength_row.connect("notify::value", lambda row, param: self._emit())
         self.rows = [self.row, self.strength_row]
+        #: False in the Preview window: its scans apply a profile at full
+        #: strength only, so it does not offer the row (River, 2026-12-07).
+        self._strength_offered = True
         self._update_sensitivity()
+
+    def set_strength_offered(self, offered):
+        """Show or hide ``Profile strength``; never emits, keeps the value.
+
+        The Preview window hides it: an exposure stores only a
+        full-strength profile, so a lower strength would vanish from
+        the exposure and be left out of the scan. The Edit pane keeps
+        it. Expert mode re-applies this through
+        :meth:`refresh_visibility`, so a mode switch cannot bring the
+        row back.
+        """
+        self._strength_offered = bool(offered)
+        self.refresh_visibility()
+        if self._strength_offered:
+            self.strength_row.set_visible(True)
+
+    def refresh_visibility(self):
+        if not self._strength_offered:
+            self.strength_row.set_visible(False)
 
     def _update_sensitivity(self):
         """The strength row only means something with a profile chosen."""

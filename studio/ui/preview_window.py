@@ -951,6 +951,10 @@ class PreviewWindow(Adw.Window):
         self._adjust_panel.tools["neutral"].on_reset = lambda: self.set_status(
             "White balance removed from the selected exposure."
         )
+        # An exposure stores only a full-strength film profile, so this
+        # window does not offer Profile strength (River, 2026-12-07; the
+        # Edit pane keeps it).
+        self._adjust_panel.tools["film_look"].set_strength_offered(False)
 
         # --- copy/paste/presets of exposure settings (issue #75) --------
         # Placed ABOVE the Adjustments panel: the toolbar edits the SAME

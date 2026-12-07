@@ -555,12 +555,13 @@ unaffected.
   after stocks, not measured manufacturer curves. In Expert mode,
   `Profile strength` (`1.00 = the full look; lower blends it out`,
   0–1) sets how much of the look applies; it can be changed once a
-  profile is chosen, and a new profile starts at 1.00. In the Preview
-  window an exposure stores only full-strength profiles: below 1.00
-  the live preview shows the blended look, but `Test Scan` and `Scan
-  Selected Exposures…` leave the profile out, and the saved-settings
-  messages name `film profile` as not applied in this window. The Edit
-  pane applies any strength.
+  profile is chosen, and a new profile starts at 1.00. The row is in
+  the Edit pane only. The Preview window does not offer it, because an
+  exposure stores only full-strength profiles. If you paste or load
+  settings there with a profile below 1.00, the live preview shows the
+  blended look, but `Test Scan` and `Scan Selected Exposures…` leave
+  the profile out, and the saved-settings messages name `film profile`
+  as not applied in this window. The Edit pane applies any strength.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
