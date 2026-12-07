@@ -289,12 +289,9 @@ class InvertTool(Tool):
         it can be switched off.
         """
         self._single_band = bool(single_band)
-        for row in self.rows:
-            if not hasattr(row, "_densilume_tooltip"):
-                row._densilume_tooltip = row.get_tooltip_text()
-            row.set_tooltip_text(
-                SINGLE_BAND_TOOLTIP if self._single_band else row._densilume_tooltip
-            )
+        # Tooltips only: _lock_rows would grey out the switch too, and
+        # _sync_sensitivity keeps it usable while the conversion is on.
+        self._set_lock_tooltips(self._single_band, SINGLE_BAND_TOOLTIP)
         self._sync_sensitivity()
 
     # --- Tool API ---------------------------------------------------------

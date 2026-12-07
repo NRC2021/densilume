@@ -527,6 +527,19 @@ class PanelTests(_DisplayTestCase):
         self.assertTrue(self.tool.switch_row.get_sensitive())
         self.assertEqual(self.changes, [])
 
+    def test_the_grey_lock_swaps_every_tooltip_and_restores_it(self):
+        # PR #155 review: the tooltip swap is the shared
+        # Tool._set_lock_tooltips, not a copy in this tool.
+        from studio.ui.tools import invert_panel
+
+        before = [row.get_tooltip_text() for row in self.tool.rows]
+        self.panel.set_single_band(True)
+        for row in self.tool.rows:
+            self.assertEqual(row.get_tooltip_text(), invert_panel.SINGLE_BAND_TOOLTIP)
+        self.panel.set_single_band(False)
+        self.assertEqual([row.get_tooltip_text() for row in self.tool.rows], before)
+        self.assertEqual(self.changes, [])
+
     def test_set_recipe_after_the_grey_lock_keeps_the_values_locked(self):
         # PR #155 review, item 2: undo, paste or a preset (set_recipe)
         # once re-enabled the value rows while the switch stayed locked.

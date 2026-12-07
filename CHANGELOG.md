@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not apply it; convert a scanned negative in the Edit pane. The code
   comments and `CLAUDE.md` that said this issue would teach the scan
   path the new tools are corrected: #88's scope is the op, and a
-  full-recipe scan path has no issue yet. 37 tests in
+  full-recipe scan path has no issue yet. 38 tests in
   `tests/test_invert.py`.
 
 - **Adaptive contrast: shadow lift, highlight compression and local
