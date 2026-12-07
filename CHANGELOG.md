@@ -121,6 +121,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scans; picking a custom hue from the image is not in this build.
   (#83)
 
+- **Colour to grey: a selective black-and-white mix** (GitHub #84,
+  PAR-17). New `to_grey` op (`studio/ops/to_grey.py`), a channel mixer
+  with per-hue weights: six weights `red` … `magenta` (−1..1, default
+  0) and `output` (`"rgb"`, neutral R = G = B, or `"l"`, one grey
+  channel). Each pixel's grey is its Rec.601 brightness `Y`, moved
+  toward the pixel's own brightest channel (`Y + A(max(r, g, b) − Y)`)
+  or toward black (`Y(1 + A)`) by
+  `A = Σ weight × w`, where `w` is selective colour's own pixel weight
+  for that range at the default 60° width (reused through its public
+  API, which gains `HuePlanes`, formerly the private `_Planes`).
+  Lightening toward a pixel's own brightest channel rather than white
+  keeps shading inside a colour: a pure full-strength colour still
+  reaches white at +1, but under `red_filter` a dark red (64, 0, 0)
+  gives 46 and a bright one (200, 0, 0) 144, where lifting toward white
+  flattened every red into one 161–177 band. Neutral
+  pixels never change, raising `red` brightens only red pixels (a pure
+  yellow patch stays byte-identical), and the all-zero `neutral` preset
+  is within one level of Pillow's `convert("L")`. Presets `neutral`,
+  `red_filter`, `yellow_filter`, `green_filter` and `orange_filter` are
+  inspired by coloured filters on black-and-white film, not
+  manufacturer data. The op is never identity: "off" means the op is
+  absent from the recipe. Cross-channel, so no `lut()`: it runs
+  in-process at 8-bit and a 16/48-bit render refuses it by name. `"L"`
+  input comes back as an equal copy. The `AdjustmentPanel` gains
+  `Convert to black and white` (new `studio/ui/tools/to_grey_panel.py`),
+  after `Selective colour`: the on/off switch, `Filter preset`
+  (`Neutral`, `Red filter`, `Yellow filter`, `Green filter`, `Orange
+  filter`, `Custom`), `Reds` … `Magentas` rows and `Grey output`. A
+  preset choice is one change. The grey-file lock and the whole-number
+  spin row are now shared in `studio/ui/tools/_common.py`
+  (`Tool._lock_rows`, `spin_row`). 31 new tests
+  (`tests/test_to_grey.py`). **Known limitation:** as with selective
+  colour, the Preview window shows it live but does not apply it to
+  scans. (#84)
+
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
   (`Ctrl+8`) opens TIFFs from its own `Open Files…` button and from

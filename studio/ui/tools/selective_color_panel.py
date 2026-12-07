@@ -41,7 +41,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from ... import ops, render  # noqa: E402
 from ...ops import selective_color as sc  # noqa: E402
 from ...recipe import Recipe  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import Tool, set_accessible_label, spin_row  # noqa: E402
 
 #: The group heading row's title.
 TITLE = "Selective colour"
@@ -73,19 +73,6 @@ MASK_TOOLTIP = (
 CUSTOM_RANGES = tuple(name for name, _ in sc.CUSTOM_DEFAULTS)
 
 
-def _spin_row(title, subtitle, value, lower, upper, step, page):
-    row = Adw.SpinRow(title=title)
-    row.set_subtitle(subtitle)
-    row.set_adjustment(
-        Gtk.Adjustment(
-            value=value, lower=lower, upper=upper,
-            step_increment=step, page_increment=page, page_size=0,
-        )
-    )
-    row.set_digits(0)
-    return row
-
-
 class SelectiveColorTool(Tool):
     OP_ID = sc.ID
 
@@ -107,7 +94,7 @@ class SelectiveColorTool(Tool):
 
         # Bounds are ±hue_shift_cap(width), set by _sync_rows.
         cap = sc.hue_shift_cap(sc.DEFAULT_WIDTH)
-        self.hue_row = _spin_row(
+        self.hue_row = spin_row(
             "Hue shift", "Degrees; positive turns red toward yellow",
             0, -cap, cap, 1, 10,
         )
@@ -115,14 +102,14 @@ class SelectiveColorTool(Tool):
             "Rotate the selected range's hue; the wider the range, the further it can turn"
         )
         set_accessible_label(self.hue_row, "Selective colour hue shift")
-        self.saturation_row = _spin_row(
+        self.saturation_row = spin_row(
             "Saturation", "Percent; -100 turns the range grey", 0, -100, 100, 1, 10
         )
         self.saturation_row.set_tooltip_text(
             "Change the selected range's saturation, -100 to 100 percent"
         )
         set_accessible_label(self.saturation_row, "Selective colour saturation")
-        self.lightness_row = _spin_row(
+        self.lightness_row = spin_row(
             "Lightness", "Percent; toward white or black", 0, -100, 100, 1, 10
         )
         self.lightness_row.set_tooltip_text(
@@ -132,7 +119,7 @@ class SelectiveColorTool(Tool):
         for key, row in self._adjust_rows():
             row.connect("notify::value", self._make_adjust_handler(key))
 
-        self.center_row = _spin_row(
+        self.center_row = spin_row(
             "Custom hue", "Centre of the custom range, in degrees",
             0, 0, 359, 1, 10,
         )
@@ -143,7 +130,7 @@ class SelectiveColorTool(Tool):
         set_accessible_label(self.center_row, "Selective colour custom hue")
         self.center_row.connect("notify::value", self._on_center_changed)
 
-        self.width_row = _spin_row(
+        self.width_row = spin_row(
             "Range width", "Degrees each range reaches from its centre",
             sc.DEFAULT_WIDTH, 10, 180, 5, 15,
         )
@@ -237,8 +224,7 @@ class SelectiveColorTool(Tool):
         try:
             if single_band:
                 self.mask_row.set_active(False)
-            for row in self.rows:
-                row.set_sensitive(not single_band)
+            self._set_rows_locked(single_band)
             self.range_row.set_tooltip_text(
                 SINGLE_BAND_TOOLTIP if single_band else RANGE_TOOLTIP
             )

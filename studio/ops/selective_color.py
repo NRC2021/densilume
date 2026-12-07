@@ -116,9 +116,9 @@ naming ``selective_color.<param>``.
 
 The weighting is a public API: :func:`hue_weight`, :func:`rgb_hue`,
 :func:`chroma_factor`, :func:`pixel_weight` (pure Python) and their
-image forms :func:`weight_image` / :func:`weight_mask`. Colour to grey
-(issue #84) reuses them. :func:`hue_shift_cap` is public too (the
-panel's ``Hue shift`` bounds).
+image forms :class:`HuePlanes`, :func:`weight_image` /
+:func:`weight_mask`. Colour to grey (issue #84) reuses them.
+:func:`hue_shift_cap` is public too (the panel's ``Hue shift`` bounds).
 
 Issue: https://github.com/NRC2021/densilume/issues/83
 """
@@ -318,8 +318,17 @@ _IS_ZERO = [1] + [0] * 255
 _NON_ZERO = [0] + [255] * 255
 
 
-class _Planes:
-    """Float planes of one RGB image: channels, max, chroma, hue, chroma factor."""
+class HuePlanes:
+    """Float planes of one RGB image: channels, max, chroma, hue, chroma factor.
+
+    Public (issue #84): build it once from an ``"RGB"`` image, then
+    call :meth:`weight` for each range -- the hue and chroma planes are
+    shared, so several ranges cost one hue pass. Attributes are ``"F"``
+    images the size of ``rgb``: ``r``, ``g``, ``b`` (the channels),
+    ``high`` (max), ``chroma`` (max − min), ``hue`` (degrees, 0 for a
+    grey, as :func:`rgb_hue`) and ``chroma_factor`` (as
+    :func:`chroma_factor`). The input image is untouched.
+    """
 
     def __init__(self, rgb):
         r8, g8, b8 = rgb.split()
@@ -398,7 +407,7 @@ def weight_image(image, center_deg, width_deg=DEFAULT_WIDTH):
     width = adjust._number(width_deg, "width_deg", 10.0, 180.0)
     if image.mode == "L":
         return Image.new("F", image.size, 0.0)
-    return _Planes(_rgb(image)).weight(center, width)
+    return HuePlanes(_rgb(image)).weight(center, width)
 
 
 def _mask_from(total):
@@ -430,7 +439,7 @@ def weight_mask(image, params, ranges=None):
             range_center(p, name)  # raises on an unknown name
     if image.mode == "L" or not names:
         return Image.new("L", image.size, 0)
-    planes = _Planes(_rgb(image))
+    planes = HuePlanes(_rgb(image))
     total = None
     for name in names:
         plane = planes.weight(range_center(p, name) % 360.0, p["width"])
@@ -476,7 +485,7 @@ def _accumulate(total, plane, factor):
 
 def _selective(rgb, p, names):
     """See the module docstring; pixels with total weight 0 stay byte-identical."""
-    planes = _Planes(rgb)
+    planes = HuePlanes(rgb)
     width = p["width"]
     cap = hue_shift_cap(width)
     total = shift = sat = light = None
