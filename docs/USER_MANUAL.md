@@ -495,7 +495,11 @@ unaffected.
     the subtitle reads `Edited by hand — values below are not from
     Auto` instead, and reloading those settings keeps that text.
     Nothing is measured when the file is rendered: the numbers you see
-    are what is saved.
+    are what is saved. `Auto` ignores only the brightest 0.5% of the
+    frame, so if more of it than that is sprocket holes or bare scanner
+    bed, it takes that light for the film base: the orange mask is not
+    removed and the picture keeps a strong blue-cyan cast. Scan with the
+    box inside the film's edges, or set `Film base` by hand.
   - `Film base` (R, G, B, 1–255) — the scanner value of clear film.
   - `Black density` and `White density` (R, G, B) — the film density
     above the base that becomes black and white in the positive.

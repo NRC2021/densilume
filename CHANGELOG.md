@@ -22,8 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sequential float application). It sits in the canonical `invert` slot
   (after retouch, before white balance). `Auto` (decision P3) measures
   the frame's film base and density range per channel and writes the
-  explicit numbers; the recipe source kind `negative-color` selects the
-  starting values when there is no frame to measure. The first
+  explicit numbers (the manual warns that more than 0.5% sprocket holes
+  or bare scanner bed in the frame is read as the film base); the recipe
+  source kind `negative-color` selects the starting values when there
+  is no frame to measure. The first
   switch-on measures the frame; switching off and on again keeps the
   values, so a before/after toggle never discards edits. Editing a
   value by hand makes the `Auto` row say so (`Edited by hand — values
