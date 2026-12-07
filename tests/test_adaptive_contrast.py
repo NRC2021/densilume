@@ -495,6 +495,60 @@ class VenvParityTests(unittest.TestCase):
         self.assertEqual(max_channel_diff(via_op, remote), 0)
 
 
+class ClaheNeutralTests(unittest.TestCase):
+    """PR #154 probe: the CLAHE path keeps neutral pixels neutral.
+
+    Its LAB round trip rounds each channel on its own and left grey
+    pixels a level off (a B&W picture gained faint colour); the worker
+    now writes one value to all three channels of every grey input pixel.
+    """
+
+    setUp = VenvParityTests.setUp
+    _venv_apply = VenvParityTests._venv_apply
+
+    def _tinted(self, before, after, label):
+        """How many of ``before``'s grey pixels are not grey in ``after``."""
+        old = rgb_pixels(before)
+        new = rgb_pixels(after)
+        grey = [i for i, (r, g, b) in enumerate(old) if r == g == b]
+        self.assertGreater(len(grey), 0, label)
+        return sum(1 for i in grey if len(set(new[i])) != 1)
+
+    @NEEDS_VENV
+    def test_a_grey_rgb_input_comes_back_grey(self):
+        fixtures = (
+            ("tone", tone_fixture()),
+            ("dark texture", dark_textured_fixture().convert("L").convert("RGB")),
+        )
+        for label, fixture in fixtures:
+            for level in CEILING_LEVELS:
+                with self.subTest(fixture=label, local_contrast=level):
+                    params = dict(ACTIVE, local_contrast=level)
+                    result, out = self._venv_apply(
+                        fixture, params, f"{label}-{level}.tiff"
+                    )
+                    self.assertEqual(result["backend"], "clahe")
+                    tinted = self._tinted(fixture, out, label)
+                    self.assertEqual(tinted, 0, f"{tinted} grey pixels gained colour")
+
+    @NEEDS_VENV
+    def test_a_colour_image_keeps_its_neutral_pixels_neutral(self):
+        fixture = grey_and_colour_fixture()
+        for level in CEILING_LEVELS:
+            with self.subTest(local_contrast=level):
+                params = {
+                    "shadow_lift": 0.0,
+                    "highlight_comp": 0.0,
+                    "mask_size": 5.0,
+                    "local_contrast": level,
+                }
+                result, out = self._venv_apply(fixture, params, f"colour-{level}.tiff")
+                self.assertEqual(result["backend"], "clahe")
+                self.assertNotEqual(out.tobytes(), fixture.tobytes())
+                tinted = self._tinted(fixture, out, "colour")
+                self.assertEqual(tinted, 0, f"{tinted} grey pixels gained colour")
+
+
 class FallbackTests(unittest.TestCase):
     """Any worker failure falls back to the in-process path (labelled)."""
 

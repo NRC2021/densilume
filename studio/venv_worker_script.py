@@ -15,7 +15,8 @@ Operations:
              16-bit grayscale (depth="16") or RGB (depth="48").
   adaptive_contrast -> shadow lift / highlight compression from a blurred
              luminance mask, with optional CLAHE on the LAB-L channel; writes
-             an 8-bit TIFF with the input's channel count and reports which
+             an 8-bit TIFF with the input's channel count (a grey input
+             pixel stays grey) and reports which
              stages ran ({"backend": "clahe"|"mask"}). The tone math mirrors
              ``studio/ops/adaptive_contrast.py``; ``tests/test_adaptive_contrast.py``
              states the parity tolerance between the two.
@@ -309,6 +310,18 @@ def _adaptive_contrast(request, numpy, tifffile):
             blended = base + local_contrast * (enhanced - base)
             lab[..., 0] = numpy.clip(numpy.rint(blended), 0, 255).astype(numpy.uint8)
             out = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+            # Neutral in, neutral out. The 8-bit LAB round trip rounds
+            # each channel on its own and can leave a grey pixel a level
+            # off in one channel (a B&W picture gained faint colour, PR
+            # #154 probe). Wherever the input pixel is grey (R == G == B),
+            # all three output channels get one value: the rounded mean
+            # of that pixel's three output channels.
+            neutral = (pixels[..., 0] == pixels[..., 1]) & (
+                pixels[..., 1] == pixels[..., 2]
+            )
+            if neutral.any():
+                mean = numpy.rint(out.astype(numpy.float64).mean(axis=2))
+                out[neutral] = mean.astype(numpy.uint8)[neutral][:, numpy.newaxis]
         backend = "clahe"
 
     tifffile.imwrite(target, out, shaped=False)
