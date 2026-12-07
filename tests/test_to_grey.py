@@ -9,9 +9,11 @@ Layers (scanner never involved; GUI classes use the display canary):
    brightens only the red patches, every other patch byte-identical;
    the preset table, pinned exactly), the neutral preset against
    Pillow's ``convert("L")``, the formula against a pure-Python oracle
-   built on selective colour's public weighting, neutral pixels never
-   changing, ``"L"`` output and ``"L"`` input, and inputs (pixels in
-   memory and a TIFF on disk) untouched.
+   built on selective colour's public weighting, the lift toward each
+   pixel's own brightest channel (shading inside reds survives the red
+   filter; three pinned values), neutral pixels never changing under
+   every preset and output, ``"L"`` output and ``"L"`` input, and
+   inputs (pixels in memory and a TIFF on disk) untouched.
 
 2. ``RenderIntegrationTests`` (headless) -- ``studio.render.render``
    runs the op between LUT runs and matches sequential ``apply_pil``;
@@ -155,7 +157,7 @@ def oracle(rgb, params):
     )
     amount = min(1.0, max(-1.0, amount))
     if amount > 0:
-        y = y + amount * (255.0 - y)
+        y = y + amount * (max(rgb) - y)
     else:
         y = y * (1.0 + amount)
     return min(255, max(0, int(y + 0.5)))
@@ -259,7 +261,7 @@ class ToGreyOpTests(unittest.TestCase):
         light = patch_values(to_grey.apply_pil(image, {"red": 0.3}))
         lighter = patch_values(to_grey.apply_pil(image, {"red": 0.6}))
         self.assertGreater(lighter["red"], light["red"])
-        # +1 takes a fully saturated red to white; -1 to black.
+        # +1 takes a pure full-strength red to white; -1 to black.
         self.assertEqual(patch_values(to_grey.apply_pil(image, {"red": 1.0}))["red"], 255)
         self.assertEqual(patch_values(to_grey.apply_pil(image, {"red": -1.0}))["red"], 0)
 
@@ -347,6 +349,61 @@ class ToGreyOpTests(unittest.TestCase):
                 diffs = [abs(a - b) for a, b in zip(got, expected)]
                 self.assertLessEqual(max(diffs), 1)
                 self.assertGreater(diffs.count(0), len(diffs) * 0.95)
+
+    def grey_of(self, rgb, params):
+        image = Image.new("RGB", (1, 1), rgb)
+        return to_grey.apply_pil(image, {**params, "output": "l"}).getpixel((0, 0))
+
+    def test_red_filter_keeps_shading_inside_reds(self):
+        """A dark-to-bright red ramp stays a ramp under the red filter.
+
+        Lifting toward white put every red from (64, 0, 0) to
+        (200, 0, 0) in one 161..177 band. Toward each pixel's own
+        brightest channel the grey rises about 0.72 level per red
+        level, so it never steps back, and every second red level is
+        a new grey (one level apart can round to the same grey).
+        """
+        red_filter = to_grey.preset("red_filter")
+        ramp = Image.new("RGB", (224, 1))
+        ramp.putdata([(r, 0, 0) for r in range(32, 256)])
+        greys = list(to_grey.apply_pil(ramp, {**red_filter, "output": "l"}).tobytes())
+        for r, before, after in zip(range(33, 256), greys, greys[1:]):
+            with self.subTest(r=r):
+                self.assertGreaterEqual(after, before)
+        every_second = greys[::2]  # r = 32, 34, ..., 254
+        for r, before, after in zip(range(34, 256, 2), every_second, every_second[1:]):
+            with self.subTest(r=r, step=2):
+                self.assertGreater(after, before)
+        dark = self.grey_of((64, 0, 0), red_filter)
+        bright = self.grey_of((200, 0, 0), red_filter)
+        self.assertGreaterEqual(bright - dark, 80)
+
+    def test_lift_pins_three_samples(self):
+        # Red filter: red weight 0.6, chroma factor 1 from chroma 64 on.
+        red_filter = to_grey.preset("red_filter")
+        self.assertEqual(self.grey_of((64, 0, 0), red_filter), 46)  # was 161
+        self.assertEqual(self.grey_of((200, 0, 0), red_filter), 144)  # was 177
+        # A pure full-strength red at weight +1 still reaches white.
+        self.assertEqual(self.grey_of((255, 0, 0), {"red": 1.0}), 255)
+
+    def test_neutral_pixels_are_round_y_under_every_preset_and_output(self):
+        ramp = grey_ramp()
+        for name in to_grey.PRESETS:
+            for output in to_grey.OUTPUTS:
+                with self.subTest(preset=name, output=output):
+                    out = to_grey.apply_pil(ramp, {**to_grey.preset(name), "output": output})
+                    if output == "l":
+                        self.assertEqual(out.mode, "L")
+                        values = list(out.tobytes())
+                    else:
+                        self.assertEqual(out.mode, "RGB")
+                        values = [pixel[0] for pixel in pixels(out)]
+                        self.assertTrue(all(len(set(pixel)) == 1 for pixel in pixels(out)))
+                    # A grey's Y is its own value: round(Y) = v.
+                    expected = [
+                        int(0.299 * v + 0.587 * v + 0.114 * v + 0.5) for v in range(256)
+                    ]
+                    self.assertEqual(values, expected)
 
     def test_neutral_pixels_never_change(self):
         ramp = grey_ramp()

@@ -15,8 +15,10 @@ For every range ``<r>`` in :data:`RANGES` (``red``, ``yellow``,
 
 ``<r>``
     How much brighter (positive) or darker (negative) that colour
-    turns in the grey image, −1..1, default 0. +1 takes a fully
-    saturated pixel of the range to white, −1 to black.
+    turns in the grey image, −1..1, default 0. +1 lifts a fully
+    saturated pixel of the range to its brightest channel's value, so
+    a pure full-strength colour reaches white and a dark one stays
+    dark; −1 takes it to black.
 
 ``output``
     ``"rgb"`` (default): a neutral RGB image, R = G = B.
@@ -43,15 +45,24 @@ For a pixel with 8-bit channels ``r, g, b``:
    ``min(1, (max − min) / 64)``. At that width the six hue weights add up
    to 1 around the wheel, so ``A`` stays in −1..1 (it is clamped there
    anyway);
-3. ``grey = Y + A × (255 − Y)`` when ``A > 0`` (toward white), or
-   ``Y × (1 + A)`` when ``A < 0`` (toward black);
+3. ``grey = Y + A × (max(r, g, b) − Y)`` when ``A > 0`` (toward the
+   pixel's own brightest channel), or ``Y × (1 + A)`` when ``A < 0``
+   (toward black);
 4. rounded half up once, clamped to 0..255.
 
-So a neutral pixel (chroma 0) is always exactly its own ``Y``, whatever
-the weights; raising ``red`` brightens only pixels whose hue lies within
-60° of red (a pure yellow, at 60°, is outside); and with every weight 0
-(the ``neutral`` preset) the result is ``round(Y)``, within one level
-of Pillow's own ``convert("L")`` (which rounds in fixed point).
+Lightening toward the pixel's brightest channel rather than toward
+white keeps the shading inside a coloured area: with the red filter
+(red weight 0.6) a dark red (64, 0, 0) becomes 46 and a bright red
+(200, 0, 0) 144, where lifting toward white put every red from dark to
+bright in one light band (161 to 177). ``max(r, g, b) ≥ Y`` always, so
+the lift never passes the brightest channel.
+
+So a neutral pixel (chroma 0, where ``max = Y``) is always exactly its
+own ``Y``, whatever the weights; raising ``red`` brightens only pixels
+whose hue lies within 60° of red (a pure yellow, at 60°, is outside);
+and with every weight 0 (the ``neutral`` preset) the result is
+``round(Y)``, within one level of Pillow's own ``convert("L")`` (which
+rounds in fixed point).
 
 Off and identity
 ----------------
@@ -230,11 +241,13 @@ def _grey(rgb, p):
                 amount = ImageMath.lambda_eval(
                     lambda a: a["t"] + a["w"] * weight, t=amount, w=plane
                 )
+        # Lighten toward the pixel's own max (``planes.high``), not white.
         luma = ImageMath.lambda_eval(
             lambda a: a["y"]
-            + a["max"](a["k"], 0.0) * (255.0 - a["y"])
+            + a["max"](a["k"], 0.0) * (a["v"] - a["y"])
             - a["max"](-a["k"], 0.0) * a["y"],
             y=luma,
+            v=planes.high,
             k=ImageMath.lambda_eval(
                 lambda a: a["min"](a["max"](a["t"], -1.0), 1.0), t=amount
             ),

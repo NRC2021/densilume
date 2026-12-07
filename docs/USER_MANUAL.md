@@ -605,8 +605,13 @@ unaffected.
   - `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues` and `Magentas`
     (`Percent; lighter or darker in grey`), −100 to 100: how much
     lighter (positive) or darker (negative) that colour turns in the
-    grey picture. +100 takes a fully saturated colour all the way to
-    white, −100 to black. The colours are the same six ranges as
+    grey picture. +100 lifts a fully saturated colour up to the
+    brightness of its own strongest channel: a pure, full-strength
+    colour goes all the way to white, while a darker shade of it stays
+    darker, so the shading inside a coloured area survives (with `Red
+    filter`, a dark red and a bright red still come out clearly
+    different greys). −100 takes a fully saturated colour to black.
+    The colours are the same six ranges as
     `Selective colour` at its default `Range width` of 60 degrees, so
     `Reds` reaches orange but not yellow, and neighbouring colours blend
     without a seam. Neutral greys, whites and blacks never change, and
