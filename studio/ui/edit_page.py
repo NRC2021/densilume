@@ -60,9 +60,12 @@ STOP_LABEL = "Stop"
 UNDO_TOOLTIP = "Undo (Ctrl+Z)"
 REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
 SAVE_OK_TEXT = "Saved {render_name} and its settings"
-#: A save that succeeded with a note from the renderer (a fallback, or an
-#: archive re-render that used a different engine; issue #85 review).
-SAVE_OK_NOTE_TEXT = "Saved {render_name} and its settings. {message}"
+#: A save that succeeded with a note: the renderer's honest fallback
+#: (e.g. a deep render written as 8-bit), a kept unreadable settings
+#: file (issue #144), or an archive re-render that used a different
+#: engine (issue #85 review). Before #144 a successful save dropped the
+#: note.
+SAVE_OK_NOTE_TEXT = SAVE_OK_TEXT + " — {message}"
 SAVE_FAIL_TEXT = "Could not save: {message}"
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
 BATCH_SKIPPED_TEXT = (
@@ -367,6 +370,7 @@ class EditPage(Gtk.Box):
                 "recipe": target.recipe,
                 "history": RecipeHistory(target.recipe),
                 "base": None,
+                "render_base": None,
                 "dpi": _DEFAULT_DPI,
             }
             self._order.append(key)
@@ -702,7 +706,10 @@ class EditPage(Gtk.Box):
             self._live.cancel()
             self._canvas.clear_overlay()
             return
-        self._live.request(doc["base"], self._get_panel_recipe())
+        # A grey file renders as "L", exactly as its saved file does
+        # (studio.render); the RGB base is for display only (PR #153 probe).
+        render_base = doc.get("render_base") or doc["base"]
+        self._live.request(render_base, self._get_panel_recipe())
 
     def _on_live_result(self, image):
         doc = self._current_doc()
@@ -730,21 +737,32 @@ class EditPage(Gtk.Box):
                 with Image.open(image_path) as handle:
                     dpi = _dpi_pair(handle.info)
                     # A single-band "L" file renders as one grey channel
-                    # (studio.render); the live preview works on RGB.
+                    # (studio.render), so the live render gets that grey
+                    # image too; the canvas and histograms show RGB.
                     single_band = handle.mode == "L"
                     base = handle.convert("RGB")
+                    render_base = handle.convert("L") if single_band else base
             except Exception as exc:
                 GLib.idle_add(
                     self._on_load_done, generation, path, None, None, str(exc)
                 )
                 return
             GLib.idle_add(
-                self._on_load_done, generation, path, base, dpi, None, single_band
+                self._on_load_done,
+                generation,
+                path,
+                base,
+                dpi,
+                None,
+                single_band,
+                render_base,
             )
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_load_done(self, generation, path, base, dpi, error, single_band=False):
+    def _on_load_done(
+        self, generation, path, base, dpi, error, single_band=False, render_base=None
+    ):
         if generation != self._load_generation:
             return False
         doc = self._docs.get(path)
@@ -754,6 +772,7 @@ class EditPage(Gtk.Box):
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
+        doc["render_base"] = render_base if render_base is not None else base
         doc["dpi"] = dpi
         doc["single_band"] = bool(single_band)
         self._show_base(doc)
@@ -814,6 +833,7 @@ class EditPage(Gtk.Box):
                 "ok": False,
                 "render": None,
                 "sidecar": None,
+                "backup": None,
                 "message": NO_FILE_TEXT,
             }
         recipe = doc["recipe"]
@@ -834,12 +854,10 @@ class EditPage(Gtk.Box):
     def _finish_save(self, result):
         if result.get("ok"):
             render = result.get("render") or ""
-            name = Path(render).name if render else ""
+            render_name = Path(render).name if render else ""
             message = result.get("message") or ""
-            if message:
-                self._toast(SAVE_OK_NOTE_TEXT.format(render_name=name, message=message))
-            else:
-                self._toast(SAVE_OK_TEXT.format(render_name=name))
+            text = SAVE_OK_NOTE_TEXT if message else SAVE_OK_TEXT
+            self._toast(text.format(render_name=render_name, message=message))
         else:
             self._toast(SAVE_FAIL_TEXT.format(message=result.get("message", "")))
         return False
@@ -937,17 +955,15 @@ class EditPage(Gtk.Box):
         ok = sum(1 for item in results if item.get("ok"))
         stopped = self._stop_requested and len(results) < total
         if stopped:
-            self._set_status(
-                BATCH_STOPPED_TEXT.format(ok=ok, total=total)
-            )
+            text = BATCH_STOPPED_TEXT.format(ok=ok, total=total)
         elif skipped:
-            self._set_status(
-                BATCH_SKIPPED_TEXT.format(
-                    name=name, ok=ok, total=total, skipped=skipped
-                )
+            text = BATCH_SKIPPED_TEXT.format(
+                name=name, ok=ok, total=total, skipped=skipped
             )
         else:
-            self._set_status(BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total))
+            text = BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total)
+        # Settings files this version could not read were kept (#144).
+        self._set_status(text + edit_io.batch_kept_part(results))
         self._batch_running = False
         self._stop_requested = False
         self._update_batch_controls()

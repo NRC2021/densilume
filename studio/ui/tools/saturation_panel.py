@@ -91,17 +91,8 @@ class SaturationTool(Tool):
 
         ``studio.render`` keeps an ``L`` file grey and this op leaves a
         grey image unchanged, so the controls cannot do anything there.
-        Their values are kept, and the tooltip says why.
         """
-        single_band = bool(single_band)
-        for row in self.rows:
-            if not hasattr(row, "_densilume_tooltip"):
-                row._densilume_tooltip = row.get_tooltip_text()
-            row.set_sensitive(not single_band)
-            row.set_tooltip_text(
-                SINGLE_BAND_TOOLTIP if single_band else row._densilume_tooltip
-            )
-
+        self._lock_rows(single_band, SINGLE_BAND_TOOLTIP)
 
     def set_params(self, params):
         """Show ``params`` (normalised op params) or the off state."""

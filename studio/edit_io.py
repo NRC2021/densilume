@@ -30,7 +30,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .recipe import Recipe, load_sidecar, save_sidecar, source_from_file
+from .recipe import (
+    Recipe,
+    load_sidecar,
+    save_sidecar_with_backup,
+    source_from_file,
+)
 from .recipe_edit import merge_ops
 
 #: Between a source's stem and the output extension.
@@ -43,6 +48,23 @@ _TIFF_SUFFIXES = (".tif", ".tiff")
 _UNREADABLE_NOTE = (
     "Saved settings for {file} could not be read — starting from defaults"
 )
+
+#: A save that replaced a sidecar this build could not read (issue
+#: #144): the old file was kept, never overwritten. ``{backup}`` is the
+#: kept copy's file name.
+UNREADABLE_KEPT_NOTE = (
+    "the settings file this version could not read was kept as {backup}"
+)
+
+#: Appended to an Apply-preset batch summary (Edit pane and Queue) when
+#: its saves kept settings files this build could not read (issue #144).
+BATCH_KEPT_PART = "; {kept} settings file(s) this version could not read kept"
+
+
+def batch_kept_part(results) -> str:
+    """:data:`BATCH_KEPT_PART` for ``results`` with a ``backup``, else ``""``."""
+    kept = sum(1 for item in results if isinstance(item, dict) and item.get("backup"))
+    return BATCH_KEPT_PART.format(kept=kept) if kept else ""
 
 
 @dataclass(frozen=True)
@@ -135,13 +157,18 @@ def save_edit(src, recipe, render_file=None) -> dict:
     2. ``out = edited_output_path(src)`` (never an existing file);
     3. ``render_file(src, saved, out, depth=saved.output["depth"])``;
     4. only when the render succeeded, write the sidecar
-       (``recipe.save_sidecar``).
+       (``recipe.save_sidecar_with_backup``). A sidecar this build
+       cannot read is kept as ``<src>.densilume.unreadable-<n>.json``
+       once the new one is written (issue #144), and ``message`` says
+       so; if the write fails, the old sidecar stays where it was.
 
-    Returns ``{"ok", "render", "sidecar", "message"}``: ``render`` is the
-    new file's path (``None`` when no render was written), ``sidecar``
-    the sidecar path (``None`` when not saved), ``message`` empty on a
-    clean success and the failure reason (or the renderer's honest
-    note) otherwise. A ValueError/OSError anywhere becomes
+    Returns ``{"ok", "render", "sidecar", "backup", "message"}``:
+    ``render`` is the new file's path (``None`` when no render was
+    written), ``sidecar`` the sidecar path (``None`` when not saved),
+    ``backup`` the kept unreadable sidecar's path (``None`` when nothing
+    was kept), ``message`` empty on a clean success and the failure
+    reason (or the renderer's honest note, or the kept file's note)
+    otherwise. A ValueError/OSError anywhere becomes
     ``ok=False`` with that message.
     """
     if render_file is None:
@@ -153,6 +180,7 @@ def save_edit(src, recipe, render_file=None) -> dict:
             "ok": False,
             "render": None,
             "sidecar": None,
+            "backup": None,
             "message": f"save_edit needs a Recipe, got {recipe!r}",
         }
     render_name = None
@@ -171,21 +199,34 @@ def save_edit(src, recipe, render_file=None) -> dict:
                 if isinstance(result, dict) and result.get("error")
                 else "the render did not succeed"
             )
-            return {"ok": False, "render": None, "sidecar": None, "message": message}
+            return {
+                "ok": False,
+                "render": None,
+                "sidecar": None,
+                "backup": None,
+                "message": message,
+            }
         render_name = str(out)
-        sidecar = save_sidecar(saved, src)
+        sidecar, backup = save_sidecar_with_backup(saved, src)
+        notes = []
         note = result.get("error") if isinstance(result, dict) else None
+        if note:
+            notes.append(str(note))
+        if backup is not None:
+            notes.append(UNREADABLE_KEPT_NOTE.format(backup=backup.name))
         return {
             "ok": True,
             "render": render_name,
             "sidecar": str(sidecar),
-            "message": str(note) if note else "",
+            "backup": str(backup) if backup is not None else None,
+            "message": "; ".join(notes),
         }
     except Exception as exc:
         return {
             "ok": False,
             "render": render_name,
             "sidecar": None,
+            "backup": None,
             "message": str(exc) or repr(exc),
         }
 
@@ -195,8 +236,8 @@ def save_target(target, recipe, render_file=None) -> dict:
 
     With no custom ``save`` hook this is exactly
     :func:`save_edit` on ``target.image_path``, and returns its result
-    dict (``ok``, ``render``, ``sidecar``, ``message``). With a custom
-    ``save`` the hook is called with ``recipe`` and its result is
+    dict (``ok``, ``render``, ``sidecar``, ``backup``, ``message``).
+    With a custom ``save`` the hook is called with ``recipe`` and its result is
     returned unchanged. When the hook raises — or ``target`` is not an
     :class:`EditTarget` at all — the failure becomes the same result
     dict with ``ok=False`` and the reason in ``message``; nothing
@@ -211,6 +252,7 @@ def save_target(target, recipe, render_file=None) -> dict:
             "ok": False,
             "render": None,
             "sidecar": None,
+            "backup": None,
             "message": str(exc) or repr(exc),
         }
 
@@ -250,6 +292,7 @@ def apply_preset_to_files(
                 "ok": False,
                 "render": None,
                 "sidecar": None,
+                "backup": None,
                 "message": str(exc) or repr(exc),
             }
         result["path"] = str(path)

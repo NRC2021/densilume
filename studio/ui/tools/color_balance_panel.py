@@ -70,6 +70,11 @@ class ColorBalanceTool(Tool):
                     Gtk.Orientation.HORIZONTAL, -100.0, 100.0, 1.0
                 )
                 scale.set_draw_value(False)
+                # A drag arrives unrounded (33.71…): round every user move
+                # to the whole number the value label shows, so dragging
+                # back to "0" turns the offset off. Loads (set_value) are
+                # kept exactly as the recipe has them.
+                scale.set_round_digits(0)
                 scale.set_hexpand(True)
                 scale.set_tooltip_text(
                     f"{title} {axis} offset, -100 to 100 (0 = unchanged)"
@@ -125,17 +130,8 @@ class ColorBalanceTool(Tool):
 
         ``studio.render`` keeps an ``L`` file grey and this op leaves a
         grey image unchanged, so the controls cannot do anything there.
-        Their values are kept, and the tooltip says why.
         """
-        single_band = bool(single_band)
-        for row in self.rows:
-            if not hasattr(row, "_densilume_tooltip"):
-                row._densilume_tooltip = row.get_tooltip_text()
-            row.set_sensitive(not single_band)
-            row.set_tooltip_text(
-                SINGLE_BAND_TOOLTIP if single_band else row._densilume_tooltip
-            )
-
+        self._lock_rows(single_band, SINGLE_BAND_TOOLTIP)
 
     def set_params(self, params):
         """Show ``params`` (normalised op params) or the off state."""

@@ -112,21 +112,42 @@ def _fused_luts(recipe):
     cross-channel op is named in the ValueError rather than silently dropped,
     because a high-bit render must never quietly lose part of the recipe.
     """
-    checked = oplib.validate_ops(recipe.ops)
-    luts = []
-    for op in checked:
+    luts = [module.lut(params) for module, params in _lut_ops(recipe)]
+    if not luts:
+        return [[float(value) for value in range(256)] for _ in range(3)]
+    return _compose_luts(luts)
+
+
+def _fused_single_band_lut(recipe):
+    """Compose ``recipe`` into one unrounded 256-entry LUT for an ``L`` source.
+
+    Each op is reduced with the 8-bit engine's own single-band rule
+    (:func:`_single_band_luts`), so a deep grey render of a grey source
+    agrees with the 8-bit one, and an op whose channel tables disagree is
+    refused here exactly as it is there (issue #156).
+    """
+    single = [
+        _single_band_luts(module, params, module.lut(params))
+        for module, params in _lut_ops(recipe)
+    ]
+    if not single:
+        return [float(value) for value in range(256)]
+    return _compose_channel(single)
+
+
+def _lut_ops(recipe):
+    """``(module, params)`` for every op, refusing any op without a LUT."""
+    pairs = []
+    for op in oplib.validate_ops(recipe.ops):
         module = oplib.get(op["op"])
-        lut = getattr(module, "lut", None)
-        if not callable(lut):
+        if not callable(getattr(module, "lut", None)):
             raise ValueError(
                 f"op {op['op']!r} is not a per-channel 1-D op and cannot be "
                 "rendered at depth 16/48 yet; use depth '8' for this recipe"
             )
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
-        luts.append(lut(params))
-    if not luts:
-        return [[float(value) for value in range(256)] for _ in range(3)]
-    return _compose_luts(luts)
+        pairs.append((module, params))
+    return pairs
 
 
 def _render_high_bit(source, target, recipe, depth, description):
@@ -136,24 +157,40 @@ def _render_high_bit(source, target, recipe, depth, description):
     unavailable or the request fails, so ``render_file`` can report its PIL
     fallback honestly.
 
-    The worker reads a plain 8-bit TIFF of the right channel count, so an
-    ``L``/``P``/``RGB`` source is normalised through a temporary copy first.
-    The original is opened read-only and never written.
+    The worker reads a plain 8-bit TIFF, so the source is normalised through
+    a temporary copy first. The original is opened read-only and never
+    written.
+
+    Depth "16" is grey, and means what ``studio.depth``'s "16-gray" means: the
+    8-bit render, then grey. A colour source is therefore staged as RGB with
+    all three tables, and the worker converts to grey only after applying
+    them (``grey_output``). Converting first and sending one table would drop
+    every per-channel difference in the recipe (issue #156). An ``L`` source
+    renders single-band, as the 8-bit engine does.
     """
     from . import venv_worker
 
-    channels = 1 if depth == "16" else 3
-    luts = _fused_luts(recipe)
-    payload_luts = [luts[0]] if channels == 1 else luts
-
-    handle, staging_name = tempfile.mkstemp(suffix=".tif", prefix="densilume-render-")
-    os.close(handle)
-    staging = Path(staging_name)
-    try:
-        with Image.open(source) as image:
-            mode = "L" if channels == 1 else "RGB"
+    with Image.open(source) as image:
+        grey_source = depth == "16" and image.mode == "L"
+        if grey_source:
+            payload_luts = [_fused_single_band_lut(recipe)]
+            mode = "L"
+        else:
+            payload_luts = _fused_luts(recipe)
+            mode = "RGB"
+        handle, staging_name = tempfile.mkstemp(
+            suffix=".tif", prefix="densilume-render-"
+        )
+        os.close(handle)
+        staging = Path(staging_name)
+        try:
             prepared = image if image.mode == mode else image.convert(mode)
             prepared.save(str(staging), format="TIFF")
+        except BaseException:
+            _unlink_quietly(staging)
+            raise
+    extra = {"grey_output": True} if depth == "16" and not grey_source else {}
+    try:
         return venv_worker.request(
             "render",
             input=str(staging),
@@ -161,12 +198,22 @@ def _render_high_bit(source, target, recipe, depth, description):
             depth=depth,
             description=description,
             luts=payload_luts,
+            **extra,
         )
     finally:
-        try:
-            staging.unlink()
-        except OSError:
-            pass
+        _unlink_quietly(staging)
+
+
+def _unlink_quietly(path):
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+#: Recipe output-depth ids (``studio.depth.OUTPUT_DEPTHS``) this renderer
+#: writes, mapped to its own depth names (issue #156).
+_RECIPE_DEPTHS = {"16-gray": "16", "48-rgb": "48"}
 
 
 def render_file(src, recipe, out, depth="8"):
@@ -211,9 +258,15 @@ def render_file(src, recipe, out, depth="8"):
         "engines": {},
     }
     try:
+        # A recipe's output.depth uses studio.depth.OUTPUT_DEPTHS ids; the
+        # two this renderer can write mean exactly its "16" and "48"
+        # (issue #156). "64-rgba" has no render path and is refused below;
+        # a future depth control must not offer it until one exists.
+        depth = _RECIPE_DEPTHS.get(depth, depth)
         if depth not in ("8", "16", "48"):
             result["error"] = (
-                f"render depth {depth!r} is not supported; use '8', '16' or '48'"
+                f"render depth {result['depth']!r} is not supported; use '8', "
+                "'16' / '16-gray' or '48' / '48-rgb'"
             )
             return result
         source = Path(src)
@@ -266,6 +319,10 @@ def render_file(src, recipe, out, depth="8"):
                 rendered, steps, engines = render_recording(image, recipe)
                 result["steps"] = steps
                 result["engines"] = engines
+                if depth == "16" and rendered.mode != "L":
+                    # Depth 16 is grey: the fallback keeps that meaning,
+                    # converting after the render, never before it.
+                    rendered = rendered.convert("L")
                 rendered.save(
                     str(target),
                     format="TIFF",

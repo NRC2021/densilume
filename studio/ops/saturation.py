@@ -26,20 +26,24 @@ Parameters
     pixel (``S = 1``) gets no vibrance at all and a neutral pixel gets
     the full boost factor while remaining neutral (its ``S`` is 0).
 
-Both combine into one factor per pixel, applied to ``S`` only — hue
-and value (V) are untouched:
+Both combine into one factor per pixel,
 
-``S' = clamp( S × (1 + saturation + vibrance × (1 − S)), 0, 1 )``
+``k = 1 + saturation + vibrance × (1 − S)``,
 
-The scaling is done in RGB space, so the hue never round-trips
-through an 8-bit HSV quantisation. With ``max``/``min`` a pixel's
-largest and smallest channel and ``span = max − min``, the clamped
-factor is ``k = clamp(1 + saturation + vibrance × (1 − S), 0,
-max / span)`` (the upper bound keeps ``S' ≤ 1``), and every channel
-becomes ``max − k × (max − channel)``: the largest channel (V) is
-kept, and the channels' spread scales by ``k``, so the hue is kept.
-Pixels that need no change come back byte-identical, and neutral
-greys (``span = 0``) stay exactly neutral under both parameters.
+which scales the pixel's colour around its own Rec.601 brightness
+``Y = 0.299 R + 0.587 G + 0.114 B``. Every channel becomes
+
+``c' = Y + k × (c − Y)``
+
+so brightness (Y) is kept, and so is the hue, because every channel's
+distance from Y scales by the same ``k``. ``k`` is clamped to ``0``
+below and, per pixel, to the largest value that keeps every channel in
+0..255 above, so a boost never clips a channel and shifts the hue.
+Saturation −1 gives ``k = 0``: a grey at the pixel's own brightness,
+as in SilverFast, Photoshop and Lightroom (pure blue becomes
+(29, 29, 29), not white). Pixels that need no change come back
+byte-identical, and neutral greys (all channels equal Y) stay exactly
+neutral under both parameters.
 
 The arithmetic runs per band through ``PIL.ImageMath`` in 32-bit
 float, about ten times faster than a per-pixel Python loop, so the
@@ -94,19 +98,32 @@ def apply_pil(image, params):
     return _saturated(rgb, p["saturation"], p["vibrance"])
 
 
-def _saturated(rgb, saturation, vibrance):
-    """``rgb`` with HSV saturation scaled per pixel (see the module docstring).
+#: Rec.601 brightness weights: the Y every pixel keeps.
+_LUMA = (0.299, 0.587, 0.114)
 
-    ``k = clamp(1 + saturation + vibrance × (1 − span / max), 0, max / span)``
-    and each channel becomes ``max − k × (max − channel)``, rounded half
-    up. ``max(…, 1)`` guards both divisions: where ``max`` is 0 or
-    ``span`` is 0 every channel equals ``max``, so ``k`` is irrelevant
-    and the pixel is returned unchanged.
+#: Guards the per-pixel clamp's divisions where a pixel is (nearly) grey.
+_TINY = 1e-6
+
+
+def _saturated(rgb, saturation, vibrance):
+    """``rgb`` with its colour scaled around each pixel's brightness.
+
+    See the module docstring: ``k = clamp(1 + saturation + vibrance ×
+    (1 − S), 0, k_max)`` with ``S = span / max`` the HSV saturation and
+    ``k_max`` the largest factor that keeps every channel in 0..255, and
+    each channel becomes ``Y + k × (c − Y)``, rounded half up. ``k_max``
+    is at least 1 for every pixel, so desaturation is never limited.
     """
     bands = rgb.split()
     high = ImageChops.lighter(ImageChops.lighter(bands[0], bands[1]), bands[2])
     low = ImageChops.darker(ImageChops.darker(bands[0], bands[1]), bands[2])
-    high_f = high.convert("F")
+    floats = [band.convert("F") for band in bands]
+    luma = ImageMath.lambda_eval(
+        lambda a: _LUMA[0] * a["r"] + _LUMA[1] * a["g"] + _LUMA[2] * a["b"],
+        r=floats[0],
+        g=floats[1],
+        b=floats[2],
+    )
     factor = ImageMath.lambda_eval(
         lambda a: a["min"](
             a["max"](
@@ -115,20 +132,29 @@ def _saturated(rgb, saturation, vibrance):
                 + vibrance * (1.0 - (a["hi"] - a["lo"]) / a["max"](a["hi"], 1.0)),
                 0.0,
             ),
-            a["hi"] / a["max"](a["hi"] - a["lo"], 1.0),
+            # The per-pixel ceiling: neither the largest channel may pass
+            # 255 nor the smallest drop below 0.
+            a["min"](
+                (255.0 - a["y"]) / a["max"](a["hi"] - a["y"], _TINY),
+                a["y"] / a["max"](a["y"] - a["lo"], _TINY),
+            ),
         ),
-        hi=high_f,
+        hi=high.convert("F"),
         lo=low.convert("F"),
+        y=luma,
     )
     out = []
-    for band in bands:
-        # value >= 0.5 and <= max + 0.5, so F -> I truncation is the
-        # half-up rounding, and I -> L never needs to clip.
+    for band in floats:
+        # value lies in 0..255 (k never exceeds the ceiling) plus 0.5, so
+        # F -> I truncation is the half-up rounding; the outer clamp only
+        # absorbs float32 error at the ends.
         value = ImageMath.lambda_eval(
-            lambda a: a["hi"] - a["k"] * (a["hi"] - a["c"]) + 0.5,
-            hi=high_f,
+            lambda a: a["min"](
+                a["max"](a["y"] + a["k"] * (a["c"] - a["y"]) + 0.5, 0.0), 255.0
+            ),
+            y=luma,
             k=factor,
-            c=band.convert("F"),
+            c=band,
         )
         out.append(value.convert("I").convert("L"))
     return Image.merge("RGB", out)
