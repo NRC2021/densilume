@@ -26,11 +26,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   persistent worker, with a labelled in-process PIL fallback. The CLAHE
   path keeps grey pixels grey: its LAB round trip had left them a level
   off in one channel, so a B&W picture gained faint colour (PR #154
-  probe). The fallback is a large-radius unsharp on luminance only (one
-  delta for R, G and B, so greys stay grey), capped at 6 % at full
-  strength: at local contrast 1 it newly clips 0.80 % of the project's
-  `Test.tiff` samples, against 62.5 % for the first version's 400 %
-  per-channel unsharp (River's decision on PR #154: at most 1 %). Every
+  probe). The fallback brightens and darkens fine detail on luminance
+  only, a large-radius unsharp at full strength with one delta for R, G
+  and B (so greys stay grey and hues don't shift), and eases that push
+  off smoothly as a pixel nears black or white (`d' = d·h / (h + |d|)`,
+  where `h` is the room before the pixel's brightest or darkest channel
+  clips), so it hardly clips: at local contrast 1 it changes the
+  project's `Test.tiff` by 8.2 levels on average and newly clips 0.57 %
+  of its samples, against 62.5 % for the first version's 400 %
+  per-channel unsharp (River's decisions on PR #154: at most 1 %, and
+  full strength with a roll-off rather than a 6 % cap that barely
+  changed the picture). It is still not CLAHE, and weaker. Every
   render records the engine it used
   (`cv2-clahe` or `pil-usm`, `studio.ops.recording_engines`): the panel
   note follows what each live preview really ran, `render_file` returns
@@ -44,10 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Edit pane; the Guide's `local contrast` step now focuses it. In
   the Preview window it is previewed and saved but not applied by scans
   yet (PAR-30, #88). Started by a worker agent (model
-  mimo-v2.6-flash), finished here. 57 tests in
+  mimo-v2.6-flash), finished here. 60 tests in
   `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
-  both paths apply; the fallback's 1 % newly-clipped ceiling on a
-  generated scene, and on `Test.tiff` where present). Documented in
+  both paths apply; the fallback's 1 % newly-clipped ceiling and its
+  5-level minimum mean change on a generated scene, and on `Test.tiff`
+  where present). Documented in
   `docs/USER_MANUAL.md`.
 
 - **Global colour: colour balance by tonal range, saturation and

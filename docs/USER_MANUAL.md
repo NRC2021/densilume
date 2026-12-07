@@ -586,13 +586,14 @@ unaffected.
     run by the optional filmscan helper environment) or, when that
     helper is not installed or fails, `Local contrast: PIL fallback —
     CLAHE in the filmscan venv did not run.` — a simpler built-in
-    sharpening-style approximation that works on brightness only (one
-    change for all three colour channels), so it does not shift hues.
-    It is deliberately gentle: its strength
-    is capped so that it pushes almost no pixels to pure black or pure
-    white, which makes it much weaker than CLAHE at the same setting.
-    The two methods look different; both keep grey pixels grey, so a
-    black-and-white picture stays neutral. Before the first preview the note is a
+    sharpening-style approximation that brightens and darkens fine
+    detail on brightness only (one change for all three colour
+    channels), so it does not shift hues. It eases off smoothly as a
+    pixel nears pure black or pure white, so it hardly pushes anything
+    into clipping. It is not the same method as CLAHE and is weaker at
+    the same setting. The two methods look different; both keep grey
+    pixels grey, so a black-and-white picture stays neutral. Before the
+    first preview the note is a
     guess from whether the helper is installed; after each preview it
     names the method that preview really used. A saved file records the
     method in its TIFF description (`engines

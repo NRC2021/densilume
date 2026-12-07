@@ -22,7 +22,9 @@ on luminance only and newly clips at most ``FALLBACK_CLIP_CEILING``
 (1 %) of channel samples at local contrast 0.3, 0.6 and 1.0 — on a
 generated dark textured scene everywhere, and on a copy of
 ``~/Downloads/Test.tiff`` where that file exists. "Newly clipped" is
-defined in ``newly_clipped_fraction``.
+defined in ``newly_clipped_fraction``. It must still visibly work: at
+local contrast 1 its mean change per channel sample is at least
+``FALLBACK_MIN_MEAN_CHANGE`` (5 levels) on the same two pictures.
 
 Run from the repo root:
 
@@ -637,45 +639,124 @@ class SaturatedColourTests(unittest.TestCase):
         self.assertLessEqual(max_channel_diff(r, as_l), 1)
 
 
-class FallbackAmountTests(unittest.TestCase):
-    """The fallback's amount: 6 % at full strength, linear below it.
+def near_extremes_fixture(size=(200, 140), seed=154):
+    """Textured colour stripes: near-white, mid-tone, near-black, mid-tone.
 
-    River's cap on PR #154 (it was 400 % per channel, review finding 4).
+    Every 25 px the stripe changes, so the large-radius detail is big at
+    each edge and the unlimited push would run far past the little room
+    a near-white or near-black pixel has. Channels differ within a pixel
+    (a warm white, a greenish black), so a clamp on one channel would
+    show as an unequal move. Seeded grain, no file.
     """
+    width, height = size
+    rng = random.Random(seed)
+    bases = ((249, 241, 233), (128, 120, 112), (7, 13, 4), (128, 120, 112))
+    image = Image.new("RGB", size)
+    px = image.load()
+    for y in range(height):
+        for x in range(width):
+            base = bases[(x // 25) % 4]
+            jitter = rng.randint(-4, 4)
+            px[x, y] = tuple(max(0, min(255, c + jitter)) for c in base)
+    return image
 
-    def test_amount_is_capped_at_six_percent(self):
-        self.assertEqual(ac._FALLBACK_MAX_AMOUNT, 0.06)
 
-    def test_delta_is_the_scaled_luma_detail(self):
-        """Each output value is ``v + round(0.06 * s * (v - blurred v))``,
-        rounded to the nearest level with halves away from zero."""
-        image = tone_fixture().convert("L")
+def mean_change(before, after):
+    """Mean absolute change per channel sample, in levels."""
+    return sum(ImageStat.Stat(ImageChops.difference(before, after)).mean) / len(
+        before.getbands()
+    )
+
+
+#: The fallback must visibly do something at full strength (River, PR
+#: #154): at least this mean change per channel sample at local contrast
+#: 1. Measured 10.98 levels on ``dark_textured_fixture`` and 8.20 on
+#: ``Test.tiff``; the 6 % cap tried before gave 1.83 and 1.09.
+FALLBACK_MIN_MEAN_CHANGE = 5.0
+
+#: The project's shared test scan; tests use a copy, never the file.
+TEST_TIFF = Path("~/Downloads/Test.tiff").expanduser()
+
+
+class FallbackAmountTests(unittest.TestCase):
+    """The fallback works at full strength (amount 1.0) and eases off
+    near black and white (River's decision on PR #154, replacing a 6 %
+    cap; the first version was 400 % per channel, review finding 4)."""
+
+    def _full(self, image):
+        return ac._pil_local_contrast(image, ac.validate({"local_contrast": 1.0}))
+
+    def test_full_strength_amount_is_one(self):
+        self.assertEqual(ac._FALLBACK_AMOUNT, 1.0)
+
+    def test_it_visibly_changes_the_generated_scene(self):
+        fixture = dark_textured_fixture()
+        change = mean_change(fixture, self._full(fixture))
+        self.assertGreaterEqual(
+            change,
+            FALLBACK_MIN_MEAN_CHANGE,
+            f"mean change {change:.2f} levels at local contrast 1",
+        )
+
+    @unittest.skipUnless(TEST_TIFF.exists(), "~/Downloads/Test.tiff not present")
+    def test_it_visibly_changes_test_tiff(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ac-test-tiff-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        copy = tmp / "Test.tiff"
+        shutil.copyfile(TEST_TIFF, copy)
+        with Image.open(copy) as handle:
+            image = handle.convert("RGB")
+        change = mean_change(image, self._full(image))
+        self.assertGreaterEqual(
+            change,
+            FALLBACK_MIN_MEAN_CHANGE,
+            f"mean change {change:.2f} levels at local contrast 1",
+        )
+
+    def test_roll_off_never_moves_a_pixel_past_its_room(self):
+        """Up by at most 255 - max(R, G, B), down by at most min(R, G, B),
+        and the same for all three channels, so no clamp ever acted."""
+        fixture = near_extremes_fixture()
         params = ac.validate({"local_contrast": 1.0})
-        radius = ac.mask_radius_px(image.size, params["mask_size"])
-        blurred = image.filter(ac.ImageFilter.GaussianBlur(radius=radius))
+        luma = fixture.convert("L")
+        blurred = luma.filter(
+            ac.ImageFilter.GaussianBlur(
+                radius=ac.mask_radius_px(fixture.size, params["mask_size"])
+            )
+        )
+        out = self._full(fixture)
+        past_room = unequal = overshoot = 0
+        for before, after, y, m in zip(
+            rgb_pixels(fixture), rgb_pixels(out), luma.tobytes(), blurred.tobytes()
+        ):
+            detail = y - m
+            room = 255 - max(before) if detail > 0 else min(before)
+            if detail and abs(detail) > room:
+                past_room += 1
+            moves = {a - b for a, b in zip(after, before)}
+            if len(moves) != 1:
+                unequal += 1
+                continue
+            move = moves.pop()
+            if (move > 0 and move > 255 - max(before)) or (
+                move < 0 and -move > min(before)
+            ):
+                overshoot += 1
+        # The fixture really needs the limiter: unlimited, these would clip.
+        self.assertGreater(past_room, fixture.width * fixture.height // 4)
+        self.assertEqual(unequal, 0, f"{unequal} pixels moved unequally (a clamp)")
+        self.assertEqual(overshoot, 0, f"{overshoot} pixels moved past their room")
 
-        def delta(amount, detail):
-            step = math.floor(amount * abs(detail) + 0.5)
-            return step if detail >= 0 else -step
-
-        for strength in (1.0, 0.5, 0.25):
-            with self.subTest(strength=strength):
-                amount = 0.06 * strength
-                expected = bytes(
-                    max(0, min(255, v + delta(amount, v - b)))
-                    for v, b in zip(image.tobytes(), blurred.tobytes())
-                )
-                out = ac._pil_local_contrast(
-                    image, ac.validate({"local_contrast": strength})
-                )
-                self.assertEqual(out.tobytes(), expected)
+    def test_strength_zero_is_identity(self):
+        for fixture in (dark_textured_fixture(), near_extremes_fixture()):
+            out = ac._pil_local_contrast(fixture, ac.validate({"local_contrast": 0.0}))
+            self.assertEqual(out.tobytes(), fixture.tobytes())
 
 
 #: River's ceiling on PR #154: the share of channel samples the fallback
 #: may newly clip (see ``newly_clipped_fraction``) at these strengths.
 FALLBACK_CLIP_CEILING = 0.01
 CEILING_LEVELS = (0.3, 0.6, 1.0)
-TEST_TIFF = Path("~/Downloads/Test.tiff").expanduser()
 
 
 class FallbackClippingTests(unittest.TestCase):

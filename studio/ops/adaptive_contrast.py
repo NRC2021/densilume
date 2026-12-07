@@ -15,8 +15,9 @@ through the persistent filmscan-venv worker (``studio/venv_worker.py``);
 any failure falls back to an in-process large-radius unsharp on the
 luminance, and the panel labels which path runs — the fallback is
 never silent (issue #85: "The PIL fallback is labelled"). The fallback
-is deliberately gentle: its strength is capped so it clips about as
-little as CLAHE does (see :func:`_pil_local_contrast`). The two paths
+works at full strength but eases its push off smoothly as a pixel nears
+black or white, so it hardly clips (see :func:`_pil_local_contrast`).
+The two paths
 look different, so every render records the one it used
 (:data:`ENGINE_CLAHE` or :data:`ENGINE_FALLBACK`, through
 ``studio.ops.record_engine``): the panel note shows what the live
@@ -45,7 +46,7 @@ import math
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageFilter
+from PIL import Image, ImageChops, ImageFilter, ImageMath
 
 from ._engines import record_engine
 from ._schema import Param, check_params
@@ -76,15 +77,12 @@ _STRENGTH_SCALE = 90.0
 ENGINE_CLAHE = "cv2-clahe"
 ENGINE_FALLBACK = "pil-usm"
 
-#: The fallback's unsharp amount at ``local_contrast`` 1 (6 %); it
-#: scales linearly below that. River's cap (PR #154): at
-#: ``local_contrast`` 1, with every other param at its default, at most
-#: 1 % of a picture's channel samples may be newly clipped (definition in
-#: :func:`_pil_local_contrast`). The project's ``Test.tiff`` — a dark
-#: scan, half its pixels below luma 15, beside bright areas — measured
-#: 0.53 / 0.80 / 1.08 % at 4 / 6 / 8 %, so 6 % keeps a margin. It was
-#: 400 % per channel, which clipped 64.7 % of that file's samples.
-_FALLBACK_MAX_AMOUNT = 0.06
+#: The fallback's unsharp amount at ``local_contrast`` 1 (100 %); it
+#: scales linearly below that. It is not capped: the roll-off in
+#: :func:`_pil_local_contrast` keeps it from clipping instead (River's
+#: decision on PR #154, replacing a 6 % cap that left the slider almost
+#: without effect).
+_FALLBACK_AMOUNT = 1.0
 
 #: Per-pixel caps on the tone delta, indexed by the pixel's brightest
 #: (lift) or darkest (compression) channel: a channel may move up to 254
@@ -209,47 +207,98 @@ def _tone(image, p):
 
 
 def _pil_local_contrast(image, p):
-    """Labelled in-process fallback: a large-radius unsharp on luminance.
+    """Labelled in-process fallback: a large-radius unsharp on luminance,
+    easing off near black and white.
 
-    The sharpening delta is computed on the luma only (Pillow's ``L``,
-    ITU-R 601): ``amount * (L - blurred L)``, rounded to the nearest
-    level with halves away from zero, with the blur radius following
-    ``mask_size`` (:func:`mask_radius_px`). That same delta is
-    added to R, G and B, so the fallback changes brightness, never hue,
-    and a grey pixel (R == G == B) stays grey. It approximates the venv's
-    CLAHE on LAB L; it is not the same algorithm, and the UI labels it
-    (``FALLBACK_NOTE`` in ``studio/ui/tools/adaptive_contrast_panel.py``).
-    Parity between the paths is only claimed where both run the same
-    tone math (decision in ``tests/test_adaptive_contrast.py``).
+    The detail is measured on the luma only (Pillow's ``L``, ITU-R 601),
+    in float: ``d = amount * (L - blurred L)``, with ``amount`` =
+    :data:`_FALLBACK_AMOUNT` (1.0) times ``local_contrast`` and the blur
+    radius following ``mask_size`` (:func:`mask_radius_px`).
 
-    Strength: ``amount`` is :data:`_FALLBACK_MAX_AMOUNT` (6 %) times
-    ``local_contrast``. The cap is River's decision on PR #154: at
-    ``local_contrast`` 1 (other params at their defaults) at most 1 % of
-    the samples of the project's ``Test.tiff`` may be **newly clipped**,
-    where a newly clipped sample is a channel sample that is 0 or 255 in
-    the output but was not that same value in the op's input. A sample
-    already at 0 or 255 does not count, nor does one that stays put.
-    CLAHE measures 0.12 % there; the old 400 % per-channel unsharp
-    clipped 62.5 %, the capped luma one 0.80 %.
+    Roll-off (River's decision on PR #154): each pixel's push is eased
+    by the room it has before a channel clips. Where ``d > 0`` the room
+    is ``h = 255 - max(R, G, B)`` and ``d' = d * h / (h + d)``; where
+    ``d < 0`` it is ``h = min(R, G, B)`` and ``d' = d * h / (h - d)``
+    (``d' = 0`` when ``h`` is 0). So ``|d'| < h`` wherever ``d`` is not
+    0: the push shrinks smoothly as the pixel nears white or black, and
+    for one channel ``c + d * (255 - c) / (255 - c + d)`` still rises
+    with ``c``, so the limiter never inverts tonal order. The one
+    ``d'`` is added to R, G and B, rounded half up once and clamped to
+    0..255, so the fallback changes brightness, never hue, and a grey
+    pixel (R == G == B) stays grey. An ``"L"`` image is its own max and
+    min.
+
+    It approximates the venv's CLAHE on LAB L; it is not the same
+    algorithm (it is weaker), and the UI labels it (``FALLBACK_NOTE`` in
+    ``studio/ui/tools/adaptive_contrast_panel.py``). Parity between the
+    paths is only claimed where both run the same tone math (decision in
+    ``tests/test_adaptive_contrast.py``).
+
+    Clipping: River's ceiling is that at ``local_contrast`` 1 (other
+    params at their defaults) at most 1 % of the samples of the
+    project's ``Test.tiff`` may be **newly clipped**, where a newly
+    clipped sample is a channel sample that is 0 or 255 in the output
+    but was not that same value in the op's input. A sample already at
+    0 or 255 does not count, nor does one that stays put. The roll-off
+    keeps ``d'`` short of the clip; only the final rounding can land a
+    sample on 0 or 255. Measured there: 0.28 / 0.43 / 0.57 % newly
+    clipped at local contrast 0.3 / 0.6 / 1.0, and a mean change of
+    3.7 / 6.0 / 8.2 levels per channel (CLAHE: 0.05 / 0.06 / 0.12 %
+    newly clipped; the first version's 400 % per-channel unsharp
+    clipped 62.5 % at 1.0, and a 6 % cap tried after it changed the
+    picture by only 1.1 levels).
     """
     strength = p["local_contrast"]
     radius = mask_radius_px(image.size, p["mask_size"])
-    amount = _FALLBACK_MAX_AMOUNT * strength
+    amount = _FALLBACK_AMOUNT * strength
     work = image if image.mode in ("L", "RGB") else image.convert("RGB")
-    luma = work if work.mode == "L" else work.convert("L")
+    if work.mode == "L":
+        luma = work
+        bands = [work]
+        top = bottom = work
+    else:
+        luma = work.convert("L")
+        bands = list(work.split())
+        top = ImageChops.lighter(ImageChops.lighter(bands[0], bands[1]), bands[2])
+        bottom = ImageChops.darker(ImageChops.darker(bands[0], bands[1]), bands[2])
     blurred = luma.filter(ImageFilter.GaussianBlur(radius=radius))
-    table = [int(math.floor(amount * value + 0.5)) for value in range(256)]
-    # Two non-negative halves of the signed delta (8-bit bands cannot
-    # hold a sign); at most one of them is non-zero on any pixel.
-    lighten = ImageChops.subtract(luma, blurred).point(table)
-    darken = ImageChops.subtract(blurred, luma).point(table)
-    bands = [
-        ImageChops.subtract(ImageChops.add(band, lighten), darken)
-        for band in work.split()
+    detail = ImageMath.lambda_eval(
+        lambda a: amount * (a["y"] - a["m"]),
+        y=luma.convert("F"),
+        m=blurred.convert("F"),
+    )
+    # The eased push: up by d*h/(h+d) into the room above the brightest
+    # channel, down by |d|*h/(h+|d|) into the room below the darkest. At
+    # most one of the two terms is non-zero on a pixel; the max(..., 1)
+    # guards only the 0/0 case (d = 0 and h = 0), where both are 0.
+    eased = ImageMath.lambda_eval(
+        lambda a: (
+            a["max"](a["d"], 0.0)
+            * (255.0 - a["t"])
+            / a["max"](255.0 - a["t"] + a["max"](a["d"], 0.0), 1.0)
+            - a["max"](-a["d"], 0.0)
+            * a["b"]
+            / a["max"](a["b"] + a["max"](-a["d"], 0.0), 1.0)
+        ),
+        d=detail,
+        t=top.convert("F"),
+        b=bottom.convert("F"),
+    )
+    # Half-up rounding: clamped to 0..255 first, so +0.5 then F -> I
+    # truncates to the nearest level.
+    out = [
+        ImageMath.lambda_eval(
+            lambda a: a["min"](a["max"](a["c"] + a["e"], 0.0), 255.0) + 0.5,
+            c=band.convert("F"),
+            e=eased,
+        )
+        .convert("I")
+        .convert("L")
+        for band in bands
     ]
     if work.mode == "L":
-        return bands[0]
-    return Image.merge("RGB", bands)
+        return out[0]
+    return Image.merge("RGB", out)
 
 
 def _venv_apply(image, p):
