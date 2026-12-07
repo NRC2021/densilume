@@ -525,8 +525,20 @@ unaffected.
   `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues`, `Magentas`, `Custom 1`
   or `Custom 2`; choosing a range changes nothing by itself. For the
   chosen range:
-  - `Hue shift` (`Degrees; positive turns red toward yellow`), −180 to
-    180, turns the range's colours around the colour wheel.
+  - `Hue shift` (`Degrees; positive turns red toward yellow`) turns the
+    range's colours around the colour wheel. Its range follows `Range
+    width`: about ±34 degrees at the default 60, from about ±6 at 10 to
+    about ±103 at 180 (0.9 × 2 × width ÷ π). That stops just short of
+    the point where neighbouring colours inside the range would cross
+    over each other and a smooth gradient would break into bands.
+    Narrowing `Range width` pulls any shift beyond the new limit back to
+    it; widening it again does not restore the old value. A shift saved
+    past the limit (for example pasted from an older recipe) is shown
+    and applied at the limit. Two ranges that overlap still add up:
+    pushed toward each other (say `Reds` toward yellow and `Yellows`
+    toward red) or stacked on the same colours, they can still make
+    colours meet between them. That comes from combining ranges and is
+    expected, not a fault.
   - `Saturation` (`Percent; -100 turns the range grey`), −100 to 100:
     −100 turns the range grey at its own brightness, +100 doubles its
     colour (never pushing a channel past black or white).
