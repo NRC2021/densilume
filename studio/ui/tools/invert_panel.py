@@ -58,6 +58,8 @@ SINGLE_BAND_TOOLTIP = (
 )
 
 _CHANNELS = ("R", "G", "B")
+#: The op params the rows show (``auto_clip_pct`` is not a row).
+_VALUE_KEYS = ("base_rgb", "density_min", "density_max", "gamma")
 
 
 def _triple_row(title, subtitle, lower, upper, step, digits):
@@ -161,7 +163,9 @@ class InvertTool(Tool):
         ``edited`` is True when the params come from a recipe
         (``set_params``) rather than a measurement or the starting
         values: without a clip record those values are not Auto's, and
-        the Auto row must not claim they are.
+        the Auto row must not claim they are. Untouched starting values
+        reloaded from a recipe are not a hand edit either, so the row
+        does not claim one.
         """
         for spins, key in (
             (self.base_spins, "base_rgb"),
@@ -175,7 +179,10 @@ class InvertTool(Tool):
         if self._auto_clip_pct > 0.0:
             self._auto_edited = False
         elif edited:
-            self._auto_edited = True
+            defaults = self._kind_defaults()
+            self._auto_edited = any(
+                params[key] != defaults[key] for key in _VALUE_KEYS
+            )
         self._refresh_auto_subtitle()
 
     def _refresh_auto_subtitle(self):
@@ -211,6 +218,10 @@ class InvertTool(Tool):
                 return invert.suggest_params(self._source)
             except ValueError:
                 pass
+        return self._kind_defaults()
+
+    def _kind_defaults(self):
+        """The source kind's starting values (``negative-color``'s otherwise)."""
         kind = self._source_kind if self._source_kind else "negative-color"
         try:
             return invert.default_params(kind)

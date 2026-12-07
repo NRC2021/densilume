@@ -489,6 +489,28 @@ class PanelTests(_DisplayTestCase):
         )
         self.assertEqual(self.changes, [])
 
+    def test_reloaded_starting_values_do_not_claim_a_hand_edit(self):
+        # Switched on with no frame, the tool shows the generic starting
+        # values; nobody edited them, so reloading them (sidecar, undo,
+        # paste) must not say "Edited by hand".
+        from studio.ui.tools import invert_panel
+
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_IDLE_SUBTITLE
+        )
+        recipe = self.panel.get_recipe()
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.panel.set_recipe(recipe)
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_IDLE_SUBTITLE
+        )
+        # One changed value is a hand edit again.
+        self.tool.gamma_row.set_value(1.2)
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_EDITED_SUBTITLE
+        )
+
     def test_set_recipe_round_trips_and_emits_nothing(self):
         op = dict({"op": "invert", "v": 1}, **KNOWN)
         self.panel.set_recipe(Recipe(ops=[op]))
