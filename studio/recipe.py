@@ -380,12 +380,110 @@ def find_sidecar(image_path):
     return None
 
 
+#: Where a sidecar this build cannot read is kept (issue #144):
+#: ``<capture>`` + this, with ``{n}`` the first free 1, 2, …
+UNREADABLE_SUFFIX = ".densilume.unreadable-{n}.json"
+
+
+def unreadable_backup_path(capture_path):
+    """The first free ``<capture>.densilume.unreadable-<n>.json``."""
+    sidecar_path(capture_path)  # the same ValueError for a bad capture path
+    n = 1
+    while True:
+        candidate = Path(str(capture_path) + UNREADABLE_SUFFIX.format(n=n))
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
+def _is_unreadable(target):
+    """True when ``target`` is an existing file :func:`load` rejects."""
+    if not target.is_file():
+        return False
+    try:
+        load(target)
+        return False
+    except (OSError, ValueError, TypeError):
+        return True
+
+
+def _copy_to_backup(target, capture_path):
+    """Keep ``target``'s bytes at the first free backup path; return it.
+
+    A hard link first: atomic, no data copied, and the backup holds the
+    original file itself once :func:`save` replaces ``target``. Where
+    the folder cannot hold hard links (e.g. a FAT/exFAT scan drive), a
+    byte copy instead. Either way the backup name is created
+    exclusively, so an earlier backup is never overwritten, and a
+    half-written copy is removed. ``target`` itself is left in place.
+    Raises OSError when the bytes cannot be kept.
+    """
+    while True:
+        backup = unreadable_backup_path(capture_path)
+        try:
+            os.link(target, backup)
+            return backup
+        except FileExistsError:
+            continue  # created since the check: take the next number
+        except OSError:
+            pass  # no hard links here: copy the bytes below
+        data = target.read_bytes()
+        try:
+            handle = open(backup, "xb")
+        except FileExistsError:
+            continue
+        try:
+            with handle:
+                handle.write(data)
+        except BaseException:
+            backup.unlink(missing_ok=True)  # no half-written backup
+            raise
+        return backup
+
+
+def save_sidecar_with_backup(recipe, capture_path):
+    """Write ``recipe`` beside ``capture_path``; return ``(sidecar, backup)``.
+
+    A sidecar can fail :func:`load` because it was written by a NEWER
+    build (an op id or op version this one does not have) or was edited
+    by hand. Replacing it would destroy those settings (issue #144), so:
+
+    1. its bytes are first kept at the first free
+       ``<capture>.densilume.unreadable-<n>.json`` (``backup``, a hard
+       link or a byte copy); if they cannot be kept, including when the
+       file itself cannot be read, OSError is raised and nothing is
+       written;
+    2. the new sidecar is written atomically (:func:`save`). Only that
+       completed write replaces the original;
+    3. if the write fails, the backup is removed again and the error
+       re-raised: the original stays where it was, untouched, and a
+       retry does not pile up duplicate copies.
+
+    ``backup`` is None when there was nothing to keep (no sidecar, or
+    a readable one). The capture itself is never opened for writing.
+    """
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"save_sidecar needs a Recipe, got {recipe!r}")
+    target = sidecar_path(capture_path)
+    if not _is_unreadable(target):
+        return save(recipe, target), None
+    backup = _copy_to_backup(target, capture_path)
+    try:
+        save(recipe, target)
+    except BaseException:
+        backup.unlink(missing_ok=True)  # the original is still in place
+        raise
+    return target, backup
+
+
 def save_sidecar(recipe, capture_path):
     """Write ``recipe`` beside ``capture_path``; return the sidecar Path.
 
     A NEW ``.json`` file: the capture itself is never opened for writing.
+    An existing sidecar this build cannot read is kept, never destroyed
+    (:func:`save_sidecar_with_backup`, issue #144).
     """
-    return save(recipe, sidecar_path(capture_path))
+    return save_sidecar_with_backup(recipe, capture_path)[0]
 
 
 def load_sidecar(image_path):
