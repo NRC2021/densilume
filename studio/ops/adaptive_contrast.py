@@ -14,7 +14,9 @@ saturated colour never gains a clipped channel. Because it is spatial it declare
 through the persistent filmscan-venv worker (``studio/venv_worker.py``);
 any failure falls back to an in-process large-radius unsharp on the
 luminance, and the panel labels which path runs — the fallback is
-never silent (issue #85: "The PIL fallback is labelled"). The two paths
+never silent (issue #85: "The PIL fallback is labelled"). The fallback
+is deliberately gentle: its strength is capped so it clips about as
+little as CLAHE does (see :func:`_pil_local_contrast`). The two paths
 look different, so every render records the one it used
 (:data:`ENGINE_CLAHE` or :data:`ENGINE_FALLBACK`, through
 ``studio.ops.record_engine``): the panel note shows what the live
@@ -74,9 +76,15 @@ _STRENGTH_SCALE = 90.0
 ENGINE_CLAHE = "cv2-clahe"
 ENGINE_FALLBACK = "pil-usm"
 
-#: The fallback's unsharp amount at ``local_contrast`` 1 (400 %); it
-#: scales linearly below that.
-_FALLBACK_MAX_AMOUNT = 4.0
+#: The fallback's unsharp amount at ``local_contrast`` 1 (6 %); it
+#: scales linearly below that. River's cap (PR #154): at
+#: ``local_contrast`` 1, with every other param at its default, at most
+#: 1 % of a picture's channel samples may be newly clipped (definition in
+#: :func:`_pil_local_contrast`). The project's ``Test.tiff`` — a dark
+#: scan, half its pixels below luma 15, beside bright areas — measured
+#: 0.53 / 0.80 / 1.08 % at 4 / 6 / 8 %, so 6 % keeps a margin. It was
+#: 400 % per channel, which clipped 64.7 % of that file's samples.
+_FALLBACK_MAX_AMOUNT = 0.06
 
 #: Per-pixel caps on the tone delta, indexed by the pixel's brightest
 #: (lift) or darkest (compression) channel: a channel may move up to 254
@@ -201,30 +209,47 @@ def _tone(image, p):
 
 
 def _pil_local_contrast(image, p):
-    """Labelled in-process fallback: a large-radius unsharp mask.
+    """Labelled in-process fallback: a large-radius unsharp on luminance.
 
-    It runs on each RGB channel (an ``L`` image has only one), not on
-    luminance alone, so it can shift colour slightly where the venv's
-    CLAHE on LAB L would not. It approximates that CLAHE; it is not the
-    same algorithm, and the UI labels it (``FALLBACK_NOTE`` in
-    ``studio/ui/tools/adaptive_contrast_panel.py``). Parity between the
-    paths is only claimed where both run the same tone math (decision
-    in ``tests/test_adaptive_contrast.py``).
+    The sharpening delta is computed on the luma only (Pillow's ``L``,
+    ITU-R 601): ``amount * (L - blurred L)``, rounded to the nearest
+    level with halves away from zero, with the blur radius following
+    ``mask_size`` (:func:`mask_radius_px`). That same delta is
+    added to R, G and B, so the fallback changes brightness, never hue,
+    and a grey pixel (R == G == B) stays grey. It approximates the venv's
+    CLAHE on LAB L; it is not the same algorithm, and the UI labels it
+    (``FALLBACK_NOTE`` in ``studio/ui/tools/adaptive_contrast_panel.py``).
+    Parity between the paths is only claimed where both run the same
+    tone math (decision in ``tests/test_adaptive_contrast.py``).
 
-    The amount scales linearly up to :data:`_FALLBACK_MAX_AMOUNT` (400 %)
-    at ``local_contrast`` 1.
+    Strength: ``amount`` is :data:`_FALLBACK_MAX_AMOUNT` (6 %) times
+    ``local_contrast``. The cap is River's decision on PR #154: at
+    ``local_contrast`` 1 (other params at their defaults) at most 1 % of
+    the samples of the project's ``Test.tiff`` may be **newly clipped**,
+    where a newly clipped sample is a channel sample that is 0 or 255 in
+    the output but was not that same value in the op's input. A sample
+    already at 0 or 255 does not count, nor does one that stays put.
+    CLAHE measures 0.12 % there; the old 400 % per-channel unsharp
+    clipped 62.5 %, the capped luma one 0.80 %.
     """
     strength = p["local_contrast"]
     radius = mask_radius_px(image.size, p["mask_size"])
     amount = _FALLBACK_MAX_AMOUNT * strength
     work = image if image.mode in ("L", "RGB") else image.convert("RGB")
-    return work.filter(
-        ImageFilter.UnsharpMask(
-            radius=radius,
-            percent=int(round(amount * 100.0)),
-            threshold=0,
-        )
-    )
+    luma = work if work.mode == "L" else work.convert("L")
+    blurred = luma.filter(ImageFilter.GaussianBlur(radius=radius))
+    table = [int(math.floor(amount * value + 0.5)) for value in range(256)]
+    # Two non-negative halves of the signed delta (8-bit bands cannot
+    # hold a sign); at most one of them is non-zero on any pixel.
+    lighten = ImageChops.subtract(luma, blurred).point(table)
+    darken = ImageChops.subtract(blurred, luma).point(table)
+    bands = [
+        ImageChops.subtract(ImageChops.add(band, lighten), darken)
+        for band in work.split()
+    ]
+    if work.mode == "L":
+        return bands[0]
+    return Image.merge("RGB", bands)
 
 
 def _venv_apply(image, p):

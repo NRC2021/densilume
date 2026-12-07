@@ -17,12 +17,20 @@ fixtures is 1; the tolerance keeps one level of headroom. The local
 claim: the venv runs CLAHE, the fallback runs an unsharp — two
 different algorithms, and the UI labels which one ran.
 
+Fallback clipping ceiling, stated (River, PR #154): the fallback works
+on luminance only and newly clips at most ``FALLBACK_CLIP_CEILING``
+(1 %) of channel samples at local contrast 0.3, 0.6 and 1.0 — on a
+generated dark textured scene everywhere, and on a copy of
+``~/Downloads/Test.tiff`` where that file exists. "Newly clipped" is
+defined in ``newly_clipped_fraction``.
+
 Run from the repo root:
 
     python3 -m unittest tests.test_adaptive_contrast -v
 """
 
 import hashlib
+import math
 import random
 import shutil
 import sys
@@ -122,6 +130,82 @@ def noise_fixture(size=(96, 72), seed=7):
 def max_channel_diff(left, right):
     """Largest per-sample difference between two same-sized images."""
     return max(abs(a - b) for a, b in zip(left.tobytes(), right.tobytes()))
+
+
+def rgb_pixels(image):
+    """An RGB image's pixels as (r, g, b) tuples, in row order."""
+    data = image.tobytes()
+    return list(zip(data[0::3], data[1::3], data[2::3]))
+
+
+def newly_clipped_fraction(before, after):
+    """The share of channel samples an op NEWLY clipped (PR #154).
+
+    A channel sample is newly clipped when it is 0 or 255 in ``after``
+    but was not that same value in ``before`` (the op's input). A sample
+    already at 0 or 255 does not count, nor does one that stays put.
+    Both images must have the same mode and size.
+    """
+    if before.mode != after.mode or before.size != after.size:
+        raise ValueError("newly_clipped_fraction needs same-shaped images")
+    old = before.tobytes()
+    new = after.tobytes()
+    newly = sum(
+        1
+        for was, now in zip(old, new)
+        if (now == 0 and was != 0) or (now == 255 and was != 255)
+    )
+    return newly / len(old)
+
+
+def dark_textured_fixture(size=(240, 160), seed=85):
+    """A dark, textured colour scene with bright textured objects.
+
+    Built like the project's ``Test.tiff``, the hard case for a
+    large-radius unsharp: most of the frame is dark (luma about 16 to
+    32), beside bright patches, so a darkening halo pushes near-black
+    samples onto 0. Seeded grain and no file, so CI runs it. Every
+    sample is within 2..252: nothing starts clipped.
+    """
+    width, height = size
+    rng = random.Random(seed)
+    patches = ((30, 25, 90, 70), (140, 40, 210, 120), (60, 100, 110, 150))
+    image = Image.new("RGB", size)
+    px = image.load()
+    for y in range(height):
+        for x in range(width):
+            if any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in patches):
+                value = 205 + 25 * math.sin(x / 5.0) * math.cos(y / 7.0)
+                value += rng.randint(-8, 8)
+            else:
+                value = 24 + 8 * math.sin(x / 11.0 + y / 13.0) + rng.randint(-8, 8)
+            tint = (6, 0, -6) if (x // 20 + y // 20) % 2 else (-6, 0, 6)
+            px[x, y] = tuple(
+                max(2, min(252, int(round(value + shift)))) for shift in tint
+            )
+    return image
+
+
+def grey_and_colour_fixture(size=(160, 120)):
+    """A grey gradient with saturated red, green and blue blocks on it.
+
+    Every pixel outside the blocks is grey (R == G == B), and many sit
+    right beside a block: a per-channel unsharp tints exactly those.
+    """
+    width, height = size
+    image = Image.new("RGB", size)
+    px = image.load()
+    for y in range(height):
+        for x in range(width):
+            value = 40 + (175 * x) // (width - 1)
+            px[x, y] = (value, value, value)
+    draw = ImageDraw.Draw(image)
+    colours = ((220, 30, 30), (30, 200, 40), (40, 50, 220))
+    for row, top in enumerate(range(6, height - 12, 24)):
+        for column, left in enumerate(range(6, width - 12, 24)):
+            fill = colours[(row + column) % 3]
+            draw.rectangle([left, top, left + 11, top + 11], fill=fill)
+    return image
 
 
 class OpContractTests(unittest.TestCase):
@@ -500,18 +584,119 @@ class SaturatedColourTests(unittest.TestCase):
 
 
 class FallbackAmountTests(unittest.TestCase):
-    """Review finding 4: the fallback unsharp tops out at 400 %."""
+    """The fallback's amount: 6 % at full strength, linear below it.
 
-    def test_amount_scales_to_four_at_full_strength(self):
-        self.assertEqual(ac._FALLBACK_MAX_AMOUNT, 4.0)
-        for strength, percent in ((1.0, 400), (0.5, 200), (0.25, 100)):
-            with self.subTest(strength=strength), mock.patch.object(
-                ac.ImageFilter, "UnsharpMask", wraps=ac.ImageFilter.UnsharpMask
-            ) as usm:
-                ac._pil_local_contrast(
-                    tone_fixture(), ac.validate({"local_contrast": strength})
+    River's cap on PR #154 (it was 400 % per channel, review finding 4).
+    """
+
+    def test_amount_is_capped_at_six_percent(self):
+        self.assertEqual(ac._FALLBACK_MAX_AMOUNT, 0.06)
+
+    def test_delta_is_the_scaled_luma_detail(self):
+        """Each output value is ``v + round(0.06 * s * (v - blurred v))``,
+        rounded to the nearest level with halves away from zero."""
+        image = tone_fixture().convert("L")
+        params = ac.validate({"local_contrast": 1.0})
+        radius = ac.mask_radius_px(image.size, params["mask_size"])
+        blurred = image.filter(ac.ImageFilter.GaussianBlur(radius=radius))
+
+        def delta(amount, detail):
+            step = math.floor(amount * abs(detail) + 0.5)
+            return step if detail >= 0 else -step
+
+        for strength in (1.0, 0.5, 0.25):
+            with self.subTest(strength=strength):
+                amount = 0.06 * strength
+                expected = bytes(
+                    max(0, min(255, v + delta(amount, v - b)))
+                    for v, b in zip(image.tobytes(), blurred.tobytes())
                 )
-                self.assertEqual(usm.call_args.kwargs["percent"], percent)
+                out = ac._pil_local_contrast(
+                    image, ac.validate({"local_contrast": strength})
+                )
+                self.assertEqual(out.tobytes(), expected)
+
+
+#: River's ceiling on PR #154: the share of channel samples the fallback
+#: may newly clip (see ``newly_clipped_fraction``) at these strengths.
+FALLBACK_CLIP_CEILING = 0.01
+CEILING_LEVELS = (0.3, 0.6, 1.0)
+TEST_TIFF = Path("~/Downloads/Test.tiff").expanduser()
+
+
+class FallbackClippingTests(unittest.TestCase):
+    """River's decision on PR #154: the fallback works on luminance only,
+    and its strength is capped so it newly clips at most 1 % of samples.
+
+    Every other param stays at its default, so the fallback is measured
+    on its own: a tone lift or compression first would move samples away
+    from 0 and 255 and hide its clipping.
+    """
+
+    def _fallback(self, image, level):
+        with _failing_worker():
+            return ac.apply_pil(image, {"local_contrast": level})
+
+    def _assert_ceiling(self, image):
+        for level in CEILING_LEVELS:
+            with self.subTest(local_contrast=level):
+                fraction = newly_clipped_fraction(image, self._fallback(image, level))
+                self.assertLessEqual(
+                    fraction,
+                    FALLBACK_CLIP_CEILING,
+                    f"local contrast {level}: {fraction:.2%} of samples newly "
+                    f"clipped (ceiling {FALLBACK_CLIP_CEILING:.0%})",
+                )
+
+    def test_newly_clipped_counts_only_new_clips(self):
+        before = Image.new("L", (4, 1))
+        before.putdata([0, 255, 1, 254])
+        after = Image.new("L", (4, 1))
+        after.putdata([0, 255, 0, 255])
+        self.assertEqual(newly_clipped_fraction(before, before), 0.0)
+        self.assertEqual(newly_clipped_fraction(before, after), 0.5)
+
+    def test_synthetic_texture_stays_under_the_ceiling(self):
+        fixture = dark_textured_fixture()
+        before = fixture.tobytes()
+        self._assert_ceiling(fixture)
+        self.assertEqual(fixture.tobytes(), before)
+
+    @unittest.skipUnless(TEST_TIFF.exists(), "~/Downloads/Test.tiff not present")
+    def test_test_tiff_stays_under_the_ceiling(self):
+        tmp = Path(tempfile.mkdtemp(prefix="ac-test-tiff-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        copy = tmp / "Test.tiff"
+        shutil.copyfile(TEST_TIFF, copy)
+        with Image.open(copy) as handle:
+            image = handle.convert("RGB")
+        self._assert_ceiling(image)
+
+    def test_fallback_keeps_grey_pixels_grey(self):
+        fixture = grey_and_colour_fixture()
+        grey = [i for i, (r, g, b) in enumerate(rgb_pixels(fixture)) if r == g == b]
+        self.assertGreater(len(grey), fixture.width * fixture.height // 2)
+        for level in CEILING_LEVELS:
+            with self.subTest(local_contrast=level):
+                out = self._fallback(fixture, level)
+                self.assertNotEqual(out.tobytes(), fixture.tobytes())
+                pixels = rgb_pixels(out)
+                tinted = [i for i in grey if len(set(pixels[i])) != 1]
+                self.assertEqual(
+                    len(tinted), 0, f"{len(tinted)} grey pixels gained colour"
+                )
+
+    def test_one_luma_delta_moves_all_three_channels(self):
+        """Wherever no channel hit 0 or 255, R, G and B moved equally."""
+        fixture = grey_and_colour_fixture()
+        out = self._fallback(fixture, 1.0)
+        unequal = 0
+        for before, after in zip(rgb_pixels(fixture), rgb_pixels(out)):
+            if 0 in after or 255 in after:
+                continue
+            if len({a - b for a, b in zip(after, before)}) != 1:
+                unequal += 1
+        self.assertEqual(unequal, 0, f"{unequal} pixels moved unequally")
 
 
 def _failing_worker():
