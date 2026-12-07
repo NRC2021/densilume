@@ -23,23 +23,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (the worker's first version used a pixel radius, which covered a
   five times larger share of the picture in the preview). Optional
   `local_contrast` runs CLAHE on LAB L in the filmscan venv through the
-  persistent worker, with a labelled in-process PIL fallback (a per-channel
-  unsharp, at most 400 %). Every render records the engine it used
+  persistent worker, with a labelled in-process PIL fallback. The CLAHE
+  path keeps grey pixels grey: its LAB round trip had left them a level
+  off in one channel, so a B&W picture gained faint colour (PR #154
+  probe). The fallback is a large-radius unsharp on luminance only (one
+  delta for R, G and B, so greys stay grey), capped at 6 % at full
+  strength: at local contrast 1 it newly clips 0.80 % of the project's
+  `Test.tiff` samples, against 62.5 % for the first version's 400 %
+  per-channel unsharp (River's decision on PR #154: at most 1 %). Every
+  render records the engine it used
   (`cv2-clahe` or `pil-usm`, `studio.ops.recording_engines`): the panel
   note follows what each live preview really ran, `render_file` returns
   it as `engines` and writes it into the TIFF description, a raw
   archive's fingerprint records it, and a re-render from an archive
-  that used a different engine says so in its save toast (PR #154
-  review, option 3). An Edit-pane save that succeeds with a note now
-  shows it: `Saved {render_name} and its settings. {message}`. `Auto` (decision P3) writes explicit
+  that used a different engine says so in its save toast, after the
+  dash of `Saved {render_name} and its settings — {message}` (PR #154
+  review, option 3). `Auto` (decision P3) writes explicit
   values from the preview's luma percentiles; nothing is analysed at
   render time. Panel tool `Adaptive contrast` in the Preview window and
   the Edit pane; the Guide's `local contrast` step now focuses it. In
   the Preview window it is previewed and saved but not applied by scans
   yet (PAR-30, #88). Started by a worker agent (model
-  mimo-v2.6-flash), finished here. 49 tests in
+  mimo-v2.6-flash), finished here. 57 tests in
   `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
-  both paths apply). Documented in `docs/USER_MANUAL.md`.
+  both paths apply; the fallback's 1 % newly-clipped ceiling on a
+  generated scene, and on `Test.tiff` where present). Documented in
+  `docs/USER_MANUAL.md`.
 
 - **Global colour: colour balance by tonal range, saturation and
   vibrance** (GitHub #82, PAR-15). Two new ops, both version 1, both
