@@ -18,12 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   highlights each take cyan–red, magenta–green and yellow–blue offsets
   (−100..100) over smooth luminance windows (`(1 − t)²`, `4t(1 − t)`,
   `t²`), so a full shadow shift leaves white untouched; `preserve
-  luminosity` (default on) projects each shift onto the Rec.601
-  constant-luminance plane, then hands any brightness the 0..255 clamp
-  cut off back to the channels with room, so pure black and white stay
-  put and every pixel keeps its brightness within rounding (the first
-  draft lost it exactly where the shadow and highlight windows are
-  strongest; fixed in the PR #153 review). `saturation`: each pixel's colour scales around
+  luminosity` (default on) takes each shift's Rec.601 brightness out
+  along the grey axis, `d − (w·d)(1, 1, 1)`, so the shift keeps its
+  own hue and an equal push on all three axes changes nothing, then
+  hands any brightness the 0..255 clamp cut off back to the channels
+  with room, so pure black and white stay put and every pixel keeps
+  its brightness within rounding (the first draft lost it exactly where
+  the shadow and highlight windows are strongest, fixed in the PR #153
+  review; it also removed the brightness along the luma weights
+  themselves, which tinted the result, so a neutral push turned grey 50
+  purple, fixed in the PR #153 probe). `saturation`: each pixel's colour scales around
   its own Rec.601 brightness by `k = 1 + saturation + vibrance × (1 −
   S)` (S its HSV saturation), capped so no channel clips, so brightness
   and hue are kept and neutral greys stay exactly grey. Saturation −1
@@ -35,13 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   balance` (three cards, nine sliders and `Preserve luminosity`) and
   `Saturation`/`Vibrance`, in the Preview window and the Edit pane; on
   a greyscale file in the Edit pane both are greyed out, with a tooltip
-  saying why. A dragged colour-balance slider stores the whole number
+  saying why, and the live preview renders the file's own grey channel,
+  so a pasted colour balance no longer shows a cast that the saved file
+  does not have. A dragged colour-balance slider stores the whole number
   its label shows, so dragging back to 0 turns the offset off. The Guide's `Adjust the colour` step now focuses them
   (it pointed at a placeholder op id). In the Preview window they show
   in the live preview and are saved by `Save Settings to Capture`, but
   scans from that window do not apply them yet (PAR-30, #88), and the
   toasts say so. The op and panel work was started by a worker agent
-  (model mimo-v2.6-flash) and finished here. 42 tests in
+  (model mimo-v2.6-flash) and finished here. 46 tests in
   `tests/test_color_ops.py`, which now also imports cleanly without
   GTK (the venv test run). Documented in `docs/USER_MANUAL.md`.
 

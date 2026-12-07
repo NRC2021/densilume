@@ -1046,6 +1046,82 @@ class SingleBandLockTests(_DisplayTestCase):
             self.assertFalse(page._panel.tools[op_id].rows[0].get_sensitive())
         self.assertEqual(grey.read_bytes(), before)
 
+    def _loaded_page(self, path):
+        """An EditPage with ``path`` open and its base image loaded."""
+        import time
+
+        from gi.repository import GLib
+
+        from studio.ui.edit_page import EditPage
+
+        page = EditPage(presets_dir=Path(path).parent / "presets")
+        page.open_files([str(path)])
+        doc = page._docs[str(path)]
+        loop = GLib.MainContext.default()
+        deadline = time.monotonic() + 15
+        while doc["base"] is None and time.monotonic() < deadline:
+            loop.iteration(False)
+        self.assertIsNotNone(doc["base"], f"{path} never loaded")
+        return page
+
+    def test_a_grey_file_previews_as_the_grey_it_saves(self):
+        """PR #153 probe: a colour balance pasted onto a grey file showed
+        a cast in the live preview while the saved file stayed grey. The
+        live render now gets the file's own "L" image, so the preview
+        equals the saved pixels; the canvas base stays RGB for display.
+        """
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        grey = tmp / "bw.tiff"
+        Image.linear_gradient("L").resize((32, 24)).save(grey)
+        before = grey.read_bytes()
+        page = self._loaded_page(grey)
+        doc = page._docs[str(grey)]
+        self.assertEqual(doc["base"].mode, "RGB")
+        recipe = Recipe(
+            ops=[
+                {
+                    "op": "color_balance",
+                    "v": 1,
+                    "shadows": [100, -60, 40],
+                    "midtones": [50, 0, -50],
+                    "highlights": [0, 0, 0],
+                    "preserve_luminosity": False,
+                },
+                {"op": "saturation", "v": 1, "saturation": 0.8, "vibrance": 0.5},
+            ]
+        )
+        requests = []
+        page._live.request = lambda image, sent: requests.append((image, sent))
+        self.assertTrue(page.commit_recipe(recipe))
+        self.assertEqual(len(requests), 1)
+        image, sent = requests[0]
+        self.assertEqual(image.mode, "L")
+        with Image.open(grey) as source:
+            self.assertEqual(image.tobytes(), source.tobytes())
+        self.assertIn("color_balance", [op["op"] for op in sent.ops])
+        live = render_module.render_proxy(image, sent)
+        out = tmp / "bw_saved.tiff"
+        result = render_module.render_file(str(grey), sent, str(out))
+        self.assertTrue(result["success"], result)
+        with Image.open(out) as saved:
+            self.assertEqual(live.mode, saved.mode)
+            self.assertEqual(live.tobytes(), saved.tobytes())
+        self.assertEqual(grey.read_bytes(), before)
+
+    def test_a_colour_file_still_previews_as_rgb(self):
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        colour = tmp / "colour.tiff"
+        scene_rgb().save(colour)
+        page = self._loaded_page(colour)
+        requests = []
+        page._live.request = lambda image, sent: requests.append(image)
+        page._request_render()
+        self.assertEqual([image.mode for image in requests], ["RGB"])
+        self.assertIs(requests[0], page._docs[str(colour)]["base"])
+
+
 class GuideColourStepTests(unittest.TestCase):
     """The Guide's colour step points at the real colour ops."""
 
