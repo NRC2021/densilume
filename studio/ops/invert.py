@@ -232,10 +232,15 @@ def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
     if image.width == 0 or image.height == 0:
         raise ValueError("suggest_params needs a non-empty image")
     rgb = image if image.mode in ("L", "RGB") else image.convert("RGB")
-    bands = [rgb] * 3 if rgb.mode == "L" else list(rgb.split())
+    # One histogram() call for the whole image: 768 bins for RGB
+    # (R, G, B concatenated), 256 for L; sliced per channel below
+    # (PR #155 review) instead of one call per band.
+    counts = rgb.histogram()
+    bands = [counts[:256]] * 3 if rgb.mode == "L" else [
+        counts[channel * 256:(channel + 1) * 256] for channel in range(3)
+    ]
     base, low, high = [], [], []
-    for band in bands:
-        histogram = band.histogram()[:256]
+    for histogram in bands:
         clearest = max(1, _percentile(histogram, 1.0 - clip / 100.0))
         densest = max(0.5, _percentile(histogram, clip / 100.0))
         density = -math.log10(min(1.0, densest / clearest))
