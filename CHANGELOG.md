@@ -474,6 +474,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Auto tone measures what it promises** (GitHub #79 probe fixes). A
+  channel with no tone range of its own (a flat colour) is left alone
+  at full range with gamma 1.0 instead of getting a two-level window —
+  a blank crop can no longer posterise the scan its settings later
+  grade — and a single-colour or pure black-and-white image reports
+  `Auto tone found nothing to change in this image` and writes
+  nothing, leaving existing settings alone. The measurement now runs
+  at full resolution (the 1200 px copy clipped 0.7–0.9 % per end of
+  the saved file against the promised 0.1 %) on a worker thread, so
+  the interface never pauses while it measures; a run whose image or
+  settings changed meanwhile is dropped with an honest note instead of
+  overwriting them. The manual's mid-gamma wording now says which
+  estimate is clamped to which range. (`tests/test_auto.py`) (#79)
 - **A settings file this version cannot read is kept, never overwritten**
   (GitHub #144). `recipe.load` rejects an op id or an op version this
   build does not have, so a sidecar written by a newer build (or edited
