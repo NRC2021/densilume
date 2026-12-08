@@ -148,6 +148,66 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(settings.get("guide_dismissed"), False)
         self.assertEqual(settings.get("queue_mode"), "convert")
 
+    def test_adjust_mode_defaults_to_expert_and_survives_a_restart(self):
+        """Issue #87: the Beginner/Expert mode is a DEFAULTS key that persists."""
+        self.assertEqual(DEFAULTS["adjust_mode"], "expert")
+        settings = Settings(path=self.path)
+        self.assertEqual(settings.get("adjust_mode"), "expert")
+        settings.set("adjust_mode", "beginner")
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
+
+    def test_listeners_hear_set_and_update(self):
+        """listen() reports each changed key after it is stored (issue #87)."""
+        settings = Settings(path=self.path)
+        heard = []
+        settings.listen(lambda key, value: heard.append((key, value)))
+        settings.set("adjust_mode", "beginner")
+        settings.update({"queue_mode": "scan", "guide_dismissed": True})
+        self.assertEqual(
+            heard,
+            [
+                ("adjust_mode", "beginner"),
+                ("queue_mode", "scan"),
+                ("guide_dismissed", True),
+            ],
+        )
+
+    def test_unlisten_stops_the_callbacks(self):
+        """unlisten() drops the listener; dropping it twice is no error."""
+        settings = Settings(path=self.path)
+        heard = []
+        listener = settings.listen(lambda key, _value: heard.append(key))
+        settings.set("adjust_mode", "beginner")
+        settings.unlisten(listener)
+        settings.set("adjust_mode", "expert")
+        settings.unlisten(listener)
+        self.assertEqual(heard, ["adjust_mode"])
+
+    def test_load_never_notifies(self):
+        """Reading the file back is not a change anyone made."""
+        settings = Settings(path=self.path)
+        settings.set("adjust_mode", "beginner")
+        heard = []
+        reopened = Settings(path=self.path)
+        reopened.listen(lambda key, _value: heard.append(key))
+        reopened.load()
+        self.assertEqual(heard, [])
+        self.assertEqual(reopened.get("adjust_mode"), "beginner")
+
+    def test_a_raising_listener_cannot_block_a_save(self):
+        """One bad view never stops the write or the other listeners."""
+        settings = Settings(path=self.path)
+
+        def bad(_key, _value):
+            raise RuntimeError("a view must never break persistence")
+
+        settings.listen(bad)
+        heard = []
+        settings.listen(lambda key, _value: heard.append(key))
+        settings.set("adjust_mode", "beginner")
+        self.assertEqual(heard, ["adjust_mode"])
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
+
     def test_default_path_is_the_documented_location(self):
         """The issue's required location: ~/.config/densilume/."""
         self.assertEqual(
@@ -311,6 +371,20 @@ class SettingsGuiWiringTests(unittest.TestCase):
         export = window._pages["export"]
         self.assertEqual(getattr(export, "_output_dir", None), str(destination))
         self.assertEqual(export._output_label.get_text(), str(destination))
+
+    def test_adjustments_mode_survives_a_restart(self):
+        """Issue #87: the Edit pane's Beginner toggle is restored on restart."""
+        first = self.make_window()
+        panel = first._pages["edit"]._panel
+        self.assertEqual(panel.get_mode(), "expert")
+        panel.mode_buttons["beginner"].set_active(True)
+        self.assertEqual(self.on_disk()["adjust_mode"], "beginner")
+
+        second = self.make_window()  # fresh window, same settings file
+        panel2 = second._pages["edit"]._panel
+        self.assertEqual(panel2.get_mode(), "beginner")
+        self.assertTrue(panel2.mode_buttons["beginner"].get_active())
+        self.assertFalse(panel2.tools["curves"].card.get_visible())
 
     def test_library_directory_is_remembered(self):
         """The Library page reopens at the last browsed directory."""

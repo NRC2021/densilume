@@ -11,6 +11,7 @@ from ._common import Tool, set_accessible_label  # noqa: E402
 
 class GrainTool(Tool):
     OP_ID = "grain"
+    NUMERIC_CONTROLS = {"strength": ("row",)}
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
