@@ -13,7 +13,8 @@ The Levels card of the reusable AdjustmentPanel:
   ``G`` or ``B`` reveals that channel's own rows (``Red levels`` …)
   with a ``Use master levels`` checkbox — unticking it (or editing the
   rows) creates the per-channel override, ticking it clears it back to
-  the master values.
+  the master values, and so does each row's ``Reset to default`` button
+  (issue #87).
 
 Every edit path funnels through ``_params()``: the master triple plus
 any explicit ``r``/``g``/``b`` overrides, or ``None`` when nothing is
@@ -147,6 +148,8 @@ class LevelsTool(Tool):
 
         # --- per-channel rows, revealed for R/G/B views (issue #77) -------
         self.channel_rows = {}
+        #: each per-channel row -> its channel view ("red"/"green"/"blue")
+        self._channel_row_view = {}
         channel_sections = []
         for _op_key, view in CHANNEL_PAIRS:
             name = CHANNEL_NAMES[view]
@@ -159,6 +162,7 @@ class LevelsTool(Tool):
             row_handler = self._make_channel_row_handler(view)
             for row in (black, mid, white):
                 row.connect("notify::value", row_handler)
+                self._channel_row_view[row] = view
             use_master = Gtk.CheckButton(label="Use master levels")
             use_master.set_tooltip_text(
                 f"Let {name} follow the master black / mid / white "
@@ -262,6 +266,58 @@ class LevelsTool(Tool):
         if (black, mid, white) == (0, 1.0, 255) and len(params) == 3:
             return None
         return params
+
+    # --- issue #87: the per-channel rows are numeric controls too ----------
+
+    def numeric_controls(self):
+        """Add the per-channel rows under their ``r``/``g``/``b`` keys.
+
+        Those params are deliberately absent from the op's ``PARAMS``
+        (``studio/ops/levels.py``: ``None`` is their valid "follow the
+        master" default), so no automatic row covers them — they are
+        this tool's own rows (issue #77). Registering them here brings
+        them under Expert mode's numeric-entry and reset checks (issue
+        #87 probe: "every number field has a reset").
+        """
+        controls = super().numeric_controls()
+        for op_key, view in CHANNEL_PAIRS:
+            entry = self.channel_rows[view]
+            controls[op_key] = [entry["black"], entry["mid"], entry["white"]]
+        return controls
+
+    def _add_control_reset(self, row, action=None):
+        """A per-channel row's reset puts its CHANNEL back on the master.
+
+        A channel's default is to follow the master levels, so the
+        button clears that channel's override (as ``Use master levels``
+        does) instead of dropping one value to identity — which would
+        show a change the user never asked for whenever the master is
+        not the identity triple. One "changed", or none when the
+        channel is already on the master.
+        """
+        view = self._channel_row_view.get(row)
+        if view is not None:
+            action = self._make_channel_reset_handler(view)
+        super()._add_control_reset(row, action)
+        if view is not None:
+            set_accessible_label(
+                self.control_reset_buttons[row],
+                f"Reset {CHANNEL_NAMES[view]} levels to default",
+            )
+
+    def _make_channel_reset_handler(self, view):
+        def handler(_button):
+            if self._loading:
+                return
+            levels = self.histogram.get_channel_levels()
+            if levels.get(view) is None:
+                return          # already on the master: nothing to change
+            levels[view] = None
+            self.histogram.set_channel_levels(levels)
+            self._sync_rows()
+            self._emit()
+
+        return handler
 
     # --- row <-> widget sync ---------------------------------------------
 

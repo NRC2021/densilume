@@ -67,6 +67,7 @@ class Settings:
     def __init__(self, path=None):
         self.path = Path(path) if path else SETTINGS_PATH
         self._data = {}
+        self._listeners = []
         self.load()
 
     # -- persistence ---------------------------------------------------------
@@ -106,12 +107,49 @@ class Settings:
         self._data[key] = value
         if save:
             self.save()
+        self._notify((key,))
         return value
 
     def update(self, mapping):
         """Store several settings at once with a single disk write."""
         self._data.update(mapping)
         self.save()
+        self._notify(tuple(mapping))
+
+    # -- change notification --------------------------------------------------
+
+    def listen(self, callback):
+        """Register ``callback(key, value)`` for every later change.
+
+        The callback runs after the value is stored and saved, once per
+        changed key (``set``) or once per key of an ``update``). It is how
+        two views of one setting — the Preview window's and the Edit
+        pane's Beginner/Expert mode (issue #87) — stay in step: the mode
+        is ONE setting, so whichever panel writes it, the other hears it
+        here. :meth:`load` never notifies.
+
+        Returns ``callback``, so registering can be written inline.
+        Listener errors are swallowed: a view must never be able to keep
+        a setting from being saved.
+        """
+        if callback not in self._listeners:
+            self._listeners.append(callback)
+        return callback
+
+    def unlisten(self, callback):
+        """Drop a listener :meth:`listen` registered (no error when absent)."""
+        try:
+            self._listeners.remove(callback)
+        except ValueError:
+            pass
+
+    def _notify(self, keys):
+        for callback in list(self._listeners):
+            for key in keys:
+                try:
+                    callback(key, self._data.get(key))
+                except Exception:
+                    pass
 
     def reserve_batch_index(self, name) -> int:
         """Reserve the next output index for the named batch (issue #105).

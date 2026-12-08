@@ -20,7 +20,9 @@ automatic numeric rows and reset buttons ``Tool.setup_expert_controls``
 adds (see ``studio/ui/tools/_common.py``). The mode is a view setting:
 switching it never emits "changed" and never alters ``get_recipe()``.
 With a ``settings`` object the mode is read from and written to its
-``adjust_mode`` key, so it survives a restart.
+``adjust_mode`` key, so it survives a restart — and every panel over
+that same settings object follows the key (``_on_settings_changed``),
+so the Preview window's panel and the Edit pane's never disagree.
 
 Issue: https://github.com/NRC2021/densilume/issues/73
 Issue: https://github.com/NRC2021/densilume/issues/87
@@ -105,6 +107,12 @@ class AdjustmentPanel(Gtk.Box):
                 tool.on_view_changed = self._on_tool_view_changed
         self._build_mode_switch()
         self.set_mode(self._stored_mode(), persist=False)
+        # Both windows share one settings object, and the mode is ONE
+        # setting: hear it when the other panel (or anything else) moves
+        # it (issue #87 probe: the two windows followed it only after a
+        # restart).
+        if self._settings is not None:
+            self._settings.listen(self._on_settings_changed)
 
     # --- Beginner / Expert (issue #87) ------------------------------------
 
@@ -166,6 +174,20 @@ class AdjustmentPanel(Gtk.Box):
             return
         if mode != self._mode:
             self.set_mode(mode)
+
+    def _on_settings_changed(self, key, value):
+        """``adjust_mode`` moved somewhere else: follow it (issue #87).
+
+        The Preview window and the Edit pane each hold a panel over the
+        SAME settings object, so a toggle in one reaches the other here.
+        View only — like any mode switch it never emits "changed" and
+        never alters ``get_recipe()`` — and it does not write the setting
+        back (``persist=False``), so one toggle is one save.
+        """
+        if key != MODE_SETTINGS_KEY or value not in ADJUST_MODES:
+            return
+        if value != self._mode:
+            self.set_mode(value, persist=False)
 
     # --- recipe I/O -------------------------------------------------------
 

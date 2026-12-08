@@ -20,6 +20,9 @@ class NeutralTool(Tool):
     #: #87); the numeric gain rows are Expert-only automatic rows.
     ESSENTIAL_ROWS = ("row",)
     PARAM_TITLES = {"gains": "Gain"}
+    #: Gains run 0 to 255 but live near 1.00, so the spin steps 0.01
+    #: (issue #87 probe: one arrow press must not take 1.00 to 2.00).
+    PARAM_STEPS = {"gains": 0.01}
     #: The row's own Reset button is the whole-tool reset.
     RESET_BUTTON = "reset_button"
 

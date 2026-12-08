@@ -22,9 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Profile strength` row (0–1) sets the film profile's strength. The mode
   persists as the `adjust_mode` setting. It defaults to `expert`, so
   existing panels lose no controls. Switching modes only changes what is
-  shown: it never changes the recipe or the render. Every number row has a
+  shown: it never changes the recipe or the render. Both windows show
+  the same mode — the setting is shared, so switching one switches the
+  other at once. Every number row has a
   reset button (`Reset to default`), and every adjustment has a `Reset`
-  that turns it back off. Each reset counts as one change.
+  that turns it back off. Each reset counts as one change. On the Levels
+  per-channel rows a channel's default is to follow the master values,
+  so its reset puts the channel back on the master levels (as `Use
+  master levels` does). The `Gain (red)` / `Gain (green)` / `Gain
+  (blue)` rows step 0.01, so one arrow press fine-tunes a gain instead
+  of taking 1.00 to 2.00.
   Tools declare their Beginner rows (`ESSENTIAL_ROWS`) and numeric
   controls (`NUMERIC_CONTROLS`) as data in `studio/ui/tools/_common.py`.
   Unlisted `int`/`number`/`number3` params get an automatic number row

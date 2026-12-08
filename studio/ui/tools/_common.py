@@ -27,7 +27,10 @@ little or no code of its own:
   that puts it back to the value it showed in the tool's off state; the
   tool gets one ``Reset`` button (on ``RESET_ANCHOR``, else its first
   row) that loads the off state. Each emits "changed" exactly once when
-  something changed, and not at all when nothing did.
+  something changed, and not at all when nothing did. A tool may give
+  one row its own action (``_add_control_reset(row, action)``) when its
+  "default" is not a value: the Levels per-channel rows put their
+  channel back on the master levels.
 
 A tool that shows or hides its OWN rows (Smart Heal's note, the Levels
 per-channel rows) recomputes that in :meth:`Tool.refresh_visibility`,
@@ -98,6 +101,13 @@ class Tool:
     #: op param name -> title for its automatic numeric row (default:
     #: the param name, capitalised).
     PARAM_TITLES = {}
+
+    #: op param name -> spin step for its automatic numeric row, for a
+    #: param whose range makes ``_step_for`` too coarse (issue #87 probe:
+    #: white-balance gains run 0 to 255 but sit near 1.00, so one arrow
+    #: press must not take 1.00 to 2.00). Unlisted params step as
+    #: ``_step_for`` says (1.0 for an ``int``).
+    PARAM_STEPS = {}
 
     #: Instance attribute name of the widget the tool's ``Reset`` button
     #: goes on: an ``Adw.ActionRow`` (suffix) or a ``Gtk.Box`` (appended).
@@ -221,7 +231,9 @@ class Tool:
                 title=title if component is None else f"{title} ({component})"
             )
             integer = param.kind == "int"
-            step = 1.0 if integer else _step_for(param.lo, param.hi)
+            step = self.PARAM_STEPS.get(
+                param.name, 1.0 if integer else _step_for(param.lo, param.hi)
+            )
             row.set_adjustment(
                 Gtk.Adjustment(
                     value=float(param.lo), lower=float(param.lo), upper=float(param.hi),
@@ -285,14 +297,24 @@ class Tool:
             self._loading = False
         self._emit()
 
-    def _add_control_reset(self, row):
+    def _add_control_reset(self, row, action=None):
+        """Add ``row``'s reset button (issue #87).
+
+        ``action`` is what a click does (the button is passed to it);
+        the default puts the row back to the value it showed in the
+        tool's off state. Either way: one "changed" at most, and none
+        when nothing changes.
+        """
         default = row.get_value()
         button = Gtk.Button(icon_name="edit-clear-symbolic")
         button.add_css_class("flat")
         button.set_valign(Gtk.Align.CENTER)
         button.set_tooltip_text(CONTROL_RESET_TOOLTIP)
         set_accessible_label(button, f"Reset {row.get_title()} to default")
-        button.connect("clicked", lambda _button: row.set_value(default))
+        if action is None:
+            button.connect("clicked", lambda _button: row.set_value(default))
+        else:
+            button.connect("clicked", action)
         row.add_suffix(button)
         self.control_reset_buttons[row] = button
 

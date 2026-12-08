@@ -156,6 +156,58 @@ class SettingsStoreTests(unittest.TestCase):
         settings.set("adjust_mode", "beginner")
         self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
 
+    def test_listeners_hear_set_and_update(self):
+        """listen() reports each changed key after it is stored (issue #87)."""
+        settings = Settings(path=self.path)
+        heard = []
+        settings.listen(lambda key, value: heard.append((key, value)))
+        settings.set("adjust_mode", "beginner")
+        settings.update({"queue_mode": "scan", "guide_dismissed": True})
+        self.assertEqual(
+            heard,
+            [
+                ("adjust_mode", "beginner"),
+                ("queue_mode", "scan"),
+                ("guide_dismissed", True),
+            ],
+        )
+
+    def test_unlisten_stops_the_callbacks(self):
+        """unlisten() drops the listener; dropping it twice is no error."""
+        settings = Settings(path=self.path)
+        heard = []
+        listener = settings.listen(lambda key, _value: heard.append(key))
+        settings.set("adjust_mode", "beginner")
+        settings.unlisten(listener)
+        settings.set("adjust_mode", "expert")
+        settings.unlisten(listener)
+        self.assertEqual(heard, ["adjust_mode"])
+
+    def test_load_never_notifies(self):
+        """Reading the file back is not a change anyone made."""
+        settings = Settings(path=self.path)
+        settings.set("adjust_mode", "beginner")
+        heard = []
+        reopened = Settings(path=self.path)
+        reopened.listen(lambda key, _value: heard.append(key))
+        reopened.load()
+        self.assertEqual(heard, [])
+        self.assertEqual(reopened.get("adjust_mode"), "beginner")
+
+    def test_a_raising_listener_cannot_block_a_save(self):
+        """One bad view never stops the write or the other listeners."""
+        settings = Settings(path=self.path)
+
+        def bad(_key, _value):
+            raise RuntimeError("a view must never break persistence")
+
+        settings.listen(bad)
+        heard = []
+        settings.listen(lambda key, _value: heard.append(key))
+        settings.set("adjust_mode", "beginner")
+        self.assertEqual(heard, ["adjust_mode"])
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
+
     def test_default_path_is_the_documented_location(self):
         """The issue's required location: ~/.config/densilume/."""
         self.assertEqual(

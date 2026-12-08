@@ -470,13 +470,19 @@ markers`) and its `Black point`, `Mid gamma` and `White point` rows
 `Sharpen`. `Expert` (`Show every control, each setting with a number
 field and a reset`) shows every control, and every setting of every
 adjustment has a number field you can type into. Expert is the default.
-The choice is remembered across restarts. Switching modes only hides or
+The choice is remembered across restarts, and the Preview window's
+panel and the Edit pane's always show the same mode: switching one
+switches the other. Switching modes only hides or
 shows controls: a hidden control keeps its value and still applies to
 the live preview, the scan and the saved copy, and switching never
 changes or undoes a setting.
 
 **Reset.** Each number field has a reset button (tooltip `Reset to
-default`) that puts that one value back to its default. Each adjustment
+default`) that puts that one value back to its default. On the Levels
+per-channel rows (`Red levels`, `Green levels`, `Blue levels`) a
+channel's default is to follow the master values, so the reset there
+puts that channel back on the master levels — the same as ticking
+`Use master levels`. Each adjustment
 also has a `Reset` button (tooltip `Reset every {adjustment} setting to
 its default`, for example `Reset every levels setting to its default`)
 that turns the whole adjustment back off: on the `Channel:` row of the
@@ -586,7 +592,8 @@ unaffected.
   `Reset` removes them. In Expert mode, `Gain (red)`, `Gain (green)`
   and `Gain (blue)` (subtitle `White balance · 0 to 255`) show the
   three gains as numbers; typing one sets the white balance even
-  without a pick (the other two stay at 1.00).
+  without a pick (the other two stay at 1.00). The arrows step 0.01 —
+  one press fine-tunes the gain instead of jumping by 1.00.
 
 **Curves and scanning — a limitation of this build.** A curve takes
 effect in the Edit pane, where it is saved with the file's settings

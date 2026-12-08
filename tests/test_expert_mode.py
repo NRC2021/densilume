@@ -223,6 +223,15 @@ class ExpertModeRegistryTests(_DisplayTestCase):
                 NOT_NUMERIC_KINDS,
                 f"{op_id}.{name} is a {params[name].kind}: it needs a number field",
             )
+        for op_id, tool in self.panel.tools.items():
+            params = {param.name for param in ops.get(op_id).PARAMS}
+            for name in tool.PARAM_STEPS:
+                self.assertIn(
+                    name,
+                    params,
+                    f"{type(tool).__name__}.PARAM_STEPS names {op_id}.{name}, "
+                    "which the op does not declare: drop it or fix the name",
+                )
 
     def test_each_numeric_control_edits_its_param_once(self):
         """Typing a value in any scalar control changes that param, one emit."""
@@ -285,6 +294,17 @@ class ExpertModeRegistryTests(_DisplayTestCase):
         tool.scale.set_value(2)   # the slider moves the number too
         self.assertEqual(rows[0].get_value(), 2)
         self.assertEqual(tool.ESSENTIAL_ROWS, ())   # Expert-only by default
+
+    def test_gain_rows_step_a_hundredth(self):
+        """The gains run 0 to 255 but sit near 1.00 (issue #87 probe):
+        the automatic step of 1.00 took 1.00 to 2.00 on one arrow press.
+        """
+        for row in self.panel.tools["neutral"].numeric_controls()["gains"]:
+            with self.subTest(row=row.get_title()):
+                self.assertEqual(
+                    row.get_adjustment().get_step_increment(), 0.01
+                )
+                self.assertEqual(row.get_digits(), 2)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -474,6 +494,45 @@ class ResetTests(_DisplayTestCase):
         for row in neutral.numeric_controls()["gains"]:
             self.assertEqual(row.get_value(), 1.0)
 
+    def test_per_channel_reset_puts_the_channel_back_on_the_master(self):
+        """A channel's default is "follow the master levels" (issue #87
+        probe: the per-channel rows had no reset at all). The button
+        clears that channel's override — as ``Use master levels`` does —
+        instead of dropping one value at identity, which would show a
+        change nobody asked for whenever the master is not identity.
+        """
+        levels = self.panel.tools["levels"]
+        self.panel.set_recipe(
+            recipe_module.Recipe(
+                ops=[{
+                    "op": "levels", "v": 1,
+                    "black": 10, "mid": 1.0, "white": 255,
+                    "r": [20, 1.5, 240],
+                }]
+            )
+        )
+        entry = levels.channel_rows["red"]
+        self.assertFalse(entry["use_master"].get_active())
+        self.assertEqual(levels.get_op()["r"], [20, 1.5, 240])
+        for key in ("black", "mid", "white"):
+            self.assertIn(entry[key], levels.control_reset_buttons)
+
+        self.changes.clear()
+        levels.control_reset_buttons[entry["black"]].emit("clicked")
+        self.assertEqual(len(self.changes), 1)
+        self.assertNotIn("r", levels.get_op())          # back on the master
+        self.assertTrue(entry["use_master"].get_active())
+        self.assertEqual(entry["black"].get_value(), 10.0)   # the master's
+        self.assertEqual(entry["mid"].get_value(), 1.0)
+        self.assertEqual(entry["white"].get_value(), 255.0)
+
+        self.changes.clear()
+        levels.control_reset_buttons[entry["mid"]].emit("clicked")
+        self.assertEqual(self.changes, [])               # nothing to undo
+        self.assertEqual(
+            len(self.panel.get_recipe().ops), 1          # the master levels stay
+        )
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class FilmStrengthTests(_DisplayTestCase):
@@ -580,6 +639,61 @@ class FilmStrengthTests(_DisplayTestCase):
         self.assertEqual(
             recipe_module.exposure_settings_from_recipe(legacy)["profile"], None
         )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ModeSyncTests(_DisplayTestCase):
+    """The mode is ONE setting: every panel over it follows (issue #87).
+
+    The Preview window's panel and the Edit pane's are built once and
+    both read and write ``adjust_mode`` (probe: switching one left the
+    other alone until a restart).
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="pn-mode-sync-", dir=_SCRATCH_BASE))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.path = self.tmp / "settings.json"
+
+    def make_pair(self):
+        settings = Settings(path=self.path)
+        self.preview = AdjustmentPanel(settings=settings)   # the Preview window's
+        self.edit = AdjustmentPanel(settings=settings)      # the Edit pane's
+        self.preview_changes = []
+        self.edit_changes = []
+        self.preview.connect("changed", lambda _p: self.preview_changes.append(1))
+        self.edit.connect("changed", lambda _p: self.edit_changes.append(1))
+
+    def test_a_toggle_in_one_panel_moves_the_other(self):
+        self.make_pair()
+        self.preview.mode_buttons["beginner"].set_active(True)
+        self.assertEqual(self.preview.get_mode(), "beginner")
+        self.assertEqual(self.edit.get_mode(), "beginner")
+        self.assertFalse(self.edit.tools["curves"].card.get_visible())
+        self.assertTrue(self.edit.tools["sharpen"].row.get_visible())
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
+
+        self.edit.mode_buttons["expert"].set_active(True)   # the other panel
+        self.assertEqual(self.preview.get_mode(), "expert")
+        self.assertTrue(self.preview.tools["curves"].card.get_visible())
+        self.assertEqual(Settings(path=self.path).get("adjust_mode"), "expert")
+
+    def test_following_a_mode_is_view_only(self):
+        self.make_pair()
+        self.preview.set_recipe(full_recipe())
+        before = self.preview.get_recipe().to_dict()
+        self.edit.mode_buttons["beginner"].set_active(True)
+        self.assertEqual(self.preview.get_recipe().to_dict(), before)
+        self.assertEqual(self.preview_changes, [])
+        self.assertEqual(self.edit_changes, [])
+
+    def test_a_panel_without_settings_still_works(self):
+        """Tests and other settings-less hosts keep their own mode."""
+        panel = AdjustmentPanel()
+        panel.set_mode("beginner", persist=False)
+        self.assertEqual(panel.get_mode(), "beginner")
+        panel.set_mode("expert", persist=False)
+        self.assertEqual(panel.get_mode(), "expert")
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
