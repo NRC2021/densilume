@@ -47,6 +47,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import studio.edit_io as edit_io_module
 import studio.ops as ops
 import studio.ops.adaptive_contrast as ac
 import studio.raw_archive as raw_archive
@@ -915,6 +916,27 @@ class EngineRecordTests(unittest.TestCase):
         self.assertIn("engines adaptive_contrast=pil-usm", description)
         self.assertEqual(src.read_bytes(), before)
 
+    def test_the_save_message_names_the_fallback_engine(self):
+        """River's decision (PR #154): a save writes WITH the fallback
+        and says so — it never refuses and never hides which engine ran."""
+        src = self.tmp / "src.tiff"
+        tone_fixture().save(src, format="TIFF")
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **LOCAL}])
+        with _failing_worker():
+            result = edit_io_module.save_edit(str(src), recipe)
+        self.assertTrue(result["ok"], result)
+        self.assertIn(ac.ENGINE_FALLBACK_NOTE, result["message"])
+
+    def test_the_save_message_is_empty_when_the_engine_it_wanted_ran(self):
+        """A save that got CLAHE has nothing to confess."""
+        src = self.tmp / "src.tiff"
+        tone_fixture().save(src, format="TIFF")
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **LOCAL}])
+        with _fake_worker("clahe"):
+            result = edit_io_module.save_edit(str(src), recipe)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["message"], "")
+
     def test_render_file_without_engines_keeps_its_description(self):
         src = self.tmp / "src.tiff"
         tone_fixture().save(src, format="TIFF")
@@ -1059,6 +1081,43 @@ class AdaptiveContrastToolTests(_DisplayTestCase):
         # P3: the clip % it used rides along as an informational param
         self.assertEqual(op["auto_clip_pct"], 0.5)
         self.assertIn("Clip 0.5%", self.tool.auto_row.get_subtitle())
+
+    def test_a_hand_edit_clears_the_auto_record(self):
+        """River's decision (PR #154): once a value is hand-edited the
+        numbers are the photographer's, so the "came from Auto" record
+        goes and the Auto row stops claiming a clip percentage."""
+        self.tool.set_source_image(tone_fixture())
+        self.tool.auto_button.emit("clicked")
+        self.assertIn("Clip 0.5%", self.tool.auto_row.get_subtitle())
+        self.assertEqual(self.tool.get_op()["auto_clip_pct"], 0.5)
+
+        self.changes.clear()
+        self.tool.shadow_row.set_value(0.31)
+        self.assertEqual(len(self.changes), 1)          # one edit, one change
+        self.assertNotIn("auto_clip_pct", self.tool.get_op())
+        self.assertNotIn("Clip", self.tool.auto_row.get_subtitle())
+
+        self.tool.auto_button.emit("clicked")            # Auto records again
+        self.assertIn("Clip 0.5%", self.tool.auto_row.get_subtitle())
+        self.tool.local_row.set_value(0.2)               # ANY hand edit clears
+        self.assertNotIn("auto_clip_pct", self.tool.get_op())
+
+    def test_auto_keeps_a_hand_set_mask_size(self):
+        """River's decision (PR #154): Auto fills the tone values but
+        leaves a mask size the photographer chose alone."""
+        self.tool.set_source_image(tone_fixture())
+        self.tool.radius_row.set_value(12.0)
+        self.tool.auto_button.emit("clicked")
+        self.assertEqual(self.tool.radius_row.get_value(), 12.0)
+        self.assertEqual(self.tool.get_op()["mask_size"], 12.0)
+
+        self.tool.set_params(None)                        # an untouched row
+        self.assertEqual(self.tool.radius_row.get_value(), 5.0)
+        self.tool.auto_button.emit("clicked")
+        self.assertEqual(
+            self.tool.get_op()["mask_size"],
+            ac.suggest_params(tone_fixture())["mask_size"],
+        )
 
     def test_auto_is_disabled_without_a_source_image(self):
         self.assertFalse(self.tool.auto_button.get_sensitive())

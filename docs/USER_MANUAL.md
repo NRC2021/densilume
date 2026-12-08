@@ -566,8 +566,12 @@ unaffected.
     (subtitle `From the preview's luma percentiles — writes explicit
     values`) measures the preview and writes ordinary numbers into the
     rows below; afterwards the subtitle reads, for example, `Clip 0.5% —
-    wrote explicit values`. Nothing is analysed when the file is
-    rendered: the numbers you see are what is saved.
+    wrote explicit values`. Editing any value afterwards clears that
+    record — the numbers are yours then, and the subtitle returns to
+    `From the preview's luma percentiles — writes explicit values`.
+    `Auto` writes `Mask size` only while it is still at its default 5:
+    a size you chose by hand is left as it is. Nothing is analysed when
+    the file is rendered: the numbers you see are what is saved.
   - `Shadow lift` (`Raise dark areas (0 = off)`, 0–1) brightens dark
     pixels that sit in a dark neighbourhood; `Highlight compression`
     (`Hold back bright areas (0 = off)`, 0–1) darkens bright pixels in a
@@ -1176,7 +1180,10 @@ that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
 as <file>`, the note that a deeper render was not available and
-the 8-bit file was written instead, or that an archive re-render used
+the 8-bit file was written instead, `Local contrast: PIL fallback —
+CLAHE in the filmscan venv did not run.` when local contrast had to
+run as the fallback (the save still happens, and says so rather than
+refusing), or that an archive re-render used
 a different engine than the archived render.
 
 ### Undo and redo

@@ -46,11 +46,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dash of `Saved {render_name} and its settings — {message}` (PR #154
   review, option 3). `Auto` (decision P3) writes explicit
   values from the preview's luma percentiles; nothing is analysed at
-  render time. Panel tool `Adaptive contrast` in the Preview window and
+  render time. River's three follow-up decisions (PR #154): a save
+  writes WITH the fallback and says so — its toast carries the same
+  words as the panel note, `Local contrast: PIL fallback — CLAHE in the
+  filmscan venv did not run.` (`studio.ops.adaptive_contrast.
+  ENGINE_NOTES` is the one wording both read); a hand edit of any value
+  clears the "came from Auto" record, so `auto_clip_pct` stops claiming
+  the values are Auto's; and `Auto` writes `Mask size` only while it is
+  still at its default, leaving a size the photographer chose alone.
+  Panel tool `Adaptive contrast` in the Preview window and
   the Edit pane; the Guide's `local contrast` step now focuses it. In
   the Preview window it is previewed and saved but not applied by scans
   yet (PAR-30, #88). Started by a worker agent (model
-  mimo-v2.6-flash), finished here. 60 tests in
+  mimo-v2.6-flash), finished here. 65 tests in
   `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
   both paths apply; the fallback's 1 % newly-clipped ceiling and its
   5-level minimum mean change on a generated scene, and on `Test.tiff`

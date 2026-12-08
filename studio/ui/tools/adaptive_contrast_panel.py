@@ -5,7 +5,9 @@ The ``Auto`` suggestion button (decision P3) measures the preview's
 luma percentiles through ``studio.ops.adaptive_contrast.suggest_params``
 and writes the resulting explicit numbers into the rows — an
 informational ``auto_clip_pct`` records the clip percentage it used.
-Nothing analyses an image at render time.
+Nothing analyses an image at render time. Two rules keep the record
+honest (River's decisions, PR #154): a hand edit of any value clears
+it, and ``Auto`` leaves a hand-set ``Mask size`` alone.
 
 The ``Local contrast`` note names the path that runs: CLAHE in the
 filmscan venv when it is available, otherwise the labelled in-process
@@ -28,17 +30,22 @@ from ...ops import adaptive_contrast  # noqa: E402
 from ._common import Tool, set_accessible_label  # noqa: E402
 
 #: Which local-contrast path runs: guessed from the venv probe until a
-#: live render reports the engine that really ran.
-VENV_NOTE = "Local contrast runs as CLAHE in the filmscan venv."
-FALLBACK_NOTE = (
-    "Local contrast: PIL fallback — CLAHE in the filmscan venv did not run."
-)
+#: live render reports the engine that really ran. The wording is the
+#: op module's — the save message says the same words (issue #85) — and
+#: is documented verbatim in docs/USER_MANUAL.md.
+VENV_NOTE = adaptive_contrast.ENGINE_CLAHE_NOTE
+FALLBACK_NOTE = adaptive_contrast.ENGINE_FALLBACK_NOTE
 
 #: The tool's first row: it names the tool and holds the Auto button.
 AUTO_ROW_TITLE = "Adaptive contrast — Auto suggestion"
 
 #: The Auto row before a source image has been measured.
 AUTO_IDLE_SUBTITLE = "From the preview's luma percentiles — writes explicit values"
+
+
+def _default_mask_size():
+    """The op's default ``mask_size`` (a row's untouched value)."""
+    return float(adaptive_contrast.validate({})["mask_size"])
 
 
 class AdaptiveContrastTool(Tool):
@@ -78,7 +85,7 @@ class AdaptiveContrastTool(Tool):
         self.shadow_row.set_subtitle("Raise dark areas (0 = off)")
         self.shadow_row.set_tooltip_text("Shadow lift, 0 to 1")
         set_accessible_label(self.shadow_row, "Shadow lift")
-        self.shadow_row.connect("notify::value", lambda row, param: self._emit())
+        self.shadow_row.connect("notify::value", self._on_value_edited)
 
         self.highlight_row = Adw.SpinRow(title="Highlight compression")
         self.highlight_row.set_adjustment(
@@ -91,9 +98,7 @@ class AdaptiveContrastTool(Tool):
         self.highlight_row.set_subtitle("Hold back bright areas (0 = off)")
         self.highlight_row.set_tooltip_text("Highlight compression, 0 to 1")
         set_accessible_label(self.highlight_row, "Highlight compression")
-        self.highlight_row.connect(
-            "notify::value", lambda row, param: self._emit()
-        )
+        self.highlight_row.connect("notify::value", self._on_value_edited)
 
         self.radius_row = Adw.SpinRow(title="Mask size")
         self.radius_row.set_adjustment(
@@ -112,7 +117,7 @@ class AdaptiveContrastTool(Tool):
             "saved file"
         )
         set_accessible_label(self.radius_row, "Mask size")
-        self.radius_row.connect("notify::value", lambda row, param: self._emit())
+        self.radius_row.connect("notify::value", self._on_value_edited)
 
         self.local_row = Adw.SpinRow(title="Local contrast")
         self.local_row.set_adjustment(
@@ -162,7 +167,13 @@ class AdaptiveContrastTool(Tool):
         try:
             self.shadow_row.set_value(suggested["shadow_lift"])
             self.highlight_row.set_value(suggested["highlight_comp"])
-            self.radius_row.set_value(suggested["mask_size"])
+            # Auto leaves a hand-set mask size alone (River's decision,
+            # PR #154): the suggestion is the default 5 % of the long
+            # edge, so writing it back would silently discard the
+            # photographer's choice. An untouched row is still Auto's
+            # to fill.
+            if abs(self.radius_row.get_value() - _default_mask_size()) < 0.05:
+                self.radius_row.set_value(suggested["mask_size"])
             self._auto_clip_pct = suggested["auto_clip_pct"]
             self._refresh_auto_subtitle()
         finally:
@@ -192,6 +203,22 @@ class AdaptiveContrastTool(Tool):
 
     def _on_local_changed(self, row, param):
         self.note_label.set_visible(float(row.get_value()) > 0.0)
+        self._on_value_edited(row, param)
+
+    def _on_value_edited(self, _row, _pspec):
+        """A hand edit of any value: the numbers are the photographer's.
+
+        ``auto_clip_pct`` records "these values came from the Auto
+        measurement" (decision P3). Once a value is hand-edited that is
+        no longer true, so the record goes and the Auto row stops
+        claiming a clip percentage (River's decision, PR #154). One
+        "changed", as always.
+        """
+        if self._loading:
+            return
+        if self._auto_clip_pct > 0.0:
+            self._auto_clip_pct = 0.0
+            self._refresh_auto_subtitle()
         self._emit()
 
     # --- recipe I/O -------------------------------------------------------

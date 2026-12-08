@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .ops import engine_notes
 from .recipe import (
     Recipe,
     load_sidecar,
@@ -167,8 +168,8 @@ def save_edit(src, recipe, render_file=None) -> dict:
     written), ``sidecar`` the sidecar path (``None`` when not saved),
     ``backup`` the kept unreadable sidecar's path (``None`` when nothing
     was kept), ``message`` empty on a clean success and the failure
-    reason (or the renderer's honest note, or the kept file's note)
-    otherwise. A ValueError/OSError anywhere becomes
+    reason (or the renderer's honest note, the engine that ran when a
+    weaker one did, or the kept file's note) otherwise. A ValueError/OSError anywhere becomes
     ``ok=False`` with that message.
     """
     if render_file is None:
@@ -212,6 +213,10 @@ def save_edit(src, recipe, render_file=None) -> dict:
         note = result.get("error") if isinstance(result, dict) else None
         if note:
             notes.append(str(note))
+        # A save never hides which engine made it (issue #85): when a
+        # weaker engine ran — local contrast as the PIL fallback, say —
+        # the message names it (River's decision on PR #154).
+        notes.extend(engine_notes(result.get("engines") or {}))
         if backup is not None:
             notes.append(UNREADABLE_KEPT_NOTE.format(backup=backup.name))
         return {

@@ -35,6 +35,7 @@ Issue: https://github.com/NRC2021/densilume/issues/71
 from ._engines import (  # noqa: F401 (re-exported)
     ENGINES_INFO_KEY,
     describe_engines,
+    engine_notes,
     record_engine,
     recording_engines,
 )

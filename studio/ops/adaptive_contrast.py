@@ -77,6 +77,21 @@ _STRENGTH_SCALE = 90.0
 ENGINE_CLAHE = "cv2-clahe"
 ENGINE_FALLBACK = "pil-usm"
 
+#: What the UI says about each engine (documented verbatim in
+#: docs/USER_MANUAL.md). ONE wording per engine, shared by the panel's
+#: path note and the save message. Only the WEAKER engine is mapped: a
+#: fallback is never silent (issue #85, and River's decision on PR #154
+#: that a save writes with the fallback and says so rather than
+#: refusing), while a save that got the engine it wanted has nothing to
+#: confess.
+ENGINE_CLAHE_NOTE = "Local contrast runs as CLAHE in the filmscan venv."
+ENGINE_FALLBACK_NOTE = (
+    "Local contrast: PIL fallback — CLAHE in the filmscan venv did not run."
+)
+ENGINE_NOTES = {
+    ENGINE_FALLBACK: ENGINE_FALLBACK_NOTE,
+}
+
 #: The fallback's unsharp amount at ``local_contrast`` 1 (100 %); it
 #: scales linearly below that. It is not capped: the roll-off in
 #: :func:`_pil_local_contrast` keeps it from clipping instead (River's

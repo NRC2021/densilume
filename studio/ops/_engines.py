@@ -51,3 +51,24 @@ def record_engine(op_id, engine):
 def describe_engines(engines):
     """``"op=engine, ..."`` sorted by op id, or ``""`` for none."""
     return ", ".join(f"{op_id}={engines[op_id]}" for op_id in sorted(engines))
+
+
+def engine_notes(engines):
+    """User-facing sentences for the engines a render really ran.
+
+    Each op module maps the engine ids that need SAYING — the weaker
+    ones — to the sentence the UI shows (its ``ENGINE_NOTES``). Returns
+    those sentences in sorted op order: the words a save message needs
+    when a fallback ran (issue #85, River's decision on PR #154: a save
+    writes with the fallback and says so). An op without the mapping
+    contributes nothing.
+    """
+    from . import REGISTRY
+
+    notes = []
+    for op_id in sorted(engines or {}):
+        module = REGISTRY.get(op_id)
+        note = getattr(module, "ENGINE_NOTES", {}).get(engines[op_id])
+        if note:
+            notes.append(note)
+    return notes
