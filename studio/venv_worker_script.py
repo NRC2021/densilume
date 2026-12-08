@@ -173,8 +173,16 @@ def _render(request, numpy, tifffile):
     # ``shaped=False`` keeps tifffile from appending its own JSON shape block as
     # a second tag 270: with two ImageDescription entries a reader sees whichever
     # it happens to pick, which can hide the honest capture note. The shape is
-    # already carried by the standard tags, so nothing is lost.
-    tifffile.imwrite(target, widened, description=description, shaped=False)
+    # already carried by the standard tags, so nothing is lost. ``photometric``
+    # is spelled out like heal_venv_script.py's write, so the tag never depends
+    # on tifffile guessing it from the array (PR #154 probe).
+    tifffile.imwrite(
+        target,
+        widened,
+        description=description,
+        shaped=False,
+        photometric="rgb" if widened.ndim == 3 else "minisblack",
+    )
     return {"bits_per_sample": 16 if depth == "16" else [16, 16, 16]}
 
 
@@ -324,7 +332,14 @@ def _adaptive_contrast(request, numpy, tifffile):
                 out[neutral] = mean.astype(numpy.uint8)[neutral][:, numpy.newaxis]
         backend = "clahe"
 
-    tifffile.imwrite(target, out, shaped=False)
+    # ``photometric`` spelled out, as heal_venv_script.py writes: the tag
+    # must not depend on tifffile guessing it from the array (PR #154 probe).
+    tifffile.imwrite(
+        target,
+        out,
+        shaped=False,
+        photometric="rgb" if out.ndim == 3 else "minisblack",
+    )
     return {"backend": backend}
 
 

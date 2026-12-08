@@ -496,6 +496,18 @@ class VenvParityTests(unittest.TestCase):
         via_op = ac.apply_pil(image, clahe_params)
         self.assertEqual(max_channel_diff(via_op, remote), 0)
 
+    @NEEDS_VENV
+    def test_the_written_tiff_names_its_photometric(self):
+        """PR #154 probe: the worker's ``imwrite`` passes ``photometric``
+        (as ``heal_venv_script.py`` does), so the tag never depends on
+        tifffile guessing it from the array."""
+        _, colour = self._venv_apply(tone_fixture(), ACTIVE, "photometric-rgb.tiff")
+        _, grey = self._venv_apply(
+            tone_fixture().convert("L"), ACTIVE, "photometric-grey.tiff"
+        )
+        self.assertEqual(colour.tag_v2[262], 2)   # PhotometricInterpretation: RGB
+        self.assertEqual(grey.tag_v2[262], 1)     # ...: MinIsBlack
+
 
 class ClaheNeutralTests(unittest.TestCase):
     """PR #154 probe: the CLAHE path keeps neutral pixels neutral.
