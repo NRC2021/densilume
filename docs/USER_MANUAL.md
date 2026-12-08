@@ -455,8 +455,8 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` opens with the `Auto tone` rows, then holds the nine
-SOFTWARE adjustments — the `Levels` card, the `Curves` card, `Film
+`Adjustments` opens with the `Auto tone` rows and the `Restore faded
+colour` row, then holds the nine SOFTWARE adjustments — the `Levels` card, the `Curves` card, `Film
 profile`, the three `Colour balance` cards, `Saturation` and
 `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` (with `Heal
 sensitivity`) and `White balance` — in the order listed below.
@@ -537,6 +537,70 @@ unaffected.
   model. In the Preview window the per-channel values and the curve it
   writes follow the two limitations described below (they show in the
   live preview, but scans apply the master levels only).
+- `Restore faded colour` (`Sets Curves, Colour balance and Saturation
+  below from this image — edit them afterwards`) — for a faded colour
+  print or slide, the `Restore` button sets the `Red`, `Green` and
+  `Blue` curves of the `Curves` card, the `Colour balance — Midtones
+  (middle tones)` sliders and `Saturation` in one click. Its tooltip
+  reads `Restore faded colour: stretches each colour channel between
+  its own black and white points (0.5 % clipped at each end), evens out
+  the channels' midtones to remove the fade's colour cast, then lifts
+  saturation. The values stay editable in Curves, Colour balance and
+  Saturation`. Like `Auto`, it is a preset, not a hidden effect: every
+  value it computes lands in those cards' own controls, where you can
+  check and change it, and one click is one step for `Undo` in the
+  Edit pane. Each step measures the picture its own card receives:
+  - **Curves.** Faded dyes no longer reach black or white, and each
+    fades by its own amount. For each of R, G and B it finds the black
+    and white points with 0.5 % of that channel's pixels clipped at
+    each end, and draws a curve that takes the black point to 0 and
+    the white point to 255. Each curve has up to five points you can
+    drag: the black point, a point near each end that keeps the
+    stretch straight, the midpoint and the white point. The midpoint
+    evens out the channels — each is set so the three average the same
+    brightness, which removes the colour cast the fading left (the
+    same "grey world" idea as `Auto tone`'s default) — but by no more
+    than a mid gamma of 0.5 to 2.0 would, so a picture that really is
+    mostly one colour is only nudged. Your own `Master` curve is kept
+    as it is.
+  - **Colour balance.** If a cast of a level or more is still left in
+    the midtones after the curves, the three `Colour balance — Midtones
+    (middle tones)` sliders are set to cancel it (whole numbers, at most
+    ±25) with `Preserve luminosity` on, so only the colour moves. The
+    shadow and highlight sliders are set to 0, and when nothing is left
+    to cancel every colour-balance slider is set to 0.
+  - **Saturation.** `Saturation` is raised just enough for the most
+    saturated tenth of the picture to reach the saturation of a
+    normally coloured photograph (an HSV saturation of 0.75), and never
+    by more than 0.5. A picture already that colourful gets 0, and so
+    does a black-and-white or nearly neutral one. `Vibrance` is set
+    to 0.
+
+  It replaces the `Red`, `Green` and `Blue` curves, the colour balance
+  and the saturation already there. `Levels`, the `Master` curve and
+  every other card are left alone, and it measures the picture after
+  them — so `Auto` first and then `Restore` works, and clicking
+  `Restore` twice gives the same values. While it measures, both
+  `Auto` and `Restore` are greyed out and the row reads `Measuring this
+  image…`. If the image or its settings change meanwhile, the run is
+  dropped and the row says `Restore faded colour was cancelled: the
+  image or its settings changed while it measured. Click Restore
+  again`. With no image the button is greyed out and reads `Restore
+  faded colour needs an image: open a file or select an exposure with
+  a preview`; on a greyscale file in the Edit pane it is greyed out and
+  reads `This file has one grey channel, so there is no colour to
+  restore`. If the image cannot be measured, the row says `Restore
+  faded colour could not measure this image: …` and nothing changes.
+  When there is nothing to restore — a single colour, or a pure
+  black-and-white image — nothing is written, the settings already
+  there are left alone, and the row reads `Restore faded colour found
+  nothing to change in this image`. The method is plain statistics —
+  percentiles, averages and a saturation percentile — not a
+  content-aware or learned model, and it cannot bring back dye that has
+  faded away completely. In the Preview window the curves, colour
+  balance and saturation it writes follow the **Curves and scanning**
+  limitation described below (they show in the live preview, but scans
+  from that window do not apply them).
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not

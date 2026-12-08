@@ -22,13 +22,23 @@ as one undo step. The measurement runs at full resolution on a worker
 thread (``studio.ui.auto_runner``); a run whose image or settings
 changed meanwhile is dropped.
 
+The ``Restore faded colour`` row below them (issue #86) works the same
+way: it measures the source AS CURVES SEES IT
+(``studio.auto.restore_faded_for_recipe``) on the same worker-thread
+runner, and writes the R/G/B curves, the colour balance and the
+saturation into their own tools in ONE "changed" emission. One
+measurement runs at a time: while either measures, both buttons are
+insensitive.
+
 Issue: https://github.com/NRC2021/densilume/issues/73
 Issue: https://github.com/NRC2021/densilume/issues/79
+Issue: https://github.com/NRC2021/densilume/issues/86
 
 Run from the repo root:
 
     python3 -m unittest tests.test_adjust_panel -v
     python3 -m unittest tests.test_auto -v
+    python3 -m unittest tests.test_restore_faded -v
 """
 
 import copy
@@ -86,6 +96,35 @@ AUTO_CANCELLED_SUBTITLE = (
 )
 AUTO_NOTHING_SUBTITLE = "Auto tone found nothing to change in this image"
 
+#: Restore faded colour strings (issue #86), documented verbatim in the
+#: user manual. The button is the row's verb, as ``Auto`` is Auto tone's.
+RESTORE_ROW_TITLE = "Restore faded colour"
+RESTORE_ROW_SUBTITLE = (
+    "Sets Curves, Colour balance and Saturation below from this image — "
+    "edit them afterwards"
+)
+RESTORE_BUTTON_LABEL = "Restore"
+RESTORE_TOOLTIP = (
+    "Restore faded colour: stretches each colour channel between its own "
+    f"black and white points ({auto.RESTORE_CLIP:g} % clipped at each end), "
+    "evens out the channels' midtones to remove the fade's colour cast, "
+    "then lifts saturation. The values stay editable in Curves, Colour "
+    "balance and Saturation"
+)
+RESTORE_NO_SOURCE_TOOLTIP = (
+    "Restore faded colour needs an image: open a file or select an "
+    "exposure with a preview"
+)
+RESTORE_SINGLE_BAND_TOOLTIP = (
+    "This file has one grey channel, so there is no colour to restore"
+)
+RESTORE_FAILED_SUBTITLE = "Restore faded colour could not measure this image: {message}"
+RESTORE_CANCELLED_SUBTITLE = (
+    "Restore faded colour was cancelled: the image or its settings changed "
+    "while it measured. Click Restore again"
+)
+RESTORE_NOTHING_SUBTITLE = "Restore faded colour found nothing to change in this image"
+
 #: Preset and cast-method ids in ComboRow order (``studio.auto`` owns
 #: the vocabularies and their labels).
 AUTO_PRESET_IDS = tuple(auto.PRESETS)
@@ -121,18 +160,22 @@ class AdjustmentPanel(Gtk.Box):
         #: Auto tone's inputs (issue #79).
         self._source_image = None
         self._single_band = False
-        #: Auto tone measures off-thread (issue #79's probe: full
-        #: resolution must not pause the GTK thread), on one runner
-        #: whose seams are injectable so tests run synchronously.
+        #: Auto tone and Restore faded colour measure off-thread (issue
+        #: #79's probe: full resolution must not pause the GTK thread),
+        #: on ONE runner whose seams are injectable so tests run
+        #: synchronously. One measurement at a time.
         self._auto_runner = AutoToneRunner(
-            self._on_auto_result,
-            self._on_auto_error,
+            self._on_measure_result,
+            self._on_measure_error,
             start_worker=auto_start_worker,
             post_to_main=auto_post_to_main,
         )
-        self._auto_running = False
-        self._auto_outcome = False
+        #: Which control's run is in flight: "auto", "restore" or None.
+        self._measuring = None
+        self._measure_outcome = False
         self._build_auto_rows()
+        self._build_restore_row()
+        self._sync_auto_rows()
         #: op_id -> Tool, in display order (plan §2.6).
         self.tools = {}
         for tool_class in TOOL_CLASSES:
@@ -235,13 +278,16 @@ class AdjustmentPanel(Gtk.Box):
 
         Levels and Curves both draw a histogram of the same crop; a
         tool without ``set_source_image`` is simply skipped. The image
-        is also what ``Auto tone`` measures (issue #79): its button is
-        enabled only while there is one, and a run measuring the
-        previous image is dropped.
+        is also what ``Auto tone`` and ``Restore faded colour`` measure
+        (issues #79, #86): their buttons are enabled only while there is
+        one, and a run measuring the previous image is dropped.
         """
         self._source_image = image
-        if not self._auto_cancel():
+        cancelled = self._measure_cancel()
+        if cancelled != "auto":
             self._sync_auto_rows()
+        if cancelled != "restore":
+            self._sync_restore_row()
         for tool in self.tools.values():
             feed = getattr(tool, "set_source_image", None)
             if callable(feed):
@@ -254,11 +300,13 @@ class AdjustmentPanel(Gtk.Box):
         values cannot render there. Tools with ``set_single_band`` lock
         their per-channel controls while it is True (issue #78 review),
         and ``Auto tone`` then measures the luma and writes master
-        values only (issue #79). A run measuring under the old state is
-        dropped.
+        values only (issue #79). ``Restore faded colour`` is greyed out
+        there: a grey file has no colour to restore (issue #86). A run
+        measuring under the old state is dropped.
         """
         self._single_band = bool(single_band)
-        self._auto_cancel()
+        if self._measure_cancel() != "restore":
+            self._sync_restore_row()
         for tool in self.tools.values():
             lock = getattr(tool, "set_single_band", None)
             if callable(lock):
@@ -326,13 +374,31 @@ class AdjustmentPanel(Gtk.Box):
         # change, so they emit nothing.
         for row in (self.auto_row, self.auto_style_row, self.auto_cast_row):
             self._group.add(row)
-        self._sync_auto_rows()
 
-    def _sync_auto_rows(self, subtitle=None):
+    def _sync_measure_buttons(self):
+        """Both measuring buttons: usable with a source and no run in flight.
+
+        ``Restore`` also needs colour: on a one-channel grey file it is
+        insensitive and its tooltip says why. While a measurement runs,
+        both buttons are insensitive (one measurement at a time).
+        """
         has_source = self._source_image is not None
         sync_source_button(
             self.auto_button, has_source, AUTO_TOOLTIP, AUTO_NO_SOURCE_TOOLTIP
         )
+        sync_source_button(
+            self.restore_button,
+            has_source and not self._single_band,
+            RESTORE_TOOLTIP,
+            RESTORE_SINGLE_BAND_TOOLTIP if has_source else RESTORE_NO_SOURCE_TOOLTIP,
+        )
+        if self._measuring is not None:
+            self.auto_button.set_sensitive(False)
+            self.restore_button.set_sensitive(False)
+
+    def _sync_auto_rows(self, subtitle=None):
+        has_source = self._source_image is not None
+        self._sync_measure_buttons()
         if subtitle is None:
             subtitle = AUTO_ROW_SUBTITLE if has_source else AUTO_NO_SOURCE_TOOLTIP
         self.auto_row.set_subtitle(subtitle)
@@ -349,8 +415,9 @@ class AdjustmentPanel(Gtk.Box):
         ``set_params`` never emit) and emits "changed" exactly ONCE on
         the main thread: one undo step.
 
-        While a run measures, the button is insensitive and the row
-        reads :data:`AUTO_MEASURING_SUBTITLE`. A run whose image or
+        While a run measures, the button (and ``Restore``, issue #86:
+        one measurement at a time) is insensitive and the row reads
+        :data:`AUTO_MEASURING_SUBTITLE`. A run whose image or
         settings changed while it measured is dropped
         (:data:`AUTO_CANCELLED_SUBTITLE`), and a result that is entirely
         identity writes nothing (:data:`AUTO_NOTHING_SUBTITLE`), so
@@ -365,7 +432,7 @@ class AdjustmentPanel(Gtk.Box):
         """
         if self._source_image is None:
             return False
-        self._auto_cancel()
+        self._measure_cancel()
         try:
             preset = AUTO_PRESET_IDS[self.auto_style_row.get_selected()]
             cast = AUTO_CAST_IDS[self.auto_cast_row.get_selected()]
@@ -381,17 +448,10 @@ class AdjustmentPanel(Gtk.Box):
                 source, recipe, cast=cast, preset=preset, single_band=single_band
             )
 
-        self._auto_running = True
-        self._auto_outcome = True
-        self._sync_auto_rows(AUTO_MEASURING_SUBTITLE)
-        self.auto_button.set_sensitive(False)
-        self._auto_runner.request(job)
-        return self._auto_outcome
+        return self._start_measure("auto", job)
 
-    def _on_auto_result(self, result):
-        """A finished measurement, delivered on the main thread."""
-        self._auto_running = False
-        self._auto_outcome = True
+    def _apply_auto_result(self, result):
+        """A finished Auto tone run, on the main thread."""
         if not auto.to_ops(result):
             # Nothing to write — a single-colour or pure black-and-white
             # image (issue #79). Say so and leave every setting alone.
@@ -402,30 +462,143 @@ class AdjustmentPanel(Gtk.Box):
         self._sync_auto_rows()
         self.emit("changed")
 
-    def _on_auto_error(self, message):
-        """A failed measurement, delivered on the main thread: change nothing."""
-        self._auto_running = False
-        self._auto_outcome = False
-        self._sync_auto_rows(AUTO_FAILED_SUBTITLE.format(message=message))
+    # --- Restore faded colour (issue #86) ---------------------------------
 
-    def _auto_cancel(self):
-        """Drop a run in flight; True when one was cancelled.
+    def _build_restore_row(self):
+        """The ``Restore faded colour`` row: a button, like Auto tone's."""
+        self.restore_row = Adw.ActionRow(title=RESTORE_ROW_TITLE)
+        self.restore_button = Gtk.Button(label=RESTORE_BUTTON_LABEL)
+        self.restore_button.set_valign(Gtk.Align.CENTER)
+        set_accessible_label(
+            self.restore_button,
+            "Restore faded colour: set curves, colour balance and saturation",
+        )
+        self.restore_button.connect(
+            "clicked", lambda _button: self.apply_restore_faded()
+        )
+        self.restore_row.add_suffix(self.restore_button)
+        self._group.add(self.restore_row)
+        self._sync_restore_row()
 
-        Called whenever the image or its settings change (issue #79):
-        a measurement taken for settings that no longer hold must not
-        overwrite them.
+    def _sync_restore_row(self, subtitle=None):
+        self._sync_measure_buttons()
+        if subtitle is None:
+            if self._source_image is None:
+                subtitle = RESTORE_NO_SOURCE_TOOLTIP
+            elif self._single_band:
+                subtitle = RESTORE_SINGLE_BAND_TOOLTIP
+            else:
+                subtitle = RESTORE_ROW_SUBTITLE
+        self.restore_row.set_subtitle(subtitle)
+
+    def apply_restore_faded(self):
+        """Measure the source off-thread for faded-colour restoration.
+
+        The ``Auto tone`` rules, for the restoration (issue #86): the
+        source is measured through the current recipe's ops before
+        ``curves`` (``studio.auto.restore_faded_for_recipe``) at full
+        resolution on the worker thread, and the result — the R/G/B
+        curves (the master curve kept), the colour balance and the
+        saturation — is loaded into those tools (whose ``set_params``
+        never emit) with exactly ONE "changed" on the main thread: one
+        undo step. The values are ordinary settings, visible and
+        editable in their tools.
+
+        While it measures, both measuring buttons are insensitive and
+        the row reads :data:`AUTO_MEASURING_SUBTITLE`. A run whose image
+        or settings changed meanwhile is dropped
+        (:data:`RESTORE_CANCELLED_SUBTITLE`); a result that changes
+        nothing writes nothing (:data:`RESTORE_NOTHING_SUBTITLE`); a
+        failure is reported (:data:`RESTORE_FAILED_SUBTITLE`) and
+        changes nothing. Without a source image, or on a one-channel
+        grey file (no colour to restore), nothing happens.
+
+        True when a measurement started and — with the synchronous test
+        seams — finished without error.
         """
-        cancelled = self._auto_running
-        self._auto_running = False
+        if self._source_image is None or self._single_band:
+            return False
+        self._measure_cancel()
+        try:
+            recipe = Recipe.from_dict(self.get_recipe().to_dict())
+        except ValueError as exc:
+            self._sync_restore_row(RESTORE_FAILED_SUBTITLE.format(message=exc))
+            return False
+        source = self._source_image
+
+        def job():
+            return auto.restore_faded_for_recipe(source, recipe)
+
+        return self._start_measure("restore", job)
+
+    def _apply_restore_result(self, result):
+        """A finished restoration run, on the main thread."""
+        if auto.restore_is_identity(result):
+            # Nothing faded to restore: leave every setting alone.
+            self._sync_restore_row(RESTORE_NOTHING_SUBTITLE)
+            return
+        for op_id in ("curves", "color_balance", "saturation"):
+            self.tools[op_id].set_params(result[op_id])
+        self._sync_restore_row()
+        self.emit("changed")
+
+    # --- the shared measuring run (issues #79, #86) ---------------------
+
+    def _start_measure(self, kind, job):
+        """Run ``job`` off-thread for ``kind`` ("auto" or "restore")."""
+        self._measuring = kind
+        self._measure_outcome = True
+        if kind == "auto":
+            self._sync_auto_rows(AUTO_MEASURING_SUBTITLE)
+        else:
+            self._sync_restore_row(AUTO_MEASURING_SUBTITLE)
+        self._auto_runner.request(job)
+        return self._measure_outcome
+
+    def _on_measure_result(self, result):
+        """A finished measurement, delivered on the main thread.
+
+        The runner delivers only the latest run's result, so
+        ``_measuring`` still names the control that started it.
+        """
+        kind = self._measuring
+        self._measuring = None
+        self._measure_outcome = True
+        if kind == "restore":
+            self._apply_restore_result(result)
+        else:
+            self._apply_auto_result(result)
+
+    def _on_measure_error(self, message):
+        """A failed measurement, delivered on the main thread: change nothing."""
+        kind = self._measuring
+        self._measuring = None
+        self._measure_outcome = False
+        if kind == "restore":
+            self._sync_restore_row(RESTORE_FAILED_SUBTITLE.format(message=message))
+        else:
+            self._sync_auto_rows(AUTO_FAILED_SUBTITLE.format(message=message))
+
+    def _measure_cancel(self):
+        """Drop a run in flight; the kind cancelled ("auto"/"restore") or None.
+
+        Called whenever the image or its settings change (issues #79,
+        #86): a measurement taken for settings that no longer hold must
+        not overwrite them. The cancelled control's row says so.
+        """
+        cancelled = self._measuring
+        self._measuring = None
         self._auto_runner.cancel()
-        if cancelled:
+        if cancelled == "auto":
             self._sync_auto_rows(AUTO_CANCELLED_SUBTITLE)
+        elif cancelled == "restore":
+            self._sync_restore_row(RESTORE_CANCELLED_SUBTITLE)
         return cancelled
 
     # --- wiring -----------------------------------------------------------
 
     def _on_tool_changed(self):
-        self._auto_cancel()
+        self._measure_cancel()
         self.emit("changed")
 
     def _on_tool_view_changed(self):

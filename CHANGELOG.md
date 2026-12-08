@@ -75,6 +75,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tests/test_color_ops.py`, which now also imports cleanly without
   GTK (the venv test run). Documented in `docs/USER_MANUAL.md`.
 
+- **Restore faded colour: a faded-colour restoration preset** (GitHub
+  #86, PAR-19). A second estimator in `studio/auto.py`,
+  `restore_faded` / `restore_faded_for_recipe`, built from Auto tone's
+  primitives. It measures the image the `curves` op receives (after
+  levels, a film look or white balance) and returns ordinary params for
+  three existing ops, never a hidden one: `curves` — per channel, a
+  robust stretch of the faded dye layer (black and white points with
+  0.5 % clipped at each end) drawn as whole-number points, with anchors
+  at 1/16 and 15/16 of the span so the monotone cubic follows a straight
+  stretch within about 2 levels, and a midpoint gamma (held to 0.5–2.0)
+  that evens out the channel means to remove the fade's cast; the
+  user's master curve is kept. `color_balance` — midtone offsets
+  `−Σ w(c − Y) / (1.27 Σ w²)`, which cancel the midtone-weighted
+  residual exactly, written only when a residual of a level or more
+  is left after the curves (whole numbers, at most ±25, preserve
+  luminosity on). `saturation` — the smallest uniform lift, solved
+  per pixel from the op's own formula, that brings the 90th
+  percentile of HSV saturation to 0.75, clamped to 0–0.5 and 0 for a
+  neutral picture; vibrance 0. `to_ops` / `apply_to_recipe` now serve
+  both estimators. The `AdjustmentPanel` gains a `Restore faded colour`
+  row with a `Restore` button beside Auto tone: it measures on the same
+  worker-thread runner (one measurement at a time, stale runs dropped),
+  writes the values into the Curves, Colour balance and Saturation
+  cards in one change (one undo step), is greyed out with a reason
+  without an image or on a greyscale file, and says when there is
+  nothing to change. In the Preview window it reaches the live preview
+  and follows the documented curves-and-scanning limitation. On a
+  synthetic faded fixture (per-channel range compression and black
+  lift, then 40 % desaturation) the mean CIEDE2000 to the reference
+  falls from 13.90 to 4.40 (−68 %; the acceptance needs −50 %), measured
+  with the test's own sRGB→Lab and CIEDE2000, checked against Sharma
+  et al. 2005's published pairs. 50 tests in
+  `tests/test_restore_faded.py`. Documented in `docs/USER_MANUAL.md`.
+
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
   (`~/.local/opt/densilume-dev/ruff-0.17.6/`, linked at
