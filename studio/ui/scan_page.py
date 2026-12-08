@@ -46,7 +46,7 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Adw, Gtk, GLib, Gio
 
-from .. import acquire, depth, startup
+from .. import acquire, depth, jobs, startup
 from ..acquire import (
     list_scanners,
     scan_8bit,
@@ -59,6 +59,10 @@ from .preview_window import PreviewWindow
 
 #: Preview-quality choice ids in ComboRow order (issues #46/#54/#55).
 PREVIEW_QUALITY_IDS = ("detailed", "fast", "ultra")
+
+#: Toast when Refresh is clicked while something is scanning (issue #176).
+#: The user manual quotes it verbatim (Scanner status).
+REFRESH_BUSY_TEXT = "The scanner is busy — click Refresh when the scan has finished"
 
 
 def create_scanner_probe():
@@ -340,7 +344,9 @@ class ScanPage(Gtk.Box):
         """Show a scanner probe's result (``startup.ScannerCheckResult``).
 
         UI thread only. Sets the status row and gates Start Scan and
-        Preview on the scanner being ready.
+        Preview on the scanner being ready. It never turns them back on
+        under a running scan or check (:meth:`is_busy`): the scan's own
+        completion restores them from the recorded readiness.
         """
         state = result.get_state()
         self._scanner_ready = state == startup.SCANNER_READY
@@ -348,8 +354,8 @@ class ScanPage(Gtk.Box):
         if state == startup.SCANNER_READY:
             self._status_row.set_title("Epson Perfection V550 — Ready")
             self._status_row.set_subtitle(f"Device: {result.ready_scanner.device_name}")
-            self._scan_button.set_sensitive(True)
-            self._preview_button.set_sensitive(True)
+            self._scan_button.set_sensitive(not self.is_busy())
+            self._preview_button.set_sensitive(not self.is_busy())
             self._status_label.set_text("")
         elif state == startup.SCANNER_NOT_READY:
             self._status_row.set_title("Scanner detected but not ready")
@@ -380,23 +386,44 @@ class ScanPage(Gtk.Box):
         return self._scanner_check_running
 
     def _on_refresh(self, button):
-        """Check for the scanner again, on a worker thread (issue #176)."""
+        """Check for the scanner again, on a worker thread (issue #176).
+
+        One scanner user at a time. While this pane, the preview window
+        or a Scan Jobs run is scanning, Refresh is refused with a toast
+        and nothing runs. Otherwise the check holds
+        ``jobs.SCANNER_LOCK`` while ``scanimage -L`` runs, and Start
+        Scan and Preview stay off until it answers: with the UI thread
+        free, they could otherwise start a scan alongside the check.
+        """
         if self._scanner_check_running:
+            return
+        preview_busy = (
+            self._preview_window is not None and self._preview_window.is_busy()
+        )
+        if (
+            self.is_busy()
+            or preview_busy
+            or not jobs.SCANNER_LOCK.acquire(blocking=False)
+        ):
+            _notify(self, REFRESH_BUSY_TEXT)
             return
         self._scanner_check_running = True
         self._refresh_button.set_sensitive(False)
+        self._scan_button.set_sensitive(False)
+        self._preview_button.set_sensitive(False)
         self._status_row.set_title("Checking…")
         self._status_row.set_subtitle("")
         probe = create_scanner_probe()
 
         def run_probe():
+            result, reason = None, None
             try:
                 result = probe()
             except Exception as error:
                 reason = str(error) or type(error).__name__
-                GLib.idle_add(self._finish_refresh, None, reason)
-                return
-            GLib.idle_add(self._finish_refresh, result, None)
+            finally:
+                jobs.SCANNER_LOCK.release()
+            GLib.idle_add(self._finish_refresh, result, reason)
 
         threading.Thread(target=run_probe, name="scanner-refresh", daemon=True).start()
 
@@ -571,6 +598,8 @@ class ScanPage(Gtk.Box):
 
     def _on_scan(self, button):
         """Start the 8-bit scan (plus optional depth conversion)."""
+        if self.is_busy():
+            return  # one scan or scanner check at a time (issue #176)
         # Single-scanner contract: never scan while the preview
         # window's Test Scan / Scan Selected Exposures holds the
         # scanner (issue #55).
@@ -739,8 +768,13 @@ class ScanPage(Gtk.Box):
     # --- preview window (issue #55) --------------------------------------
 
     def is_busy(self):
-        """True while any scan (Start Scan or Preview) is running."""
-        return self._preview_running or self._scan_running
+        """True while Start Scan, Preview or a Refresh scanner check runs.
+
+        The Refresh check counts (issue #176): ``scanimage -L`` is using
+        the scanner until it answers, so the preview window (whose busy
+        provider this is) must not start a scan meanwhile.
+        """
+        return self._preview_running or self._scan_running or self._scanner_check_running
 
     def _scan_config(self):
         """The current scan settings for the preview window (issue #55)."""
@@ -781,7 +815,7 @@ class ScanPage(Gtk.Box):
 
     def _on_preview(self, button):
         """Preview: scan the whole platen into the preview window (Ctrl+P)."""
-        if self._preview_running or self._scan_running:
+        if self.is_busy():
             return
         window = self._get_preview_window()
         if window.is_busy():

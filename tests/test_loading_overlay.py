@@ -11,9 +11,9 @@ overlay up while the checks are still blocked; no probe runs on the UI
 thread; each check adds a "started" line and then its result line; the
 overlay closes after the last check and not before; failed and hung
 checks still close it; panes and shortcuts are blocked only while it is
-up; the Scan pane's status row and Refresh; the restored 48/64-bit
-depth; the converter rows and one probe per converter; and the
-``Gtk.Spinner`` fallback.
+up; the Scan pane's status row and Refresh, which keeps the scanner to
+itself; the restored 48/64-bit depth; the converter rows and one probe
+per converter; and the ``Gtk.Spinner`` fallback.
 
 Issue: https://github.com/NRC2021/densilume/issues/176
 
@@ -372,6 +372,94 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         self.assertIsNot(refresh_gate.threads[0], threading.main_thread())
         self.assertEqual(scan._status_row.get_title(), "Epson Perfection V550 — Ready")
         self.assertTrue(scan._refresh_button.get_sensitive())
+
+    def test_refresh_holds_the_scanner_and_keeps_scanning_off(self):
+        """Nothing can start a scan while Refresh's ``scanimage -L`` runs."""
+        import studio.ui.scan_page as scan_module
+        from studio import jobs
+
+        window = self.make_window()
+        self.release_all()
+        self.assertTrue(wait_until(lambda: not window.is_starting_up()))
+        scan = window._pages["scan"]
+        self.assertTrue(scan._scan_button.get_sensitive())  # ready at startup
+
+        refresh_gate = Gate([READY_SCANNER])
+        self.addCleanup(refresh_gate.release.set)
+        with mock.patch.object(scan_module, "list_scanners", refresh_gate.probe), \
+                mock.patch.object(scan_module, "scan_8bit") as scan_8bit:
+            scan._refresh_button.emit("clicked")
+            self.assertTrue(wait_until(lambda: bool(refresh_gate.threads)))
+            self.assertTrue(jobs.SCANNER_LOCK.locked())
+            self.assertTrue(scan.is_busy())
+            self.assertFalse(scan._scan_button.get_sensitive())
+            self.assertFalse(scan._preview_button.get_sensitive())
+            window.activate_action("win.scan", None)  # Ctrl+S
+            scan._on_scan(None)  # even straight past the button
+            pump()
+            self.assertFalse(scan._scan_running)
+            refresh_gate.release.set()
+            self.assertTrue(wait_until(lambda: not scan.is_checking_scanner()))
+            pump()
+        scan_8bit.assert_not_called()
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertTrue(scan._scan_button.get_sensitive())
+        self.assertTrue(scan._preview_button.get_sensitive())
+
+    def test_refresh_is_refused_while_something_scans(self):
+        """A running scan here or a Scan Jobs run keeps Refresh off the scanner."""
+        import studio.ui.scan_page as scan_module
+        from studio import jobs
+
+        window = self.make_window()
+        self.release_all()
+        self.assertTrue(wait_until(lambda: not window.is_starting_up()))
+        scan = window._pages["scan"]
+        title = scan._status_row.get_title()
+
+        refresh_gate = Gate([READY_SCANNER])
+        refresh_gate.release.set()
+        toasts = []
+        with mock.patch.object(scan_module, "list_scanners", refresh_gate.probe), \
+                mock.patch.object(
+                    scan_module, "_notify", lambda widget, text: toasts.append(text)
+                ):
+            scan._scan_running = True  # Start Scan is running
+            try:
+                scan._refresh_button.emit("clicked")
+            finally:
+                scan._scan_running = False
+            self.assertTrue(jobs.SCANNER_LOCK.acquire(blocking=False))  # Scan Jobs
+            try:
+                scan._refresh_button.emit("clicked")
+            finally:
+                jobs.SCANNER_LOCK.release()
+            pump()
+        self.assertEqual(refresh_gate.threads, [])
+        self.assertEqual(toasts, [scan_module.REFRESH_BUSY_TEXT] * 2)
+        self.assertEqual(scan._status_row.get_title(), title)
+        self.assertFalse(scan.is_checking_scanner())
+        self.assertTrue(scan._refresh_button.get_sensitive())
+
+    def test_a_ready_answer_never_turns_scanning_back_on_mid_scan(self):
+        from studio import startup
+
+        window = self.make_window()
+        self.release_all()
+        self.assertTrue(wait_until(lambda: not window.is_starting_up()))
+        scan = window._pages["scan"]
+        scan._scan_running = True
+        scan._scan_button.set_sensitive(False)
+        scan._preview_button.set_sensitive(False)
+        try:
+            scan.apply_scanner_result(startup.create_scanner_check_result([READY_SCANNER]))
+            self.assertEqual(scan._status_row.get_title(), "Epson Perfection V550 — Ready")
+            self.assertFalse(scan._scan_button.get_sensitive())
+            self.assertFalse(scan._preview_button.get_sensitive())
+        finally:
+            scan._scan_running = False
+        scan._restore_scan_buttons()  # what the scan's completion does
+        self.assertTrue(scan._scan_button.get_sensitive())
 
     def test_saved_deep_output_depth_is_restored_after_the_probe(self):
         settings = self.Settings(path=self.settings_path)

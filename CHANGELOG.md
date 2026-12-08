@@ -24,12 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`Adw.Spinner`, or `Gtk.Spinner` before libadwaita 1.6; no GIF
   asset). The scanner check runs `scanimage -L` once
   (`acquire.find_ready_scanner`); `Refresh` also runs off the UI
-  thread; the Convert and Queue panes share one converter check, so
+  thread, holds `jobs.SCANNER_LOCK` and keeps `Start Scan` and `Preview`
+  off until it answers, and it is refused with a toast while anything
+  is scanning, so a scan never starts alongside `scanimage -L`; the Convert and Queue panes share one converter check, so
   `minilab --version` runs once per startup instead of twice; and a
   saved 48/64-bit output depth is restored once the venv check has
   found it. While the overlay is up the panes are insensitive and the
   window shortcuts are disabled; the header bar stays live. Tests:
-  `tests/test_startup.py` (15), `tests/test_loading_overlay.py` (17).
+  `tests/test_startup.py` (15), `tests/test_loading_overlay.py` (20).
 
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally

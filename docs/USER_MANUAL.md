@@ -200,7 +200,11 @@ If the check itself fails (for example, the scanner does not answer
 in time), the row reads **`Scanner check failed`** and its subtitle
 gives the reason and asks you to click `Refresh`. `Refresh` runs in
 the background: the window keeps responding while it waits, and the
-button is greyed out until the answer arrives.
+button is greyed out until the answer arrives. `Start Scan` and
+`Preview` are greyed out too while it checks, so no scan can start
+alongside it. While a scan is running (here, in the preview window or
+in Scan Jobs), `Refresh` leaves the scanner alone and shows
+`The scanner is busy — click Refresh when the scan has finished`.
 
 ### Scan settings
 
