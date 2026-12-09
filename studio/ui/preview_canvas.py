@@ -47,6 +47,8 @@ tests/test_preview_canvas_seams.py):
 
 Issue: https://github.com/NRC2021/densilume/issues/46
 Issue: https://github.com/NRC2021/densilume/issues/75
+Issue: https://github.com/NRC2021/densilume/issues/81 (densitometer
+points: ``set_measure_points``, a separate layer drawn above the marks)
 
 Run from the repo root:
 
@@ -548,6 +550,7 @@ class PreviewCanvas(Gtk.Widget):
         # live overlay, one rounded-rect border per mark (never cairo).
         for mark in self._marks:
             self._stroke_mark(snapshot, mark, zoom, pan)
+        self._draw_measure_points(snapshot, zoom, pan)  # issue #81
 
         # Draw order: unselected boxes, then the selected box (with
         # fill and corner handles), then the rubber band on top.
@@ -1149,3 +1152,77 @@ class PreviewCanvas(Gtk.Widget):
         callback = self.on_selection_changed
         if callback is not None:
             callback()
+
+    # --- densitometer points (issue #81) ---------------------------------
+    #
+    # A separate layer from the tool marks, so the densitometer and the
+    # other canvas tools never overwrite each other's marks.
+
+    #: Pinned points in preview px (empty until set_measure_points).
+    _measure_points = ()
+
+    #: Outline colour of a pinned point (magenta, distinct from the
+    #: accent-blue and amber tool marks) and its label's backdrop.
+    MEASURE_POINT_COLOR = (0.88, 0.11, 0.55, 1.0)
+    MEASURE_LABEL_BACKDROP = (0.0, 0.0, 0.0, 0.6)
+    #: Smallest drawn square, in WIDGET px, so a 1 px sample stays visible.
+    MEASURE_MIN_PX = 9.0
+
+    def set_measure_points(self, points):
+        """Show densitometer points, replacing any previous ones (issue #81).
+
+        Each point is ``{"x", "y", "size", "label"}``: the centre and the
+        sampled box's side in PREVIEW px, and a short text (the point's
+        number). They draw as squares with their label, above the tool
+        marks. Raises ValueError on a malformed point; an empty list
+        clears them.
+        """
+        checked = []
+        for point in points:
+            if not isinstance(point, dict):
+                raise ValueError(f"each measure point must be a dict, got {point!r}")
+            missing = [key for key in ("x", "y", "size", "label") if key not in point]
+            if missing:
+                raise ValueError(f"measure point is missing {missing}: {point!r}")
+            size = float(point["size"])
+            if size <= 0:
+                raise ValueError(
+                    f"measure point size must be positive, got {point['size']!r}"
+                )
+            checked.append({
+                "x": float(point["x"]),
+                "y": float(point["y"]),
+                "size": size,
+                "label": str(point["label"]),
+            })
+        self._measure_points = tuple(checked)
+        self.queue_draw()
+
+    def get_measure_points(self):
+        return [dict(point) for point in self._measure_points]
+
+    def _draw_measure_points(self, snapshot, zoom, pan):
+        """Squares + labels for the densitometer points (never cairo)."""
+        rgba = Gdk.RGBA(*self.MEASURE_POINT_COLOR)
+        for point in self._measure_points:
+            cx, cy = preview_to_widget((point["x"], point["y"]), zoom, pan)
+            side = max(point["size"] * zoom, self.MEASURE_MIN_PX)
+            rect = Graphene.Rect().init(cx - side / 2.0, cy - side / 2.0, side, side)
+            outline = Gsk.RoundedRect()
+            outline.init_from_rect(rect, 0.0)
+            snapshot.append_border(outline, [MARK_LINE_PX] * 4, [rgba] * 4)
+            try:
+                layout = self.create_pango_layout(point["label"])
+                width, height = layout.get_pixel_size()
+                x = cx + side / 2.0 + 2.0
+                y = cy - side / 2.0 - height
+                snapshot.append_color(
+                    Gdk.RGBA(*self.MEASURE_LABEL_BACKDROP),
+                    Graphene.Rect().init(x - 1.0, y, width + 2.0, height),
+                )
+                snapshot.save()
+                snapshot.translate(Graphene.Point().init(x, y))
+                snapshot.append_layout(layout, Gdk.RGBA(1.0, 1.0, 1.0, 1.0))
+                snapshot.restore()
+            except Exception:
+                pass  # a label must never break the canvas drawing
