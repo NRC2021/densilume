@@ -1,6 +1,6 @@
 # Next release: the open issues and the order to work them
 
-**Date:** 2026-12-08
+**Date:** 2026-12-08 (updated 2026-12-09: #173 and #165 closed; #183 added)
 **Issue:** [#181](https://github.com/NRC2021/densilume/issues/181)
 **Rule:** the release after 1.1.2 has no number yet. It is cut only when **every open
 GitHub issue is closed** (`CLAUDE.md`).
@@ -13,7 +13,15 @@ On 2026-12-08, **40 issues are open**:
 - **#70** is the tracker for the editing-parity effort. It closes when all its child
   issues have closed.
 
-This page puts all 40 in the order to work them. A bug found along the way becomes one
+Since then, two things changed:
+
+- #173 and #165 closed on 2026-12-09, when #174 and #175 merged.
+- A new bug was filed: #183, which stops two scans using the scanner at once. Its draft
+  PR #184 is stacked on #178, so it joins Step 1.
+
+That makes **41 issues** in this release. **39 are still open.**
+
+This page puts all 41 in the order to work them. A bug found along the way becomes one
 more open issue the release needs. Add it to the right step when it is filed.
 
 #181, this page's own issue, is not counted. It closes when this page merges.
@@ -44,8 +52,8 @@ The statuses below are a snapshot. The issues and pull requests are the source o
    early: it blocks the #177 bug.
 3. **Shared files.** Two issues that rewrite the same file go one after the other, even
    when neither blocks the other.
-4. **Review is the bottleneck.** None of the 11 open pull requests has an approval yet,
-   and nothing merges without the other co-owner's approval. Clearing that queue comes
+4. **Review is the bottleneck.** On 2026-12-08, none of the 11 open pull requests had an
+   approval, and nothing merges without the other co-owner's approval. Clearing that queue comes
    before starting new work.
 
 ## At a glance
@@ -53,12 +61,12 @@ The statuses below are a snapshot. The issues and pull requests are the source o
 | Step | What happens | Issues |
 |---|---|---|
 | 0 | Decisions, no code | 1 (#172), plus starting #110's licence audit |
-| 1 | Land the work already in flight | 13 |
+| 1 | Land the work already in flight | 14 (2 done) |
 | 2 | Follow-up bugs | 4 |
 | 3 | In-house negative conversion | 6 |
 | 4 | The remaining tools, in four parallel lanes | 15 |
 | 5 | Release wrap-up | 1 (#70), plus the release itself |
-| | **Total** | **40** |
+| | **Total** | **41** |
 
 ---
 
@@ -73,15 +81,15 @@ The rename itself waits for Step 5. It touches every doc, the About dialog, the 
 and the config paths. Doing it while 25 other branches are open would conflict with
 nearly all of them.
 
-## Step 1: land the work already in flight (13 issues)
+## Step 1: land the work already in flight (14 issues)
 
 Each pull request needs the other co-owner's approval before it merges. A GitHub review
 approval counts, and so does a written instruction naming the pull request.
 
 **River reviews** Luz's pull requests:
 
-- #174
-- #175
+- #174 (merged 2026-12-09)
+- #175 (merged 2026-12-09)
 - #178
 
 River also gives the written approval #154 is waiting for, and reviews Luz's commit
@@ -96,21 +104,23 @@ River also gives the written approval #154 is waiting for, and reviews Luz's com
 - #164
 - #166
 - #155 (Luz requested changes on it earlier)
+- #184 (a draft until #178 merges)
 - the two pull requests still to be opened, for #79 and #86
 
 Merge in this order:
 
 | Row | Pull request | Closes | What it does for the user | State on 2026-12-08 | Before it merges |
 |---|---|---|---|---|---|
-| 1 | #174 | #173 (bug) | Saving over an unreadable settings file no longer hangs on a broken link | Targets `main`, CI green | River's review |
-| 2 | #175 | #165 (bug) | Retouch strokes and densitometer points stay with the file they belong to | Targets `main`, CI green | River's review. Whichever of #175 and #163 merges second must also strip incoming `neutral.points` in `merge_transferable_ops` and keep the target's own points on a whole replace, with a test |
+| 1 | #174 | #173 (bug) | Saving over an unreadable settings file no longer hangs on a broken link | **Merged 2026-12-09.** #173 is closed | — |
+| 2 | #175 | #165 (bug) | Retouch strokes and densitometer points stay with the file they belong to | **Merged 2026-12-09.** #165 is closed | — (it merged before #163, so the `neutral.points` follow-up moves to row 9) |
 | 3 | #178 | #176 | A loading overlay while the app starts, instead of a frozen window | Targets `main`, CI green | River's review, and a start-up check with the V550 attached (`needs-scanner`). Land it before #180 starts: #180's scanner check runs with these start-up checks |
+| 3b | #184 | #183 (bug) | Start Scan, Preview and Scan Jobs never use the scanner at the same time | A draft, stacked on #178's branch (`lr176-dsl`) | After #178 merges: retarget it to `main`, mark it ready, and get Luz's approval. `needs-scanner`: River checks it on the V550 |
 | 4 | #153 | #82 | Global colour balance, saturation and vibrance | Targets `main`, CI green | Luz's approval |
 | 5 | #154 | #85 | Adaptive contrast: shadow lift, highlight roll-off and local contrast | Stacked on #153's branch. CI green. River's product items are done (`a442ea0`) | River's written approval. After #153 merges, retarget it to `main` with `gh api -X PATCH repos/NRC2021/densilume/pulls/154 -f base=main` |
 | 6 | #155 | #88 | In-house colour-negative conversion | Stacked on #154's branch. It conflicts with that branch, and Luz has requested changes | River reviews `94b617b`. After #154 merges, refresh the branch, retarget it to `main` and get Luz's approval. Landing it unblocks #177, #89, #91, #92 and #94 |
 | 7 | #161 | #83 | Selective colour with an affected-area mask | Targets `main`, CI green | Luz's approval |
 | 8 | #162 | #84 | Colour to grey: black-and-white mix | Stacked on #161's branch. CI green | Retarget it to `main` after #161 merges. Luz's approval |
-| 9 | #163 | #80 | Multiple neutral points and black/white-point pipettes | Targets `main`, CI green | Luz's approval. If #175 merged first, add its `neutral.points` fix here |
+| 9 | #163 | #80 | Multiple neutral points and black/white-point pipettes | Targets `main`, CI green | #175 merged first, so this PR must also strip incoming `neutral.points` in `merge_transferable_ops`, keep the target's own points on a whole replace, and add a test next to `MergeTransferableOpsTests`. Then Luz's approval |
 | 10 | #164 | #81 | Densitometer with pinned before → after readouts | Targets `main`, CI green | Luz's approval. After #163 merges, read Shift from the click's event state, as promised to Luz |
 | 11 | new, from `rc79-dsl` | #79 | Auto tone. It is coming back after the #167 revert | Branch only | Open the pull request once rows 4–10 have merged, because they all edit the Adjustments panel. Bring the branch up to date with `main`. Luz's approval |
 | 12 | new, from `rc86-dsl` | #86 | Restore faded colour | Branch only, built on #79 and #82 | Open it after #79 merges and bring it up to date with `main`. Luz's approval |
@@ -118,6 +128,7 @@ Merge in this order:
 
 Only the stacks and blockers force an order between rows:
 
+- #178 → #184
 - #153 → #154 → #155
 - #161 → #162
 - #163 → #164
@@ -148,7 +159,7 @@ request opens.
 | Order | Issue | What it fixes | Blocked by | Notes |
 |---|---|---|---|---|
 | 1 | #158 (bug) | A scan from the Preview window applies only the six original tools, so the file doesn't match the preview. A colour negative comes out unconverted | Nothing, but it rewrites the Preview window's scan path, which every Step 1 pull request touches. Start after Step 1 | When it lands, re-check the three reports in Luz's triage comment on #158. Offer `Profile strength` in the Preview window again: #166 hid it as a workaround. River then confirms on the V550 that a scan matches its preview |
-| 2 | #159 (cheap feature) | Settings saved by a newer version are called that, not "unreadable" | Nothing | It edits the same settings-file code as #173, so start after #174 merges |
+| 2 | #159 (cheap feature) | Settings saved by a newer version are called that, not "unreadable" | Nothing | It edits the same settings-file code as #173. #174 has merged, so it can start now |
 
 #158 comes before the negative-conversion work for a practical reason. Until it lands,
 nobody can check a negative conversion end to end on the scanner.
@@ -231,7 +242,7 @@ panel. Say so on the issue before starting.
 1. **The rename**, if #172 chose a new name. It is filed as its own issue, and it must also
    close before the release.
 2. **River's QA pass on the real V550:**
-   - the `needs-scanner` items (#176, #101);
+   - the `needs-scanner` items (#176, #183, #101);
    - a Preview-window scan that matches its preview (#158);
    - the start-up, "Open With" and converter-recovery smoke checks in `AGENTS.md`.
    - The pending LIVE-V550-01 and LIVE-V550-02 checks on `TASK_BOARD.md` can go in the
@@ -272,14 +283,15 @@ flowchart LR
   i108["#108"] --> i109["#109"]
   i108 --> i110["#110"]
   i114["#114"] --> i115["#115"]
+  i176["#176"] --> i183["#183"]
 ```
 
 No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111, #113,
-#116, #117, #158, #159, #165, #172, #173 and #176. #70 waits for all of them.
+#116, #117, #158, #159, #172 and #176. #70 waits for all of them.
 
-## Index: all 40 open issues
+## Index: all 41 issues (40 open on 2026-12-08, plus #183)
 
-| Issue | Title | Milestone | Type | Status on 2026-12-08 | Step |
+| Issue | Title | Milestone | Type | Status | Step |
 |---|---|---|---|---|---|
 | #70 | SilverFast editing parity: tracking issue | — | feature | Tracker | 5 |
 | #79 | Automatic tone and colour-cast removal | Tone and colour | feature | Branch `rc79-dsl` | 1, row 11 |
@@ -314,10 +326,11 @@ No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111,
 | #117 | Duplicate detection | Archive and light table | feature | Not started | 4, lane D 3 |
 | #158 | Preview window scans apply only the six legacy tools | Negative conversion | bug | Not started | 2, River's lane 1 |
 | #159 | Tell "saved by a newer version" apart from "corrupt" | — | feature | Not started | 2, River's lane 2 |
-| #165 | Queue's Settings File… copies one file's strokes onto every file | — | bug | PR #175 | 1, row 2 |
+| #165 | Queue's Settings File… copies one file's strokes onto every file | — | bug | Closed 2026-12-09 (PR #175) | 1, row 2 |
 | #172 | Choose the project's name | — | chore | Decision pending | 0 |
-| #173 | Saving over an unreadable settings file hangs on a broken link | — | bug | PR #174 | 1, row 1 |
+| #173 | Saving over an unreadable settings file hangs on a broken link | — | bug | Closed 2026-12-09 (PR #174) | 1, row 1 |
 | #176 | Loading overlay while the app starts | — | feature | PR #178 | 1, row 3 |
 | #177 | Tools after the negative conversion measure the raw negative | Negative conversion | bug | Not started | 2, Luz's lane 1 |
 | #179 | Pick a selective-colour hue from the picture | Tone and colour | feature | Not started | 3c |
 | #180 | Local contrast's venv check | Tone and colour | bug | Not started | 2, Luz's lane 2 |
+| #183 | Start Scan can run at the same time as a Scan Jobs run | — | bug | Draft PR #184 (stacked on #178) | 1, row 3b |
