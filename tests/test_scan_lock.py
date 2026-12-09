@@ -1,0 +1,331 @@
+"""Issue #183 — the Scan pane and Scan Jobs never use the scanner at once.
+
+``Start Scan`` and ``Preview`` in the Scan pane hold ``jobs.SCANNER_LOCK``
+for their whole scan, the same lock the Queue's Scan Jobs run and the
+preview window's scans hold. Whichever scan starts second is refused
+with ``jobs.SCANNER_BUSY_ERROR`` and scans nothing; the first finishes
+normally and gives the lock back however it ends.
+
+GUI-wiring tests on a real ``ScanPage`` (and, for ``Ctrl+S``, the real
+``StudioWindow``). The scanner layer is always stubbed: no test touches
+the scanner.
+
+Issue: https://github.com/NRC2021/densilume/issues/183
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_scan_lock -v
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from tests.startup_support import stub_startup_probes, wait_for_startup  # noqa: E402
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+HEALTHY_SCANNER = SimpleNamespace(
+    device_name="epkowa:interpreter:001:041",
+    model="Epson Perfection V550 Photo",
+)
+
+
+def _gtk_available() -> bool:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        return True
+    except Exception:
+        return False
+
+
+GTK_AVAILABLE = _gtk_available()
+
+if GTK_AVAILABLE:
+    import studio.acquire as acquire_module
+    import studio.ui.scan_page as scan_module
+    from studio import jobs
+    from studio.settings import Settings
+    from studio.ui.scan_page import ScanPage
+
+
+def wait_until(predicate, timeout=5.0):
+    """Pump the main loop (non-blocking) until predicate() is true."""
+    from gi.repository import GLib
+
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.001)
+    return True
+
+
+def preview_result(path):
+    """What a successful ``acquire.preview_scan`` returns."""
+    return {
+        "exit_code": 0,
+        "duration": 0.1,
+        "output_path": str(path),
+        "command": "stubbed preview",
+        "file_size": Path(path).stat().st_size,
+        "dpi": (400.0, 400.0),
+        "dpi_tag": (400.0, 400.0),
+        "requested_mm": (0.0, 0.0, 215.9, 297.18),
+        "width": 40,
+        "height": 30,
+    }
+
+
+class _GuiTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            import gi
+
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Adw", "1")
+            from gi.repository import Gtk
+        except Exception as exc:  # pragma: no cover - env dependent
+            raise unittest.SkipTest(f"GTK/libadwaita unavailable: {exc}")
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+        try:
+            Gtk.Window()
+        except RuntimeError as exc:
+            raise unittest.SkipTest(f"no usable display for GUI wiring tests: {exc}")
+        cls.Gtk = Gtk
+
+    def setUp(self):
+        self.tmp = Path(
+            tempfile.mkdtemp(prefix="pn-scan-lock-", dir=_SCRATCH_BASE)
+        ).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        # A test that fails half-way must never leave the lock held for
+        # the tests after it.
+        self.addCleanup(self._release_if_held)
+
+        self.scan_calls = []
+        self.preview_calls = []
+        self.scan_release = threading.Event()
+        self.scan_release.set()  # tests that need a running scan clear it
+        self.addCleanup(self.scan_release.set)
+        self.scan_error = None
+
+        def fake_scan_8bit(output_path, **kwargs):
+            self.scan_calls.append(output_path)
+            self.scan_release.wait(5)
+            if self.scan_error is not None:
+                raise self.scan_error
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (40, 30), (110, 120, 130)).save(path, format="TIFF")
+            return {
+                "exit_code": 0,
+                "duration": 0.1,
+                "output_path": str(path),
+                "command": "stubbed scan",
+                "file_size": path.stat().st_size,
+            }
+
+        def fake_preview_scan(output_path, **kwargs):
+            self.preview_calls.append(output_path)
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (40, 30), (90, 90, 90)).save(path, format="TIFF")
+            return preview_result(path)
+
+        for target, name, stub in (
+            (scan_module, "list_scanners", lambda timeout=30: [HEALTHY_SCANNER]),
+            (scan_module, "scan_8bit", fake_scan_8bit),
+            (scan_module, "PREVIEW_FILE", self.tmp / "preview.tiff"),
+            (acquire_module, "preview_scan", fake_preview_scan),
+        ):
+            patcher = mock.patch.object(target, name, stub)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _release_if_held():
+        if jobs.SCANNER_LOCK.locked():
+            jobs.SCANNER_LOCK.release()
+
+    def make_page(self):
+        """A ScanPage in a plain window, with the scanner reported ready."""
+        root = self.Gtk.Window()
+        page = ScanPage(settings=Settings(path=self.tmp / "settings.json"))
+        root.set_child(page)
+        self.addCleanup(root.destroy)
+        self.addCleanup(
+            lambda: page._preview_window.destroy()
+            if page._preview_window is not None
+            else None
+        )
+        page.apply_scanner_result(scan_module.create_scanner_probe()())
+        page._output_path = str(self.tmp / "scan.tiff")
+        return page
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
+    """Start Scan and Preview share ``jobs.SCANNER_LOCK`` with Scan Jobs."""
+
+    def test_start_scan_and_preview_are_refused_while_scan_jobs_hold_the_scanner(self):
+        page = self.make_page()
+        self.assertTrue(jobs.SCANNER_LOCK.acquire(blocking=False))  # a Scan Jobs run
+        try:
+            page._on_scan(None)
+            self.assertEqual(page._status_label.get_text(), jobs.SCANNER_BUSY_ERROR)
+            page._status_label.set_text("")
+            page._on_preview(None)
+            self.assertEqual(page._status_label.get_text(), jobs.SCANNER_BUSY_ERROR)
+            wait_until(lambda: False, timeout=0.1)
+            self.assertFalse(page.is_busy())
+            self.assertTrue(page._scan_button.get_sensitive())  # nothing started
+        finally:
+            jobs.SCANNER_LOCK.release()
+        self.assertEqual(self.scan_calls, [])
+        self.assertEqual(self.preview_calls, [])
+
+    def test_scan_jobs_are_refused_while_start_scan_runs(self):
+        page = self.make_page()
+        self.scan_release.clear()  # the scan blocks until released
+        page._on_scan(None)
+        self.assertTrue(wait_until(lambda: bool(self.scan_calls)))
+        self.assertTrue(jobs.SCANNER_LOCK.locked())
+
+        frames = []
+        job = jobs.ScanJob(
+            name="roll",
+            exposures=[
+                {
+                    "px": (0.0, 0.0, 100.0, 100.0),
+                    "mm": (0.0, 0.0, 12.7, 12.7),
+                    "checked": True,
+                    "brightness": 0,
+                    "contrast": 0,
+                    "multipass": None,
+                    "multisample": None,
+                    "levels": (0, 1.0, 255),
+                    "profile": None,
+                    "sharpen": 0.0,
+                    "grain": 0,
+                    "heal": False,
+                    "heal_sensitivity": 50,
+                    "wb_gains": None,
+                }
+            ],
+            output={"dir": str(self.tmp / "jobs")},
+        )
+        with mock.patch.object(
+            acquire_module, "scan_frame", lambda *a, **kw: frames.append(kw)
+        ), mock.patch.object(
+            acquire_module, "scan_frames", lambda *a, **kw: frames.append(kw)
+        ):
+            results = jobs.run_jobs([job])
+        self.assertEqual(frames, [])  # nothing was scanned
+        self.assertEqual([r["error"] for r in results], [jobs.SCANNER_BUSY_ERROR])
+
+        self.scan_release.set()
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+
+    def test_the_lock_is_released_after_a_scan_however_it_ends(self):
+        page = self.make_page()
+        page._on_scan(None)  # succeeds
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertIn("Scan complete", page._status_label.get_text())
+
+        self.scan_error = scan_module.AcquisitionError("stub failure")
+        page._on_scan(None)  # fails
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertIn("Scan failed", page._status_label.get_text())
+
+        # An error the worker does not catch still gives the lock back.
+        self.scan_error = RuntimeError("unexpected")
+        uncaught = []
+        with mock.patch.object(threading, "excepthook", uncaught.append):
+            page._on_scan(None)
+            self.assertTrue(wait_until(lambda: bool(uncaught)))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        page._scan_running = False  # that worker never reports back
+        self.assertEqual(len(self.scan_calls), 3)
+
+    def test_the_lock_is_held_during_a_preview_and_released_after(self):
+        page = self.make_page()
+        held = []
+        original = acquire_module.preview_scan
+
+        def recording_preview(output_path, **kwargs):
+            held.append(jobs.SCANNER_LOCK.locked())
+            return original(output_path, **kwargs)
+
+        with mock.patch.object(acquire_module, "preview_scan", recording_preview):
+            page._on_preview(None)
+            self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.assertEqual(held, [True])
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        page._on_scan(None)  # the next scan can start
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.assertEqual(len(self.scan_calls), 1)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class CtrlSWhileScanJobsRunTests(_GuiTestCase):
+    """``Ctrl+S`` on the real window is refused while Scan Jobs scan."""
+
+    def test_ctrl_s_starts_no_scan_while_the_lock_is_held(self):
+        import studio.ui.convert_page as convert_module
+        import studio.ui.queue_page as queue_module
+        from studio.ui.window import StudioWindow
+
+        def fake_adapters():  # no converter probe ever runs a real tool
+            return [
+                SimpleNamespace(name=name, description=f"stub {name}", is_available=lambda: True)
+                for name in ("negpy", "darktable", "negative_vibes", "minilab", "filmscankit")
+            ]
+
+        for module in (convert_module, queue_module):
+            patcher = mock.patch.object(module, "get_all_adapters", fake_adapters)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        stub_startup_probes(self, scanners=[HEALTHY_SCANNER])
+        window = StudioWindow(settings=Settings(path=self.tmp / "settings.json"))
+        self.addCleanup(window.destroy)
+        self.assertTrue(wait_for_startup(window))
+        scan = window._pages["scan"]
+        self.assertTrue(scan._scan_button.get_sensitive())
+
+        self.assertTrue(jobs.SCANNER_LOCK.acquire(blocking=False))  # a Scan Jobs run
+        try:
+            window.activate_action("win.scan", None)
+            wait_until(lambda: False, timeout=0.1)
+            self.assertFalse(scan.is_busy())
+            self.assertEqual(scan._status_label.get_text(), jobs.SCANNER_BUSY_ERROR)
+        finally:
+            jobs.SCANNER_LOCK.release()
+        self.assertEqual(self.scan_calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

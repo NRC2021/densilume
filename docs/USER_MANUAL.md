@@ -278,6 +278,12 @@ scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
 
+Inside Densilume, too, only one scan runs at a time. While the Queue
+pane's `Scan Jobs` or the preview window is scanning, `Start Scan` and
+`Preview` (and Ctrl+S / Ctrl+P) start nothing, and the status reads
+`The scanner is busy with another scan`. Click again once that scan
+has finished.
+
 ### Named batches
 
 Naming a batch (the `Batch name (optional)` field in Output) is for
@@ -1044,9 +1050,10 @@ happened: `Scan jobs finished — {ok} of {total} exposures scanned`
 (with `, {failed} failed` added when some failed), `Scan jobs stopped
 — {ok} of {total} exposures scanned` when you stopped it, or `Scan
 jobs failed — {error}`. One exposure's failure is recorded and the
-rest continue. When another scan already owns the scanner, nothing is
-scanned and the summary says `The scanner is busy with another scan`
-— one scanner, one session at a time.
+rest continue. When another scan already owns the scanner (including
+a `Start Scan` or `Preview` from the Scan pane), nothing is scanned and
+the summary says `The scanner is busy with another scan` — one
+scanner, one session at a time.
 
 ## Understanding the Compare pane stats
 

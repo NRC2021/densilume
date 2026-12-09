@@ -20,7 +20,9 @@ outputs instead land in a ``<name>/`` folder numbered
 This page keeps Scanner Status, Scan Settings, Output and Start Scan.
 
 Single-scanner contract: Start Scan, Preview and the preview window's
-Test Scan / Scan Selected Exposures are mutually exclusive.
+Test Scan / Scan Selected Exposures are mutually exclusive, and Start
+Scan and Preview hold ``jobs.SCANNER_LOCK`` for their whole scan, so a
+Queue Scan Jobs run and a scan here never overlap either (issue #183).
 
 Scanner detection never runs on the UI thread (issue #176): the window
 runs ``create_scanner_probe()`` and ``create_output_depth_probe()`` on
@@ -608,6 +610,12 @@ class ScanPage(Gtk.Box):
                 "The preview window is scanning — stop it first."
             )
             return
+        # One scanner user at a time (issue #183): the same lock the
+        # Queue's Scan Jobs and the preview window's scans hold. The
+        # scan's worker releases it when the scan ends, however it ends.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self._status_label.set_text(jobs.SCANNER_BUSY_ERROR)
+            return
         self._scan_running = True
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
@@ -680,6 +688,8 @@ class ScanPage(Gtk.Box):
                     )
             except (ScannerNotReady, AcquisitionError, OSError) as e:
                 GLib.idle_add(self._scan_error, str(e))
+            finally:
+                jobs.SCANNER_LOCK.release()
 
         thread = threading.Thread(target=do_scan, daemon=True)
         thread.start()
@@ -823,6 +833,10 @@ class ScanPage(Gtk.Box):
                 "The preview window is scanning — stop it first."
             )
             return
+        # One scanner user at a time (issue #183), as in _on_scan.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self._status_label.set_text(jobs.SCANNER_BUSY_ERROR)
+            return
         window.present()
 
         config = self._scan_config()
@@ -848,6 +862,8 @@ class ScanPage(Gtk.Box):
                 GLib.idle_add(self._preview_done, result)
             except Exception as exc:  # ScannerNotReady, AcquisitionError, …
                 GLib.idle_add(self._preview_failed, str(exc))
+            finally:
+                jobs.SCANNER_LOCK.release()
 
         threading.Thread(target=do_preview, daemon=True).start()
 
