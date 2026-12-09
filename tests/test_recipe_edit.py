@@ -39,6 +39,20 @@ GRAIN = {"op": "grain", "v": 1, "strength": 2}
 SHARPEN = {"op": "sharpen", "v": 1, "amount": 1.5}
 HEAL = {"op": "defect_repair", "v": 1, "sensitivity": 50.0}
 NEUTRAL = {"op": "neutral", "v": 1, "gains": [1.05, 1.0, 0.95]}
+#: White balances picked from neutral points in ONE image each (issue
+#: #80): their ``points`` mark spots in that image only.
+NEUTRAL_OWN_POINTS = {
+    "op": "neutral",
+    "v": 1,
+    "gains": [1.1, 1.0, 0.9],
+    "points": [{"x": 0.25, "y": 0.75, "rgb": [120.0, 128.0, 140.0]}],
+}
+NEUTRAL_OTHER_POINTS = {
+    "op": "neutral",
+    "v": 1,
+    "gains": [0.9, 1.0, 1.2],
+    "points": [{"x": 0.6, "y": 0.4, "rgb": [140.0, 128.0, 110.0]}],
+}
 #: Strokes are file-specific (decision D4, issue #96) and never travel.
 RETOUCH_OP = {
     "op": "retouch",
@@ -373,6 +387,31 @@ class MergeTransferableOpsTests(unittest.TestCase):
         self.assertEqual(incoming, incoming_before)
         merged.ops[0]["strokes"].clear()
         self.assertEqual(target.to_dict(), target_before)
+
+    def test_incoming_white_balance_arrives_without_its_markers(self):
+        """Issue #80: another image's neutral points never land here.
+
+        The incoming gains replace the target's white balance, markers
+        included (River's decision, 2026-12-08): they would no longer
+        explain the new gains. Whole and partial applies alike.
+        """
+        for replace_all in (False, True):
+            with self.subTest(replace_all=replace_all):
+                merged = merge_transferable_ops(
+                    recipe(NEUTRAL_OWN_POINTS, GRAIN),
+                    [NEUTRAL_OTHER_POINTS, LEVELS],
+                    replace_all=replace_all,
+                )
+                neutral = [op for op in merged.ops if op["op"] == "neutral"]
+                self.assertEqual(
+                    neutral, [{"op": "neutral", "v": 1, "gains": [0.9, 1.0, 1.2]}]
+                )
+        self.assertIn("points", NEUTRAL_OTHER_POINTS)  # the input is untouched
+
+    def test_the_targets_markers_stay_when_no_white_balance_arrives(self):
+        """A partial apply without a neutral op leaves the target's markers."""
+        merged = merge_transferable_ops(recipe(NEUTRAL_OWN_POINTS, GRAIN), [LEVELS])
+        self.assertIn(NEUTRAL_OWN_POINTS, merged.ops)
 
     def test_bad_input_raises_value_error(self):
         """A bad op or a non-Recipe target raises ValueError, as merge_ops."""

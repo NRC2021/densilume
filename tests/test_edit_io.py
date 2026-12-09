@@ -472,6 +472,55 @@ class ApplyPresetKeepsFileSpecificOpsTests(unittest.TestCase):
         reopened, _note = edit_io.open_for_edit(self.b)
         self.assertEqual(reopened.ops, [LEVELS])
 
+    def _white_balance_after(self, ops, replace_all):
+        """B's neutral op after ``ops`` are applied onto B, which has its own."""
+        own = {
+            "op": "neutral",
+            "v": 1,
+            "gains": [1.1, 1.0, 0.9],
+            "points": [{"x": 0.25, "y": 0.75, "rgb": [120.0, 128.0, 140.0]}],
+        }
+        save_sidecar(Recipe(ops=_ordered(own, GRAIN)), self.b)
+        self._snapshot()
+        results = edit_io.apply_preset_to_files([self.b], ops, replace_all=replace_all)
+        self.assertTrue(results[0]["ok"], results[0]["message"])
+        reopened, _note = edit_io.open_for_edit(self.b)
+        return [op for op in reopened.ops if op["op"] == "neutral"]
+
+    def test_settings_file_brings_white_balance_without_neutral_points(self):
+        """Issue #80: Settings File… brings A's gains, never A's markers."""
+        other = {
+            "op": "neutral",
+            "v": 1,
+            "gains": [0.9, 1.0, 1.2],
+            "points": [{"x": 0.6, "y": 0.4, "rgb": [140.0, 128.0, 110.0]}],
+        }
+        save_sidecar(Recipe(ops=_ordered(other, LEVELS)), self.a)
+        settings_file = sidecar_path(self.a)
+        self.watched.append(settings_file)
+        loaded, _note = edit_io.open_for_edit(self.a)
+        self.assertEqual(
+            self._white_balance_after(loaded.ops, replace_all=True),
+            [{"op": "neutral", "v": 1, "gains": [0.9, 1.0, 1.2]}],
+        )
+
+    def test_preset_brings_white_balance_without_neutral_points(self):
+        """Issue #80: a hand-written preset's markers are never applied."""
+        other = {
+            "op": "neutral",
+            "v": 1,
+            "gains": [0.9, 1.0, 1.2],
+            "points": [{"x": 0.6, "y": 0.4, "rgb": [140.0, 128.0, 110.0]}],
+        }
+        preset_file = presets.save_preset(self.preset_dir, "Hand", _ordered(other, LEVELS))
+        self.watched.append(preset_file)
+        ops = presets.load_preset(self.preset_dir, "Hand")["ops"]
+        self.assertIn("points", ops[0], "the preset file must really hold the markers")
+        self.assertEqual(
+            self._white_balance_after(ops, replace_all=False),
+            [{"op": "neutral", "v": 1, "gains": [0.9, 1.0, 1.2]}],
+        )
+
     @unittest.skipUnless(
         _densitometer_registered(), "densitometer op not in this build (PR #164)"
     )

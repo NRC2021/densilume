@@ -47,6 +47,7 @@ from .. import edit_io, presets  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
+from .pipette_controller import PipetteController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
 
@@ -196,6 +197,15 @@ class EditPage(Gtk.Box):
         )
 
         self._build_ui()
+        # Issue #80: the panel's pipettes (neutral points, black/white
+        # points) pick on this canvas; preview px == base px here.
+        self._pipettes = PipetteController(
+            self._canvas,
+            self._panel,
+            get_image=self.get_current_base,
+            get_box=self._pipette_box,
+            set_status=self._set_status,
+        )
         self._load_extensions()
 
     # --- UI construction -------------------------------------------------
@@ -771,6 +781,15 @@ class EditPage(Gtk.Box):
         # the per-channel controls (issue #78 review).
         self._panel.set_source_image(base)
         self._panel.set_single_band(doc.get("single_band", False))
+        # set_preview cleared the pins; the loaded base can carry them.
+        self._pipettes.refresh_markers()
+
+    def _pipette_box(self):
+        """Where the current base sits on the canvas: all of it (issue #80)."""
+        base = self.get_current_base()
+        if base is None:
+            return None
+        return (0, 0, base.size[0], base.size[1])
 
     def _active_view_mode(self):
         if self._view_buttons["before"].get_active():
