@@ -472,6 +472,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Retouch strokes stay with the file they were painted on** (GitHub
+  #165). The Queue's `Settings File…` copied the chosen file's strokes
+  onto every file in the list and dropped each file's own; `Apply
+  Preset` (Queue), `Apply Preset to All Files…` and the `Presets` menu
+  (Edit pane and Preview window) did the same with a hand-written
+  preset that held strokes. Every merge of settings from another file
+  now goes through one helper, `recipe_edit.merge_transferable_ops()`,
+  which `Paste Settings` already followed (decision D4): incoming
+  `NON_TRANSFERABLE_OPS` are never applied, and each file keeps its
+  own, for whole and partial applies alike. The rule keys on
+  `NON_TRANSFERABLE_OPS`, so densitometer points (#81, PR #164) are
+  covered as soon as that op lands; their tests are written and skip
+  until it does. Documented in `docs/USER_MANUAL.md`.
+
+- **Saving over an unreadable settings file no longer hangs on a broken
+  link** (GitHub #173). The name search for the kept copy
+  (`recipe.unreadable_backup_path`) used `Path.exists()`, which follows
+  symlinks. A broken link at `<capture>.densilume.unreadable-1.json`
+  therefore looked free, the exclusive create refused it, and the search
+  returned the same name forever. `Save Settings to Capture`, `Save
+  Edited Copy` and `Apply Preset to All Files…` never finished. It now
+  uses `os.path.lexists`, so a broken link counts as taken and the kept
+  file goes to the next free number; the link is left untouched. Found
+  in the review of PR #152. `studio/recipe.py`; one regression test in
+  `tests/test_sidecar_keep.py`.
+
 - **A settings file this version cannot read is kept, never overwritten**
   (GitHub #144). `recipe.load` rejects an op id or an op version this
   build does not have, so a sidecar written by a newer build (or edited

@@ -344,5 +344,148 @@ class ApplyPresetTests(unittest.TestCase):
             self.assertIn("banana", item["message"])
 
 
+#: File-specific ops (decision D4): retouch strokes (#96) and, once
+#: PR #164 lands, densitometer points. Each pair is (this file's op,
+#: another file's op).
+RETOUCH_OWN = {
+    "op": "retouch",
+    "v": 1,
+    "strokes": [
+        {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.05, "hardness": 1.0}
+    ],
+}
+RETOUCH_OTHER = {
+    "op": "retouch",
+    "v": 1,
+    "strokes": [
+        {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
+    ],
+}
+DENSITOMETER_OWN = {"op": "densitometer", "v": 1, "points": [[0.9, 0.9, 1]]}
+DENSITOMETER_OTHER = {"op": "densitometer", "v": 1, "points": [[0.1, 0.2, 3]]}
+
+
+def _densitometer_registered() -> bool:
+    """True once the densitometer op exists in this build (PR #164)."""
+    from studio import ops
+
+    return "densitometer" in ops.REGISTRY
+
+
+def _ordered(*op_dicts) -> list:
+    """The ops in canonical order (retouch sorts first, densitometer last)."""
+    from studio import ops
+
+    return sorted(op_dicts, key=lambda op: ops.CANONICAL_ORDER.index(op["op"]))
+
+
+class ApplyPresetKeepsFileSpecificOpsTests(unittest.TestCase):
+    """apply_preset_to_files never copies file-specific ops (issue #165).
+
+    The ``Settings File…`` path (``replace_all=True``) and the
+    ``Apply Preset`` path (a partial merge) both leave each target's own
+    strokes/points in place and never apply the incoming ones (decision
+    D4). Real renders; the sources, the settings file and the preset
+    file are all byte-checked.
+
+    Issue: https://github.com/NRC2021/densilume/issues/165
+
+    Run: ``python3 -m unittest tests.test_edit_io.ApplyPresetKeepsFileSpecificOpsTests -v``
+    """
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.preset_dir = make_scratch_dir()
+        self.a = make_tiff(self.dir / "a.tiff")
+        self.b = make_tiff(self.dir / "b.tiff")
+        self.watched = [self.a, self.b]
+        self._snapshot()
+
+    def _snapshot(self):
+        """Record every watched file's bytes (call after the fixtures exist)."""
+        self.bytes_before = {str(path): path.read_bytes() for path in self.watched}
+
+    def tearDown(self):
+        for path in self.watched:
+            self.assertEqual(
+                path.read_bytes(),
+                self.bytes_before[str(path)],
+                f"{path.name} was modified",
+            )
+
+    def _check_settings_file(self, own, other):
+        """The issue's steps: A's sidecar applied as a whole onto B."""
+        save_sidecar(Recipe(ops=[own]), self.b)
+        save_sidecar(Recipe(ops=_ordered(other, LEVELS)), self.a)
+        settings_file = sidecar_path(self.a)
+        self.watched.append(settings_file)
+        self._snapshot()
+        loaded, _note = edit_io.open_for_edit(self.a)
+        results = edit_io.apply_preset_to_files(
+            [self.b], loaded.ops, replace_all=True
+        )
+        self.assertTrue(results[0]["ok"], results[0]["message"])
+        reopened, note = edit_io.open_for_edit(self.b)
+        self.assertIsNone(note)
+        ids = [op["op"] for op in reopened.ops]
+        self.assertIn("levels", ids)
+        self.assertEqual(ids.count(own["op"]), 1)
+        self.assertIn(own, reopened.ops)
+        self.assertNotIn(other, reopened.ops)
+
+    def _check_preset(self, own, other):
+        """A hand-written preset holding the op, merged onto a file."""
+        save_sidecar(Recipe(ops=_ordered(own, GRAIN)), self.b)
+        preset_file = presets.save_preset(
+            self.preset_dir, "Hand", _ordered(other, LEVELS)
+        )
+        self.watched.append(preset_file)
+        self._snapshot()
+        ops = presets.load_preset(self.preset_dir, "Hand")["ops"]
+        self.assertIn(other, ops, "the preset file must really hold the op")
+        results = edit_io.apply_preset_to_files([self.b], ops)
+        self.assertTrue(results[0]["ok"], results[0]["message"])
+        reopened, note = edit_io.open_for_edit(self.b)
+        self.assertIsNone(note)
+        ids = [op["op"] for op in reopened.ops]
+        self.assertIn("levels", ids)
+        self.assertIn("grain", ids)
+        self.assertIn(own, reopened.ops)
+        self.assertNotIn(other, reopened.ops)
+
+    def test_settings_file_keeps_the_targets_strokes(self):
+        """Settings File…: B keeps its own strokes and gets A's levels."""
+        self._check_settings_file(RETOUCH_OWN, RETOUCH_OTHER)
+
+    def test_preset_keeps_the_targets_strokes(self):
+        """Apply Preset: a preset's strokes are never applied."""
+        self._check_preset(RETOUCH_OWN, RETOUCH_OTHER)
+
+    def test_settings_file_gives_a_stroke_free_target_no_strokes(self):
+        """A target without strokes gains none from a whole apply."""
+        save_sidecar(Recipe(ops=[GRAIN]), self.b)
+        self._snapshot()
+        results = edit_io.apply_preset_to_files(
+            [self.b], [RETOUCH_OTHER, LEVELS], replace_all=True
+        )
+        self.assertTrue(results[0]["ok"], results[0]["message"])
+        reopened, _note = edit_io.open_for_edit(self.b)
+        self.assertEqual(reopened.ops, [LEVELS])
+
+    @unittest.skipUnless(
+        _densitometer_registered(), "densitometer op not in this build (PR #164)"
+    )
+    def test_settings_file_keeps_the_targets_points(self):
+        """Settings File…: B keeps its own densitometer points (issue's steps)."""
+        self._check_settings_file(DENSITOMETER_OWN, DENSITOMETER_OTHER)
+
+    @unittest.skipUnless(
+        _densitometer_registered(), "densitometer op not in this build (PR #164)"
+    )
+    def test_preset_keeps_the_targets_points(self):
+        """Apply Preset: a preset's densitometer points are never applied."""
+        self._check_preset(DENSITOMETER_OWN, DENSITOMETER_OTHER)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -988,6 +988,11 @@ different things:
   the file's entire saved set, dropping the ops the file did not
   carry.
 
+Retouch strokes are the one exception to both: they belong to the
+file they were painted on. Each file keeps its own strokes, and the
+strokes in a preset or settings file are never applied to any file in
+the list.
+
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's
 failure is recorded while the rest continue. The status line counts
@@ -1170,8 +1175,10 @@ One drag paints one stroke, and one stroke is exactly one undo step:
 Each stroke is stored as fractions of the image rather than pixels, so
 it stays where you put it at any zoom and the saved copy renders it
 exactly as previewed. Strokes are file-specific — they never travel
-with `Copy Settings`, `Paste Settings` or a preset (see [Copy, paste
-and presets](#copy-paste-and-presets)) — and switching to another
+with `Copy Settings`, `Paste Settings`, a preset or the Queue's
+`Settings File…` (see [Copy, paste
+and presets](#copy-paste-and-presets)), and none of those ever
+removes or replaces a file's own strokes — and switching to another
 file resets the brush and its markers. The original file is never
 modified: a stroke is applied when `Save Edited Copy` writes its new
 files.
