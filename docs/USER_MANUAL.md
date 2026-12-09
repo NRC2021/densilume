@@ -1003,7 +1003,10 @@ different things:
 Retouch strokes are the one exception to both: they belong to the
 file they were painted on. Each file keeps its own strokes, and the
 strokes in a preset or settings file are never applied to any file in
-the list.
+the list. Neutral-point markers belong to one photo in the same way:
+a preset or settings file that holds a white balance brings its gains
+but not its markers, and since that white balance replaces each
+file's own, the file's own markers go with it.
 
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's

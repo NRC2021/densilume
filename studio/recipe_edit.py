@@ -8,7 +8,8 @@ bad parameter and never mutates its inputs:
 - :func:`merge_ops` builds a NEW recipe with pasted/preset ops merged in
   (plan decision E4: a partial merge adds or replaces, never removes);
 - :func:`merge_transferable_ops` is that merge for ops from another
-  image: it never applies :data:`NON_TRANSFERABLE_OPS` (issue #165);
+  image: it never applies :data:`NON_TRANSFERABLE_OPS` (issue #165) or
+  :data:`NON_TRANSFERABLE_PARAMS` (issue #80);
 - :class:`RecipeHistory` is the Edit pane's undo/redo stack (decision E6),
   storing ``to_dict()`` snapshots so an undo restores states exactly;
 - :class:`RecipeClipboard` (one app-wide :data:`CLIPBOARD`) carries a whole
@@ -134,17 +135,27 @@ def merge_transferable_ops(recipe, ops, replace_all=False) -> Recipe:
     preset or a settings file (decision D4, issue #165). ``ops`` is
     validated first (``ValueError`` for a bad op, exactly as
     :func:`merge_ops`), then every incoming op in
-    :data:`NON_TRANSFERABLE_OPS` is dropped, the rest is merged with
-    :func:`merge_ops` (``replace_all`` as there), and the target's own
-    non-transferable ops are kept: a whole apply replaces only the
-    target's transferable ops, a partial one never touches them.
+    :data:`NON_TRANSFERABLE_OPS` is dropped and every other one loses
+    its :data:`NON_TRANSFERABLE_PARAMS` (a ``neutral`` op arrives with
+    its gains but without the other image's ``points``, issue #80). The
+    rest is merged with :func:`merge_ops` (``replace_all`` as there),
+    and the target's own non-transferable ops are kept: a whole apply
+    replaces only the target's transferable ops, a partial one never
+    touches them.
+
+    An incoming ``neutral`` op replaces the target's whole, markers
+    included: the white balance now comes from the other image, so the
+    target's old markers would no longer explain it (River's decision,
+    2026-12-08; the same rule as Load Settings from another capture).
 
     The input recipe and ops are never mutated; a NEW Recipe is returned.
     """
     if not isinstance(recipe, Recipe):
         raise ValueError(f"merge_transferable_ops needs a Recipe, got {recipe!r}")
     transferable = [
-        op for op in oplib.validate_ops(ops) if op["op"] not in NON_TRANSFERABLE_OPS
+        _transferable(op)
+        for op in oplib.validate_ops(ops)
+        if op["op"] not in NON_TRANSFERABLE_OPS
     ]
     merged = merge_ops(recipe, transferable, replace_all=replace_all)
     if replace_all:

@@ -33,9 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`studio/pipettes.py`). The `neutral` op stays version 1. Its new
   `points` param (`[{"x", "y", "rgb"}]`, normalised coordinates) is
   additive and never changes pixels, so recipes without it render and
-  hash exactly as before (golden test untouched). Copy/paste, presets
-  and the Preview window's `Load Settings from Capture…` from another
-  capture carry the gains but not the markers. In the Preview window, `Use as
+  hash exactly as before (golden test untouched). Copy/paste, presets,
+  the Queue's `Settings File…` and the Preview window's `Load Settings
+  from Capture…` from another capture carry the gains but not the
+  markers (`recipe_edit.merge_transferable_ops` strips incoming
+  `points`, after #165). An incoming white balance replaces the
+  target's own, markers included. In the Preview window, `Use as
   white balance` on a pixel inside the selected exposure now replaces
   that exposure's points with one marker, with the same one-pixel gains
   as before. Points stay with the exposure (`wb_points`). The
