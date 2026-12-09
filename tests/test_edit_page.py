@@ -290,6 +290,46 @@ class EditPageTests(unittest.TestCase):
         self.assertEqual(self.page.get_current_recipe().ops, [LEVELS])
         self.assertTrue(self.page.undo())
 
+    def test_apply_preset_to_all_keeps_each_files_own_strokes(self):
+        """Issue #165: a preset's strokes land nowhere; pane matches sidecar."""
+        from studio import presets
+        from studio.recipe import Recipe, load_sidecar, save_sidecar
+
+        own = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.05, "hardness": 1.0}
+            ],
+        }
+        other = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
+            ],
+        }
+        # save_preset validates but does not filter: like a hand-written file.
+        presets.save_preset(self.preset_dir, "Hand", [other, LEVELS])
+        save_sidecar(Recipe(ops=[own, GRAIN]), self.src)
+        self.page.open_files([str(self.src), str(self.src2)])
+        results = self.page.apply_preset_to_all("Hand", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        expected = {
+            str(self.src): [own, LEVELS, GRAIN],
+            str(self.src2): [LEVELS],
+        }
+        for source in (self.src, self.src2):
+            with self.subTest(source=source.name):
+                self.assertEqual(
+                    load_sidecar(source)["recipe"].ops, expected[str(source)]
+                )
+                self.assertEqual(
+                    self.page._docs[str(source)]["recipe"].ops,
+                    expected[str(source)],
+                )
+                self.assertEqual(source.read_bytes(), self.bytes_before[source])
+
     def test_apply_preset_to_all_without_files(self):
         """No open files: no batch, and it says so."""
         from studio import presets

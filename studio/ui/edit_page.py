@@ -45,7 +45,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from .. import edit_io, presets  # noqa: E402
-from ..recipe_edit import RecipeHistory, merge_ops  # noqa: E402
+from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
@@ -976,7 +976,8 @@ class EditPage(Gtk.Box):
         for key, doc in self._docs.items():
             if key not in done:
                 continue
-            merged = merge_ops(doc["recipe"], ops)
+            # The same merge the sidecars got (issue #165): strokes stay put.
+            merged = merge_transferable_ops(doc["recipe"], ops)
             doc["recipe"] = merged
             doc["history"].push(merged)
             if key == self._current:

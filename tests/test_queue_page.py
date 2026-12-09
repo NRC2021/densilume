@@ -46,6 +46,22 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 GRAIN = {"op": "grain", "v": 1, "strength": 2}
+#: File-specific strokes (decision D4, issue #165): one file's own and
+#: another file's, which must never be copied onto it.
+RETOUCH_OWN = {
+    "op": "retouch",
+    "v": 1,
+    "strokes": [
+        {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.05, "hardness": 1.0}
+    ],
+}
+RETOUCH_OTHER = {
+    "op": "retouch",
+    "v": 1,
+    "strokes": [
+        {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
+    ],
+}
 
 
 def make_scratch_dir() -> Path:
@@ -406,6 +422,72 @@ class ApplyPresetTests(_QueuePageTestCase):
             self.page._preset_summary_label.get_text(),
             'Preset "settings_recipe.json": 1 of 1 files saved',
         )
+
+    def test_settings_file_keeps_each_files_own_strokes(self):
+        """Issue #165: Settings File… never copies retouch strokes.
+
+        A's sidecar (levels + A's strokes) applied to B and C: both get
+        A's levels; B keeps its own strokes, C gains none, and A's
+        sidecar and every source are byte-unchanged.
+        """
+        from studio.recipe import Recipe, load_sidecar, save_sidecar, sidecar_path
+
+        save_sidecar(Recipe(ops=[RETOUCH_OTHER, LEVELS]), self.src)
+        save_sidecar(Recipe(ops=[RETOUCH_OWN, GRAIN]), self.src2)
+        settings_file = sidecar_path(self.src)
+        settings_bytes = settings_file.read_bytes()
+        for source in (self.src2, self.src3):
+            self.page._add_preset_file(str(source))
+        results = self.page.apply_settings_file(str(settings_file), run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(
+            load_sidecar(self.src2)["recipe"].ops, [RETOUCH_OWN, LEVELS]
+        )
+        self.assertEqual(load_sidecar(self.src3)["recipe"].ops, [LEVELS])
+        self.assertEqual(settings_file.read_bytes(), settings_bytes)
+
+    def test_hand_written_preset_keeps_each_files_own_strokes(self):
+        """Issue #165: Apply Preset never applies a preset's strokes."""
+        from studio import presets
+        from studio.recipe import Recipe, load_sidecar, save_sidecar
+
+        # save_preset validates but does not filter: like a hand-written file.
+        preset_file = presets.save_preset(
+            self.preset_dir, "Hand", [RETOUCH_OTHER, LEVELS]
+        )
+        preset_bytes = preset_file.read_bytes()
+        save_sidecar(Recipe(ops=[RETOUCH_OWN, GRAIN]), self.src2)
+        for source in (self.src2, self.src3):
+            self.page._add_preset_file(str(source))
+        results = self.page.apply_preset("Hand", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(
+            load_sidecar(self.src2)["recipe"].ops, [RETOUCH_OWN, LEVELS, GRAIN]
+        )
+        self.assertEqual(load_sidecar(self.src3)["recipe"].ops, [LEVELS])
+        self.assertEqual(preset_file.read_bytes(), preset_bytes)
+
+    @unittest.skipUnless(
+        "densitometer" in __import__("studio.ops", fromlist=["REGISTRY"]).REGISTRY,
+        "densitometer op not in this build (PR #164)",
+    )
+    def test_settings_file_keeps_each_files_own_points(self):
+        """Issue #165: Settings File… never copies densitometer points."""
+        from studio.recipe import Recipe, load_sidecar, save_sidecar, sidecar_path
+
+        own = {"op": "densitometer", "v": 1, "points": [[0.9, 0.9, 1]]}
+        other = {"op": "densitometer", "v": 1, "points": [[0.1, 0.2, 3]]}
+        save_sidecar(Recipe(ops=[LEVELS, other]), self.src)
+        save_sidecar(Recipe(ops=[own]), self.src2)
+        self.page._add_preset_file(str(self.src2))
+        results = self.page.apply_settings_file(
+            str(sidecar_path(self.src)), run_sync=True
+        )
+        self.assertTrue(results[0]["ok"], results[0])
+        ops = load_sidecar(self.src2)["recipe"].ops
+        self.assertIn(LEVELS, ops)
+        self.assertIn(own, ops)
+        self.assertNotIn(other, ops)
 
     def test_apply_unknown_preset_reports(self):
         """A missing preset fails in the summary line, never a crash."""

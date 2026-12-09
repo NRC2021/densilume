@@ -31,7 +31,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import ops as oplib  # noqa: E402
 from .. import presets  # noqa: E402
-from ..recipe_edit import CLIPBOARD, merge_ops, pick_ops  # noqa: E402
+from ..recipe_edit import CLIPBOARD, merge_transferable_ops, pick_ops  # noqa: E402
 
 #: Toolbar button labels (plan §3, used verbatim).
 COPY_ALL_LABEL = "Copy Settings"
@@ -187,10 +187,14 @@ class RecipeToolbar(Gtk.Box):
         return True
 
     def apply_preset(self, name) -> bool:
-        """Merge the named preset into the current recipe; toast the result."""
+        """Merge the named preset into the current recipe; toast the result.
+
+        Retouch strokes in a hand-written preset are never applied, and
+        the current recipe keeps its own (decision D4, issue #165).
+        """
         try:
             loaded = presets.load_preset(self._presets_dir, name)
-            merged = merge_ops(self._get_recipe(), loaded["ops"])
+            merged = merge_transferable_ops(self._get_recipe(), loaded["ops"])
             self._set_recipe(merged)
         except (ValueError, OSError) as exc:
             self._notify(str(exc))
