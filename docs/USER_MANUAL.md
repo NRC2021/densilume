@@ -455,11 +455,11 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the nine SOFTWARE adjustments — the `Levels` card,
+`Adjustments` holds the ten SOFTWARE adjustments — the `Levels` card,
 the `Curves` card, `Film profile`, the three `Colour balance` cards,
-`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal`
-(with `Heal sensitivity`) and `White balance` — in the order listed
-below.
+`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
+reduction`, `Smart Heal` (with `Heal sensitivity`) and `White balance`
+— in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -560,6 +560,49 @@ unaffected.
   them to change — and their tooltip reads `This file has one grey
   channel, so colour balance has no effect` or `This file has one grey
   channel, so saturation has no effect`.
+- `Adaptive contrast` — opens up dark areas and holds back bright ones,
+  judged by their surroundings, plus optional local contrast:
+  - `Adaptive contrast — Auto suggestion` with its `Auto` button
+    (subtitle `From the preview's luma percentiles — writes explicit
+    values`) measures the preview and writes ordinary numbers into the
+    rows below; afterwards the subtitle reads, for example, `Clip 0.5% —
+    wrote explicit values`. Editing any value afterwards clears that
+    record — the numbers are yours then, and the subtitle returns to
+    `From the preview's luma percentiles — writes explicit values`.
+    `Auto` writes `Mask size` only while it is still at its default 5:
+    a size you chose by hand is left as it is. Nothing is analysed when
+    the file is rendered: the numbers you see are what is saved.
+  - `Shadow lift` (`Raise dark areas (0 = off)`, 0–1) brightens dark
+    pixels that sit in a dark neighbourhood; `Highlight compression`
+    (`Hold back bright areas (0 = off)`, 0–1) darkens bright pixels in a
+    bright neighbourhood. Midtones are left alone and every channel moves
+    by the same amount (greys stay grey). That amount is capped so no
+    channel is pushed to pure white or pure black that was not there
+    already: even a saturated colour gains no clipped channel.
+  - `Mask size` (`How far the brightness mask reaches, % of the long
+    edge`, 0.5–25, default 5) sets how large a "neighbourhood" is. It
+    is a share of the picture, not a number of pixels, so the live
+    preview shows the same look as the full-size saved file.
+  - `Local contrast` (`Local-contrast strength (0 = off)`, 0–1) adds
+    local contrast. While it is above 0 a note says which method runs:
+    `Local contrast runs as CLAHE in the filmscan venv.` (contrast-
+    limited adaptive histogram equalisation on the lightness channel,
+    run by the optional filmscan helper environment) or, when that
+    helper is not installed or fails, `Local contrast: PIL fallback —
+    CLAHE in the filmscan venv did not run.` — a simpler built-in
+    sharpening-style approximation that brightens and darkens fine
+    detail on brightness only (one change for all three colour
+    channels), so it does not shift hues. It eases off smoothly as a
+    pixel nears pure black or pure white, so it hardly pushes anything
+    into clipping. It is not the same method as CLAHE and is weaker at
+    the same setting. The two methods look different; both keep grey
+    pixels grey, so a black-and-white picture stays neutral. Before the
+    first preview the note is a
+    guess from whether the helper is installed; after each preview it
+    names the method that preview really used. A saved file records the
+    method in its TIFF description (`engines
+    adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
+    records it in its fingerprint.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -592,10 +635,11 @@ shows in the live preview, but an exposure cannot store a curve yet:
 cleared when you select another exposure. `Save Settings to Capture`
 does save it with the capture's settings, so it reaches the Edit pane,
 and its confirmation says `saved but not applied to scans from this
-window: curves`. `Colour balance`, `Saturation` and `Vibrance` work
-the same way (shown in the live preview, saved with the capture's
-settings, not applied by scans from this window; the confirmation
-names them as `colour balance` and `saturation`). The other
+window: curves`. `Colour balance`, `Saturation`, `Vibrance` and
+`Adaptive contrast` work the same way (shown in the live preview, saved
+with the capture's settings, not applied by scans from this window; the
+confirmation names them as `colour balance`, `saturation` and
+`adaptive contrast`). The other
 `Adjustments` cards keep working normally
 while a curve is drawn. Until this is fixed, set curves in the Edit
 pane after scanning, or save them from the Preview window and finish in
@@ -1113,8 +1157,9 @@ The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Levels`,
 `Curves`, `Film profile`, `Colour balance`, `Saturation` and
-`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` and `White
-balance` — and every one of them, curves and colour included, is
+`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
+Heal` and `White balance` — and every one of them, curves and colour
+included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
@@ -1139,8 +1184,12 @@ that goes wrong is reported as `Could not save: {message}`. A save
 that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
-as <file>`, or the note that a deeper render was not available and
-the 8-bit file was written instead.
+as <file>`, the note that a deeper render was not available and
+the 8-bit file was written instead, `Local contrast: PIL fallback —
+CLAHE in the filmscan venv did not run.` when local contrast had to
+run as the fallback (the save still happens, and says so rather than
+refusing), or that an archive re-render used
+a different engine than the archived render.
 
 ### Undo and redo
 
@@ -1376,7 +1425,12 @@ save, the render goes **beside** the archive — a sibling
 render's own `.densilume.json` sidecar. The archived capture is never
 touched: a re-edit never writes a byte inside the archive. A save
 reports like any Edit-pane save with
-`Saved {render_name} and its settings`, and anything that goes wrong
+`Saved {render_name} and its settings`. When the archive's fingerprint
+recorded a different engine than this render used — say the archive
+was made with local contrast as `cv2-clahe` and this machine fell back
+to `pil-usm` — the toast adds `This render ran {step} with {now}, but
+the archive was fingerprinted with {then}, so it will not match the
+archived render.` Anything that goes wrong
 surfaces as `Could not save: {message}` — including the defensive
 refusal `archive save needs a Recipe, got {recipe!r}`, which a normal
 re-edit never triggers.

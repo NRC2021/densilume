@@ -44,7 +44,8 @@ from . import recipe as recipes
 from .adapters.base import sha256_file
 from .export import MANIFEST_NAME, compute_checksums, export_scan
 from .recipe import Recipe
-from .render import render
+from . import ops as oplib
+from .render import render_recording
 
 #: PIL modes whose ``tobytes()`` are raw 8 bits per channel (decision
 #: D8's "raw 8-bit pixel bytes"); anything else is converted to RGB
@@ -76,9 +77,12 @@ def render_fingerprint(image_path, recipe) -> dict:
     fingerprint is the SHA-256 of ``<mode>:<width>x<height>:`` followed
     by the raw pixel bytes.
 
-    Returns ``{"sha256", "mode", "size", "steps"}``: ``size`` is
-    ``[width, height]`` and ``steps`` the op labels the render applied —
-    both are recorded in the archive manifest. Raises ``ValueError`` on
+    Returns ``{"sha256", "mode", "size", "steps", "engines"}``: ``size``
+    is ``[width, height]``, ``steps`` the op labels the render applied and
+    ``engines`` the ``{op_id: engine}`` of every op that picked an engine
+    at render time (``{}`` when none did) — all recorded in the archive
+    manifest, so a later re-render can tell when it ran a different
+    engine (:func:`engine_mismatch_note`). Raises ``ValueError`` on
     a bad recipe, a missing file, or an image that cannot be read; the
     file is only ever read.
     """
@@ -100,7 +104,7 @@ def render_fingerprint(image_path, recipe) -> dict:
         with Image.open(str(path)) as image:
             image.load()
             source = image if image.mode in _EIGHT_BIT_MODES else image.convert("RGB")
-            rendered, steps = render(source, recipe)
+            rendered, steps, engines = render_recording(source, recipe)
             mode = rendered.mode
             size = [rendered.width, rendered.height]
             pixels = rendered.tobytes()
@@ -114,7 +118,43 @@ def render_fingerprint(image_path, recipe) -> dict:
         "mode": mode,
         "size": size,
         "steps": list(steps),
+        "engines": dict(engines),
     }
+
+
+#: Shown after an archive re-render that used a different engine than the
+#: archive's fingerprint recorded (issue #85 review, option 3).
+ENGINE_MISMATCH_NOTE = (
+    "This render ran {step} with {now}, but the archive was fingerprinted "
+    "with {then}, so it will not match the archived render."
+)
+
+
+def engine_mismatch_note(archived, rendered) -> str:
+    """A warning when ``rendered`` engines differ from ``archived`` ones.
+
+    Both are ``{op_id: engine}`` dicts (``archived`` from the manifest's
+    ``render_fingerprint``, ``rendered`` from ``render_file``). Only an op
+    present in both with different engines is a mismatch: an op the
+    archive did not record (an older archive, or a tool turned on since)
+    cannot be compared. Returns ``""`` when nothing differs; never raises.
+    """
+    if not isinstance(archived, dict) or not isinstance(rendered, dict):
+        return ""
+    notes = []
+    for op_id in sorted(set(archived) & set(rendered), key=str):
+        if archived[op_id] == rendered[op_id]:
+            continue
+        try:
+            step = oplib.get(op_id).LABEL
+        except ValueError:
+            step = str(op_id)
+        notes.append(
+            ENGINE_MISMATCH_NOTE.format(
+                step=step, now=rendered[op_id], then=archived[op_id]
+            )
+        )
+    return " ".join(notes)
 
 
 # ---------------------------------------------------------------------------
@@ -419,6 +459,15 @@ def attach_to_edit_page(page) -> None:
             return folder
         return None
 
+    def archived_engines(folder):
+        """The engines the archive's fingerprint recorded, else ``{}``."""
+        try:
+            data = json.loads((folder / MANIFEST_NAME).read_text(encoding="utf-8"))
+            engines = data["render_fingerprint"]["engines"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return {}
+        return engines if isinstance(engines, dict) else {}
+
     def next_render(renders, capture):
         """The next free ``<stem>_edited.tiff`` name under ``renders``.
 
@@ -475,13 +524,18 @@ def attach_to_edit_page(page) -> None:
                     app=recipe.app,
                 )
                 sidecar = recipes.save_sidecar(saved, render_name)
-                note = result.get("error")
+                notes = [str(result["error"])] if result.get("error") else []
+                mismatch = engine_mismatch_note(
+                    archived_engines(folder), result.get("engines")
+                )
+                if mismatch:
+                    notes.append(mismatch)
                 return {
                     "ok": True,
                     "render": render_name,
                     "sidecar": str(sidecar),
                     "backup": None,
-                    "message": str(note) if note else "",
+                    "message": " ".join(notes),
                 }
             except Exception as exc:
                 return {

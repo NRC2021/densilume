@@ -152,6 +152,30 @@ class FloatPipelineTests(unittest.TestCase):
         self.assertGreater(deep_count, shallow_count)
 
     @NEEDS_VENV
+    def test_the_worker_write_names_its_photometric(self):
+        """PR #154 probe: the worker's ``imwrite`` passes ``photometric``
+        (as ``heal_venv_script.py`` does), so the tag never depends on
+        tifffile guessing it from the array."""
+        rgb_source = self._write("src.tif", structured_fixture())
+        grey_source = self._write("src-grey.tif", structured_fixture().convert("L"))
+        rgb = self.tmp / "rgb.tif"
+        grey = self.tmp / "grey.tif"
+
+        result = render_module.render_file(
+            rgb_source, self._lut_recipe(), rgb, depth="48"
+        )
+        self.assertTrue(result["success"], result["error"])
+        result = render_module.render_file(
+            grey_source, self._lut_recipe(), grey, depth="16"
+        )
+        self.assertTrue(result["success"], result["error"])
+
+        with Image.open(rgb) as deep:
+            self.assertEqual(deep.tag_v2[262], 2)      # PhotometricInterpretation
+        with Image.open(grey) as shallow:
+            self.assertEqual(shallow.tag_v2[262], 1)   # 2 = RGB, 1 = MinIsBlack
+
+    @NEEDS_VENV
     def test_deep_render_is_an_upconversion_of_an_8bit_source(self):
         source = self._write("src.tif", structured_fixture())
         result = render_module.render_file(

@@ -11,6 +11,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Adaptive contrast: shadow lift, highlight compression and local
+  contrast** (GitHub #85, PAR-18). New `adaptive_contrast` op (v1,
+  spatial, no `lut()`): dark pixels in a dark neighbourhood are lifted
+  and bright pixels in a bright neighbourhood compressed, driven by a
+  large blurred-luminance mask; midtones stay put and the same delta
+  goes to every channel (greys stay neutral), capped per pixel so no
+  channel reaches pure white or black that was not there already — a
+  dark saturated red no longer clips (PR #154 review). `mask_size` is a percentage of the image's long edge,
+  not pixels, so the 1200 px live preview matches the full-size save
+  (the worker's first version used a pixel radius, which covered a
+  five times larger share of the picture in the preview). Optional
+  `local_contrast` runs CLAHE on LAB L in the filmscan venv through the
+  persistent worker, with a labelled in-process PIL fallback. The CLAHE
+  path keeps grey pixels grey: its LAB round trip had left them a level
+  off in one channel, so a B&W picture gained faint colour (PR #154
+  probe). The fallback brightens and darkens fine detail on luminance
+  only, a large-radius unsharp at full strength with one delta for R, G
+  and B (so greys stay grey and hues don't shift), and eases that push
+  off smoothly as a pixel nears black or white (`d' = d·h / (h + |d|)`,
+  where `h` is the room before the pixel's brightest or darkest channel
+  clips), so it hardly clips: at local contrast 1 it changes the
+  project's `Test.tiff` by 8.2 levels on average and newly clips 0.57 %
+  of its samples, against 62.5 % for the first version's 400 %
+  per-channel unsharp (River's decisions on PR #154: at most 1 %, and
+  full strength with a roll-off rather than a 6 % cap that barely
+  changed the picture). It is still not CLAHE, and weaker. Every
+  render records the engine it used
+  (`cv2-clahe` or `pil-usm`, `studio.ops.recording_engines`): the panel
+  note follows what each live preview really ran, `render_file` returns
+  it as `engines` and writes it into the TIFF description, a raw
+  archive's fingerprint records it, and a re-render from an archive
+  that used a different engine says so in its save toast, after the
+  dash of `Saved {render_name} and its settings — {message}` (PR #154
+  review, option 3). `Auto` (decision P3) writes explicit
+  values from the preview's luma percentiles; nothing is analysed at
+  render time. River's three follow-up decisions (PR #154): a save
+  writes WITH the fallback and says so — its toast carries the same
+  words as the panel note, `Local contrast: PIL fallback — CLAHE in the
+  filmscan venv did not run.` (`studio.ops.adaptive_contrast.
+  ENGINE_NOTES` is the one wording both read); a hand edit of any value
+  clears the "came from Auto" record, so `auto_clip_pct` stops claiming
+  the values are Auto's; and `Auto` writes `Mask size` only while it is
+  still at its default, leaving a size the photographer chose alone.
+  Panel tool `Adaptive contrast` in the Preview window and
+  the Edit pane; the Guide's `local contrast` step now focuses it. In
+  the Preview window it is previewed and saved but not applied by scans
+  yet (PAR-30, #88). Started by a worker agent (model
+  mimo-v2.6-flash), finished here. 65 tests in
+  `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
+  both paths apply; the fallback's 1 % newly-clipped ceiling and its
+  5-level minimum mean change on a generated scene, and on `Test.tiff`
+  where present). Documented in
+  `docs/USER_MANUAL.md`.
+
 - **Global colour: colour balance by tonal range, saturation and
   vibrance** (GitHub #82, PAR-15). Two new ops, both version 1, both
   cross-channel (no `lut()`), so `studio.render` runs them through

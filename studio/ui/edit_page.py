@@ -61,8 +61,10 @@ UNDO_TOOLTIP = "Undo (Ctrl+Z)"
 REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
 SAVE_OK_TEXT = "Saved {render_name} and its settings"
 #: A save that succeeded with a note: the renderer's honest fallback
-#: (e.g. a deep render written as 8-bit) or a kept unreadable settings
-#: file (issue #144). Before #144 a successful save dropped the note.
+#: (e.g. a deep render written as 8-bit), a kept unreadable settings
+#: file (issue #144), or an archive re-render that used a different
+#: engine (issue #85 review). Before #144 a successful save dropped the
+#: note.
 SAVE_OK_NOTE_TEXT = SAVE_OK_TEXT + " — {message}"
 SAVE_FAIL_TEXT = "Could not save: {message}"
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
