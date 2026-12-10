@@ -1,0 +1,662 @@
+"""Issue #88 (PAR-30): in-house colour-negative conversion, the ``invert`` op.
+
+Headless and scanner-free; widget tests skip without a display. Covers:
+
+- acceptance 1: a synthetic negative made from a known positive through
+  the forward model (``I = base × 10^(−(dmin + n(dmax − dmin)))``,
+  ``n = (P/255)^gamma``) round-trips with a mean absolute error under 3
+  levels at 8-bit, with the known params and with ``Auto``'s;
+- acceptance 2: fused-LUT equality as for PAR-02 — a run of invert,
+  levels and curves renders within 0.5 LSB of sequential float
+  application, and one invert op renders exactly like ``apply_pil``;
+- acceptance 3: labelled as an in-house conversion, with no
+  manufacturer or stock claims and none of the banned words;
+- the ValueError contract, the L-mode rule, ``default_params`` by source
+  kind, ``Auto``'s percentiles (including clip 0, which once returned
+  255), inputs and files never modified;
+- the panel tool, the Edit pane save, the Preview window seam (#141) and
+  the Guide's negative step.
+
+Issue: https://github.com/NRC2021/densilume/issues/88
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_invert -v
+"""
+
+import hashlib
+import re
+import shutil
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import studio.ops as ops  # noqa: E402
+import studio.render as render_module  # noqa: E402
+from studio.ops import invert  # noqa: E402
+from studio.recipe import Recipe  # noqa: E402
+from tests.test_edit_io import make_scratch_dir, stub_render  # noqa: E402
+from tests.test_preview_seam import (  # noqa: E402
+    GTK_AVAILABLE,
+    _DisplayTestCase,
+    _SidecarWindowCase,
+    write_capture,
+)
+
+BASE = (230.0, 160.0, 110.0)
+DMAX = (1.0, 1.0, 1.0)
+KNOWN = {
+    "base_rgb": list(BASE),
+    "density_min": [0.0, 0.0, 0.0],
+    "density_max": list(DMAX),
+    "gamma": 1.0,
+}
+
+#: Words no software-feature label may use (ADR-0006/0009), and stock or
+#: manufacturer names a conversion must not claim to match.
+BANNED = re.compile(
+    r"\b(AI|ICE|infrared|NegaFix|SRDx|GANE|AACO|Kodak|Fuji\w*|Portra|Ektar|"
+    r"Gold|UltraMax|Superia|C-41|profile of)\b",
+    re.IGNORECASE,
+)
+
+
+def positive_fixture(width=128, height=96):
+    """A smooth, varied positive: every channel covers 0..255."""
+    image = Image.new("RGB", (width, height))
+    image.putdata(
+        [
+            ((x * 2) % 256, (y * 255) // (height - 1), ((x + y) * 3) % 256)
+            for y in range(height)
+            for x in range(width)
+        ]
+    )
+    return image
+
+
+def forward_negative(positive, base=BASE, dmin=(0.0, 0.0, 0.0), dmax=DMAX, gamma=1.0):
+    """The forward model: a positive's scanned negative, 8-bit."""
+    out = []
+    for pixel in positive.getdata():
+        values = []
+        for c, value in enumerate(pixel):
+            n = (value / 255.0) ** gamma
+            density = dmin[c] + n * (dmax[c] - dmin[c])
+            values.append(int(round(base[c] * 10 ** (-density))))
+        out.append(tuple(values))
+    image = Image.new("RGB", positive.size)
+    image.putdata(out)
+    return image
+
+
+def mean_abs_error(a, b):
+    total = sum(
+        abs(x - y)
+        for pa, pb in zip(a.getdata(), b.getdata())
+        for x, y in zip(pa, pb)
+    )
+    return total / (a.width * a.height * 3)
+
+
+class RegistryTests(unittest.TestCase):
+    def test_registered_in_its_canonical_slot_with_a_lut(self):
+        self.assertIs(ops.REGISTRY["invert"], invert)
+        order = ops.CANONICAL_ORDER
+        self.assertLess(order.index("retouch"), order.index("invert"))
+        self.assertLess(order.index("invert"), order.index("neutral"))
+        self.assertEqual((invert.ID, invert.VERSION), ("invert", 1))
+        self.assertTrue(callable(invert.lut))
+
+    def test_value_error_contract(self):
+        cases = [
+            {"bogus": 1},
+            {"base_rgb": [0, 100, 100]},
+            {"base_rgb": [100, 100]},
+            {"density_min": [-0.1, 0, 0]},
+            {"density_max": [5, 1, 1]},
+            {"density_min": [1.0, 0, 0], "density_max": [1.02, 1, 1]},
+            {"gamma": 0.1},
+            {"gamma": True},
+            {"auto_clip_pct": 11},
+        ]
+        for params in cases:
+            with self.subTest(params=params):
+                with self.assertRaisesRegex(ValueError, "invert"):
+                    invert.validate(params)
+
+    def test_white_exactly_min_range_above_black_is_valid_on_the_whole_grid(self):
+        # PR #155 review, item 1: 0.06 - 0.01 is 0.0499… in floats, so a
+        # sidecar (or the panel's clamp) with white exactly MIN_RANGE above
+        # black was rejected for 133 of the 301 black values on the
+        # 0.01 grid.
+        failures = []
+        for step in range(301):
+            black = round(step * 0.01, 2)
+            white = round(black + invert.MIN_RANGE, 2)
+            try:
+                invert.validate(
+                    {"density_min": [black] * 3, "density_max": [white] * 3}
+                )
+            except ValueError:
+                failures.append(black)
+        self.assertEqual(failures, [])
+
+    def test_is_never_identity(self):
+        self.assertFalse(invert.is_identity({}))
+
+    def test_default_params_by_source_kind(self):
+        self.assertEqual(
+            invert.default_params("negative-color")["density_max"], [1.5, 1.5, 1.5]
+        )
+        for kind in ("positive", "unknown", "negative-bw", None):
+            with self.subTest(kind=kind):
+                with self.assertRaises(ValueError):
+                    invert.default_params(kind)
+
+
+class RoundTripTests(unittest.TestCase):
+    """Acceptance 1: the forward model round-trips, MAE under 3 levels."""
+
+    def check(self, params, negative, positive):
+        before = negative.tobytes()
+        back = invert.apply_pil(negative, params)
+        self.assertEqual(negative.tobytes(), before)
+        error = mean_abs_error(back, positive)
+        self.assertLess(error, 3.0, error)
+        return error
+
+    def test_known_params_round_trip(self):
+        positive = positive_fixture()
+        for base, dmax, gamma in (
+            (BASE, DMAX, 1.0),
+            ((225.0, 150.0, 95.0), (1.2, 1.1, 1.0), 1.0),
+            (BASE, DMAX, 2.2),
+        ):
+            with self.subTest(base=base, dmax=dmax, gamma=gamma):
+                negative = forward_negative(positive, base, dmax=dmax, gamma=gamma)
+                params = {
+                    "base_rgb": list(base),
+                    "density_min": [0.0, 0.0, 0.0],
+                    "density_max": list(dmax),
+                    "gamma": gamma,
+                }
+                self.check(params, negative, positive)
+
+    def test_auto_params_round_trip(self):
+        positive = positive_fixture()
+        negative = forward_negative(positive, (225.0, 150.0, 95.0), dmax=(1.2, 1.1, 1.0))
+        for clip in (0.0, 0.5):
+            with self.subTest(clip=clip):
+                self.check(invert.suggest_params(negative, clip_pct=clip), negative, positive)
+
+
+class AutoTests(unittest.TestCase):
+    def test_clip_zero_measures_the_true_base_and_range(self):
+        # Regression: the percentile once returned 255 for a 100 % target.
+        negative = forward_negative(positive_fixture())
+        suggested = invert.suggest_params(negative, clip_pct=0.0)
+        self.assertEqual(suggested["base_rgb"], list(BASE))
+        for measured, expected in zip(suggested["density_max"], DMAX):
+            self.assertAlmostEqual(measured, expected, delta=0.02)
+        self.assertEqual(suggested["density_min"], [0.0, 0.0, 0.0])
+
+    def test_explicit_numbers_and_the_clip_used(self):
+        suggested = invert.suggest_params(forward_negative(positive_fixture()))
+        self.assertEqual(suggested["auto_clip_pct"], invert.DEFAULT_CLIP_PCT)
+        invert.validate(suggested)
+
+    def test_densities_fit_the_two_digit_spin_boxes(self):
+        # PR #155 review, item 6: a density such as 0.992 showed as
+        # 0.99, and the spin box's own update (focus-out, Enter) then
+        # rewrote the recipe and added an undo step.
+        positive = positive_fixture()
+        for base, dmax in ((BASE, DMAX), ((225.0, 150.0, 95.0), (1.2, 1.1, 1.0))):
+            negative = forward_negative(positive, base, dmax=dmax)
+            for clip in (0.0, 0.5, 2.0):
+                with self.subTest(base=base, clip=clip):
+                    suggested = invert.suggest_params(negative, clip_pct=clip)
+                    for key in ("density_min", "density_max"):
+                        for value in suggested[key]:
+                            self.assertEqual(value, round(value, 2), (key, value))
+
+    def test_bad_arguments_raise(self):
+        for args in (("x",), (Image.new("RGB", (4, 4)), -1), (Image.new("RGB", (4, 4)), True)):
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    invert.suggest_params(*args)
+
+
+class FusionTests(unittest.TestCase):
+    """Acceptance 2: fused-LUT equality, as for PAR-02."""
+
+    def ramp(self):
+        image = Image.new("RGB", (256, 1))
+        image.putdata([(v, v, v) for v in range(256)])
+        return image
+
+    def test_a_run_matches_sequential_float_within_half_an_lsb(self):
+        image = self.ramp()
+        recipe_ops = [
+            dict({"op": "invert", "v": 1}, **KNOWN),
+            {"op": "levels", "v": 1, "black": 12, "mid": 1.2, "white": 240},
+            {"op": "curves", "v": 1, "master": [[0, 0], [128, 150], [255, 255]]},
+        ]
+        luts = [
+            ops.get(op["op"]).lut({k: v for k, v in op.items() if k not in ("op", "v")})
+            for op in recipe_ops
+        ]
+        rendered, steps = render_module.render(image, Recipe(ops=recipe_ops))
+        self.assertEqual(steps, ["negative conversion", "levels", "curves"])
+        for value in range(256):
+            for channel in range(3):
+                current = float(value)
+                for op_luts in luts:
+                    current = render_module._sample_lut(op_luts[channel], current)
+                actual = rendered.getpixel((value, 0))[channel]
+                self.assertLessEqual(abs(actual - current), 0.5)
+
+    def test_one_op_renders_exactly_like_apply_pil(self):
+        image = forward_negative(positive_fixture(32, 24))
+        rendered, _steps = render_module.render(
+            image, Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)])
+        )
+        self.assertEqual(rendered.tobytes(), invert.apply_pil(image, KNOWN).tobytes())
+
+
+class ModeTests(unittest.TestCase):
+    def test_l_mode_converts_only_with_equal_channels(self):
+        grey = Image.linear_gradient("L").resize((16, 16))
+        equal = {"base_rgb": [200, 200, 200], "density_min": [0, 0, 0],
+                 "density_max": [1, 1, 1]}
+        self.assertEqual(invert.apply_pil(grey, equal).mode, "L")
+        with self.assertRaises(ValueError):
+            invert.apply_pil(grey, KNOWN)
+
+    def test_original_file_bytes_survive(self):
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = tmp / "neg.tiff"
+        forward_negative(positive_fixture(32, 24)).save(path)
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        with Image.open(path) as image:
+            invert.apply_pil(image, KNOWN)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before)
+
+
+class LabelTests(unittest.TestCase):
+    """Acceptance 3: an in-house conversion, with no manufacturer claims."""
+
+    def test_op_label(self):
+        self.assertEqual(invert.LABEL, "negative conversion")
+        self.assertIn("in-house conversion", invert.__doc__.lower())
+
+    @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+    def test_panel_strings_say_in_house_and_claim_nothing(self):
+        from studio.ui.tools import invert_panel
+
+        self.assertIn("In-house conversion", invert_panel.SUBTITLE)
+        self.assertIn("no film manufacturer data", invert_panel.SUBTITLE)
+        strings = [
+            value for name, value in vars(invert_panel).items()
+            if name.isupper() and isinstance(value, str)
+        ]
+        for text in strings:
+            self.assertIsNone(BANNED.search(text), text)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PanelTests(_DisplayTestCase):
+    def setUp(self):
+        from studio.ui.adjust_panel import AdjustmentPanel
+
+        self.changes = []
+        self.panel = AdjustmentPanel()
+        self.panel.connect("changed", lambda *_: self.changes.append(1))
+        self.tool = self.panel.tools["invert"]
+
+    def test_off_by_default_and_first_in_the_panel(self):
+        self.assertIsNone(self.tool.get_op())
+        self.assertEqual(next(iter(self.panel.tools)), "invert")
+        self.assertFalse(self.tool.auto_button.get_sensitive())
+        self.assertEqual(self.changes, [])
+
+    def test_switching_on_measures_the_frame_once(self):
+        negative = forward_negative(positive_fixture(64, 48))
+        self.panel.set_source_image(negative)
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(len(self.changes), 1)
+        op = self.tool.get_op()
+        expected = invert.suggest_params(negative)
+        self.assertEqual(op["base_rgb"], expected["base_rgb"])
+        self.assertEqual(op["density_max"], expected["density_max"])
+        self.assertEqual(op["auto_clip_pct"], invert.DEFAULT_CLIP_PCT)
+
+    def test_switching_off_and_on_again_keeps_edited_values(self):
+        # PR #155 review, item 4: every switch-on re-ran Auto, so a
+        # before/after toggle threw manual edits away.
+        negative = forward_negative(positive_fixture(64, 48))
+        self.panel.set_source_image(negative)
+        self.tool.switch_row.set_active(True)
+        self.tool.black_spins[0].set_value(0.12)
+        self.tool.base_spins[1].set_value(150.0)
+        edited = self.tool.get_op()
+        self.tool.switch_row.set_active(False)
+        self.assertIsNone(self.tool.get_op())
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(self.tool.get_op(), edited)
+        # A recipe without the conversion (another file, an undo to
+        # before it) forgets the values: the next switch-on measures.
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.tool.switch_row.set_active(True)
+        measured = invert.suggest_params(negative)
+        self.assertEqual(self.tool.get_op()["density_min"], measured["density_min"])
+        self.assertEqual(self.tool.get_op()["base_rgb"], measured["base_rgb"])
+
+    def test_generic_values_before_the_frame_loads_do_not_stick(self):
+        # Switched on before the frame arrived (generic values), then off:
+        # the next switch-on with a frame measures it, unless the
+        # photographer edited the generic values in between.
+        negative = forward_negative(positive_fixture(64, 48))
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(self.tool.get_op()["base_rgb"], [255.0, 255.0, 255.0])
+        self.tool.switch_row.set_active(False)
+        self.panel.set_source_image(negative)
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(
+            self.tool.get_op()["base_rgb"], invert.suggest_params(negative)["base_rgb"]
+        )
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.panel.set_source_image(None)
+        self.tool.switch_row.set_active(True)
+        self.tool.gamma_row.set_value(1.5)
+        self.tool.switch_row.set_active(False)
+        self.panel.set_source_image(negative)
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(self.tool.get_op()["gamma"], 1.5)
+        self.assertEqual(self.tool.get_op()["base_rgb"], [255.0, 255.0, 255.0])
+
+    def test_switching_on_without_a_frame_uses_the_kind_defaults(self):
+        self.panel.set_recipe(
+            Recipe(ops=[], source={"path": "/scans/neg.tiff", "sha256": "0" * 64,
+                                   "size": [64, 48], "kind": "negative-color"})
+        )
+        self.tool.switch_row.set_active(True)
+        op = self.tool.get_op()
+        defaults = invert.default_params("negative-color")
+        self.assertEqual(op["density_max"], defaults["density_max"])
+        self.assertEqual(op["base_rgb"], defaults["base_rgb"])
+
+    def test_half_finished_density_edit_stays_valid(self):
+        self.tool.switch_row.set_active(True)
+        self.tool.black_spins[0].set_value(1.0)
+        self.tool.white_spins[0].set_value(0.5)
+        recipe = self.panel.get_recipe()   # must not raise
+        op = recipe.ops[0]
+        self.assertAlmostEqual(op["density_max"][0] - op["density_min"][0], invert.MIN_RANGE)
+
+    def test_white_clamp_is_valid_for_every_black_on_the_grid(self):
+        # PR #155 review, item 1: walk every black density the spin boxes
+        # can show (0 to 3 in 0.01 steps) with white at its minimum, so
+        # the clamp decides white; the real panel's recipe must build
+        # and keep white MIN_RANGE above black on every channel.
+        self.tool.switch_row.set_active(True)
+        for spin in self.tool.white_spins:
+            spin.set_value(0.05)
+        failures = []
+        for step in range(301):
+            black = round(step * 0.01, 2)
+            for spin in self.tool.black_spins:
+                spin.set_value(black)
+            try:
+                op = self.panel.get_recipe().ops[0]
+            except ValueError:
+                failures.append(black)
+                continue
+            for low, high in zip(op["density_min"], op["density_max"]):
+                self.assertAlmostEqual(high - low, invert.MIN_RANGE, places=6)
+        self.assertEqual(failures, [])
+
+    def test_white_clamp_writes_back_into_the_spin_box(self):
+        # PR #155 probe note: the range clamp raised White density in
+        # the recipe but left the spin box at the old number, so the
+        # panel showed one value while another rendered, and a later
+        # nudge started from the stale number. (White density's spin
+        # box floor is 0.05, so 0.02 arrives as 0.05; the clamp then
+        # raises it to black + MIN_RANGE = 0.06.)
+        self.tool.switch_row.set_active(True)
+        self.tool.black_spins[0].set_value(0.01)
+        self.tool.white_spins[0].set_value(0.02)
+        self.changes.clear()
+        op = self.panel.get_recipe().ops[0]
+        self.assertEqual(op["density_max"][0], 0.06)
+        self.assertEqual(round(self.tool.white_spins[0].get_value(), 3), 0.06)
+        self.assertEqual(self.changes, [])
+
+    def test_reading_the_recipe_never_changes_a_widget(self):
+        # PR #155 review: the clamp's write-back lived in the getter, so
+        # get_op()/get_recipe() changed a spin box. The clamp now runs
+        # when a value is edited (one change, one undo step) and a read
+        # only reads.
+        self.tool.switch_row.set_active(True)
+        for spin in self.tool.white_spins:
+            spin.set_value(0.05)
+        self.changes.clear()
+        self.tool.black_spins[0].set_value(0.50)
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(round(self.tool.white_spins[0].get_value(), 3), 0.55)
+        writes = []
+        for spin in self.tool.white_spins:
+            spin.connect("value-changed", lambda *_: writes.append(1))
+        first = self.panel.get_recipe().ops[0]
+        second = self.panel.get_recipe().ops[0]
+        self.assertEqual(writes, [])
+        self.assertEqual(first, second)
+        self.assertEqual(first["density_max"][0], 0.55)
+        self.assertEqual(len(self.changes), 1)
+
+    def test_spin_box_updates_leave_auto_values_alone(self):
+        # PR #155 review, item 6: Tab through the panel after Auto (each
+        # spin box updates from its 2-digit text on focus-out) must not
+        # edit the recipe or emit a change.
+        self.panel.set_source_image(forward_negative(positive_fixture()))
+        self.tool.switch_row.set_active(True)
+        measured = self.tool.get_op()
+        self.changes.clear()
+        for spin in self.tool.base_spins + self.tool.black_spins + self.tool.white_spins:
+            spin.update()
+        self.assertEqual(self.tool.get_op(), measured)
+        self.assertEqual(self.changes, [])
+
+    def test_a_hand_edit_stops_the_auto_row_claiming_auto_values(self):
+        # Luz's PR #155 nit: after Auto, editing any value left the Auto
+        # row at "Clip {clip:g}% — wrote explicit values", which claims
+        # the shown values are what Auto wrote.
+        from studio.ui.tools import invert_panel
+
+        self.panel.set_source_image(forward_negative(positive_fixture(64, 48)))
+        self.tool.switch_row.set_active(True)
+        self.tool.auto_button.emit("clicked")
+        self.tool.black_spins[0].set_value(0.12)
+        self.assertNotIn("wrote explicit values", self.tool.auto_row.get_subtitle())
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_EDITED_SUBTITLE
+        )
+        self.assertNotIn("auto_clip_pct", self.tool.get_op())
+        # validate_op fills every param, so "no clip recorded" reads
+        # back from a Recipe as the schema's 0.0 default.
+        self.assertEqual(self.panel.get_recipe().ops[0]["auto_clip_pct"], 0.0)
+
+    def test_a_reload_of_the_edited_values_keeps_the_edited_subtitle(self):
+        from studio.ui.tools import invert_panel
+
+        self.panel.set_source_image(forward_negative(positive_fixture(64, 48)))
+        self.tool.switch_row.set_active(True)
+        self.tool.auto_button.emit("clicked")
+        self.tool.black_spins[0].set_value(0.12)
+        recipe = self.panel.get_recipe()
+        self.changes.clear()
+        self.tool.set_params(
+            {k: v for k, v in recipe.ops[0].items() if k not in ("op", "v")}
+        )
+        self.assertNotIn("wrote explicit values", self.tool.auto_row.get_subtitle())
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_EDITED_SUBTITLE
+        )
+        self.assertEqual(self.changes, [])
+
+    def test_reloaded_starting_values_do_not_claim_a_hand_edit(self):
+        # Switched on with no frame, the tool shows the generic starting
+        # values; nobody edited them, so reloading them (sidecar, undo,
+        # paste) must not say "Edited by hand".
+        from studio.ui.tools import invert_panel
+
+        self.tool.switch_row.set_active(True)
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_IDLE_SUBTITLE
+        )
+        recipe = self.panel.get_recipe()
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.panel.set_recipe(recipe)
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_IDLE_SUBTITLE
+        )
+        # One changed value is a hand edit again.
+        self.tool.gamma_row.set_value(1.2)
+        self.assertEqual(
+            self.tool.auto_row.get_subtitle(), invert_panel.AUTO_EDITED_SUBTITLE
+        )
+
+    def test_set_recipe_round_trips_and_emits_nothing(self):
+        op = dict({"op": "invert", "v": 1}, **KNOWN)
+        self.panel.set_recipe(Recipe(ops=[op]))
+        self.assertEqual(self.panel.get_recipe().ops[0], Recipe(ops=[op]).ops[0])
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.assertIsNone(self.tool.get_op())
+        self.assertEqual(self.changes, [])
+
+    def test_a_grey_file_locks_the_tool(self):
+        self.panel.set_single_band(True)
+        self.assertFalse(self.tool.switch_row.get_sensitive())
+        self.assertIn("one grey channel", self.tool.switch_row.get_tooltip_text())
+        self.panel.set_single_band(False)
+        self.assertTrue(self.tool.switch_row.get_sensitive())
+        self.assertEqual(self.changes, [])
+
+    def test_the_grey_lock_swaps_every_tooltip_and_restores_it(self):
+        # PR #155 review: the tooltip swap is the shared
+        # Tool._set_lock_tooltips, not a copy in this tool.
+        from studio.ui.tools import invert_panel
+
+        before = [row.get_tooltip_text() for row in self.tool.rows]
+        self.panel.set_single_band(True)
+        for row in self.tool.rows:
+            self.assertEqual(row.get_tooltip_text(), invert_panel.SINGLE_BAND_TOOLTIP)
+        self.panel.set_single_band(False)
+        self.assertEqual([row.get_tooltip_text() for row in self.tool.rows], before)
+        self.assertEqual(self.changes, [])
+
+    def test_set_recipe_after_the_grey_lock_keeps_the_values_locked(self):
+        # PR #155 review, item 2: undo, paste or a preset (set_recipe)
+        # once re-enabled the value rows while the switch stayed locked.
+        self.panel.set_single_band(True)
+        self.panel.set_recipe(Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]))
+        for row in self.tool.value_rows:
+            with self.subTest(row=row.get_title()):
+                self.assertFalse(row.get_sensitive())
+        self.assertFalse(self.tool.auto_button.get_sensitive())
+        self.panel.set_recipe(Recipe(ops=[]))
+        self.assertFalse(self.tool.switch_row.get_sensitive())
+        for row in self.tool.value_rows:
+            self.assertFalse(row.get_sensitive())
+        self.assertEqual(self.changes, [])
+
+    def test_a_grey_file_with_the_conversion_on_can_switch_it_off(self):
+        # PR #155 review, item 2: a recipe with the conversion on (pasted
+        # from a colour frame, a preset, a sidecar) on a grey file once
+        # left the switch locked ON, and Save Edited Copy then failed.
+        from studio import edit_io
+
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src = tmp / "grey.tiff"
+        Image.linear_gradient("L").resize((32, 24)).save(src)
+        self.panel.set_recipe(Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]))
+        self.panel.set_single_band(True)
+        self.assertTrue(self.tool.switch_row.get_sensitive())
+        for row in self.tool.value_rows:
+            self.assertFalse(row.get_sensitive())
+        self.tool.switch_row.set_active(False)
+        self.assertEqual(len(self.changes), 1)
+        self.assertIsNone(self.tool.get_op())
+        # Off on a grey file: locked, so it cannot be switched back on.
+        self.assertFalse(self.tool.switch_row.get_sensitive())
+        result = edit_io.save_edit(src, self.panel.get_recipe())
+        self.assertTrue(result["ok"], result)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class EditPaneSaveTests(_DisplayTestCase):
+    """The Edit pane saves a converted copy; the negative is untouched."""
+
+    def test_save_writes_a_positive_copy(self):
+        from studio import edit_io
+
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        src = tmp / "neg.tiff"
+        positive = positive_fixture(48, 36)
+        forward_negative(positive).save(src)
+        before = src.read_bytes()
+        result = edit_io.save_edit(src, Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]))
+        self.assertTrue(result["ok"], result)
+        with Image.open(result["render"]) as out:
+            self.assertLess(mean_abs_error(out.convert("RGB"), positive), 3.0)
+        self.assertEqual(src.read_bytes(), before)
+        self.assertIsNotNone(stub_render)  # the shared helper stays importable
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PreviewWindowTests(_SidecarWindowCase):
+    """The #141 seam with the conversion: no raise, honest names."""
+
+    def test_switching_on_does_not_raise_and_stays_out_of_the_exposure(self):
+        window = self.make_window()
+        tool = window._adjust_panel.tools["invert"]
+        with mock.patch.object(window, "_request_live_preview") as live:
+            tool.switch_row.set_active(True)
+        self.assertTrue(live.called)
+        self.assertNotIn("invert", window._canvas.exposures[0])
+
+    def test_load_toast_names_the_conversion(self):
+        from studio import recipe as recipe_module
+
+        capture = write_capture(self.tmp / "neg.tiff")
+        recipe_module.save_sidecar(
+            Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]), capture
+        )
+        window = self.make_window()
+        self.assertEqual(
+            self.apply(window, capture),
+            ["Settings loaded from neg.tiff — not applied in this window: "
+             "negative conversion"],
+        )
+
+
+class GuideTests(unittest.TestCase):
+    def test_the_negative_step_names_the_op(self):
+        from studio.guide_steps import STEPS
+
+        step = next(s for s in STEPS if s.id == "negative")
+        self.assertEqual(step.op_ids, ("invert",))
+        self.assertIn("invert", ops.REGISTRY)
+
+
+if __name__ == "__main__":
+    unittest.main()

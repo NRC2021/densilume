@@ -164,10 +164,12 @@ byte-identical in every environment. Strokes are file-specific
 presets, and one drag is one undo step. They never enter the exposure dict, so the scan
 path above is unchanged.
 
-Several things don't exist yet:
-- per-channel levels (`levels` applies one LUT to R, G and B);
-- curves;
-- in-house inversion (negatives are inverted only by the adapters);
+Per-channel levels (#77), curves (#78) and an in-house colour-negative
+conversion (the `invert` op, #88) exist as recipe ops, but only the Edit
+pane renders them: the exposure dict holds the six legacy settings, so a
+scan from the Preview window applies only those (the Preview window
+previews and saves the rest). Still missing:
+- a scan path that renders the full recipe (no issue owns it yet);
 - 16-bit processing.
 
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from

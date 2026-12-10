@@ -1,0 +1,372 @@
+"""Negative conversion tool: the in-house ``invert`` op (issue #88, PAR-30).
+
+One switch turns the conversion on. The first switch-on fills the
+values from ``Auto`` when the panel has a frame to measure, otherwise
+from the recipe source kind's starting values (``invert.default_params``).
+Switching off and on again keeps the values (PR #155 review), so a
+before/after toggle never throws edits away; only a recipe without the
+conversion (another file, an undo to before it) measures afresh.
+``Auto`` writes explicit numbers (decision P3): film base, black and
+white density per channel, and the clip percentage it used. Every value
+can then be edited. Editing one by hand makes the Auto row say the
+values are the photographer's (and stops the recipe recording the clip
+percentage), until ``Auto`` measures again. White density is clamped
+as it is edited to stay ``invert.MIN_RANGE`` above black density, and
+the spin box shows the clamped value; reading the recipe never changes
+a widget. The subtitle says what this is: an in-house conversion with
+no film manufacturer's data.
+
+Issue: https://github.com/NRC2021/densilume/issues/88
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
+
+from ...ops import invert  # noqa: E402
+from ._common import Tool, set_accessible_label  # noqa: E402
+
+#: The tool's switch row: names the tool and states what it is.
+TITLE = "Negative conversion"
+SUBTITLE = "In-house conversion of a colour negative — no film manufacturer data"
+SWITCH_TOOLTIP = (
+    "Convert a scanned colour negative to a positive: per-channel density "
+    "from the film base, normalised to black and white"
+)
+
+AUTO_TITLE = "Auto"
+AUTO_IDLE_SUBTITLE = "Measure this frame's film base and density range"
+AUTO_DONE_SUBTITLE = "Clip {clip:g}% — wrote explicit values"
+AUTO_EDITED_SUBTITLE = "Edited by hand — values below are not from Auto"
+AUTO_TOOLTIP = (
+    "Measure the film base (the clearest film) and the density range of "
+    "this frame, per channel, and write the values below"
+)
+
+BASE_TITLE = "Film base"
+BASE_SUBTITLE = "Scanner value of the clear film (orange mask), per channel"
+BLACK_TITLE = "Black density"
+BLACK_SUBTITLE = "Density above the base shown as black, per channel"
+WHITE_TITLE = "White density"
+WHITE_SUBTITLE = "Density above the base shown as white, per channel"
+GAMMA_TITLE = "Output gamma"
+GAMMA_SUBTITLE = "1 = linear in density; higher brightens the midtones"
+
+#: Every row's tooltip while a grey (``L``) file is open.
+SINGLE_BAND_TOOLTIP = (
+    "This file has one grey channel; colour negative conversion needs a "
+    "colour scan"
+)
+
+_CHANNELS = ("R", "G", "B")
+#: The op params the rows show (``auto_clip_pct`` is not a row).
+_VALUE_KEYS = ("base_rgb", "density_min", "density_max", "gamma")
+
+
+def _triple_row(title, subtitle, lower, upper, step, digits):
+    """An ActionRow with three SpinButtons (R, G, B) as its suffix."""
+    row = Adw.ActionRow(title=title, subtitle=subtitle)
+    row.set_activatable(False)
+    box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    box.set_valign(Gtk.Align.CENTER)
+    spins = []
+    for name in _CHANNELS:
+        box.append(Gtk.Label(label=name))
+        spin = Gtk.SpinButton.new_with_range(lower, upper, step)
+        spin.set_digits(digits)
+        spin.set_width_chars(5)
+        spin.set_tooltip_text(f"{title}, {name} channel ({lower:g} to {upper:g})")
+        set_accessible_label(spin, f"{title} {name}")
+        box.append(spin)
+        spins.append(spin)
+    row.add_suffix(box)
+    return row, spins
+
+
+class InvertTool(Tool):
+    """The ``invert`` op: a switch, Auto, and the explicit values."""
+
+    OP_ID = "invert"
+
+    def __init__(self, on_changed):
+        super().__init__(on_changed)
+        self._source = None
+        self._source_kind = None
+        self._auto_clip_pct = 0.0
+        #: True once a value was edited by hand (or loaded from a recipe
+        #: with no Auto record): the shown values are no longer Auto's,
+        #: so the Auto row must not claim they are and the recipe keeps
+        #: no auto_clip_pct (PR #155 review).
+        self._auto_edited = False
+        #: True while a one-channel grey file is open (set_single_band);
+        #: every sensitivity update respects it.
+        self._single_band = False
+        #: True once the values belong to this recipe (measured on the
+        #: first switch-on, loaded by set_params, Auto, or edited); a
+        #: later switch-on keeps them instead of measuring again. The
+        #: generic starting values used while there is no frame do not
+        #: count, so the first switch-on with a frame still measures it.
+        self._values_set = False
+
+        self.switch_row = Adw.SwitchRow(title=TITLE)
+        self.switch_row.set_subtitle(SUBTITLE)
+        self.switch_row.set_tooltip_text(SWITCH_TOOLTIP)
+        set_accessible_label(self.switch_row, TITLE)
+        self.switch_row.connect("notify::active", self._on_switch)
+
+        self.auto_row = Adw.ActionRow(title=AUTO_TITLE, subtitle=AUTO_IDLE_SUBTITLE)
+        self.auto_row.set_tooltip_text(AUTO_TOOLTIP)
+        self.auto_button = Gtk.Button(label="Auto")
+        self.auto_button.set_valign(Gtk.Align.CENTER)
+        self.auto_button.set_tooltip_text(AUTO_TOOLTIP)
+        set_accessible_label(self.auto_button, "Auto negative conversion")
+        self.auto_button.set_sensitive(False)
+        self.auto_button.connect("clicked", self._on_auto)
+        self.auto_row.add_suffix(self.auto_button)
+
+        self.base_row, self.base_spins = _triple_row(
+            BASE_TITLE, BASE_SUBTITLE, 1.0, 255.0, 1.0, 0
+        )
+        self.black_row, self.black_spins = _triple_row(
+            BLACK_TITLE, BLACK_SUBTITLE, 0.0, 3.0, 0.01, 2
+        )
+        self.white_row, self.white_spins = _triple_row(
+            WHITE_TITLE, WHITE_SUBTITLE, 0.05, 4.0, 0.01, 2
+        )
+        self.gamma_row = Adw.SpinRow(title=GAMMA_TITLE)
+        self.gamma_row.set_adjustment(
+            Gtk.Adjustment(
+                value=1.0, lower=0.2, upper=5.0,
+                step_increment=0.05, page_increment=0.5, page_size=0,
+            )
+        )
+        self.gamma_row.set_digits(2)
+        self.gamma_row.set_subtitle(GAMMA_SUBTITLE)
+        set_accessible_label(self.gamma_row, GAMMA_TITLE)
+
+        # Start at the generic values with the switch off; connect after,
+        # so building the tool never emits.
+        self._show_values(invert.default_params("negative-color"))
+        for spin in self.base_spins + self.black_spins + self.white_spins:
+            spin.connect("value-changed", self._on_value_changed)
+        self.gamma_row.connect("notify::value", self._on_value_changed)
+
+        self.value_rows = [self.auto_row, self.base_row, self.black_row,
+                           self.white_row, self.gamma_row]
+        self.rows = [self.switch_row] + self.value_rows
+        self._sync_sensitivity()
+
+    # --- helpers ----------------------------------------------------------
+
+    def _show_values(self, params, edited=False):
+        """Put normalised params into the widgets (caller handles _loading).
+
+        ``edited`` is True when the params come from a recipe
+        (``set_params``) rather than a measurement or the starting
+        values: without a clip record those values are not Auto's, and
+        the Auto row must not claim they are. Untouched starting values
+        reloaded from a recipe are not a hand edit either, so the row
+        does not claim one.
+        """
+        for spins, key in (
+            (self.base_spins, "base_rgb"),
+            (self.black_spins, "density_min"),
+            (self.white_spins, "density_max"),
+        ):
+            for spin, value in zip(spins, params[key]):
+                spin.set_value(float(value))
+        self.gamma_row.set_value(float(params["gamma"]))
+        self._auto_clip_pct = float(params.get("auto_clip_pct", 0.0))
+        if self._auto_clip_pct > 0.0:
+            self._auto_edited = False
+        elif edited:
+            defaults = self._kind_defaults()
+            self._auto_edited = any(
+                params[key] != defaults[key] for key in _VALUE_KEYS
+            )
+        self._refresh_auto_subtitle()
+
+    def _refresh_auto_subtitle(self):
+        """The Auto row states where the shown values came from."""
+        if self._auto_clip_pct > 0.0 and not self._auto_edited:
+            self.auto_row.set_subtitle(
+                AUTO_DONE_SUBTITLE.format(clip=self._auto_clip_pct)
+            )
+        elif self._auto_edited:
+            self.auto_row.set_subtitle(AUTO_EDITED_SUBTITLE)
+        else:
+            self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
+
+    def _sync_sensitivity(self):
+        """Row sensitivity from the switch, the frame and the grey lock.
+
+        On a grey file the values stay locked, and the switch is locked
+        too unless the conversion is on: a recipe pasted from a colour
+        frame (or a preset, a sidecar, an undo) can still be switched
+        off there, and once off it cannot be switched back on.
+        """
+        on = self.switch_row.get_active()
+        editable = on and not self._single_band
+        self.switch_row.set_sensitive(on or not self._single_band)
+        for row in self.value_rows:
+            row.set_sensitive(editable)
+        self.auto_button.set_sensitive(editable and self._source is not None)
+
+    def _starting_values(self):
+        """Auto on the frame when there is one, else the source kind's defaults."""
+        if self._source is not None:
+            try:
+                return invert.suggest_params(self._source)
+            except ValueError:
+                pass
+        return self._kind_defaults()
+
+    def _kind_defaults(self):
+        """The source kind's starting values (``negative-color``'s otherwise)."""
+        kind = self._source_kind if self._source_kind else "negative-color"
+        try:
+            return invert.default_params(kind)
+        except ValueError:
+            return invert.default_params("negative-color")
+
+    # --- wiring -----------------------------------------------------------
+
+    def _on_switch(self, row, param):
+        if self._loading:
+            return
+        if row.get_active() and not self._values_set:
+            self._loading = True
+            try:
+                self._show_values(self._starting_values())
+            finally:
+                self._loading = False
+            self._values_set = self._source is not None
+        self._sync_sensitivity()
+        self._emit()
+
+    def _on_auto(self, button):
+        if self._source is None:
+            return
+        try:
+            suggested = invert.suggest_params(self._source)
+        except ValueError:
+            return
+        self._loading = True
+        try:
+            self._show_values(suggested)
+        finally:
+            self._loading = False
+        self._values_set = True
+        self._emit()
+
+    def _on_value_changed(self, *args):
+        if not self._loading:
+            self._values_set = True
+            # A hand edit makes the shown values the photographer's,
+            # no longer Auto's: the Auto row says so and the recipe
+            # stops carrying the stale auto_clip_pct (PR #155 review).
+            self._auto_edited = True
+            self._refresh_auto_subtitle()
+            self._clamp_white()
+        self._emit()
+
+    def _clamp_white(self):
+        """Keep each White density ``invert.MIN_RANGE`` above its Black.
+
+        Runs on every hand edit, before the one change is emitted, so a
+        half-finished density edit never makes an invalid recipe and the
+        spin box shows the value that renders (PR #155 review). The
+        write runs under the ``_loading`` guard: it emits nothing and
+        adds no undo step. Reading the recipe (``_params``) never
+        writes a widget.
+        """
+        loading = self._loading
+        self._loading = True
+        try:
+            for black, white in zip(self.black_spins, self.white_spins):
+                floor = round(round(black.get_value(), 3) + invert.MIN_RANGE, 3)
+                if white.get_value() < floor:
+                    white.set_value(floor)
+        finally:
+            self._loading = loading
+
+    # --- panel hooks ------------------------------------------------------
+
+    def set_source_image(self, image):
+        """The frame ``Auto`` measures (a PIL image or None); never emits."""
+        self._source = image
+        self._sync_sensitivity()
+
+    def set_source_kind(self, kind):
+        """The recipe's source kind, for the starting values; never emits."""
+        self._source_kind = kind
+
+    def set_single_band(self, single_band):
+        """Grey out the tool on a one-channel grey file; never emits.
+
+        A colour-negative conversion needs a colour scan (black-and-white
+        negatives are a separate issue, #92). Values are kept. The lock
+        is stored, so a later ``set_params`` (undo, paste, a preset)
+        keeps it; while the conversion is on the switch stays usable so
+        it can be switched off.
+        """
+        self._single_band = bool(single_band)
+        # Tooltips only: _lock_rows would grey out the switch too, and
+        # _sync_sensitivity keeps it usable while the conversion is on.
+        self._set_lock_tooltips(self._single_band, SINGLE_BAND_TOOLTIP)
+        self._sync_sensitivity()
+
+    # --- Tool API ---------------------------------------------------------
+
+    def set_params(self, params):
+        """Show ``params`` (normalised op params) or the off state.
+
+        The off state (a recipe without the conversion) forgets the
+        shown values and their provenance, so the next switch-on
+        measures this frame. Recipe values without an Auto record are
+        the photographer's own, and the Auto row says so.
+        """
+        self._loading = True
+        try:
+            if params is None:
+                self.switch_row.set_active(False)
+                self._values_set = False
+                self._auto_clip_pct = 0.0
+                self._auto_edited = False
+                self._refresh_auto_subtitle()
+            else:
+                self._show_values(invert.validate(params), edited=True)
+                self.switch_row.set_active(True)
+                self._values_set = True
+            self._sync_sensitivity()
+        finally:
+            self._loading = False
+
+    def _params(self):
+        """The op params, or None while the switch is off.
+
+        Read-only: it never writes a widget. ``_clamp_white`` keeps the
+        spin boxes valid as they are edited; the same floor applied here
+        keeps the result valid whatever the boxes hold, so a
+        half-finished edit never produces an invalid recipe.
+        ``auto_clip_pct`` rides along only while the shown values are
+        still Auto's.
+        """
+        if not self.switch_row.get_active():
+            return None
+        black = [round(spin.get_value(), 3) for spin in self.black_spins]
+        white = [
+            round(max(spin.get_value(), low + invert.MIN_RANGE), 3)
+            for spin, low in zip(self.white_spins, black)
+        ]
+        params = {
+            "base_rgb": [round(spin.get_value(), 1) for spin in self.base_spins],
+            "density_min": black,
+            "density_max": white,
+            "gamma": round(self.gamma_row.get_value(), 2),
+        }
+        if self._auto_clip_pct > 0.0 and not self._auto_edited:
+            params["auto_clip_pct"] = self._auto_clip_pct
+        return params

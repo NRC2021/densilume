@@ -11,6 +11,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **In-house colour-negative conversion** (GitHub #88, PAR-30). New
+  `invert` op (v1, labelled `negative conversion`): per channel, the
+  scanner value over the film base gives transmittance, `D = −log10 T`
+  gives density above the base (the method of RES-03 §2.1/§4.2 S2–S3),
+  and each channel's black and white densities are stretched to 0..255,
+  then an output gamma. Per-channel normalisation removes the orange
+  mask's cast. The op is per-channel 1-D, so it declares `lut()` and
+  fuses with levels and curves into one LUT run (within 0.5 LSB of
+  sequential float application). It sits in the canonical `invert` slot
+  (after retouch, before white balance). `Auto` (decision P3) measures
+  the frame's film base and density range per channel and writes the
+  explicit numbers (the manual warns that more than 0.5% sprocket holes
+  or bare scanner bed in the frame is read as the film base); the recipe
+  source kind `negative-color` selects the starting values when there
+  is no frame to measure. The first
+  switch-on measures the frame; switching off and on again keeps the
+  values, so a before/after toggle never discards edits. Editing a
+  value by hand makes the `Auto` row say so (`Edited by hand — values
+  below are not from Auto`) and drops the recorded clip percentage, so
+  reloaded settings never claim the values are Auto's (untouched
+  starting values reloaded are not called a hand edit). White density
+  is clamped as you edit to stay 0.05 above black density, and its spin
+  box shows the clamped value; reading the settings never changes a
+  control. Panel tool
+  `Negative conversion`, first in the panel, labelled `In-house
+  conversion of a colour negative — no film manufacturer data`; greyed
+  out on a greyscale file (black-and-white negatives are #92), except
+  that a conversion pasted or loaded onto one can still be switched off,
+  and the lock holds through undo, paste and presets. The
+  Guide's negative step now focuses it. A synthetic negative made from
+  a known positive through the forward model round-trips with a mean
+  absolute error under 1.5 levels (acceptance: under 3). Like the other
+  new tools, the Preview window previews and saves it but its scans do
+  not apply it; convert a scanned negative in the Edit pane. The code
+  comments and `CLAUDE.md` that said this issue would teach the scan
+  path the new tools are corrected: #88's scope is the op, and a
+  full-recipe scan path has no issue yet. 39 tests in
+  `tests/test_invert.py`.
+
 - **Adaptive contrast: shadow lift, highlight compression and local
   contrast** (GitHub #85, PAR-18). New `adaptive_contrast` op (v1,
   spatial, no `lut()`): dark pixels in a dark neighbourhood are lifted
@@ -57,7 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Panel tool `Adaptive contrast` in the Preview window and
   the Edit pane; the Guide's `local contrast` step now focuses it. In
   the Preview window it is previewed and saved but not applied by scans
-  yet (PAR-30, #88). Started by a worker agent (model
+  yet (no issue owns a full-recipe scan path yet). Started by a worker agent (model
   mimo-v2.6-flash), finished here. 65 tests in
   `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
   both paths apply; the fallback's 1 % newly-clipped ceiling and its
@@ -99,7 +138,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its label shows, so dragging back to 0 turns the offset off. The Guide's `Adjust the colour` step now focuses them
   (it pointed at a placeholder op id). In the Preview window they show
   in the live preview and are saved by `Save Settings to Capture`, but
-  scans from that window do not apply them yet (PAR-30, #88), and the
+  scans from that window do not apply them yet (no issue owns a full-recipe scan path yet), and the
   toasts say so. The op and panel work was started by a worker agent
   (model mimo-v2.6-flash) and finished here. 46 tests in
   `tests/test_color_ops.py`, which now also imports cleanly without

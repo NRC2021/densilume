@@ -46,6 +46,7 @@ from . import (
     defect_repair,
     film_look,
     grain,
+    invert,
     levels,
     neutral,
     retouch,
@@ -87,6 +88,7 @@ REGISTRY = {
     for module in (
         defect_repair,
         retouch,
+        invert,
         neutral,
         film_look,
         levels,
