@@ -182,7 +182,6 @@ def stub_scanner_probes(test_case):
     """
     for name, stub in (
         ("list_scanners", lambda timeout=30: [HEALTHY_SCANNER]),
-        ("is_scanner_healthy", lambda timeout=30: True),
     ):
         probe = mock.patch.object(scan_module, name, stub)
         probe.start()
@@ -2047,7 +2046,7 @@ class ScanPageQualityTests(_DisplayTestCase):
         page = ScanPage(settings=Settings(path=self.tmp / "settings.json"))
         self._pages.append(page)
         root.set_child(page)
-        page._check_scanner()
+        page.apply_scanner_result(scan_module.create_scanner_probe()())
         return page
 
     def test_ultra_sends_quality_ultra(self):
@@ -2725,7 +2724,7 @@ class ScanPageBatchTests(_DisplayTestCase):
         page = ScanPage(settings=Settings(path=self.tmp / "settings.json"))
         self._pages.append(page)
         root.set_child(page)
-        page._check_scanner()
+        page.apply_scanner_result(scan_module.create_scanner_probe()())
         return page, root
 
     def test_single_scan_with_batch_names_numbers_the_output(self):

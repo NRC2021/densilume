@@ -102,3 +102,29 @@ box.status-bar {
 toast {
   border-radius: 999px;
 }
+
+/* --- Startup loading overlay (issue #176) ---------------------- */
+
+/* Darkens the panes behind the card while the startup checks run. */
+box.loading-scrim {
+  background-color: alpha(black, 0.55);
+}
+
+/* Opaque on purpose: @card_bg_color is translucent in the dark theme,
+ * which would let the panes show through the card. */
+box.loading-card {
+  background-color: @window_bg_color;
+  color: @window_fg_color;
+  border: 1px solid alpha(@window_fg_color, 0.12);
+  border-radius: 12px;
+  padding: 28px 32px;
+  box-shadow: 0 6px 24px alpha(black, 0.35);
+}
+
+box.loading-message {
+  font-size: 0.95em;
+}
+
+box.loading-message-failed image {
+  color: @warning_color;
+}
