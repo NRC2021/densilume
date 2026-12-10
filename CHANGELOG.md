@@ -490,6 +490,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of leaving the Scan pane stuck as busy.
   Documented in `docs/USER_MANUAL.md`; 15 tests in
   `tests/test_scan_lock.py`.
+- **Densilume opens when the Library folder holds a scan** (GitHub #191).
+  The Library built each file's thumbnail placeholder with a GTK 3
+  call that GTK 4 does not have, so a single image or scan in its
+  folder (`~/Pictures` unless another was chosen) stopped the main
+  window from being built: the app kept running with nothing on
+  screen. `Choose Folder` on such a folder failed the same way. The
+  placeholder now uses the GTK 4 call. CI never saw it because its
+  `~/Pictures` is empty, and the `timeout 5 python3 -m studio` smoke
+  check still exited 124. Two tests in `tests/test_library_page.py`.
 
 - **Retouch strokes stay with the file they were painted on** (GitHub
   #165). The Queue's `Settings File…` copied the chosen file's strokes
