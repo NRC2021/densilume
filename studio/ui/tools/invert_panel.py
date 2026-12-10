@@ -10,8 +10,11 @@ conversion (another file, an undo to before it) measures afresh.
 white density per channel, and the clip percentage it used. Every value
 can then be edited. Editing one by hand makes the Auto row say the
 values are the photographer's (and stops the recipe recording the clip
-percentage), until ``Auto`` measures again. The subtitle says what this
-is: an in-house conversion with no film manufacturer's data.
+percentage), until ``Auto`` measures again. White density is clamped
+as it is edited to stay ``invert.MIN_RANGE`` above black density, and
+the spin box shows the clamped value; reading the recipe never changes
+a widget. The subtitle says what this is: an in-house conversion with
+no film manufacturer's data.
 
 Issue: https://github.com/NRC2021/densilume/issues/88
 """
@@ -266,7 +269,28 @@ class InvertTool(Tool):
             # stops carrying the stale auto_clip_pct (PR #155 review).
             self._auto_edited = True
             self._refresh_auto_subtitle()
+            self._clamp_white()
         self._emit()
+
+    def _clamp_white(self):
+        """Keep each White density ``invert.MIN_RANGE`` above its Black.
+
+        Runs on every hand edit, before the one change is emitted, so a
+        half-finished density edit never makes an invalid recipe and the
+        spin box shows the value that renders (PR #155 review). The
+        write runs under the ``_loading`` guard: it emits nothing and
+        adds no undo step. Reading the recipe (``_params``) never
+        writes a widget.
+        """
+        loading = self._loading
+        self._loading = True
+        try:
+            for black, white in zip(self.black_spins, self.white_spins):
+                floor = round(round(black.get_value(), 3) + invert.MIN_RANGE, 3)
+                if white.get_value() < floor:
+                    white.set_value(floor)
+        finally:
+            self._loading = loading
 
     # --- panel hooks ------------------------------------------------------
 
@@ -323,14 +347,12 @@ class InvertTool(Tool):
     def _params(self):
         """The op params, or None while the switch is off.
 
-        White density is kept at least ``invert.MIN_RANGE`` above black
-        density per channel, so a half-finished edit never produces an
-        invalid recipe. Each clamped value is written back into its spin
-        box (PR #155 probe notes): what the panel shows is what renders,
-        and a later nudge starts from that number. The write-back runs
-        under the ``_loading`` guard, so it emits no ``"changed"`` and
-        adds no undo step. ``auto_clip_pct`` rides along only while the
-        shown values are still Auto's.
+        Read-only: it never writes a widget. ``_clamp_white`` keeps the
+        spin boxes valid as they are edited; the same floor applied here
+        keeps the result valid whatever the boxes hold, so a
+        half-finished edit never produces an invalid recipe.
+        ``auto_clip_pct`` rides along only while the shown values are
+        still Auto's.
         """
         if not self.switch_row.get_active():
             return None
@@ -339,13 +361,6 @@ class InvertTool(Tool):
             round(max(spin.get_value(), low + invert.MIN_RANGE), 3)
             for spin, low in zip(self.white_spins, black)
         ]
-        loading = self._loading
-        self._loading = True
-        try:
-            for spin, value in zip(self.white_spins, white):
-                spin.set_value(value)
-        finally:
-            self._loading = loading
         params = {
             "base_rgb": [round(spin.get_value(), 1) for spin in self.base_spins],
             "density_min": black,

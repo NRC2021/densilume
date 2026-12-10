@@ -439,6 +439,28 @@ class PanelTests(_DisplayTestCase):
         self.assertEqual(round(self.tool.white_spins[0].get_value(), 3), 0.06)
         self.assertEqual(self.changes, [])
 
+    def test_reading_the_recipe_never_changes_a_widget(self):
+        # PR #155 review: the clamp's write-back lived in the getter, so
+        # get_op()/get_recipe() changed a spin box. The clamp now runs
+        # when a value is edited (one change, one undo step) and a read
+        # only reads.
+        self.tool.switch_row.set_active(True)
+        for spin in self.tool.white_spins:
+            spin.set_value(0.05)
+        self.changes.clear()
+        self.tool.black_spins[0].set_value(0.50)
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(round(self.tool.white_spins[0].get_value(), 3), 0.55)
+        writes = []
+        for spin in self.tool.white_spins:
+            spin.connect("value-changed", lambda *_: writes.append(1))
+        first = self.panel.get_recipe().ops[0]
+        second = self.panel.get_recipe().ops[0]
+        self.assertEqual(writes, [])
+        self.assertEqual(first, second)
+        self.assertEqual(first["density_max"][0], 0.55)
+        self.assertEqual(len(self.changes), 1)
+
     def test_spin_box_updates_leave_auto_values_alone(self):
         # PR #155 review, item 6: Tab through the panel after Auto (each
         # spin box updates from its 2-digit text on focus-out) must not

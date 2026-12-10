@@ -31,7 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value by hand makes the `Auto` row say so (`Edited by hand — values
   below are not from Auto`) and drops the recorded clip percentage, so
   reloaded settings never claim the values are Auto's (untouched
-  starting values reloaded are not called a hand edit). Panel tool
+  starting values reloaded are not called a hand edit). White density
+  is clamped as you edit to stay 0.05 above black density, and its spin
+  box shows the clamped value; reading the settings never changes a
+  control. Panel tool
   `Negative conversion`, first in the panel, labelled `In-house
   conversion of a colour negative — no film manufacturer data`; greyed
   out on a greyscale file (black-and-white negatives are #92), except
@@ -44,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not apply it; convert a scanned negative in the Edit pane. The code
   comments and `CLAUDE.md` that said this issue would teach the scan
   path the new tools are corrected: #88's scope is the op, and a
-  full-recipe scan path has no issue yet. 38 tests in
+  full-recipe scan path has no issue yet. 39 tests in
   `tests/test_invert.py`.
 
 - **Adaptive contrast: shadow lift, highlight compression and local
