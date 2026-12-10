@@ -485,7 +485,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Jobs already used) and scans nothing; Ctrl+S and Ctrl+P follow.
   Every scan also frees the scanner before it reports that it ended,
   so a click the moment a scan finishes is never turned away as busy.
-  Documented in `docs/USER_MANUAL.md`; 13 tests in
+  A scan that cannot start frees the scanner again and says why, and
+  an unexpected error during `Start Scan` now reads `Scan failed:`
+  instead of leaving the Scan pane stuck as busy.
+  Documented in `docs/USER_MANUAL.md`; 15 tests in
   `tests/test_scan_lock.py`.
 
 - **Retouch strokes stay with the file they were painted on** (GitHub

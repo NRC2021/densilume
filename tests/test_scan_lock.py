@@ -243,6 +243,19 @@ class _GuiTestCase(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return endings
 
+    @staticmethod
+    def refuse_new_threads(module):
+        """Make ``module``'s next worker thread fail to start.
+
+        The one realistic way a scan's setup can fail after it has
+        taken the lock and before its worker owns it.
+        """
+
+        def refuse(*args, **kwargs):
+            raise RuntimeError("can't start new thread")
+
+        return mock.patch.object(module, "threading", SimpleNamespace(Thread=refuse))
+
     def assert_scan_jobs_are_turned_away(self):
         """A Scan Jobs run started now scans nothing and says it's busy."""
         frames = []
@@ -316,21 +329,47 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         self.assertFalse(jobs.SCANNER_LOCK.locked())
         self.assertIn("Scan complete", page._status_label.get_text())
 
-        self.scan_error = scan_module.AcquisitionError("stub failure")
+        self.scan_error = acquire_module.AcquisitionError("stub failure")
         page._on_scan(None)  # fails
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertFalse(jobs.SCANNER_LOCK.locked())
         self.assertIn("Scan failed", page._status_label.get_text())
 
-        # An error the worker does not catch still gives the lock back.
+        # An unexpected error gives the lock back too, and is reported
+        # like any other failure: the page never stays busy.
         self.scan_error = RuntimeError("unexpected")
-        uncaught = []
-        with mock.patch.object(threading, "excepthook", uncaught.append):
-            page._on_scan(None)
-            self.assertTrue(wait_until(lambda: bool(uncaught)))
+        page._on_scan(None)
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertFalse(jobs.SCANNER_LOCK.locked())
-        page._scan_running = False  # that worker never reports back
+        self.assertEqual(page._status_label.get_text(), "Scan failed: unexpected")
+        self.assertTrue(page._scan_button.get_sensitive())
         self.assertEqual(len(self.scan_calls), 3)
+
+    def test_a_scan_or_preview_that_cannot_start_frees_the_scanner(self):
+        page = self.make_page()
+        with self.refuse_new_threads(scan_module):
+            page._on_scan(None)
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertFalse(page.is_busy())
+        self.assertEqual(
+            page._status_label.get_text(), "Scan failed: can't start new thread"
+        )
+        self.assertTrue(page._scan_button.get_sensitive())
+
+        with self.refuse_new_threads(scan_module):
+            page._on_preview(None)
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertFalse(page.is_busy())
+        self.assertEqual(
+            page._status_label.get_text(),
+            "Preview scan failed: can't start new thread",
+        )
+        self.assertEqual(self.scan_calls, [])
+        self.assertEqual(self.preview_calls, [])
+
+        page._on_scan(None)  # the scanner is free for the next scan
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.assertIn("Scan complete", page._status_label.get_text())
 
     def test_the_lock_is_held_during_a_preview_and_released_after(self):
         page = self.make_page()
@@ -355,7 +394,7 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         page = self.make_page()
         page._on_scan(None)  # succeeds
         self.assertTrue(wait_until(lambda: not page.is_busy()))
-        self.scan_error = scan_module.AcquisitionError("stub failure")
+        self.scan_error = acquire_module.AcquisitionError("stub failure")
         page._on_scan(None)  # fails
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         page._on_preview(None)
@@ -517,6 +556,23 @@ class PreviewWindowHoldsTheScannerLockTests(_GuiTestCase):
         self.assertIn("Test scan failed", window._status_label.get_text())
         self.assertEqual(len(self.frame_calls), 1)
 
+    def test_a_test_scan_that_cannot_start_frees_the_scanner(self):
+        window = self.make_test_scan_window()
+        with self.refuse_new_threads(preview_module):
+            window._test_scan_button.emit("clicked")
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertFalse(window._test_running)
+        self.assertEqual(
+            window._status_label.get_text(),
+            "Test scan failed: can't start new thread",
+        )
+        self.assertTrue(window._test_scan_button.get_sensitive())
+        self.assertEqual(self.frame_calls, [])
+
+        window._test_scan_button.emit("clicked")  # the scanner is free again
+        self.assertTrue(wait_until(lambda: not window._test_running))
+        self.assertIn("Test scan ready", window._status_label.get_text())
+
     # -- Scan once, split into exposures ---------------------------------
 
     def test_a_split_session_scans_nothing_while_scan_jobs_hold_the_scanner(self):
@@ -620,7 +676,13 @@ class CtrlSWhileScanJobsRunTests(_GuiTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         stub_startup_probes(self, scanners=[HEALTHY_SCANNER])
-        window = StudioWindow(settings=Settings(path=self.tmp / "settings.json"))
+        settings = Settings(path=self.tmp / "settings.json")
+        # The Library lists an empty scratch folder, never the user's
+        # ~/Pictures: the window must not depend on what that holds.
+        library = self.tmp / "library"
+        library.mkdir()
+        settings.set("library_dir", str(library))
+        window = StudioWindow(settings=settings)
         self.addCleanup(window.destroy)
         self.assertTrue(wait_for_startup(window))
         scan = window._pages["scan"]

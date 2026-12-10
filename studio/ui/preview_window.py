@@ -2232,17 +2232,24 @@ class PreviewWindow(Adw.Window):
         if not jobs.SCANNER_LOCK.acquire(blocking=False):
             self.set_status(jobs.SCANNER_BUSY_ERROR)
             return
-        self._test_running = True
-        self._set_session_ui(True)
-        self.set_status(
-            f"Test-scanning Exposure {self._canvas.get_selected_index() + 1}…"
-        )
-        self._toast("Test scan started")
-        threading.Thread(
-            target=self._test_scan_worker,
-            args=(snapshot, mm, brightness, contrast, config),
-            daemon=True,
-        ).start()
+        try:
+            self._test_running = True
+            self._set_session_ui(True)
+            self.set_status(
+                f"Test-scanning Exposure "
+                f"{self._canvas.get_selected_index() + 1}…"
+            )
+            self._toast("Test scan started")
+            threading.Thread(
+                target=self._test_scan_worker,
+                args=(snapshot, mm, brightness, contrast, config),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            # The worker never started, so nothing else would free the
+            # scanner: release it here and leave the window usable.
+            jobs.SCANNER_LOCK.release()
+            self._test_scan_failed(str(exc) or type(exc).__name__)
 
     def _test_scan_worker(self, exposure, mm, brightness, contrast, config):
         try:
