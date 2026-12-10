@@ -20,7 +20,9 @@ outputs instead land in a ``<name>/`` folder numbered
 This page keeps Scanner Status, Scan Settings, Output and Start Scan.
 
 Single-scanner contract: Start Scan, Preview and the preview window's
-Test Scan / Scan Selected Exposures are mutually exclusive.
+Test Scan / Scan Selected Exposures are mutually exclusive, and Start
+Scan and Preview hold ``jobs.SCANNER_LOCK`` for their whole scan, so a
+Queue Scan Jobs run and a scan here never overlap either (issue #183).
 
 Scanner detection never runs on the UI thread (issue #176): the window
 runs ``create_scanner_probe()`` and ``create_output_depth_probe()`` on
@@ -47,12 +49,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gtk, GLib, Gio
 
 from .. import acquire, depth, jobs, startup
-from ..acquire import (
-    list_scanners,
-    scan_8bit,
-    ScannerNotReady,
-    AcquisitionError,
-)
+from ..acquire import list_scanners, scan_8bit
 from ..export import batch_base_name, reserve_batch_index, sanitize_batch_name
 from .preview_canvas import PREVIEW_FILE
 from .preview_window import PreviewWindow
@@ -608,6 +605,28 @@ class ScanPage(Gtk.Box):
                 "The preview window is scanning — stop it first."
             )
             return
+        # One scanner user at a time (issue #183): the same lock the
+        # Queue's Scan Jobs and the preview window's scans hold. The
+        # scan's worker releases it when the scan ends, however it ends.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self._status_label.set_text(jobs.SCANNER_BUSY_ERROR)
+            return
+        try:
+            self._begin_scan()
+        except Exception as exc:
+            # The worker never started, so nothing else would free the
+            # scanner: every scan in the app would be refused until a
+            # restart, and this page would stay busy.
+            jobs.SCANNER_LOCK.release()
+            self._scan_error(str(exc) or type(exc).__name__)
+
+    def _begin_scan(self):
+        """Set up Start Scan and start its worker; the caller holds the lock.
+
+        The worker owns ``jobs.SCANNER_LOCK`` once it has started and
+        releases it when the scan ends. If this raises, the worker never
+        started and the caller releases the lock (issue #183).
+        """
         self._scan_running = True
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
@@ -668,18 +687,24 @@ class ScanPage(Gtk.Box):
                     timeout=600,
                 )
                 if depth_id == "8":
-                    GLib.idle_add(self._scan_complete, result)
+                    done = (self._scan_complete, result)
                 else:
                     # Conversion never runs on the UI thread and
                     # convert_depth never raises.
                     conversion = depth.convert_depth(
                         scan_target, final_target, depth_id
                     )
-                    GLib.idle_add(
-                        self._depth_scan_complete, result, conversion
-                    )
-            except (ScannerNotReady, AcquisitionError, OSError) as e:
-                GLib.idle_add(self._scan_error, str(e))
+                    done = (self._depth_scan_complete, result, conversion)
+            except Exception as e:  # ScannerNotReady, AcquisitionError, OSError, …
+                # Any error, expected or not, ends in "Scan failed:", so
+                # the page never stays busy after its worker has gone.
+                done = (self._scan_error, str(e) or type(e).__name__)
+            finally:
+                jobs.SCANNER_LOCK.release()
+            # The page hears the scan ended only once the scanner is
+            # free (issue #183), so a click on the finished scan's
+            # status can never be turned away as busy.
+            GLib.idle_add(*done)
 
         thread = threading.Thread(target=do_scan, daemon=True)
         thread.start()
@@ -823,6 +848,24 @@ class ScanPage(Gtk.Box):
                 "The preview window is scanning — stop it first."
             )
             return
+        # One scanner user at a time (issue #183), as in _on_scan.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self._status_label.set_text(jobs.SCANNER_BUSY_ERROR)
+            return
+        try:
+            self._begin_preview(window)
+        except Exception as exc:
+            # The worker never started: free the scanner here (as in
+            # _on_scan) and leave the page usable.
+            jobs.SCANNER_LOCK.release()
+            self._preview_failed(str(exc) or type(exc).__name__)
+
+    def _begin_preview(self, window):
+        """Set up Preview and start its worker; the caller holds the lock.
+
+        Same ownership as :meth:`_begin_scan`: the started worker
+        releases ``jobs.SCANNER_LOCK``; if this raises, the caller does.
+        """
         window.present()
 
         config = self._scan_config()
@@ -845,9 +888,12 @@ class ScanPage(Gtk.Box):
                     film_type=config["film_type"],
                     quality=quality,
                 )
-                GLib.idle_add(self._preview_done, result)
+                done = (self._preview_done, result)
             except Exception as exc:  # ScannerNotReady, AcquisitionError, …
-                GLib.idle_add(self._preview_failed, str(exc))
+                done = (self._preview_failed, str(exc))
+            finally:
+                jobs.SCANNER_LOCK.release()
+            GLib.idle_add(*done)  # only once the scanner is free (#183)
 
         threading.Thread(target=do_preview, daemon=True).start()
 

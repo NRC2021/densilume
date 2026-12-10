@@ -472,6 +472,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **No two scans use the scanner at the same time** (GitHub #183).
+  `Start Scan` and `Preview` in the Scan pane, and the preview
+  window's `Test Scan` and its `Scan once, split into exposures`
+  session, took no part in `jobs.SCANNER_LOCK`, so they could start a
+  second scan on the V550 while a Queue `Scan Jobs` run was scanning,
+  and a `Scan Jobs` run could start during one of theirs. They now
+  hold the lock for their whole scan and give it back however the
+  scan ends, as Scan Jobs and the preview window's per-exposure
+  session already did. Whichever scan starts second is refused with
+  `The scanner is busy with another scan` (the same sentence Scan
+  Jobs already used) and scans nothing; Ctrl+S and Ctrl+P follow.
+  Every scan also frees the scanner before it reports that it ended,
+  so a click the moment a scan finishes is never turned away as busy.
+  A scan that cannot start frees the scanner again and says why, and
+  an unexpected error during `Start Scan` now reads `Scan failed:`
+  instead of leaving the Scan pane stuck as busy.
+  Documented in `docs/USER_MANUAL.md`; 15 tests in
+  `tests/test_scan_lock.py`.
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
