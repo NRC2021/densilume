@@ -676,20 +676,22 @@ class ScanPage(Gtk.Box):
                     timeout=600,
                 )
                 if depth_id == "8":
-                    GLib.idle_add(self._scan_complete, result)
+                    done = (self._scan_complete, result)
                 else:
                     # Conversion never runs on the UI thread and
                     # convert_depth never raises.
                     conversion = depth.convert_depth(
                         scan_target, final_target, depth_id
                     )
-                    GLib.idle_add(
-                        self._depth_scan_complete, result, conversion
-                    )
+                    done = (self._depth_scan_complete, result, conversion)
             except (ScannerNotReady, AcquisitionError, OSError) as e:
-                GLib.idle_add(self._scan_error, str(e))
+                done = (self._scan_error, str(e))
             finally:
                 jobs.SCANNER_LOCK.release()
+            # The page hears the scan ended only once the scanner is
+            # free (issue #183), so a click on the finished scan's
+            # status can never be turned away as busy.
+            GLib.idle_add(*done)
 
         thread = threading.Thread(target=do_scan, daemon=True)
         thread.start()
@@ -859,11 +861,12 @@ class ScanPage(Gtk.Box):
                     film_type=config["film_type"],
                     quality=quality,
                 )
-                GLib.idle_add(self._preview_done, result)
+                done = (self._preview_done, result)
             except Exception as exc:  # ScannerNotReady, AcquisitionError, …
-                GLib.idle_add(self._preview_failed, str(exc))
+                done = (self._preview_failed, str(exc))
             finally:
                 jobs.SCANNER_LOCK.release()
+            GLib.idle_add(*done)  # only once the scanner is free (#183)
 
         threading.Thread(target=do_preview, daemon=True).start()
 

@@ -483,7 +483,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session already did. Whichever scan starts second is refused with
   `The scanner is busy with another scan` (the same sentence Scan
   Jobs already used) and scans nothing; Ctrl+S and Ctrl+P follow.
-  Documented in `docs/USER_MANUAL.md`; 11 tests in
+  Every scan also frees the scanner before it reports that it ended,
+  so a click the moment a scan finishes is never turned away as busy.
+  Documented in `docs/USER_MANUAL.md`; 13 tests in
   `tests/test_scan_lock.py`.
 
 - **Retouch strokes stay with the file they were painted on** (GitHub

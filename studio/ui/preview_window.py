@@ -2265,14 +2265,17 @@ class PreviewWindow(Adw.Window):
                 adjusted.save(result_path, format="TIFF")
             else:
                 result_path = capture
-            GLib.idle_add(
+            done = (
                 self._test_scan_done,
                 str(result_path), steps, brightness, contrast,
             )
         except Exception as exc:
-            GLib.idle_add(self._test_scan_failed, str(exc))
+            done = (self._test_scan_failed, str(exc))
         finally:
             jobs.SCANNER_LOCK.release()  # taken by _on_test_scan (issue #183)
+        # The window hears the test scan ended only once the scanner is
+        # free (issue #183).
+        GLib.idle_add(*done)
 
     def _test_scan_done(self, result_path, steps, brightness, contrast):
         self._test_running = False
@@ -2485,6 +2488,7 @@ class PreviewWindow(Adw.Window):
         # slip in mid-session. Taken before the first item and released
         # after the last one (the post step touches no scanner).
         acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2539,6 +2543,13 @@ class PreviewWindow(Adw.Window):
                     output_nns.append(nn)
                     settings_used.append(result["summary"])
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2551,14 +2562,11 @@ class PreviewWindow(Adw.Window):
                     "multisample": multisample_reports,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                 },
             )
             return
-        finally:
-            if acquired:
-                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): convert (optional) + archive
         # each finished scan. Failures never lose the scans — they are
@@ -2639,6 +2647,7 @@ class PreviewWindow(Adw.Window):
         # Session lock (issue #183): taken before the capture, released
         # once the crops are made (the post step touches no scanner).
         acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if self._stop_requested:
                 # Stop before the capture starts: nothing is scanned.
@@ -2804,6 +2813,13 @@ class PreviewWindow(Adw.Window):
                         except Exception as exc:  # one failure never stops the rest
                             errors.append((nn, str(exc)))
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2815,15 +2831,12 @@ class PreviewWindow(Adw.Window):
                     "multipass_used": False,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                     **split_info,
                 },
             )
             return
-        finally:
-            if acquired:
-                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): identical post-step on the crops.
         post_info = None

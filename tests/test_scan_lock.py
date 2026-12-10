@@ -6,7 +6,8 @@ session, hold ``jobs.SCANNER_LOCK`` for their whole scan: the same lock
 the Queue's Scan Jobs run and the preview window's per-exposure session
 hold. Whichever scan starts second is refused with
 ``jobs.SCANNER_BUSY_ERROR`` and scans nothing; the first finishes
-normally and gives the lock back however it ends.
+normally and gives the lock back however it ends, before it reports
+that it ended, so a click the moment it finishes finds the scanner free.
 
 GUI-wiring tests on a real ``ScanPage`` and ``PreviewWindow`` (and, for
 ``Ctrl+S``, the real ``StudioWindow``). The scanner layer is always
@@ -105,6 +106,44 @@ def make_exposure(**overrides):
     return exposure
 
 
+#: The callbacks a scan's worker hands to the main loop when the scan
+#: has ended, one way or another.
+SCAN_ENDINGS = {
+    "_scan_complete",
+    "_depth_scan_complete",
+    "_scan_error",
+    "_preview_done",
+    "_preview_failed",
+    "_test_scan_done",
+    "_test_scan_failed",
+    "_exposure_session_done",
+}
+
+
+class _GLibSpy:
+    """Stands in for one module's ``GLib``.
+
+    For every scan-ended callback handed to ``idle_add``, it records
+    whether ``jobs.SCANNER_LOCK`` was still held at that moment. A scan
+    must free the scanner BEFORE it reports that it ended, or a click on
+    the finished scan can be turned away as busy. Everything else goes
+    straight to the real ``GLib``.
+    """
+
+    def __init__(self, real, endings):
+        self._real = real
+        self._endings = endings
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def idle_add(self, function, *args, **kwargs):
+        name = getattr(function, "__name__", "")
+        if name in SCAN_ENDINGS:
+            self._endings.append((name, jobs.SCANNER_LOCK.locked()))
+        return self._real.idle_add(function, *args, **kwargs)
+
+
 def preview_result(path):
     """What a successful ``acquire.preview_scan`` returns."""
     return {
@@ -193,6 +232,16 @@ class _GuiTestCase(unittest.TestCase):
     def _release_if_held():
         if jobs.SCANNER_LOCK.locked():
             jobs.SCANNER_LOCK.release()
+
+    def record_scan_endings(self, module):
+        """[(callback name, lock still held?)] for each scan-ended report."""
+        from gi.repository import GLib
+
+        endings = []
+        patcher = mock.patch.object(module, "GLib", _GLibSpy(GLib, endings))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return endings
 
     def assert_scan_jobs_are_turned_away(self):
         """A Scan Jobs run started now scans nothing and says it's busy."""
@@ -300,6 +349,25 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         page._on_scan(None)  # the next scan can start
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertEqual(len(self.scan_calls), 1)
+
+    def test_the_page_hears_a_scan_ended_only_once_the_scanner_is_free(self):
+        endings = self.record_scan_endings(scan_module)
+        page = self.make_page()
+        page._on_scan(None)  # succeeds
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.scan_error = scan_module.AcquisitionError("stub failure")
+        page._on_scan(None)  # fails
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        page._on_preview(None)
+        self.assertTrue(wait_until(lambda: not page.is_busy()))
+        self.assertEqual(
+            endings,
+            [
+                ("_scan_complete", False),
+                ("_scan_error", False),
+                ("_preview_done", False),
+            ],
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -492,6 +560,44 @@ class PreviewWindowHoldsTheScannerLockTests(_GuiTestCase):
         self.assertFalse(jobs.SCANNER_LOCK.locked())
         self.assertIn("session error: stub failure", window._status_label.get_text())
         self.assertEqual(len(self.frame_calls), 1)
+
+    # -- every scan frees the scanner before it reports the end ---------
+
+    def test_the_window_hears_a_scan_ended_only_once_the_scanner_is_free(self):
+        endings = self.record_scan_endings(preview_module)
+        window = self.make_test_scan_window()
+        window._test_scan_button.emit("clicked")  # succeeds
+        self.assertTrue(wait_until(lambda: not window._test_running))
+        self.frame_error = acquire_module.AcquisitionError("stub failure")
+        window._test_scan_button.emit("clicked")  # fails
+        self.assertTrue(wait_until(lambda: not window._test_running))
+
+        session = self.make_split_window()
+        session._scan_exposures_button.emit("clicked")  # the capture fails
+        self.assertTrue(wait_until(lambda: not session._session_running))
+        self.frame_error = None
+        session._scan_exposures_button.emit("clicked")  # succeeds
+        self.assertTrue(wait_until(lambda: not session._session_running))
+
+        # The per-exposure session's safety net reports the same way.
+        session._split_check.set_active(False)
+        with mock.patch.object(
+            jobs, "_run_exposure", side_effect=RuntimeError("stub crash")
+        ):
+            session._scan_exposures_button.emit("clicked")
+            self.assertTrue(wait_until(lambda: not session._session_running))
+        self.assertIn("session error: stub crash", session._status_label.get_text())
+
+        self.assertEqual(
+            endings,
+            [
+                ("_test_scan_done", False),
+                ("_test_scan_failed", False),
+                ("_exposure_session_done", False),
+                ("_exposure_session_done", False),
+                ("_exposure_session_done", False),
+            ],
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
