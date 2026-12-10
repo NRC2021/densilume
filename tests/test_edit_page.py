@@ -252,6 +252,23 @@ class EditPageTests(unittest.TestCase):
 
     # --- batch (acceptance 2 at page level) -------------------------------
 
+    def test_apply_preset_to_all_counts_kept_unreadable_settings(self):
+        """Issue #144: the summary counts the unreadable sidecars kept."""
+        from studio import presets
+
+        presets.save_preset(self.preset_dir, "Warm", [LEVELS])
+        self.sidecar_path(self.src).write_text("{not json", encoding="utf-8")
+        self.page.open_files([str(self.src), str(self.src2)])
+        results = self.page.apply_preset_to_all("Warm", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(
+            self.page._status_label.get_text(),
+            'Preset "Warm": 2 of 2 files saved; 1 settings file(s) this '
+            "version could not read kept",
+        )
+        kept = self.tmp / f"{self.src.name}.densilume.unreadable-1.json"
+        self.assertEqual(kept.read_text(encoding="utf-8"), "{not json")
+
     def test_apply_preset_to_all_saves_every_file(self):
         """A preset over the open files: N results, N renders, N sidecars."""
         from studio import presets

@@ -70,6 +70,11 @@ class ColorBalanceTool(Tool):
                     Gtk.Orientation.HORIZONTAL, -100.0, 100.0, 1.0
                 )
                 scale.set_draw_value(False)
+                # A drag arrives unrounded (33.71…): round every user move
+                # to the whole number the value label shows, so dragging
+                # back to "0" turns the offset off. Loads (set_value) are
+                # kept exactly as the recipe has them.
+                scale.set_round_digits(0)
                 scale.set_hexpand(True)
                 scale.set_tooltip_text(
                     f"{title} {axis} offset, -100 to 100 (0 = unchanged)"

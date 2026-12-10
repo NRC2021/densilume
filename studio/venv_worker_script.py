@@ -15,10 +15,18 @@ Operations:
              16-bit grayscale (depth="16") or RGB (depth="48").
   adaptive_contrast -> shadow lift / highlight compression from a blurred
              luminance mask, with optional CLAHE on the LAB-L channel; writes
-             an 8-bit TIFF with the input's channel count and reports which
+             an 8-bit TIFF with the input's channel count (a grey input
+             pixel stays grey) and reports which
              stages ran ({"backend": "clahe"|"mask"}). The tone math mirrors
              ``studio/ops/adaptive_contrast.py``; ``tests/test_adaptive_contrast.py``
              states the parity tolerance between the two.
+
+``render`` at depth "16" takes an optional ``grey_output`` flag. With it the
+input is RGB and three tables are sent: each channel gets its own table and
+the result is converted to grey only at the end, with the ITU-R 601 weights
+Pillow's ``convert("L")`` uses. That is what "16-gray" means in
+``studio/depth.py`` (an RGB render, then grey), so a per-channel recipe such
+as white balance is not reduced to one channel's table (issue #156).
 
 ``render`` takes an optional ``spatial`` object. When present it runs before
 the LUT lookup and is the only way this worker can produce more distinct
@@ -38,6 +46,9 @@ import math
 import sys
 
 PROTOCOL = 1
+
+#: ITU-R 601 luma weights, as Pillow's ``convert("L")`` applies them.
+_GREY_WEIGHTS = (0.299, 0.587, 0.114)
 
 #: Maximum levels a full-strength gate can add (shadow) or remove
 #: (highlight). Mirrors ``_STRENGTH_SCALE`` in
@@ -90,7 +101,15 @@ def _render(request, numpy, tifffile):
     if not isinstance(description, str) or "Capture is 8-bit" not in description:
         raise ValueError("worker output description must state that capture is 8-bit")
 
-    channels = 1 if depth == "16" else 3
+    grey_output = request.get("grey_output", False)
+    if not isinstance(grey_output, bool):
+        raise ValueError(f"worker grey_output must be true or false, got {grey_output!r}")
+    if grey_output and depth != "16":
+        raise ValueError("worker grey_output is only valid at depth '16'")
+
+    # ``channels`` is what the input and the tables carry; with grey_output a
+    # three-channel render is reduced to one channel after the lookup.
+    channels = 1 if depth == "16" and not grey_output else 3
     tables = numpy.asarray(luts, dtype=numpy.float64)
     if tables.shape != (channels, 256):
         raise ValueError(
@@ -140,15 +159,31 @@ def _render(request, numpy, tifffile):
             [_sample(tables[channel], sample[..., channel]) for channel in range(3)],
             axis=-1,
         )
+    if grey_output:
+        # Grey last, as depth.py's "16-gray" does after an 8-bit render. The
+        # channels are clipped first, exactly as an 8-bit RGB write would.
+        clipped = numpy.clip(mapped, 0.0, 255.0)
+        mapped = sum(
+            weight * clipped[..., channel]
+            for channel, weight in enumerate(_GREY_WEIGHTS)
+        )
     widened = numpy.rint(numpy.clip(mapped, 0.0, 255.0) * 257.0).astype(
         numpy.uint16
     )
     # ``shaped=False`` keeps tifffile from appending its own JSON shape block as
     # a second tag 270: with two ImageDescription entries a reader sees whichever
     # it happens to pick, which can hide the honest capture note. The shape is
-    # already carried by the standard tags, so nothing is lost.
-    tifffile.imwrite(target, widened, description=description, shaped=False)
-    return {"bits_per_sample": 16 if channels == 1 else [16, 16, 16]}
+    # already carried by the standard tags, so nothing is lost. ``photometric``
+    # is spelled out like heal_venv_script.py's write, so the tag never depends
+    # on tifffile guessing it from the array (PR #154 probe).
+    tifffile.imwrite(
+        target,
+        widened,
+        description=description,
+        shaped=False,
+        photometric="rgb" if widened.ndim == 3 else "minisblack",
+    )
+    return {"bits_per_sample": 16 if depth == "16" else [16, 16, 16]}
 
 
 def _unit_param(request, name):
@@ -241,10 +276,20 @@ def _adaptive_contrast(request, numpy, tifffile):
     mask = _mask_blur(luma, float(mask_radius), numpy)
     shadow_gate, highlight_gate = _gate_tables(numpy, luma)
     surround = mask / 255.0
-    delta = (
-        shadow_lift * shadow_gate * (1.0 - surround)
-        - highlight_comp * highlight_gate * surround
-    ) * _STRENGTH_SCALE
+    lift = shadow_lift * shadow_gate * (1.0 - surround) * _STRENGTH_SCALE
+    compress = highlight_comp * highlight_gate * surround * _STRENGTH_SCALE
+    # The same delta goes to every channel, so cap it per pixel: the lift
+    # at 254 - max(channel), the compression at min(channel) - 1, never
+    # below 0. No channel then reaches a clip it was not already on,
+    # exactly as in studio/ops/adaptive_contrast.py's _tone.
+    if pixels.ndim == 3:
+        top = pixels.max(axis=2).astype(numpy.float64)
+        bottom = pixels.min(axis=2).astype(numpy.float64)
+    else:
+        top = bottom = pixels.astype(numpy.float64)
+    delta = numpy.minimum(lift, numpy.maximum(254.0 - top, 0.0)) - numpy.minimum(
+        compress, numpy.maximum(bottom - 1.0, 0.0)
+    )
     if pixels.ndim == 3:
         adjusted = pixels.astype(numpy.float64) + delta[..., numpy.newaxis]
     else:
@@ -273,9 +318,28 @@ def _adaptive_contrast(request, numpy, tifffile):
             blended = base + local_contrast * (enhanced - base)
             lab[..., 0] = numpy.clip(numpy.rint(blended), 0, 255).astype(numpy.uint8)
             out = cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+            # Neutral in, neutral out. The 8-bit LAB round trip rounds
+            # each channel on its own and can leave a grey pixel a level
+            # off in one channel (a B&W picture gained faint colour, PR
+            # #154 probe). Wherever the input pixel is grey (R == G == B),
+            # all three output channels get one value: the rounded mean
+            # of that pixel's three output channels.
+            neutral = (pixels[..., 0] == pixels[..., 1]) & (
+                pixels[..., 1] == pixels[..., 2]
+            )
+            if neutral.any():
+                mean = numpy.rint(out.astype(numpy.float64).mean(axis=2))
+                out[neutral] = mean.astype(numpy.uint8)[neutral][:, numpy.newaxis]
         backend = "clahe"
 
-    tifffile.imwrite(target, out, shaped=False)
+    # ``photometric`` spelled out, as heal_venv_script.py writes: the tag
+    # must not depend on tifffile guessing it from the array (PR #154 probe).
+    tifffile.imwrite(
+        target,
+        out,
+        shaped=False,
+        photometric="rgb" if out.ndim == 3 else "minisblack",
+    )
     return {"backend": backend}
 
 

@@ -581,12 +581,17 @@ unaffected.
   luminosity` (on by default; subtitle `Keep each range's brightness
   while its colour shifts`, tooltip `Hold the picture's luminance while
   the colour offsets apply`) keeps each pixel's brightness while its
-  colour moves; turn it off and a shift also lightens or darkens its
-  range.
+  colour moves, so pure black and pure white stay exactly as they are,
+  each slider keeps its own hue (a Cyan–Red push only reddens or cools,
+  it adds no magenta or green), and an equal push on all three sliders
+  of a range, which would only brighten or darken, changes nothing;
+  turn it off and a shift also lightens or darkens its range, and
+  tints black and white too.
 - `Saturation` (`-1 to 1 — negative mutes every colour, 0 is off`;
   tooltip `Colour saturation, -1 to 1 (0 = unchanged)`) — scales every
-  colour's saturation: −1 makes the picture fully grey, +1 doubles the
-  saturation. `Vibrance` (`0 to 1 — boosts muted colours, saturated
+  colour's saturation: −1 makes the picture fully grey at the same
+  brightness (a deep blue sky becomes a dark grey, not white), +1
+  doubles the saturation where no channel would clip. `Vibrance` (`0 to 1 — boosts muted colours, saturated
   ones stay`; tooltip `Vibrance boost, 0 to 1 (weight 1 − S per
   pixel)`) boosts muted colours more than already-strong ones: a
   pixel's boost is weighted by `1 − S`, where S is its saturation, so
@@ -603,14 +608,19 @@ unaffected.
     (subtitle `From the preview's luma percentiles — writes explicit
     values`) measures the preview and writes ordinary numbers into the
     rows below; afterwards the subtitle reads, for example, `Clip 0.5% —
-    wrote explicit values`. Nothing is analysed when the file is
-    rendered: the numbers you see are what is saved.
+    wrote explicit values`. Editing any value afterwards clears that
+    record — the numbers are yours then, and the subtitle returns to
+    `From the preview's luma percentiles — writes explicit values`.
+    `Auto` writes `Mask size` only while it is still at its default 5:
+    a size you chose by hand is left as it is. Nothing is analysed when
+    the file is rendered: the numbers you see are what is saved.
   - `Shadow lift` (`Raise dark areas (0 = off)`, 0–1) brightens dark
     pixels that sit in a dark neighbourhood; `Highlight compression`
     (`Hold back bright areas (0 = off)`, 0–1) darkens bright pixels in a
-    bright neighbourhood. Midtones are left alone, every channel moves
-    by the same amount (greys stay grey), and highlights are only ever
-    darkened, so no new pixels clip.
+    bright neighbourhood. Midtones are left alone and every channel moves
+    by the same amount (greys stay grey). That amount is capped so no
+    channel is pushed to pure white or pure black that was not there
+    already: even a saturated colour gains no clipped channel.
   - `Mask size` (`How far the brightness mask reaches, % of the long
     edge`, 0.5–25, default 5) sets how large a "neighbourhood" is. It
     is a share of the picture, not a number of pixels, so the live
@@ -621,9 +631,20 @@ unaffected.
     limited adaptive histogram equalisation on the lightness channel,
     run by the optional filmscan helper environment) or, when that
     helper is not installed or fails, `Local contrast: PIL fallback —
-    the filmscan venv is unavailable.` — a simpler built-in
-    sharpening-style approximation. The two methods look different; the
-    note always tells you which one you are seeing.
+    CLAHE in the filmscan venv did not run.` — a simpler built-in
+    sharpening-style approximation that brightens and darkens fine
+    detail on brightness only (one change for all three colour
+    channels), so it does not shift hues. It eases off smoothly as a
+    pixel nears pure black or pure white, so it hardly pushes anything
+    into clipping. It is not the same method as CLAHE and is weaker at
+    the same setting. The two methods look different; both keep grey
+    pixels grey, so a black-and-white picture stays neutral. Before the
+    first preview the note is a
+    guess from whether the helper is installed; after each preview it
+    names the method that preview really used. A saved file records the
+    method in its TIFF description (`engines
+    adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
+    records it in its fingerprint.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -856,6 +877,15 @@ The `Saved settings` row in the settings group holds the two buttons:
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
+  The saved file keeps the existing settings' output choices (for
+  example a bit depth chosen in the `Edit` pane), since this window
+  has no output controls. When the settings already beside the capture
+  cannot be read by this version (for example they were written by a
+  newer version of Densilume, or edited by hand), they are **kept**,
+  not overwritten — see
+  [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
+  and the confirmation says so:
+  `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
   exposure. `Settings loaded from <name>` confirms it. Saved settings
@@ -870,6 +900,29 @@ The `Saved settings` row in the settings group holds the two buttons:
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
+
+##### Settings files this version cannot read
+
+A settings file can hold a tool, or a newer version of a tool, that
+this version of Densilume does not have — for example one saved by a
+newer version on another computer — or it may have been edited by
+hand. This version cannot read it, so it opens the capture with
+default settings. It never throws that file away (GitHub #144): when
+a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
+`Apply Preset to All Files…` or a scan), the file is kept, byte for
+byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
+(`-1`, or the next free number: an earlier kept file is never
+replaced), and the save's confirmation names the kept file. The old
+file is only replaced once the new settings have been written; if the
+save fails, the old file stays exactly where it was and no kept copy
+is left behind. To go back to the old settings, open
+the capture in the version that wrote them, or rename the kept file
+back to `<capture>.densilume.json`. If the old file cannot be kept
+(for example the folder is read-only), nothing is written and the save
+reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
+the Queue's `Apply Preset` mode) counts the kept files at the end of
+its summary: `; {kept} settings file(s) this version could not read
+kept`.
 
 ### Scanning limitations
 
@@ -1034,7 +1087,10 @@ running finishes, and the summary wording is pinned — every finished
 run reports `Preset "{name}": {ok} of {total} files saved`, while a
 run that stops early reports `Stopped — {ok} of {total} files saved;
 the file already running finished` instead. A stop must say it
-stopped.
+stopped. Either summary ends with `; {kept} settings file(s) this version
+could not read kept` when some files had settings this version could
+not read (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### Queued scan jobs (the job manager)
 
@@ -1159,10 +1215,21 @@ byte-for-byte untouched:
   never overwrites anything.
 - `<name>.tiff.densilume.json` — the settings sidecar (see
   [Saved settings (recipes)](#saved-settings-recipes)), replaced on
-  each save so it always describes the latest settings.
+  each save so it always describes the latest settings. A settings
+  file this version could not read is kept, not replaced (see
+  [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 A clean save toasts `Saved {render_name} and its settings`; anything
-that goes wrong is reported as `Could not save: {message}`.
+that goes wrong is reported as `Could not save: {message}`. A save
+that succeeded with something to tell you adds it after a dash:
+`Saved {render_name} and its settings — {message}`. The message is,
+for example, `the settings file this version could not read was kept
+as <file>`, the note that a deeper render was not available and
+the 8-bit file was written instead, `Local contrast: PIL fallback —
+CLAHE in the filmscan venv did not run.` when local contrast had to
+run as the fallback (the save still happens, and says so rather than
+refusing), or that an archive re-render used
+a different engine than the archived render.
 
 ### Undo and redo
 
@@ -1234,7 +1301,10 @@ to every file open in the pane, saving a new edited copy and sidecar
 for each. The status line counts the work as
 `Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
 honestly — the file already running finishes — with `Stopped — {ok} of
-{total} files saved; the file already running finished`.
+{total} files saved; the file already running finished`. Either
+summary ends with `; {kept} settings file(s) this version could not
+read kept` when some files had settings this version could not read
+(see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### The guided workflow (`Guide`)
 
@@ -1393,7 +1463,12 @@ save, the render goes **beside** the archive — a sibling
 render's own `.densilume.json` sidecar. The archived capture is never
 touched: a re-edit never writes a byte inside the archive. A save
 reports like any Edit-pane save with
-`Saved {render_name} and its settings`, and anything that goes wrong
+`Saved {render_name} and its settings`. When the archive's fingerprint
+recorded a different engine than this render used — say the archive
+was made with local contrast as `cv2-clahe` and this machine fell back
+to `pil-usm` — the toast adds `This render ran {step} with {now}, but
+the archive was fingerprinted with {then}, so it will not match the
+archived render.` Anything that goes wrong
 surfaces as `Could not save: {message}` — including the defensive
 refusal `archive save needs a Recipe, got {recipe!r}`, which a normal
 re-edit never triggers.

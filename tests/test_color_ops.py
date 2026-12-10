@@ -138,6 +138,11 @@ def chroma(pixel):
     return max(pixel) - min(pixel)
 
 
+def luma(pixel):
+    """Rec.601 brightness, the value the saturation op keeps."""
+    return 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2]
+
+
 def _gtk_available():
     try:
         import gi
@@ -313,7 +318,14 @@ class ColorBalanceTests(unittest.TestCase):
                         f"preserve={preserve} luma={value} channel={channel}: "
                         f"{source[value, 0]} -> {shifted[value, 0]}",
                     )
-            shadow_move = max(abs(shifted[0, 0][c] - source[0, 0][c]) for c in range(3))
+            # Measured across the dark end, not at pure black alone: with
+            # preserve_luminosity on, black itself stays black (PR #153
+            # review), while the greys just above it take the tint.
+            shadow_move = max(
+                abs(shifted[x, 0][c] - source[x, 0][c])
+                for x in range(1, 64)
+                for c in range(3)
+            )
             self.assertGreaterEqual(
                 shadow_move, 50, f"preserve={preserve}: shadows must move"
             )
@@ -383,6 +395,113 @@ class ColorBalanceTests(unittest.TestCase):
         for delta in deltas["kept"]:
             self.assertLessEqual(abs(delta), 2, deltas["kept"])
         self.assertGreaterEqual(max(deltas["dropped"]), 5, deltas["dropped"])
+
+    def test_preserve_luminosity_keeps_black_and_white(self):
+        """PR #153 review: with the flag on, a full shadow shift leaves
+        black black and a full highlight shift leaves white white,
+        because the brightness the clamp cuts off is handed back. With
+        the flag off they still take the tint.
+        """
+        cases = (
+            ((0, 0, 0), {"shadows": [100, 0, 0]}),
+            ((0, 0, 0), {"shadows": [-100, 100, -100]}),
+            ((255, 255, 255), {"highlights": [0, 0, -100]}),
+            ((255, 255, 255), {"highlights": [-100, 100, 100]}),
+        )
+        for pixel, params in cases:
+            with self.subTest(pixel=pixel, params=params):
+                image = Image.new("RGB", (1, 1), pixel)
+                kept = color_balance.apply_pil(
+                    image, {**params, "preserve_luminosity": True}
+                )
+                self.assertEqual(kept.getpixel((0, 0)), pixel)
+                tinted = color_balance.apply_pil(
+                    image, {**params, "preserve_luminosity": False}
+                )
+                self.assertNotEqual(tinted.getpixel((0, 0)), pixel)
+
+    def test_preserve_luminosity_holds_brightness_across_a_ramp(self):
+        """Every grey of a full ramp keeps its brightness within one
+        level under strong shifts in every range, clipped or not. Luz's
+        three review samples are pinned: (20, 20, 20) lands where her
+        prototype put it; the other two moved when the brightness came
+        out along the grey axis (PR #153 probe), and now keep the hue of
+        the shift — (153, 116, 126) became (150, 119, 119) and
+        (238, 245, 130) became (242, 242, 138).
+        """
+        ramp = grey_ramp()
+        for params in (
+            {"shadows": [100, 0, 0]},
+            {"highlights": [0, 0, -100]},
+            {"midtones": [-80, 60, 40]},
+            {"shadows": [-100, 100, -100], "highlights": [100, -100, 100]},
+        ):
+            with self.subTest(params=params):
+                out = color_balance.apply_pil(ramp, params)
+                for before, after in zip(ramp.getdata(), out.getdata()):
+                    self.assertLessEqual(
+                        abs(luminance(after) - luminance(before)), 1.0, (before, after)
+                    )
+        samples = (
+            ((20, 20, 20), {"shadows": [100, 0, 0]}, (67, 0, 0)),
+            ((128, 128, 128), {"shadows": [100, 0, 0]}, (150, 119, 119)),
+            ((230, 230, 230), {"highlights": [0, 0, -100]}, (242, 242, 138)),
+        )
+        for pixel, params, expected in samples:
+            with self.subTest(pixel=pixel):
+                out = color_balance.apply_pil(Image.new("RGB", (1, 1), pixel), params)
+                self.assertEqual(out.getpixel((0, 0)), expected)
+
+    def test_preserve_luminosity_leaves_a_neutral_push_alone(self):
+        """PR #153 probe: an equal push on all three axes is pure
+        brightness, so with the flag on every grey of a ramp stays
+        exactly as it was (the first draft turned grey 50 purple,
+        (77, 24, 111)). With the flag off the greys stay grey but
+        brighten or darken.
+        """
+        ramp = grey_ramp()
+        for name in ("shadows", "midtones", "highlights"):
+            for value in (100, -60):
+                params = {name: [value, value, value]}
+                with self.subTest(params=params):
+                    kept = color_balance.apply_pil(
+                        ramp, {**params, "preserve_luminosity": True}
+                    )
+                    self.assertEqual(kept.tobytes(), ramp.tobytes())
+                    moved = color_balance.apply_pil(
+                        ramp, {**params, "preserve_luminosity": False}
+                    )
+                    for pixel in moved.getdata():
+                        self.assertEqual(pixel[0], pixel[1], pixel)
+                        self.assertEqual(pixel[1], pixel[2], pixel)
+                    self.assertNotEqual(moved.tobytes(), ramp.tobytes())
+
+    def test_preserve_luminosity_keeps_the_hue_of_a_single_axis_shift(self):
+        """PR #153 probe: a one-axis shift on a grey moves only along
+        that axis's hue — the other two channels stay equal — instead of
+        picking up a second hue (midtones Cyan–Red +50 on grey 128 gave
+        the magenta-red (179, 103, 123)).
+        """
+        grey = Image.new("RGB", (1, 1), (128, 128, 128))
+        cases = (
+            ({"midtones": [50, 0, 0]}, 0, 1),
+            ({"midtones": [-50, 0, 0]}, 0, -1),
+            ({"midtones": [0, 50, 0]}, 1, 1),
+            ({"midtones": [0, 0, -50]}, 2, -1),
+            ({"shadows": [0, -80, 0]}, 1, -1),
+            ({"highlights": [0, 0, 80]}, 2, 1),
+        )
+        for params, axis, sign in cases:
+            with self.subTest(params=params):
+                pixel = color_balance.apply_pil(grey, params).getpixel((0, 0))
+                others = [pixel[c] for c in range(3) if c != axis]
+                self.assertEqual(others[0], others[1], pixel)
+                self.assertGreater(sign * (pixel[axis] - 128), 0, pixel)
+                self.assertLessEqual(abs(luminance(pixel) - 128), 1.0, pixel)
+        self.assertEqual(
+            color_balance.apply_pil(grey, {"midtones": [50, 0, 0]}).getpixel((0, 0)),
+            (173, 109, 109),
+        )
 
     def test_l_mode_is_returned_unchanged(self):
         """An "L" input has no chroma to rebalance: an equal copy."""
@@ -489,10 +608,11 @@ class SaturationTests(unittest.TestCase):
                 self.assertEqual(red, green, (x, y))
                 self.assertEqual(green, blue, (x, y))
 
-    def test_saturation_scales_chroma_and_keeps_value_and_hue(self):
-        """Saturation doubles S at +1 (chroma grows, never shrinks) and
-        leaves V — the channel max — exactly where it was, because the
-        rescale keeps the max endpoint fixed.
+    def test_saturation_scales_chroma_and_keeps_brightness_and_hue(self):
+        """Saturation +1 grows chroma (never shrinks it) and keeps each
+        pixel's Rec.601 brightness within rounding: the colour scales
+        around Y, and Y itself does not move. The channels' order (the
+        hue) is kept.
         """
         image, grey_count = mixed_image()
         out = saturation.apply_pil(image, {"saturation": 1.0})
@@ -501,34 +621,61 @@ class SaturationTests(unittest.TestCase):
         for index in range(image.size[0]):
             before = source[index, 0]
             after = shifted[index, 0]
-            self.assertEqual(max(after), max(before), (before, after))
+            self.assertLessEqual(abs(luma(after) - luma(before)), 0.5, (before, after))
             self.assertGreaterEqual(chroma(after), chroma(before), (before, after))
+            # Hue: the channels keep their order from darkest to brightest.
+            self.assertEqual(
+                sorted(range(3), key=lambda ch: (before[ch], ch)),
+                sorted(range(3), key=lambda ch: (after[ch], ch)),
+                (before, after),
+            )
         self.assertGreater(chroma(shifted[grey_count + 7, 0]), 0)
+
+    def test_full_desaturation_keeps_brightness(self):
+        """PR #153 review: −1 gives a grey at the pixel's own brightness,
+        as in SilverFast and Lightroom, never a brighter one. Pure blue
+        (brightness 29) and pure red (76) used to turn white.
+        """
+        cases = {
+            (0, 0, 255): 29,
+            (255, 0, 0): 76,
+            (0, 255, 0): 150,
+            (200, 100, 100): 130,
+        }
+        for pixel, grey in cases.items():
+            with self.subTest(pixel=pixel):
+                image = Image.new("RGB", (1, 1), pixel)
+                out = saturation.apply_pil(image, {"saturation": -1.0})
+                self.assertEqual(out.getpixel((0, 0)), (grey, grey, grey))
+                self.assertEqual(grey, image.convert("L").getpixel((0, 0)))
+        half = saturation.apply_pil(
+            Image.new("RGB", (1, 1), (0, 0, 255)), {"saturation": -0.5}
+        ).getpixel((0, 0))
+        self.assertLessEqual(abs(luma(half) - 29.07), 0.5, half)
+        self.assertLess(max(half), 255, "a muted blue must not brighten")
 
     def test_vibrance_weight_is_one_minus_s(self):
         """The docstring's weighting, checked numerically.
 
         The fixture pixel (200, 100, 100) has HSV saturation S = 0.5
-        exactly, so vibrance alone must give S' = S × (1 + vibrance ×
-        (1 − S)): 0.75 at vibrance 1, 0.625 at vibrance 0.5, and 0.875
-        for saturation 0.5 + vibrance 0.5. V (the channel max) and the
-        hue direction stay put.
+        exactly, so its colour must scale around its brightness Y by
+        k = 1 + saturation + vibrance × (1 − S): 1.5 at vibrance 1,
+        1.25 at vibrance 0.5, and 1.75 for saturation 0.5 + vibrance
+        0.5 (all below this pixel's 0..255 ceiling of about 1.78).
         """
         pixel = (200, 100, 100)
+        y = luma(pixel)
         image = Image.new("RGB", (1, 1), pixel)
         cases = [
-            ({"vibrance": 1.0}, 0.75),
-            ({"vibrance": 0.5}, 0.625),
-            ({"saturation": 0.5, "vibrance": 0.5}, 0.875),
+            ({"vibrance": 1.0}, 1.5),
+            ({"vibrance": 0.5}, 1.25),
+            ({"saturation": 0.5, "vibrance": 0.5}, 1.75),
         ]
-        for params, expected_s in cases:
+        for params, expected_k in cases:
             with self.subTest(params=params):
                 out = saturation.apply_pil(image, params).getpixel((0, 0))
-                self.assertEqual(max(out), 200, "V must not move")
-                self.assertAlmostEqual(
-                    (max(out) - min(out)) / max(out), expected_s, delta=1 / 255
-                )
-                # hue: the middle channel stays the midpoint's side
+                self.assertAlmostEqual((out[0] - y) / (pixel[0] - y), expected_k, delta=0.01)
+                self.assertLessEqual(abs(luma(out) - y), 0.5, out)
                 self.assertGreater(out[0], out[1])
                 self.assertEqual(out[1], out[2], out)
 
@@ -768,6 +915,24 @@ class PanelTests(_DisplayTestCase):
         saturation_tool.set_params({"vibrance": 0.2})
         self.assertEqual(len(self.changes), 3)
 
+    def test_a_dragged_colour_balance_slider_stores_the_value_it_shows(self):
+        # Probe of PR #153: a mouse drag reaches the slider as an unrounded
+        # change-value (33.714285…), so the recipe stored a value the label
+        # showed as "34", and dragging back to what read "0" (0.04) left
+        # the colour balance op on: still rendered, copied, pasted and
+        # listed as unapplied in the Preview window.
+        balance = self.panel.tools["color_balance"]
+        scale = balance.scales[("shadows", 0)]
+        scale.emit("change-value", self.Gtk.ScrollType.JUMP, 33.714285)
+        self.assertEqual(balance.value_labels[("shadows", 0)].get_text(), "34")
+        self.assertEqual(balance.get_op()["shadows"], [34.0, 0.0, 0.0])
+        scale.emit("change-value", self.Gtk.ScrollType.JUMP, 0.04)
+        self.assertEqual(balance.value_labels[("shadows", 0)].get_text(), "0")
+        self.assertIsNone(balance.get_op())
+        # A loaded value is shown as it is: rounding is for the hand only.
+        balance.set_params({"shadows": [12.5, 0, 0]})
+        self.assertEqual(balance.get_op()["shadows"], [12.5, 0.0, 0.0])
+
     def test_set_recipe_round_trips_and_emits_nothing(self):
         recipe = Recipe(
             ops=[
@@ -796,9 +961,14 @@ def _reference_saturation(pixel, saturation_amount, vibrance):
     span = high - low
     if span == 0:
         return tuple(pixel)
+    y = luma(pixel)
     factor = 1.0 + saturation_amount + vibrance * (1.0 - span / high)
-    k = min(max(factor, 0.0), high / span)
-    return tuple(int(high - k * (high - c) + 0.5) for c in pixel)
+    ceiling = min(
+        (255.0 - y) / (high - y) if high > y else float("inf"),
+        y / (y - low) if y > low else float("inf"),
+    )
+    k = min(max(factor, 0.0), ceiling)
+    return tuple(int(min(max(y + k * (c - y), 0.0), 255.0) + 0.5) for c in pixel)
 
 
 class SaturationFormulaTests(unittest.TestCase):
@@ -822,11 +992,12 @@ class SaturationFormulaTests(unittest.TestCase):
             # float32 per band vs float64 here: at most one level apart.
             self.assertLessEqual(worst, 1, (amount, vibrance))
 
-    def test_the_largest_channel_is_kept_exactly(self):
+    def test_brightness_is_kept_within_rounding(self):
         image = scene_rgb()
-        out = saturation.apply_pil(image, {"saturation": 0.6, "vibrance": 0.4})
-        for got, pixel in zip(out.getdata(), image.getdata()):
-            self.assertEqual(max(got), max(pixel))
+        for params in ({"saturation": 0.6, "vibrance": 0.4}, {"saturation": -0.7}):
+            out = saturation.apply_pil(image, params)
+            for got, pixel in zip(out.getdata(), image.getdata()):
+                self.assertLessEqual(abs(luma(got) - luma(pixel)), 0.5, (pixel, got))
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -874,6 +1045,81 @@ class SingleBandLockTests(_DisplayTestCase):
         for op_id in ("color_balance", "saturation"):
             self.assertFalse(page._panel.tools[op_id].rows[0].get_sensitive())
         self.assertEqual(grey.read_bytes(), before)
+
+    def _loaded_page(self, path):
+        """An EditPage with ``path`` open and its base image loaded."""
+        import time
+
+        from gi.repository import GLib
+
+        from studio.ui.edit_page import EditPage
+
+        page = EditPage(presets_dir=Path(path).parent / "presets")
+        page.open_files([str(path)])
+        doc = page._docs[str(path)]
+        loop = GLib.MainContext.default()
+        deadline = time.monotonic() + 15
+        while doc["base"] is None and time.monotonic() < deadline:
+            loop.iteration(False)
+        self.assertIsNotNone(doc["base"], f"{path} never loaded")
+        return page
+
+    def test_a_grey_file_previews_as_the_grey_it_saves(self):
+        """PR #153 probe: a colour balance pasted onto a grey file showed
+        a cast in the live preview while the saved file stayed grey. The
+        live render now gets the file's own "L" image, so the preview
+        equals the saved pixels; the canvas base stays RGB for display.
+        """
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        grey = tmp / "bw.tiff"
+        Image.linear_gradient("L").resize((32, 24)).save(grey)
+        before = grey.read_bytes()
+        page = self._loaded_page(grey)
+        doc = page._docs[str(grey)]
+        self.assertEqual(doc["base"].mode, "RGB")
+        recipe = Recipe(
+            ops=[
+                {
+                    "op": "color_balance",
+                    "v": 1,
+                    "shadows": [100, -60, 40],
+                    "midtones": [50, 0, -50],
+                    "highlights": [0, 0, 0],
+                    "preserve_luminosity": False,
+                },
+                {"op": "saturation", "v": 1, "saturation": 0.8, "vibrance": 0.5},
+            ]
+        )
+        requests = []
+        page._live.request = lambda image, sent: requests.append((image, sent))
+        self.assertTrue(page.commit_recipe(recipe))
+        self.assertEqual(len(requests), 1)
+        image, sent = requests[0]
+        self.assertEqual(image.mode, "L")
+        with Image.open(grey) as source:
+            self.assertEqual(image.tobytes(), source.tobytes())
+        self.assertIn("color_balance", [op["op"] for op in sent.ops])
+        live = render_module.render_proxy(image, sent)
+        out = tmp / "bw_saved.tiff"
+        result = render_module.render_file(str(grey), sent, str(out))
+        self.assertTrue(result["success"], result)
+        with Image.open(out) as saved:
+            self.assertEqual(live.mode, saved.mode)
+            self.assertEqual(live.tobytes(), saved.tobytes())
+        self.assertEqual(grey.read_bytes(), before)
+
+    def test_a_colour_file_still_previews_as_rgb(self):
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        colour = tmp / "colour.tiff"
+        scene_rgb().save(colour)
+        page = self._loaded_page(colour)
+        requests = []
+        page._live.request = lambda image, sent: requests.append(image)
+        page._request_render()
+        self.assertEqual([image.mode for image in requests], ["RGB"])
+        self.assertIs(requests[0], page._docs[str(colour)]["base"])
 
 
 class GuideColourStepTests(unittest.TestCase):
