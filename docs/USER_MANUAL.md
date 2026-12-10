@@ -493,10 +493,10 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the seven SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Film profile`, `Sharpen`, `Grain reduction`,
-`Smart Heal` (with `Heal sensitivity`) and `White balance` — in the
-order listed below.
+`Adjustments` holds the eight SOFTWARE adjustments — the `Levels` card,
+the `Curves` card, `Selective colour`, `Film profile`, `Sharpen`,
+`Grain reduction`, `Smart Heal` (with `Heal sensitivity`) and `White
+balance` — in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -558,6 +558,58 @@ unaffected.
   greyscale file has one grey channel, so `Channel` stays on `Master`
   and its tooltip reads `This file has one grey channel, so only the
   Master curve applies`.
+- `Selective colour` — change one range of colours and leave the
+  others alone. `Colour range` picks the range the rows below edit:
+  `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues`, `Magentas`, `Custom 1`
+  or `Custom 2`; choosing a range changes nothing by itself. For the
+  chosen range:
+  - `Hue shift` (`Degrees; positive turns red toward yellow`) turns the
+    range's colours around the colour wheel. Its range follows `Range
+    width`: about ±34 degrees at the default 60, from about ±6 at 10 to
+    about ±103 at 180 (0.9 × 2 × width ÷ π). That stops just short of
+    the point where neighbouring colours inside the range would cross
+    over each other and a smooth gradient would break into bands.
+    Narrowing `Range width` pulls any shift beyond the new limit back to
+    it; widening it again does not restore the old value. A shift saved
+    past the limit (for example pasted from an older recipe) is shown
+    and applied at the limit. Two ranges that overlap still add up:
+    pushed toward each other (say `Reds` toward yellow and `Yellows`
+    toward red) or stacked on the same colours, they can still make
+    colours meet between them. That comes from combining ranges and is
+    expected, not a fault.
+  - `Saturation` (`Percent; -100 turns the range grey`), −100 to 100:
+    −100 turns the range grey at its own brightness, +100 doubles its
+    colour (never pushing a channel past black or white).
+  - `Lightness` (`Percent; toward white or black`), −100 to 100.
+  - `Custom hue` (`Centre of the custom range, in degrees`), 0–359,
+    shows only for `Custom 1` and `Custom 2`: the hue the custom range
+    is centred on (0 red, 60 yellow, 120 green, 180 cyan, 240 blue,
+    300 magenta). They start at 30 (orange, for skin tones) and 210
+    (sky blue).
+
+  `Range width` (`Degrees each range reaches from its centre`), 10–180,
+  default 60, is shared by every range: a range's effect fades out
+  smoothly from its centre and stops completely at that many degrees
+  away. At 60, `Reds` fades out exactly where `Yellows` and `Magentas`
+  are centred, so it never touches blues, and neighbouring ranges blend
+  into each other without a seam. The effect also scales with how
+  colourful a pixel is: neutral greys, whites and blacks are never
+  changed, and nearly grey pixels change only a little.
+
+  `Show affected area` (`View only — saved files never carry it`)
+  shows the chosen range's reach on the live preview, as grey levels:
+  white where a pixel gets the range's full effect, black where it is
+  untouched. It is measured on the picture as it reaches this step,
+  after the adjustments that run before it (`Smart Heal`, `White
+  balance`, `Film profile`, `Levels` and `Curves`). It
+  only changes what the preview shows; saved files and scans never
+  carry it, and while it is on it replaces the `Show clipping` marks.
+  Like those marks it is drawn over the live preview, which appears
+  once any adjustment is set. In the Edit pane a greyscale file has no
+  colour to select, so the rows are greyed out and the `Colour range`
+  tooltip reads `This file has one grey channel, so there is no colour
+  to select`. The custom hue is set with `Custom hue`; this build has
+  no pick-from-image for it.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -599,6 +651,14 @@ window: curves`. The other `Adjustments` cards keep working normally
 while a curve is drawn. Until this is fixed, set curves in the Edit
 pane after scanning, or save them from the Preview window and finish in
 the Edit pane.
+
+**Selective colour and scanning — a limitation of this build.**
+Selective colour works like a curve here: it takes effect in the Edit
+pane and is saved with the file's settings. In the Preview window it
+shows in the live preview, but `Test Scan` and `Scan Selected
+Exposures…` do not apply it, and it is cleared when you select another
+exposure. `Save Settings to Capture` saves it, naming it in its `saved
+but not applied to scans from this window` list as `selective colour`.
 
 **Per-channel levels and scanning — a limitation of this build.** An
 exposure stores one set of levels shared by R, G and B. Per-channel
