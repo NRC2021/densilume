@@ -85,6 +85,7 @@ _No assignments. All implementation work is parked by approved ADR-0003._
 
 | ID | Item | Submitted by | Reviewer | Status |
 |----|------|--------------|----------|--------|
+| #191 | Densilume opens no window when the Library folder holds a scan ([GitHub #191](https://github.com/NRC2021/densilume/issues/191)) | Claude Opus 5.5 for Luz (2026-12-10, found reviewing PR #184) | River | Awaiting review 2026-12-10 on `lr191-dsl`: the Library's thumbnail placeholder uses GTK 4's `set_from_icon_name` (GTK 3's `set_icon_name` raised, so the window was never built when `~/Pictures` held an image); 2 tests (`tests/test_library_page.py`) |
 | ARC-01 | Proposed architecture (`ARCHITECTURE.md`) | Bulk Loader | Dmax | Parked indefinitely by approved ADR-0003 |
 | RES-01–06 | Phase 1 research deliverables | Specialist agents | Dmax | Retained as learning record; no further review required under ADR-0003 |
 | RES-07 | Combined professional feature baseline, triaged ([research/combined_feature_baseline.md](research/combined_feature_baseline.md)) | Owner-supplied external draft; Lab triage | Dmax | Reference record; owner-adjudicated 2026-11-30 (RAW = HARDWARE-GATED, calibration = PLANNED); no implementation authorized (ADR-0003, ADR-0005) |
