@@ -530,6 +530,10 @@ def attach_to_edit_page(page) -> None:
                 )
                 if mismatch:
                     notes.append(mismatch)
+                # Like save_edit: a weaker engine is never silent, even
+                # when the archive was fingerprinted with the same one
+                # or recorded none (River's decision, PR #154).
+                notes.extend(oplib.engine_notes(result.get("engines") or {}))
                 return {
                     "ok": True,
                     "render": render_name,

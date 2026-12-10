@@ -937,6 +937,44 @@ class EngineRecordTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["message"], "")
 
+    def _archive_save(self, recipe):
+        """Re-save a raw archive through the Edit pane's archive hook."""
+        scan = self.tmp / "scan.tiff"
+        tone_fixture().save(scan, format="TIFF")
+        archive = self.tmp / "archive"
+        exported = raw_archive.export_raw_archive(str(scan), str(archive))
+        self.assertTrue(exported["ok"], exported)
+
+        class Page:
+            def register_opener(self, opener, patterns, label):
+                self.opener = opener
+
+            def _toast(self, text):
+                raise AssertionError(text)
+
+        page = Page()
+        raw_archive.attach_to_edit_page(page)
+        target = page.opener(str(archive))
+        self.assertIsNotNone(target)
+        return target.save(recipe)
+
+    def test_the_archive_save_message_names_the_fallback_engine(self):
+        """River's decision (PR #154) holds for an archive re-edit too: an
+        archive with no engine record cannot mismatch, so the fallback
+        must still be named on its own."""
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **LOCAL}])
+        with _failing_worker():
+            result = self._archive_save(recipe)
+        self.assertTrue(result["ok"], result)
+        self.assertIn(ac.ENGINE_FALLBACK_NOTE, result["message"])
+
+    def test_the_archive_save_message_is_empty_when_clahe_ran(self):
+        recipe = Recipe(ops=[{"op": "adaptive_contrast", "v": 1, **LOCAL}])
+        with _fake_worker("clahe"):
+            result = self._archive_save(recipe)
+        self.assertTrue(result["ok"], result)
+        self.assertNotIn(ac.ENGINE_FALLBACK_NOTE, result["message"])
+
     def test_render_file_without_engines_keeps_its_description(self):
         src = self.tmp / "src.tiff"
         tone_fixture().save(src, format="TIFF")
