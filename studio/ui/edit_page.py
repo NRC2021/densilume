@@ -368,6 +368,7 @@ class EditPage(Gtk.Box):
                 "recipe": target.recipe,
                 "history": RecipeHistory(target.recipe),
                 "base": None,
+                "render_base": None,
                 "dpi": _DEFAULT_DPI,
             }
             self._order.append(key)
@@ -703,7 +704,10 @@ class EditPage(Gtk.Box):
             self._live.cancel()
             self._canvas.clear_overlay()
             return
-        self._live.request(doc["base"], self._get_panel_recipe())
+        # A grey file renders as "L", exactly as its saved file does
+        # (studio.render); the RGB base is for display only (PR #153 probe).
+        render_base = doc.get("render_base") or doc["base"]
+        self._live.request(render_base, self._get_panel_recipe())
 
     def _on_live_result(self, image):
         doc = self._current_doc()
@@ -731,21 +735,32 @@ class EditPage(Gtk.Box):
                 with Image.open(image_path) as handle:
                     dpi = _dpi_pair(handle.info)
                     # A single-band "L" file renders as one grey channel
-                    # (studio.render); the live preview works on RGB.
+                    # (studio.render), so the live render gets that grey
+                    # image too; the canvas and histograms show RGB.
                     single_band = handle.mode == "L"
                     base = handle.convert("RGB")
+                    render_base = handle.convert("L") if single_band else base
             except Exception as exc:
                 GLib.idle_add(
                     self._on_load_done, generation, path, None, None, str(exc)
                 )
                 return
             GLib.idle_add(
-                self._on_load_done, generation, path, base, dpi, None, single_band
+                self._on_load_done,
+                generation,
+                path,
+                base,
+                dpi,
+                None,
+                single_band,
+                render_base,
             )
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_load_done(self, generation, path, base, dpi, error, single_band=False):
+    def _on_load_done(
+        self, generation, path, base, dpi, error, single_band=False, render_base=None
+    ):
         if generation != self._load_generation:
             return False
         doc = self._docs.get(path)
@@ -755,6 +770,7 @@ class EditPage(Gtk.Box):
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
+        doc["render_base"] = render_base if render_base is not None else base
         doc["dpi"] = dpi
         doc["single_band"] = bool(single_band)
         self._show_base(doc)
