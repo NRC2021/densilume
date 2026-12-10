@@ -1,14 +1,16 @@
-"""Issue #183 — the Scan pane and Scan Jobs never use the scanner at once.
+"""Issue #183 — no two scans ever use the scanner at once.
 
-``Start Scan`` and ``Preview`` in the Scan pane hold ``jobs.SCANNER_LOCK``
-for their whole scan, the same lock the Queue's Scan Jobs run and the
-preview window's scans hold. Whichever scan starts second is refused
-with ``jobs.SCANNER_BUSY_ERROR`` and scans nothing; the first finishes
+``Start Scan`` and ``Preview`` in the Scan pane, and the preview
+window's ``Test Scan`` and its ``Scan once, split into exposures``
+session, hold ``jobs.SCANNER_LOCK`` for their whole scan: the same lock
+the Queue's Scan Jobs run and the preview window's per-exposure session
+hold. Whichever scan starts second is refused with
+``jobs.SCANNER_BUSY_ERROR`` and scans nothing; the first finishes
 normally and gives the lock back however it ends.
 
-GUI-wiring tests on a real ``ScanPage`` (and, for ``Ctrl+S``, the real
-``StudioWindow``). The scanner layer is always stubbed: no test touches
-the scanner.
+GUI-wiring tests on a real ``ScanPage`` and ``PreviewWindow`` (and, for
+``Ctrl+S``, the real ``StudioWindow``). The scanner layer is always
+stubbed: no test touches the scanner.
 
 Issue: https://github.com/NRC2021/densilume/issues/183
 
@@ -59,9 +61,11 @@ GTK_AVAILABLE = _gtk_available()
 
 if GTK_AVAILABLE:
     import studio.acquire as acquire_module
+    import studio.ui.preview_window as preview_module
     import studio.ui.scan_page as scan_module
     from studio import jobs
     from studio.settings import Settings
+    from studio.ui.preview_window import PreviewWindow
     from studio.ui.scan_page import ScanPage
 
 
@@ -77,6 +81,28 @@ def wait_until(predicate, timeout=5.0):
         if not context.iteration(False):
             time.sleep(0.001)
     return True
+
+
+def make_exposure(**overrides):
+    """An exposure dict exactly as PreviewCanvas.make_exposure builds it."""
+    exposure = {
+        "px": (0.0, 0.0, 100.0, 100.0),
+        "mm": (0.0, 0.0, 12.7, 12.7),
+        "checked": True,
+        "brightness": 0,
+        "contrast": 0,
+        "multipass": None,
+        "multisample": None,
+        "levels": (0, 1.0, 255),
+        "profile": None,
+        "sharpen": 0.0,
+        "grain": 0,
+        "heal": False,
+        "heal_sensitivity": 50,
+        "wb_gains": None,
+    }
+    exposure.update(overrides)
+    return exposure
 
 
 def preview_result(path):
@@ -168,6 +194,23 @@ class _GuiTestCase(unittest.TestCase):
         if jobs.SCANNER_LOCK.locked():
             jobs.SCANNER_LOCK.release()
 
+    def assert_scan_jobs_are_turned_away(self):
+        """A Scan Jobs run started now scans nothing and says it's busy."""
+        frames = []
+        job = jobs.ScanJob(
+            name="roll",
+            exposures=[make_exposure()],
+            output={"dir": str(self.tmp / "jobs")},
+        )
+        with mock.patch.object(
+            acquire_module, "scan_frame", lambda *a, **kw: frames.append(kw)
+        ), mock.patch.object(
+            acquire_module, "scan_frames", lambda *a, **kw: frames.append(kw)
+        ):
+            results = jobs.run_jobs([job])
+        self.assertEqual(frames, [])  # nothing was scanned
+        self.assertEqual([r["error"] for r in results], [jobs.SCANNER_BUSY_ERROR])
+
     def make_page(self):
         """A ScanPage in a plain window, with the scanner reported ready."""
         root = self.Gtk.Window()
@@ -211,38 +254,7 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         page._on_scan(None)
         self.assertTrue(wait_until(lambda: bool(self.scan_calls)))
         self.assertTrue(jobs.SCANNER_LOCK.locked())
-
-        frames = []
-        job = jobs.ScanJob(
-            name="roll",
-            exposures=[
-                {
-                    "px": (0.0, 0.0, 100.0, 100.0),
-                    "mm": (0.0, 0.0, 12.7, 12.7),
-                    "checked": True,
-                    "brightness": 0,
-                    "contrast": 0,
-                    "multipass": None,
-                    "multisample": None,
-                    "levels": (0, 1.0, 255),
-                    "profile": None,
-                    "sharpen": 0.0,
-                    "grain": 0,
-                    "heal": False,
-                    "heal_sensitivity": 50,
-                    "wb_gains": None,
-                }
-            ],
-            output={"dir": str(self.tmp / "jobs")},
-        )
-        with mock.patch.object(
-            acquire_module, "scan_frame", lambda *a, **kw: frames.append(kw)
-        ), mock.patch.object(
-            acquire_module, "scan_frames", lambda *a, **kw: frames.append(kw)
-        ):
-            results = jobs.run_jobs([job])
-        self.assertEqual(frames, [])  # nothing was scanned
-        self.assertEqual([r["error"] for r in results], [jobs.SCANNER_BUSY_ERROR])
+        self.assert_scan_jobs_are_turned_away()
 
         self.scan_release.set()
         self.assertTrue(wait_until(lambda: not page.is_busy()))
@@ -288,6 +300,198 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         page._on_scan(None)  # the next scan can start
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertEqual(len(self.scan_calls), 1)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PreviewWindowHoldsTheScannerLockTests(_GuiTestCase):
+    """Test Scan and the split session share the lock with Scan Jobs.
+
+    The preview window's ``is_busy()`` sees its own scans and the Scan
+    pane's, but not a Queue Scan Jobs run: only the lock keeps them
+    apart.
+    """
+
+    #: Three mm boxes whose union is (10, 10, 46, 50) mm.
+    THREE_BOXES = (
+        (10.0, 10.0, 20.0, 15.0),
+        (40.5, 10.0, 15.5, 15.0),
+        (10.0, 40.25, 30.0, 19.75),
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.frame_calls = []
+        self.frame_release = threading.Event()
+        self.frame_release.set()  # tests that need a running scan clear it
+        self.addCleanup(self.frame_release.set)
+        self.frame_error = None
+        self.routed = []
+
+        def fake_scan_frame(
+            output_path,
+            area_mm,
+            brightness=0,
+            device=None,
+            resolution=400,
+            source="Flatbed",
+            film_type=None,
+            timeout=600,
+            *,
+            contrast=0,
+        ):
+            self.frame_calls.append(tuple(area_mm))
+            self.frame_release.wait(5)
+            if self.frame_error is not None:
+                raise self.frame_error
+            size = (
+                max(1, int(round(float(area_mm[2]) * resolution / 25.4))),
+                max(1, int(round(float(area_mm[3]) * resolution / 25.4))),
+            )
+            path = Path(output_path)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", size, (100, 120, 140)).save(path, format="TIFF")
+            return {
+                "exit_code": 0,
+                "duration": 0.01,
+                "output_path": str(path),
+                "command": "stubbed",
+                "stdout": "",
+                "stderr": "",
+                "file_size": path.stat().st_size,
+                "clamped": False,
+            }
+
+        for target, name, stub in (
+            (acquire_module, "scan_frame", fake_scan_frame),
+            (preview_module, "TEST_SCAN_CAPTURE", self.tmp / "test_scan_capture.tiff"),
+            (preview_module, "TEST_SCAN_RESULT", self.tmp / "scan_test.tiff"),
+        ):
+            patcher = mock.patch.object(target, name, stub)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _make_window(self):
+        window = PreviewWindow(
+            settings=Settings(path=self.tmp / "settings.json"),
+            on_scan_completed=self.routed.append,
+        )
+        self.addCleanup(window.destroy)
+        self.addCleanup(
+            lambda: window._test_window.destroy()
+            if window._test_window is not None
+            else None
+        )
+        window.set_scan_config(
+            {
+                "resolution": 254,
+                "source": "Flatbed",
+                "film_type": None,
+                "depth_id": "8",
+                "output_path": str(self.tmp / "roll.tiff"),
+                "batch_name": "",
+            }
+        )
+        return window
+
+    def make_test_scan_window(self):
+        """A window with one drawn exposure, selected, for Test Scan."""
+        window = self._make_window()
+        window._preview_image = Image.new("RGB", (500, 300), (120, 110, 100))
+        window._canvas.set_preview(None, (500, 300), (200.0, 200.0))
+        window._canvas.zoom_fit()
+        window._on_add_exposure(None)  # adds the exposure and selects it
+        return window
+
+    def make_split_window(self):
+        """A window with three ticked exposures and the split option on."""
+        window = self._make_window()
+        window._canvas.set_preview(None, (600, 300), (200.0, 300.0))
+        window._canvas.set_exposures(
+            [make_exposure(mm=box) for box in self.THREE_BOXES]
+        )
+        window._split_check.set_active(True)
+        return window
+
+    # -- Test Scan --------------------------------------------------------
+
+    def test_test_scan_is_refused_while_scan_jobs_hold_the_scanner(self):
+        window = self.make_test_scan_window()
+        self.assertTrue(jobs.SCANNER_LOCK.acquire(blocking=False))  # a Scan Jobs run
+        try:
+            window._test_scan_button.emit("clicked")
+            wait_until(lambda: False, timeout=0.1)
+            self.assertEqual(window._status_label.get_text(), jobs.SCANNER_BUSY_ERROR)
+            self.assertFalse(window._test_running)
+            self.assertTrue(window._test_scan_button.get_sensitive())
+        finally:
+            jobs.SCANNER_LOCK.release()
+        self.assertEqual(self.frame_calls, [])
+
+    def test_scan_jobs_are_refused_while_a_test_scan_runs(self):
+        window = self.make_test_scan_window()
+        self.frame_release.clear()  # the capture blocks until released
+        window._test_scan_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: bool(self.frame_calls)))
+        self.assertTrue(jobs.SCANNER_LOCK.locked())
+        self.assert_scan_jobs_are_turned_away()
+
+        self.frame_release.set()
+        self.assertTrue(wait_until(lambda: not window._test_running))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertIn("Test scan ready", window._status_label.get_text())
+
+    def test_the_lock_is_released_after_a_failed_test_scan(self):
+        window = self.make_test_scan_window()
+        self.frame_error = acquire_module.AcquisitionError("stub failure")
+        window._test_scan_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: not window._test_running))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertIn("Test scan failed", window._status_label.get_text())
+        self.assertEqual(len(self.frame_calls), 1)
+
+    # -- Scan once, split into exposures ---------------------------------
+
+    def test_a_split_session_scans_nothing_while_scan_jobs_hold_the_scanner(self):
+        window = self.make_split_window()
+        self.assertTrue(jobs.SCANNER_LOCK.acquire(blocking=False))  # a Scan Jobs run
+        try:
+            window._scan_exposures_button.emit("clicked")
+            self.assertTrue(wait_until(lambda: not window._session_running))
+        finally:
+            jobs.SCANNER_LOCK.release()
+        self.assertEqual(self.frame_calls, [])
+        # Exactly the line docs/USER_MANUAL.md quotes.
+        self.assertEqual(
+            window._status_label.get_text(),
+            "No exposures were scanned; 3 of 3 exposure(s) failed — "
+            f"exposure 1: {jobs.SCANNER_BUSY_ERROR}",
+        )
+        self.assertEqual(self.routed, [])
+
+    def test_scan_jobs_are_refused_while_a_split_session_scans(self):
+        window = self.make_split_window()
+        self.frame_release.clear()  # the one capture blocks until released
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: bool(self.frame_calls)))
+        self.assertTrue(jobs.SCANNER_LOCK.locked())
+        self.assert_scan_jobs_are_turned_away()
+
+        self.frame_release.set()
+        self.assertTrue(wait_until(lambda: not window._session_running))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertEqual(len(self.frame_calls), 1)
+        self.assertIn(
+            "one capture was split into 3 files", window._status_label.get_text()
+        )
+
+    def test_the_lock_is_released_after_a_failed_split_capture(self):
+        window = self.make_split_window()
+        self.frame_error = acquire_module.AcquisitionError("stub failure")
+        window._scan_exposures_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: not window._session_running))
+        self.assertFalse(jobs.SCANNER_LOCK.locked())
+        self.assertIn("session error: stub failure", window._status_label.get_text())
+        self.assertEqual(len(self.frame_calls), 1)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

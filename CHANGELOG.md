@@ -472,16 +472,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The Scan pane and Scan Jobs never use the scanner at the same
-  time** (GitHub #183). `Start Scan` and `Preview` in the Scan pane
-  took no part in `jobs.SCANNER_LOCK`, so they could start a second
-  scan on the V550 while a Queue `Scan Jobs` run was scanning, and a
-  `Scan Jobs` run could start during one of theirs. They now hold the
-  lock for their whole scan and give it back however the scan ends.
-  Whichever scan starts second is refused with `The scanner is busy
-  with another scan` (the same sentence Scan Jobs already used) and
-  scans nothing; Ctrl+S and Ctrl+P follow. Documented in
-  `docs/USER_MANUAL.md`; 5 tests in `tests/test_scan_lock.py`.
+- **No two scans use the scanner at the same time** (GitHub #183).
+  `Start Scan` and `Preview` in the Scan pane, and the preview
+  window's `Test Scan` and its `Scan once, split into exposures`
+  session, took no part in `jobs.SCANNER_LOCK`, so they could start a
+  second scan on the V550 while a Queue `Scan Jobs` run was scanning,
+  and a `Scan Jobs` run could start during one of theirs. They now
+  hold the lock for their whole scan and give it back however the
+  scan ends, as Scan Jobs and the preview window's per-exposure
+  session already did. Whichever scan starts second is refused with
+  `The scanner is busy with another scan` (the same sentence Scan
+  Jobs already used) and scans nothing; Ctrl+S and Ctrl+P follow.
+  Documented in `docs/USER_MANUAL.md`; 11 tests in
+  `tests/test_scan_lock.py`.
+
 - **Retouch strokes stay with the file they were painted on** (GitHub
   #165). The Queue's `Settings File…` copied the chosen file's strokes
   onto every file in the list and dropped each file's own; `Apply

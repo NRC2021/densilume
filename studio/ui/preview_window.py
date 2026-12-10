@@ -2224,6 +2224,14 @@ class PreviewWindow(Adw.Window):
         contrast = int(exposure.get("contrast") or 0)
         snapshot = dict(exposure)
 
+        # One scanner user at a time (issue #183): Test Scan holds
+        # ``jobs.SCANNER_LOCK`` like every other scan, so it never runs
+        # alongside a Queue Scan Jobs run (which ``is_busy()`` cannot
+        # see). Its worker releases the lock when the scan ends, however
+        # it ends.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self.set_status(jobs.SCANNER_BUSY_ERROR)
+            return
         self._test_running = True
         self._set_session_ui(True)
         self.set_status(
@@ -2263,6 +2271,8 @@ class PreviewWindow(Adw.Window):
             )
         except Exception as exc:
             GLib.idle_add(self._test_scan_failed, str(exc))
+        finally:
+            jobs.SCANNER_LOCK.release()  # taken by _on_test_scan (issue #183)
 
     def _test_scan_done(self, result_path, steps, brightness, contrast):
         self._test_running = False
@@ -2605,6 +2615,13 @@ class PreviewWindow(Adw.Window):
         with nothing scanned; once the capture exists every crop is
         produced from it (crops are free) and the status says the
         capture completed and was split into N files.
+
+        The scanner is a SESSION lock here too (issues #103 and #183):
+        the worker holds ``jobs.SCANNER_LOCK`` exactly as
+        :meth:`_exposure_worker` does, so a Queue Scan Jobs run cannot
+        scan alongside the capture. A session that finds it held scans
+        NOTHING and every ticked exposure reports
+        ``jobs.SCANNER_BUSY_ERROR``.
         """
         outputs = []
         output_nns = []
@@ -2619,10 +2636,19 @@ class PreviewWindow(Adw.Window):
             "split_stopped_during_capture": False,
         }
 
+        # Session lock (issue #183): taken before the capture, released
+        # once the crops are made (the post step touches no scanner).
+        acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
         try:
             if self._stop_requested:
                 # Stop before the capture starts: nothing is scanned.
                 stopped = True
+            elif not acquired:
+                # Another scan holds the scanner: scan NOTHING, and
+                # report the same honest busy error for every exposure.
+                errors.extend(
+                    (nn, jobs.SCANNER_BUSY_ERROR) for nn in range(1, total + 1)
+                )
             else:
                 if batch_name:
                     Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2795,6 +2821,9 @@ class PreviewWindow(Adw.Window):
                 },
             )
             return
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): identical post-step on the crops.
         post_info = None

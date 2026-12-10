@@ -633,7 +633,14 @@ its raw capture live in that cache folder and are disposable.
 file (the status narrates `Scanning exposure 2 of 4…`); one
 exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
-boxes by hand) before scanning.`
+boxes by hand) before scanning.` Only one scan uses the scanner at a
+time: while the Queue pane's `Scan Jobs` is scanning, `Test Scan`
+starts nothing and the status reads `The scanner is busy with another
+scan`, and `Scan Selected Exposures…` and `Scan & Archive` (with
+`Scan once, split into exposures` on or off) scan nothing and report
+every ticked exposure as failed with that sentence, as in `No
+exposures were scanned; 3 of 3 exposure(s) failed — exposure 1: The
+scanner is busy with another scan`.
 
 **Scan once, split into exposures.** The `Scan once, split into
 exposures` checkbox (off by default, above the scan buttons) governs
@@ -1051,9 +1058,10 @@ happened: `Scan jobs finished — {ok} of {total} exposures scanned`
 — {ok} of {total} exposures scanned` when you stopped it, or `Scan
 jobs failed — {error}`. One exposure's failure is recorded and the
 rest continue. When another scan already owns the scanner (including
-a `Start Scan` or `Preview` from the Scan pane), nothing is scanned and
-the summary says `The scanner is busy with another scan` — one
-scanner, one session at a time.
+a `Start Scan` or `Preview` from the Scan pane, or a `Test Scan`,
+`Scan Selected Exposures…` or `Scan & Archive` from the preview
+window), nothing is scanned and the summary says `The scanner is busy
+with another scan` — one scanner, one session at a time.
 
 ## Understanding the Compare pane stats
 
