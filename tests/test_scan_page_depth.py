@@ -134,7 +134,6 @@ class ScanPageDepthTests(unittest.TestCase):
         # probe must never run `scanimage -L` from a test.
         for name, stub in (
             ("list_scanners", lambda timeout=30: [HEALTHY_SCANNER]),
-            ("is_scanner_healthy", lambda timeout=30: True),
         ):
             patcher = mock.patch.object(scan_module, name, stub)
             patcher.start()
@@ -184,6 +183,9 @@ class ScanPageDepthTests(unittest.TestCase):
         self._pages.append(page)
         root.set_child(page)
         self._windows.append(root)
+        # The window runs the scanner probe at startup (issue #176);
+        # a standalone page gets the stubbed answer applied directly.
+        page.apply_scanner_result(scan_module.create_scanner_probe()())
         return page, root
 
     def install_scan_stub(self):
@@ -421,15 +423,15 @@ class ScanPageDepthTests(unittest.TestCase):
     def test_preview_button_gates_on_scanner_health(self):
         """Preview shares Start Scan's readiness sensitivity."""
         page, _ = self.make_page()
-        # The idle-queued probe never ran (no pumping) — run it directly.
-        page._check_scanner()
+        # The window runs the probe at startup (issue #176); here the
+        # page stands alone, so run the stubbed probe and apply it.
+        page.apply_scanner_result(scan_module.create_scanner_probe()())
         self.assertTrue(page._scan_button.get_sensitive())
         self.assertTrue(page._preview_button.get_sensitive())
 
         # An unhealthy scanner gates BOTH buttons.
-        with mock.patch.object(scan_module, "list_scanners", lambda timeout=30: []), \
-             mock.patch.object(scan_module, "is_scanner_healthy", lambda timeout=30: False):
-            page._check_scanner()
+        with mock.patch.object(scan_module, "list_scanners", lambda timeout=30: []):
+            page.apply_scanner_result(scan_module.create_scanner_probe()())
         self.assertFalse(page._scan_button.get_sensitive())
         self.assertFalse(page._preview_button.get_sensitive())
 
@@ -461,7 +463,7 @@ class ScanPageDepthTests(unittest.TestCase):
         with mock.patch.object(acquire_module, "preview_scan", gated_preview), \
              mock.patch.object(scan_module, "PREVIEW_FILE", self.tmp / "preview.tiff"):
             page, _root = self.make_page()
-            page._check_scanner()
+            page.apply_scanner_result(scan_module.create_scanner_probe()())
             page._preview_button.emit("clicked")
 
             # Busy (single-scanner contract): both controls locked.

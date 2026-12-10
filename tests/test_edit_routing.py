@@ -111,8 +111,13 @@ class EditRoutingTests(unittest.TestCase):
 
         settings = Settings(path=self.path)
         settings.set("library_dir", str(self.tmp))
+        # Issue #176: stub the startup probes and let the overlay close.
+        from tests.startup_support import stub_startup_probes, wait_for_startup
+
+        stub_startup_probes(self)
         self.window = StudioWindow(settings=settings)
         self.addCleanup(self.window.destroy)
+        self.assertTrue(wait_for_startup(self.window), "startup never finished")
 
     # --- open_in_edit ----------------------------------------------------
 

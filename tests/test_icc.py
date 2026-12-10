@@ -373,8 +373,14 @@ class ExportProfileGuiTests(unittest.TestCase):
 
     def make_window(self, settings=None):
         settings = settings if settings is not None else Settings(path=self.path)
+        # Issue #176: stub the startup probes, then let the loading
+        # overlay close before the panes and shortcuts are used.
+        from tests.startup_support import stub_startup_probes, wait_for_startup
+
+        stub_startup_probes(self)
         window = self.StudioWindow(settings=settings)
         self._windows.append(window)
+        self.assertTrue(wait_for_startup(window), "startup never finished")
         return window
 
     def on_disk(self):
