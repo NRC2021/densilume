@@ -10,9 +10,10 @@ conversion (another file, an undo to before it) measures afresh.
 white density per channel, and the clip percentage it used. Every value
 can then be edited. Editing one by hand makes the Auto row say the
 values are the photographer's (and stops the recipe recording the clip
-percentage), until ``Auto`` measures again. White density is clamped
-as it is edited to stay ``invert.MIN_RANGE`` above black density, and
-the spin box shows the clamped value; reading the recipe never changes
+percentage), until ``Auto`` measures again. Each White density
+box cannot go below its Black density + ``invert.MIN_RANGE``: raising
+Black raises that floor (and the White value with it), and the box
+itself refuses a lower White value; reading the recipe never changes
 a widget. The subtitle says what this is: an in-house conversion with
 no film manufacturer's data.
 
@@ -61,6 +62,10 @@ SINGLE_BAND_TOOLTIP = (
 )
 
 _CHANNELS = ("R", "G", "B")
+#: White density's full range (the op's ``density_max`` bounds); each
+#: box's lower end is raised to its Black + ``invert.MIN_RANGE``.
+WHITE_LOWER = 0.05
+WHITE_UPPER = 4.0
 #: The op params the rows show (``auto_clip_pct`` is not a row).
 _VALUE_KEYS = ("base_rgb", "density_min", "density_max", "gamma")
 
@@ -133,7 +138,7 @@ class InvertTool(Tool):
             BLACK_TITLE, BLACK_SUBTITLE, 0.0, 3.0, 0.01, 2
         )
         self.white_row, self.white_spins = _triple_row(
-            WHITE_TITLE, WHITE_SUBTITLE, 0.05, 4.0, 0.01, 2
+            WHITE_TITLE, WHITE_SUBTITLE, WHITE_LOWER, WHITE_UPPER, 0.01, 2
         )
         self.gamma_row = Adw.SpinRow(title=GAMMA_TITLE)
         self.gamma_row.set_adjustment(
@@ -177,6 +182,10 @@ class InvertTool(Tool):
         ):
             for spin, value in zip(spins, params[key]):
                 spin.set_value(float(value))
+            if spins is self.black_spins:
+                # Before White is shown: an old floor above the new
+                # value would otherwise clamp it.
+                self._sync_white_floors()
         self.gamma_row.set_value(float(params["gamma"]))
         self._auto_clip_pct = float(params.get("auto_clip_pct", 0.0))
         if self._auto_clip_pct > 0.0:
@@ -261,7 +270,7 @@ class InvertTool(Tool):
         self._values_set = True
         self._emit()
 
-    def _on_value_changed(self, *args):
+    def _on_value_changed(self, widget, *args):
         if not self._loading:
             self._values_set = True
             # A hand edit makes the shown values the photographer's,
@@ -269,26 +278,28 @@ class InvertTool(Tool):
             # stops carrying the stale auto_clip_pct (PR #155 review).
             self._auto_edited = True
             self._refresh_auto_subtitle()
-            self._clamp_white()
+            if widget in self.black_spins:
+                self._sync_white_floors()
         self._emit()
 
-    def _clamp_white(self):
-        """Keep each White density ``invert.MIN_RANGE`` above its Black.
+    def _sync_white_floors(self):
+        """Each White density box's lowest value: its Black + ``MIN_RANGE``.
 
-        Runs on every hand edit, before the one change is emitted, so a
-        half-finished density edit never makes an invalid recipe and the
-        spin box shows the value that renders (PR #155 review). The
-        write runs under the ``_loading`` guard: it emits nothing and
-        adds no undo step. Reading the recipe (``_params``) never
-        writes a widget.
+        The spin box itself then refuses a White value below the floor
+        (typed, arrowed or set), so it is never corrected afterwards
+        from inside its own handler, which made GTK run the handler
+        twice and emit two changes (PR #155 review). Raising a floor
+        above the current White value moves that value up to it. Runs
+        when a Black value changes, under the ``_loading`` guard, so it
+        emits nothing and adds no undo step; reading the recipe
+        (``_params``) never writes a widget.
         """
         loading = self._loading
         self._loading = True
         try:
             for black, white in zip(self.black_spins, self.white_spins):
                 floor = round(round(black.get_value(), 3) + invert.MIN_RANGE, 3)
-                if white.get_value() < floor:
-                    white.set_value(floor)
+                white.set_range(max(WHITE_LOWER, floor), WHITE_UPPER)
         finally:
             self._loading = loading
 
@@ -347,8 +358,8 @@ class InvertTool(Tool):
     def _params(self):
         """The op params, or None while the switch is off.
 
-        Read-only: it never writes a widget. ``_clamp_white`` keeps the
-        spin boxes valid as they are edited; the same floor applied here
+        Read-only: it never writes a widget. ``_sync_white_floors`` keeps
+        the spin boxes valid as they are edited; the same floor applied here
         keeps the result valid whatever the boxes hold, so a
         half-finished edit never produces an invalid recipe.
         ``auto_clip_pct`` rides along only while the shown values are

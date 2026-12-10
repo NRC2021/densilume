@@ -427,9 +427,9 @@ class PanelTests(_DisplayTestCase):
         # PR #155 probe note: the range clamp raised White density in
         # the recipe but left the spin box at the old number, so the
         # panel showed one value while another rendered, and a later
-        # nudge started from the stale number. (White density's spin
-        # box floor is 0.05, so 0.02 arrives as 0.05; the clamp then
-        # raises it to black + MIN_RANGE = 0.06.)
+        # nudge started from the stale number. (Black 0.01 raises White
+        # density's floor to black + MIN_RANGE = 0.06, so 0.02 arrives
+        # as 0.06.)
         self.tool.switch_row.set_active(True)
         self.tool.black_spins[0].set_value(0.01)
         self.tool.white_spins[0].set_value(0.02)
@@ -460,6 +460,42 @@ class PanelTests(_DisplayTestCase):
         self.assertEqual(first, second)
         self.assertEqual(first["density_max"][0], 0.55)
         self.assertEqual(len(self.changes), 1)
+
+    def test_a_white_edit_below_the_floor_is_one_change(self):
+        # PR #155 review: correcting White from inside its own handler
+        # made GTK run the handler again, so one edit emitted two
+        # changes. The floor is now the spin box's own lower limit.
+        self.tool.switch_row.set_active(True)
+        self.tool.black_spins[0].set_value(0.50)
+        white = self.tool.white_spins[0]
+        white.set_value(0.80)
+        for name, edit in (
+            ("set", lambda: white.set_value(0.20)),
+            ("typed", lambda: (white.set_text("0.30"), white.update())),
+        ):
+            with self.subTest(edit=name):
+                white.set_value(0.80)
+                self.changes.clear()
+                edit()
+                self.assertEqual(len(self.changes), 1)
+                self.assertEqual(round(white.get_value(), 3), 0.55)
+                self.assertEqual(self.panel.get_recipe().ops[0]["density_max"][0], 0.55)
+
+    def test_lowering_black_lowers_the_white_floor(self):
+        self.tool.switch_row.set_active(True)
+        self.tool.black_spins[0].set_value(0.90)
+        self.tool.black_spins[0].set_value(0.50)
+        self.tool.white_spins[0].set_value(0.56)
+        self.assertEqual(round(self.tool.white_spins[0].get_value(), 3), 0.56)
+
+    def test_loading_a_recipe_is_not_clamped_by_the_old_floor(self):
+        # set_params shows Black before White, so a high Black left by
+        # an edit cannot clamp the loaded White value.
+        self.tool.switch_row.set_active(True)
+        for spin in self.tool.black_spins:
+            spin.set_value(3.0)
+        self.panel.set_recipe(Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]))
+        self.assertEqual(self.panel.get_recipe().ops[0]["density_max"], KNOWN["density_max"])
 
     def test_spin_box_updates_leave_auto_values_alone(self):
         # PR #155 review, item 6: Tab through the panel after Auto (each
