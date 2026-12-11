@@ -472,6 +472,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **darktable converts scans whose names contain spaces, brackets,
+  quotes or `$`** (GitHub #210). The darktable adapter pasted the file
+  paths unquoted into the script it runs in the darktable snap's shell,
+  so "Roll 1.tif" reached darktable as two arguments, "scan (1).tif"
+  was a shell syntax error, and the failure was retried for nothing. A
+  name holding shell syntax such as `$(…)` or `;` was even run as a
+  command inside the snap. Every path in the script (input, preset,
+  output, config and cache directories and the tool itself) is now
+  shell-quoted, so each reaches darktable-cli as one argument and
+  nothing in a name is ever run.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
