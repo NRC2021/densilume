@@ -32,8 +32,9 @@ from typing import Callable
 
 from .recipe import (
     Recipe,
-    load_sidecar,
+    load,
     save_sidecar_with_backup,
+    sidecar_path,
     source_from_file,
 )
 from .recipe_edit import merge_transferable_ops
@@ -114,21 +115,55 @@ def edited_output_path(src) -> Path:
 def open_for_edit(src) -> tuple:
     """``(recipe, note_or_None)`` for opening ``src`` in the Edit pane.
 
-    - sidecar valid: its recipe, no note;
-    - sidecar missing: a default ``Recipe`` with a fresh source block;
+    Only ``src``'s OWN sidecar (``recipe.sidecar_path(src)``) is read,
+    never :func:`studio.recipe.find_sidecar`'s fallbacks (issue #194):
+    an ``_adjusted`` or deep output already has its capture's settings
+    baked into its pixels, so loading them would apply them twice.
+
+    - sidecar valid and its ``source.path`` names ``src`` (file name
+      only, so a moved folder still matches; ``source.sha256`` is not
+      re-hashed, decision D9 of the #74 plan), or it has no source:
+      its recipe, no note;
+    - sidecar valid but its ``source.path`` names another file (e.g. a
+      raw-archive render's sidecar records the archived capture): a
+      default ``Recipe`` with a fresh source block, no note;
+    - sidecar missing: that default recipe, no note;
     - sidecar corrupt: that default recipe plus the §3 note
       ``"Saved settings for {file} could not be read — starting from
       defaults"`` (``{file}`` is the file's name).
 
     Never modifies ``src`` or the sidecar; both are only read.
     """
-    loaded = load_sidecar(src)
-    if loaded["status"] == "loaded":
-        return loaded["recipe"], None
+    status, loaded = _own_sidecar(src)
+    if status == "loaded" and _names_file(loaded, src):
+        return loaded, None
     default = Recipe(ops=[], source=source_from_file(src))
-    if loaded["status"] == "corrupt":
+    if status == "corrupt":
         return default, _UNREADABLE_NOTE.format(file=Path(src).name)
     return default, None
+
+
+def _own_sidecar(src) -> tuple:
+    """``(status, recipe_or_None)`` for ``src``'s own sidecar. Never raises.
+
+    ``status`` is ``"loaded"``, ``"missing"`` or ``"corrupt"``, like
+    :func:`studio.recipe.load_sidecar` but with no fallback candidates.
+    """
+    try:
+        path = sidecar_path(src)
+        if not path.is_file():
+            return "missing", None
+        return "loaded", load(path)
+    except (OSError, ValueError, TypeError):
+        return "corrupt", None
+
+
+def _names_file(recipe, src) -> bool:
+    """True when ``recipe``'s source is ``src`` by file name, or it has none."""
+    source = recipe.source
+    if not source or not source.get("path"):
+        return True
+    return Path(source["path"]).name == Path(src).name
 
 
 def file_target(src) -> EditTarget:

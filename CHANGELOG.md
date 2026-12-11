@@ -472,6 +472,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A file opens in Edit looking exactly as it does on disk** (GitHub
+  #194). The Edit pane loaded a capture's saved settings for the
+  `_adjusted` file made from it (and for a 16-bit scan's deep file,
+  from its `_capture8` capture), so settings already part of its
+  pixels were applied a second time, and `Save Edited Copy` wrote that
+  double-processed look even with no change. A raw-archive re-edit
+  saved in `<archive>_renders/` did the same, because its settings file
+  named the render itself. The Edit pane and `Apply Preset to All
+  Files…` now load only a file's own settings file, and only when the
+  settings name that file (by file name; nothing is re-hashed); other
+  files open with default settings and no note. The settings file
+  saved beside a raw-archive render now records the archived capture
+  it was made from. Convert's `Saved settings` row and export keep
+  showing the capture's settings. Five tests in `tests/test_edit_io.py`
+  and one in `tests/test_raw_archive.py`.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
