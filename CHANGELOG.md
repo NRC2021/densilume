@@ -472,6 +472,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Export no longer cuts a 16-bit positive to 8-bit or puts an RGB
+  profile on a greyscale one** (GitHub #205). Embedding the export
+  profile re-saved the archived positive through the app's 8-bit image
+  library: a 16-bit TIFF (NegPy's default) lost its depth and its
+  description while the manifest still said `embedded: true`, a JPEG
+  was re-compressed (pixels off by up to 2 levels), and a greyscale
+  positive got an RGB profile that colour-managed software cannot use.
+  The profile is now embedded only into an 8-bit RGB/RGBA TIFF with an
+  RGB profile or an 8-bit greyscale TIFF with a grey profile, and that
+  rewrite keeps the file's description and other text tags (an
+  uncompressed TIFF lost them before). Any other positive is archived
+  byte-identical, and the manifest records `"embedded": false` with
+  the reason in `embed_skip_reason`. Five tests in `tests/test_icc.py`.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its

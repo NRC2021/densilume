@@ -1287,6 +1287,15 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
    the archived original stays byte-identical — and the assignment is
    recorded in the manifest. If the profile cannot be loaded, the
    export still completes with `ICC profile not assigned: <reason>`.
+
+   The profile is embedded only when the positive can take it without
+   losing anything: an 8-bit RGB (or RGBA) TIFF with an RGB profile,
+   or an 8-bit greyscale TIFF with a grey profile. The rewritten TIFF
+   keeps its pixels, compression and description. Any other positive —
+   a 16-bit TIFF (NegPy's default), a JPEG, or a greyscale positive
+   with an RGB profile (all three built-in profiles are RGB) — is
+   archived byte-identical **without** the profile, and the manifest
+   says why (see below).
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
@@ -1305,6 +1314,7 @@ densilume_<timestamp>/
 │                            # the capture's recipe sidecar, when it
 │                            # has one (issue #74)
 ├── <positive>              # chosen conversion, ICC profile embedded
+│                            # when lossless, else byte-identical
 │                            # (named <stem>_positive<ext> on a name clash)
 ├── export_manifest.json
 └── contact_sheet.jpg        # when 2+ outputs existed
@@ -1317,7 +1327,10 @@ densilume_<timestamp>/
 name); the **selected positive** (source path, SHA-256, dimensions,
 format, pixel mode, mean RGB, archived name, the producing adapter's
 name, tool version, exact command and exit code, and the ICC entry —
-choice, label, source, availability, embedded yes/no); the **other
+choice, label, source, availability, embedded yes/no, and, when the
+profile was not embedded, `embed_skip_reason`: a plain-language reason
+such as a 16-bit or JPEG positive, or a colour-space mismatch — or
+`embed_error` if the rewrite itself failed); the **other
 adapters** (status, duration, warnings); the **recipe** (issue #74 —
 `status` (`archived`, or `unreadable` for a sidecar that could not be
 read), `schema`, `sha256` (the canonical recipe hash), `steps`,
