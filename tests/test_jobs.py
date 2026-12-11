@@ -29,6 +29,10 @@ here; no test in this file may ever touch a real scanner):
    — a turned-away session scans nothing and every item reports the
    busy error.
 
+5. ``BracketNameTests`` — issue #215: noise reduction (multi-sampling)
+   works when the folder or base name holds ``{`` or ``}``; the real
+   ``acquire.scan_frames`` runs over the stubbed ``scan_frame``.
+
 Issue: https://github.com/NRC2021/densilume/issues/103
 
 Run from the repo root:
@@ -141,6 +145,12 @@ class BlockGate:
     def __init__(self):
         self.entered = threading.Event()
         self.release = threading.Event()
+
+
+#: The real multi-pass driver, saved before any test patches it: it only
+#: reaches the scanner through ``acquire.scan_frame``, which every test
+#: here stubs.
+REAL_SCAN_FRAMES = acquire_module.scan_frames
 
 
 class _JobsTestCase(unittest.TestCase):
@@ -464,6 +474,51 @@ class NamingTests(_JobsTestCase):
         )
         # The earlier session's files are byte-identical afterwards.
         self.assertEqual(self.file_md5s(leftovers), before)
+
+
+class BracketNameTests(_JobsTestCase):
+    """Issue #215: curly brackets in the folder or name, noise reduction on."""
+
+    def run_multisample(self, out_dir, base):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(acquire_module, "scan_frames", REAL_SCAN_FRAMES):
+            return jobs.run_exposure(
+                make_exposure(multisample=2), str(out_dir), base, {"depth": "8"}
+            )
+
+    def test_brackets_in_folder_and_name_scan_and_keep_their_names(self):
+        out_dir = self.tmp / "Roll {2026}"
+        result = self.run_multisample(out_dir, "scan {A}")
+
+        self.assertTrue(result["ok"], result["error"])
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls],
+            [str(out_dir / "scan {A}_p1.tiff"), str(out_dir / "scan {A}_p2.tiff")],
+        )
+        self.assertTrue((out_dir / "scan {A}.tiff").is_file())
+
+    def test_single_brace_names_work_too(self):
+        for base in ("open {", "close }", "{0}", "{index}"):
+            with self.subTest(base=base):
+                self.scan_calls.clear()
+                result = self.run_multisample(self.tmp / "plain", base)
+                self.assertTrue(result["ok"], result["error"])
+                self.assertEqual(
+                    self.scan_calls[0]["path"],
+                    str(self.tmp / "plain" / f"{base}_p1.tiff"),
+                )
+
+    def test_plain_names_are_unchanged(self):
+        pattern = jobs.single_frame_output_pattern(self.tmp, "Gig-2026_003")
+        self.assertEqual(
+            pattern, str(self.tmp) + os.sep + "{index!s:.0s}Gig-2026_003.tiff"
+        )
+        result = self.run_multisample(self.tmp / "out", "cap")
+        self.assertTrue(result["ok"], result["error"])
+        self.assertEqual(
+            [Path(call["path"]).name for call in self.scan_calls],
+            ["cap_p1.tiff", "cap_p2.tiff"],
+        )
 
 
 class ScanJobTests(_JobsTestCase):
