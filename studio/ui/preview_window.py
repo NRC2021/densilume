@@ -2849,14 +2849,11 @@ class PreviewWindow(Adw.Window):
         left from before the settings were reset, is never overwritten.
         The counter never moves backwards.
         """
-        existing = jobs._existing_batch_index(out_dir, batch)
-        if self._settings is not None:
-            counters = dict(self._settings.get("batch_counters") or {})
-            if existing > int(counters.get(batch, 0) or 0):
-                counters[batch] = existing
-                self._settings.set("batch_counters", counters)
-        elif existing > int(self._batch_counters.get(batch, 0) or 0):
-            self._batch_counters[batch] = existing
+        jobs.seed_batch_counter(
+            self._settings if self._settings is not None else self._batch_counters,
+            batch,
+            out_dir,
+        )
 
     def _reserve_batch_index(self, batch) -> int:
         """One index per exposure for a named batch (issue #105).

@@ -649,10 +649,19 @@ class ScanPage(Gtk.Box):
                     # Named batch (issue #105): outputs land in a
                     # <batch>/ folder as <batch>_NNN.tiff, one index
                     # per scan, reserved here in the worker at the
-                    # moment the output is written.
+                    # moment the output is written. The counter first
+                    # moves past what the folder already holds, so
+                    # files Scan Jobs wrote are never overwritten (#193).
+                    folder = Path(chosen).parent / batch
+                    jobs.seed_batch_counter(
+                        self._settings
+                        if self._settings is not None
+                        else self._batch_counters,
+                        batch,
+                        folder,
+                    )
                     index = self._reserve_batch_index(batch)
                     base = batch_base_name(batch, index)
-                    folder = Path(chosen).parent / batch
                     folder.mkdir(parents=True, exist_ok=True)
                     final_target = str(folder / f"{base}.tiff")
                     scan_target = (

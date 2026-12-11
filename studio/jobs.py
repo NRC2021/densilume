@@ -567,6 +567,29 @@ def _existing_batch_index(out_dir, batch_name):
     return highest
 
 
+def seed_batch_counter(store, batch_name, out_dir):
+    """Move ``batch_name``'s stored counter past ``out_dir`` (issue #193).
+
+    The Scan page and the Preview window reserve batch indices from a
+    stored counter (``Settings.reserve_batch_index``, or a plain dict
+    without settings). Scan Jobs keeps its own count, and a settings
+    reset forgets it, so before reserving they call this: the counter
+    jumps to the highest ``<batch>_NNN`` already in ``out_dir``
+    (:func:`_existing_batch_index`), exactly as :func:`run_jobs` seeds
+    its own. It never moves backwards. ``store`` is a ``Settings``
+    (``get``/``set``) or a plain counters dict.
+    """
+    existing = _existing_batch_index(out_dir, batch_name)
+    if isinstance(store, dict):
+        if existing > int(store.get(batch_name, 0) or 0):
+            store[batch_name] = existing
+        return
+    counters = dict(store.get("batch_counters") or {})
+    if existing > int(counters.get(batch_name, 0) or 0):
+        counters[batch_name] = existing
+        store.set("batch_counters", counters)
+
+
 def _base_taken(out_dir, base):
     """Whether ``base`` already has output files in ``out_dir`` (issue #103).
 

@@ -2815,6 +2815,37 @@ class ScanPageBatchTests(_DisplayTestCase):
         ]
         self.assertEqual(counters, {"Band-2026": 2})
 
+    def test_single_scan_batch_continues_after_files_already_in_the_folder(self):
+        """Issue #193: Start Scan with a batch name whose folder Scan
+        Jobs already filled continues after the highest index on disk
+        instead of overwriting ``<batch>_001``."""
+        self.install_scan_stub()
+        folder = self.tmp / "roll"
+        folder.mkdir()
+        for index in (1, 2):
+            write_frame_tiff(folder / f"roll_{index:03d}.tiff")
+        before = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in folder.iterdir()
+        }
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "scan.tiff")
+        page._batch_row.set_text("roll")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        third = folder / "roll_003.tiff"
+        self.assertEqual(self.scan_calls[0]["output_path"], str(third))
+        self.assertEqual(root.scan_completes, [str(third)])
+        for name, digest in before.items():
+            self.assertEqual(
+                hashlib.md5((folder / name).read_bytes()).hexdigest(),
+                digest,
+                name,
+            )
+
     def test_single_scan_depth_keeps_the_batch_capture8_name(self):
         self.install_scan_stub()
         self.install_convert_stub()
