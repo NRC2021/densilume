@@ -7,17 +7,21 @@ can never survive). Every call gets a temp directory — the real
 ``~/.config`` is never touched. No scanner, no GTK.
 
 Issue: https://github.com/NRC2021/densilume/issues/75
+Issue #199 (``PresetCollisionTests``): two names that share one file
+name never overwrite each other, and a failed save leaves no temp file.
 
 Run from the repo root:
 
     python3 -m unittest tests.test_presets -v
 """
 
+import errno
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -181,6 +185,80 @@ class PresetValidationTests(unittest.TestCase):
         self.assertEqual(
             Recipe(ops=[LEVELS, GRAIN]).ops, [LEVELS, GRAIN]
         )
+
+
+class PresetCollisionTests(unittest.TestCase):
+    """Issue #199: similar names never overwrite; failed saves clean up.
+
+    Run: python3 -m unittest tests.test_presets.PresetCollisionTests -v
+    """
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+
+    def test_similar_name_is_refused_and_original_survives(self):
+        """#199: "B/W punchy" after "B&W punchy" is refused; the first keeps its ops."""
+        self.assertEqual(
+            presets.preset_filename("B&W punchy"),
+            presets.preset_filename("B/W punchy"),
+        )
+        presets.save_preset(self.dir, "B&W punchy", [LEVELS])
+        with self.assertRaises(ValueError) as ctx:
+            presets.save_preset(self.dir, "B/W punchy", [GRAIN])
+        self.assertIn("A preset with a similar name already exists", str(ctx.exception))
+        self.assertIn("B&W punchy", str(ctx.exception))
+        loaded = presets.load_preset(self.dir, "B&W punchy")
+        self.assertEqual(loaded["name"], "B&W punchy")
+        self.assertEqual(loaded["ops"], [LEVELS])
+        self.assertEqual(presets.list_presets(self.dir), ["B&W punchy"])
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+
+    def test_spacing_variant_is_refused(self):
+        """#199: names differing only in spaces share a file and are refused."""
+        presets.save_preset(self.dir, "warm look", [LEVELS])
+        with self.assertRaises(ValueError):
+            presets.save_preset(self.dir, "warm  look", [GRAIN])
+        self.assertEqual(presets.load_preset(self.dir, "warm look")["ops"], [LEVELS])
+
+    def test_same_name_still_replaces(self):
+        """#199: saving the same name again (even with outer spaces) still updates it."""
+        presets.save_preset(self.dir, "B&W punchy", [LEVELS])
+        presets.save_preset(self.dir, "  B&W punchy  ", [GRAIN])
+        self.assertEqual(presets.load_preset(self.dir, "B&W punchy")["ops"], [GRAIN])
+        self.assertEqual(presets.list_presets(self.dir), ["B&W punchy"])
+
+    def test_corrupt_file_at_the_same_path_is_replaced(self):
+        """#199: a corrupt file is not a preset the menu shows, so it may be replaced."""
+        (self.dir / "B-W-punchy.json").write_text("{not json", encoding="utf-8")
+        presets.save_preset(self.dir, "B/W punchy", [GRAIN])
+        self.assertEqual(presets.load_preset(self.dir, "B/W punchy")["name"], "B/W punchy")
+
+    def test_failed_write_leaves_no_temp_file(self):
+        """#199: a save that fails while writing leaves no .json.tmp, and the old preset intact."""
+        presets.save_preset(self.dir, "Keep", [LEVELS])
+        real_write_text = Path.write_text
+
+        def half_write(path, data, *args, **kwargs):
+            real_write_text(path, data[: len(data) // 2], *args, **kwargs)
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with mock.patch.object(Path, "write_text", autospec=True, side_effect=half_write):
+            with self.assertRaises(OSError):
+                presets.save_preset(self.dir, "Keep", [GRAIN])
+            with self.assertRaises(OSError):
+                presets.save_preset(self.dir, "New one", [GRAIN])
+        self.assertEqual(list(self.dir.glob("*.tmp")), [])
+        self.assertEqual(presets.load_preset(self.dir, "Keep")["ops"], [LEVELS])
+        self.assertEqual(presets.list_presets(self.dir), ["Keep"])
+
+    def test_failed_rename_leaves_no_temp_file(self):
+        """#199: a save whose final rename fails leaves no .json.tmp either."""
+        with mock.patch.object(
+            presets.os, "replace", side_effect=OSError(errno.EIO, "I/O error")
+        ):
+            with self.assertRaises(OSError):
+                presets.save_preset(self.dir, "Rename fails", [LEVELS])
+        self.assertEqual(list(self.dir.iterdir()), [])
 
 
 if __name__ == "__main__":
