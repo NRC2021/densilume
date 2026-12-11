@@ -2456,6 +2456,67 @@ class BatchSessionTests(_DisplayTestCase):
         )
         self.assertEqual(counters, {})
 
+    def test_a_second_session_never_overwrites_the_first(self):
+        """Issue #193: no batch name, the next strip scanned into the
+        same folder and name takes the next free numbers, and every
+        file of the first session stays byte-identical."""
+        self.install_scan_stub()
+        window = self.make_window(batch_name="")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+        self.run_session(window)
+        out = self.tmp
+        first = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in out.glob("roll_exposure*")
+        }
+        self.assertIn("roll_exposure02.tiff", first)
+
+        self.run_session(window)  # the next strip, same output path
+
+        third = str(out / "roll_exposure03.tiff")
+        fourth = str(out / "roll_exposure04.tiff")
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls[2:]], [third, fourth]
+        )
+        self.assertEqual(self.routed[1], [third, fourth])
+        for name, digest in first.items():
+            self.assertEqual(
+                hashlib.md5((out / name).read_bytes()).hexdigest(), digest, name
+            )
+
+    def test_batch_numbering_starts_after_files_already_in_the_folder(self):
+        """Issue #193: a batch folder that Scan Jobs filled (or one left
+        from before the settings were reset) continues after its highest
+        index instead of starting again at 001."""
+        self.install_scan_stub()
+        folder = self.tmp / "Gig"
+        folder.mkdir()
+        for index in (1, 2, 3):
+            write_frame_tiff(folder / f"Gig_{index:03d}.tiff")
+        before = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in folder.iterdir()
+        }
+        window = self.make_window(batch_name="Gig")
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_session(window)
+
+        fourth = str(folder / "Gig_004.tiff")
+        self.assertEqual(self.scan_calls[0]["path"], fourth)
+        self.assertEqual(self.routed, [[fourth]])
+        for name, digest in before.items():
+            self.assertEqual(
+                hashlib.md5((folder / name).read_bytes()).hexdigest(),
+                digest,
+                name,
+            )
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"Gig": 4})
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class ScanAndArchiveTests(_DisplayTestCase):
@@ -2997,6 +3058,38 @@ class SplitScanSessionTests(_DisplayTestCase):
         self.assertTrue(ok, "the stubbed split session never completed")
 
     # -- the tests --------------------------------------------------------
+
+    def test_a_second_split_session_never_overwrites_the_first(self):
+        """Issue #193: a second split session into the same folder and
+        name keeps the first session's capture and crops untouched; its
+        own capture and crops take the next free numbers."""
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        self.run_session(window)
+        out = self.tmp
+        first = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in out.glob("roll_exposure*")
+        }
+        self.assertIn("roll_exposure01_splitsource.tiff", first)
+        self.assertIn("roll_exposure02.tiff", first)
+
+        self.run_session(window)  # the next strip, same output path
+
+        self.assertEqual(
+            self.scan_calls[1]["path"],
+            str(out / "roll_exposure03_splitsource.tiff"),
+        )
+        self.assertEqual(
+            self.routed[1],
+            [str(out / "roll_exposure03.tiff"), str(out / "roll_exposure04.tiff")],
+        )
+        for name, digest in first.items():
+            self.assertEqual(
+                hashlib.md5((out / name).read_bytes()).hexdigest(), digest, name
+            )
 
     def test_three_exposures_make_one_scan_over_the_union_box(self):
         self.install_scan_stub()
@@ -3818,18 +3911,47 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         self.run_session(window)
         self.assertEqual(list(self.tmp.glob("*.densilume.json")), [])
 
-    def test_stale_sidecar_rewritten_without_ops(self):
-        recipe_module.save_sidecar(
+    def test_stale_sidecar_left_alone_and_scan_takes_next_name(self):
+        """Issue #193: a leftover sidecar owns its name, so the session
+        never writes over it; the scan takes the next free number."""
+        stale = recipe_module.save_sidecar(
             recipe_module.exposure_to_recipe({"levels": (10, 1.4, 240)}),
             self.tmp / "roll_exposure01.tiff",
         )
+        before = stale.read_bytes()
         self.install_scan_stub()
         window = self.make_window()
         self.add_exposure(window, (0, 0, 100, 100))
         self.run_session(window)
-        got = recipe_module.load_sidecar(self.tmp / "roll_exposure01.tiff")
+        self.assertEqual(stale.read_bytes(), before)
+        self.assertEqual(
+            self.scan_calls[0]["path"], str(self.tmp / "roll_exposure02.tiff")
+        )
+        self.assertEqual(list(self.tmp.glob("roll_exposure02*.json")), [])
+
+    def test_stale_sidecar_rewritten_without_ops(self):
+        """Issue #74's guard, called directly: a capture written over an
+        old name never keeps a sidecar describing the previous capture,
+        even with no adjustments to record."""
+        from studio import jobs as jobs_module
+
+        capture = write_frame_tiff(self.tmp / "roll_exposure01.tiff")
+        recipe_module.save_sidecar(
+            recipe_module.exposure_to_recipe({"levels": (10, 1.4, 240)}),
+            capture,
+        )
+        sidecar, error = jobs_module.write_adjusted_outputs(
+            default_exposure(),
+            str(capture),
+            None,
+            str(self.tmp / "roll_exposure01_adjusted.tiff"),
+            [],
+        )
+        self.assertIsNone(error)
+        got = recipe_module.load_sidecar(capture)
         self.assertEqual(got["status"], "loaded")
         self.assertEqual(got["recipe"].ops, [])
+        self.assertFalse((self.tmp / "roll_exposure01_adjusted.tiff").exists())
 
     def test_deep_output_sidecar_beside_capture8(self):
         self.install_scan_stub()

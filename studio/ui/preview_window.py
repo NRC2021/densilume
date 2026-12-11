@@ -2398,6 +2398,8 @@ class PreviewWindow(Adw.Window):
             # Named batch (issue #105): everything lands in a folder
             # named after the batch, next to the chosen output path.
             out_dir = str(output.parent / batch_name)
+            # Never restart at 001 over files already there (#193).
+            self._seed_batch_counter(batch_name, out_dir)
         else:
             out_dir = str(output.parent)
         stem = output.stem
@@ -2478,6 +2480,7 @@ class PreviewWindow(Adw.Window):
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
+            next_index = 1
             for nn, (_index, exposure) in enumerate(selected, start=1):
                 if self._stop_requested:
                     stopped = True
@@ -2490,7 +2493,13 @@ class PreviewWindow(Adw.Window):
                             batch_name, self._reserve_batch_index(batch_name)
                         )
                     else:
-                        base = f"{stem}_exposure{nn:02d}"
+                        # Never assume 01 is free: an earlier session
+                        # into this folder may own it (issue #193).
+                        next_index = jobs._first_free_exposure_index(
+                            out_dir, stem, next_index
+                        )
+                        base = f"{stem}_exposure{next_index:02d}"
+                        next_index += 1
                     result = jobs._run_exposure(
                         exposure,
                         out_dir,
@@ -2645,12 +2654,19 @@ class PreviewWindow(Adw.Window):
                 else:
                     # The kept capture carries the naming base
                     # reserved for the FIRST exposure of the session.
+                    # Never an earlier session's name (issue #193): the
+                    # first free number, then onward from there.
+                    next_index = 1
                     if batch_name:
                         first_base = batch_base_name(
                             batch_name, self._reserve_batch_index(batch_name)
                         )
                     else:
-                        first_base = f"{stem}_exposure01"
+                        next_index = jobs._first_free_exposure_index(
+                            out_dir, stem, 1
+                        )
+                        first_base = f"{stem}_exposure{next_index:02d}"
+                        next_index += 1
                     split_path = os.path.join(
                         out_dir, f"{first_base}_splitsource.tiff"
                     )
@@ -2680,18 +2696,21 @@ class PreviewWindow(Adw.Window):
                     for nn, ((_index, exposure), mm) in enumerate(
                         zip(selected, clamped), start=1
                     ):
-                        # The existing naming seam, exactly.
-                        if batch_name:
-                            base = (
-                                first_base
-                                if nn == 1
-                                else batch_base_name(
-                                    batch_name,
-                                    self._reserve_batch_index(batch_name),
-                                )
+                        # The existing naming seam; the first crop
+                        # takes the capture's base.
+                        if nn == 1:
+                            base = first_base
+                        elif batch_name:
+                            base = batch_base_name(
+                                batch_name,
+                                self._reserve_batch_index(batch_name),
                             )
                         else:
-                            base = f"{stem}_exposure{nn:02d}"
+                            next_index = jobs._first_free_exposure_index(
+                                out_dir, stem, next_index
+                            )
+                            base = f"{stem}_exposure{next_index:02d}"
+                            next_index += 1
                         final_path = os.path.join(out_dir, f"{base}.tiff")
                         if depth_id != "8":
                             target_path = os.path.join(
@@ -2820,12 +2839,32 @@ class PreviewWindow(Adw.Window):
             },
         )
 
+    def _seed_batch_counter(self, batch, out_dir):
+        """Move ``batch``'s counter past what ``out_dir`` holds (#193).
+
+        Called once per session, on the GTK thread, before the worker
+        starts: the counter jumps to the highest ``<batch>_NNN`` already
+        in the folder, exactly as ``jobs.run_jobs`` seeds its own. A
+        folder Scan Jobs filled (Scan Jobs keeps its own count), or one
+        left from before the settings were reset, is never overwritten.
+        The counter never moves backwards.
+        """
+        existing = jobs._existing_batch_index(out_dir, batch)
+        if self._settings is not None:
+            counters = dict(self._settings.get("batch_counters") or {})
+            if existing > int(counters.get(batch, 0) or 0):
+                counters[batch] = existing
+                self._settings.set("batch_counters", counters)
+        elif existing > int(self._batch_counters.get(batch, 0) or 0):
+            self._batch_counters[batch] = existing
+
     def _reserve_batch_index(self, batch) -> int:
         """One index per exposure for a named batch (issue #105).
 
         Persisted through the settings store so numbering continues
         across scans and app sessions; without settings it falls back
-        to the same single counter implementation in memory.
+        to the same single counter implementation in memory. The
+        session seeds it from the folder first (``_seed_batch_counter``).
         """
         if self._settings is not None:
             return self._settings.reserve_batch_index(batch)

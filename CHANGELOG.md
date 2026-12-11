@@ -472,6 +472,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Scanning the next strip no longer overwrites the previous one**
+  (GitHub #193). With no batch name, Scan Selected Exposures numbered
+  every session from `exposure01`, so a second strip scanned into the
+  same folder and name replaced the first strip's captures, settings
+  files and `_adjusted` copies (in split mode the `_splitsource.tiff`
+  capture too). It now takes the first free `<stem>_exposureNN`, as
+  Scan Jobs does. A named batch also carries on after the highest
+  `<name>_NNN` already in its folder, so a folder Scan Jobs filled, or
+  one left from before a settings reset, is never overwritten.
+
 - **Retouch strokes stay with the file they were painted on** (GitHub
   #165). The Queue's `Settings File…` copied the chosen file's strokes
   onto every file in the list and dropped each file's own; `Apply

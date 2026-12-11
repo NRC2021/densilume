@@ -722,7 +722,12 @@ takes the exposure's name and the 8-bit capture is preserved as
 `<stem>_exposure01_capture8.tiff`. With a `Batch name` set, naming
 switches to the batch scheme (see [Named batches](#named-batches)):
 everything lands in the `<name>/` folder as `<name>_001.tiff`,
-`<name>_002.tiff`, … with the same suffixes on the same index. The
+`<name>_002.tiff`, … with the same suffixes on the same index. A
+scan never overwrites an earlier one: scanning the next strip into
+the same folder and name carries on from the first free number
+(`<stem>_exposure03.tiff`, … after `01` and `02`), and a named batch
+carries on after the highest `<name>_NNN` already in its folder,
+the same rule Scan Jobs follows. The
 completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, `multi-pass exposures were
