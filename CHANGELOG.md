@@ -472,6 +472,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **File and folder names containing `&` or `<` now show in full instead of
+  as a blank row** (GitHub #219). Library's folder row, the Calibration
+  file row and the other rows that show a file name, a path, a scan-job
+  name or an error message (Convert, Queue, Export, Scan, Scan Jobs, the
+  Preview window's saved-settings line) read their text as markup, so a
+  name like "Rolls & Scans" or "Roll 3 & 4.tif" failed to parse: the row
+  stayed empty and GTK logged a markup warning. These rows, and the
+  window's toasts, now show their text exactly as it is.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its

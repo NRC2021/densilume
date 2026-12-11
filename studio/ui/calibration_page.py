@@ -17,6 +17,8 @@ import re
 from pathlib import Path
 from datetime import datetime
 
+from .plain_text import plain_row
+
 
 def srgb_to_linear(value: float) -> float:
     """Convert an sRGB value (0-255) to a linear value (0.0-1.0)."""
@@ -84,7 +86,7 @@ class CalibrationPage(Gtk.Box):
         )
         self.append(input_frame)
 
-        self._input_row = Adw.ActionRow(
+        self._input_row = plain_row(
             title="No file selected",
             subtitle="Click to choose a TIFF scan with visible film base",
         )
@@ -162,7 +164,7 @@ class CalibrationPage(Gtk.Box):
         self.append(results_frame)
         self._results_frame = results_frame
 
-        self._result_row = Adw.ActionRow(
+        self._result_row = plain_row(
             title="Not measured yet",
             subtitle="Measure a region to see the film base density",
         )

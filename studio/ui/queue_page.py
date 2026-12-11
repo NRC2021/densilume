@@ -45,6 +45,7 @@ from .. import edit_io, presets, recipe
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from .recovery_options import make_recovery_group
+from .plain_text import plain_row
 from .scan_jobs_view import ScanJobsView
 
 # --- the mode switcher (issue #103) --------------------------------------
@@ -513,7 +514,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "tiff": tiff, "row": None}
         self._preset_queue.append(entry)
 
-        row = Adw.ActionRow(
+        row = plain_row(
             title=Path(path).name,
             subtitle=path if tiff else NOT_TIFF_TEXT,
         )
@@ -827,7 +828,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "status": "pending", "result": None}
         self._queue.append(entry)
 
-        row = Adw.ActionRow(
+        row = plain_row(
             title=Path(path).name,
             subtitle=path,
         )

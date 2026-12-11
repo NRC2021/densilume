@@ -649,6 +649,7 @@ class StudioWindow(Adw.ApplicationWindow):
 
     def _show_toast(self, title):
         """Raise a brief, non-intrusive notification over the content."""
-        toast = Adw.Toast(title=title)
+        # Plain text, never markup: toasts name files and errors (#219).
+        toast = Adw.Toast(title=title, use_markup=False)
         toast.set_timeout(5)
         self._toast_overlay.add_toast(toast)
