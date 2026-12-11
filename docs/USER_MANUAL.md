@@ -1252,7 +1252,7 @@ The ten steps, in order, exactly as the bar shows them:
 5. `Shape the tone` — `Set the black point, the white point and the midtones so the photo has a full range. Use the curves when the levels alone cannot give the contrast you want.`
 6. `Adjust the colour` — `Adjust the saturation and the colour balance once the tone is set. Keep the changes small and check each one against the preview.`
 7. `Raise local contrast` — `Raise the contrast in the midtones so texture and detail stand out. Too much of it draws dark halos around strong edges, so ease it back if the edges look ringed.`
-8. `Set the grain` — `Add grain if you want the image to read as film rather than as a clean scan. Keep the strength low for images that will be viewed large.`
+8. `Reduce grain and noise` — `Smooth away film grain and scan noise if they distract from the photo. Keep the strength low, because a strong setting also softens fine detail.`
 9. `Sharpen the image` — `Sharpen last, after every other change, so the edges stay clean. Too much sharpening leaves bright halos along high-contrast edges.`
 10. `Export the scan` — `Choose the format, bit depth and colour profile for the finished scan. The export is written as a new file; the original scan is never changed.`
 

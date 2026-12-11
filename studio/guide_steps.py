@@ -107,10 +107,10 @@ STEPS: tuple[Step, ...] = (
     ),
     Step(
         "grain",
-        "Set the grain",
-        "Add grain if you want the image to read as film rather than as a "
-        "clean scan. Keep the strength low for images that will be viewed "
-        "large.",
+        "Reduce grain and noise",
+        "Smooth away film grain and scan noise if they distract from the "
+        "photo. Keep the strength low, because a strong setting also "
+        "softens fine detail.",
         ("grain",),
     ),
     Step(

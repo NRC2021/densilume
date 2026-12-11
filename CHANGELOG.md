@@ -472,6 +472,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Guide's grain step says what its tool does** (GitHub #201).
+  Step 8, "Set the grain", told the photographer to add grain for a
+  film look, then focused `Grain reduction`, which smooths grain away.
+  The step is now `Reduce grain and noise`, and its text describes
+  reducing grain. The user manual quotes the new text.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
