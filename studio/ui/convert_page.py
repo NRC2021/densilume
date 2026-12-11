@@ -23,7 +23,7 @@ from pathlib import Path
 from gi.repository import Adw, Gtk, GLib, Gio
 
 from .. import recipe
-from ..adapters import get_all_adapters
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..framedetect import detect_frames, extract_frame
 from .recovery_options import make_recovery_group
@@ -609,12 +609,14 @@ class ConvertPage(Gtk.Box):
                 )
 
         # Nested batch: every extracted frame × every selected adapter.
+        # Each item keeps the folder its run goes UNDER; the run's own
+        # folder is claimed only when it starts (issue #212).
         items = []
         for position, frame_path in extracted:
             frame_stem = Path(frame_path).stem
             for name in selected:
-                out_dir = os.path.join(frames_dir, f"{frame_stem}_converted", name)
-                items.append((position, frame_path, name, out_dir))
+                out_parent = os.path.join(frames_dir, f"{frame_stem}_converted")
+                items.append((position, frame_path, name, out_parent))
 
         if not items:
             # Every extraction failed; restore the pane honestly.
@@ -651,18 +653,20 @@ class ConvertPage(Gtk.Box):
             return
 
         index = batch["next_index"]
-        position, frame_path, name, out_dir = batch["items"][index]
+        position, frame_path, name, out_parent = batch["items"][index]
         self._progress_label.set_text(
             f"Frame {position}/{batch['frame_count']} — {name} "
             f"({index + 1}/{batch['total']})…"
         )
-        os.makedirs(out_dir, exist_ok=True)
         adapter = self._adapters[name]
         options = batch["options"]
 
-        def run_one(adapter=adapter, frame_path=frame_path, out_dir=out_dir,
-                    index=index, options=options):
+        def run_one(adapter=adapter, frame_path=frame_path, name=name,
+                    out_parent=out_parent, index=index, options=options):
             try:
+                # A fresh folder per run: an earlier conversion's results
+                # are never overwritten (issue #212).
+                out_dir = new_output_dir(out_parent, name)
                 result = run_with_recovery(adapter, frame_path, out_dir, options)
             except Exception as e:
                 result = e
@@ -681,7 +685,7 @@ class ConvertPage(Gtk.Box):
         if batch is None:
             return  # stale callback after the batch was finalized
 
-        _position, frame_path, name, _out_dir = batch["items"][index]
+        _position, frame_path, name, _out_parent = batch["items"][index]
         if isinstance(result, Exception):
             info = {"status": "error", "message": str(result)}
         else:
@@ -767,13 +771,15 @@ class ConvertPage(Gtk.Box):
                 f"Converting with {name} ({i + 1}/{total})…"
             )
             adapter = self._adapters[name]
-            out_dir = os.path.join(output_base, name)
-            os.makedirs(out_dir, exist_ok=True)
 
             # Run in a thread to keep the GUI responsive
-            def run_one(adapter=adapter, name=name, out_dir=out_dir, index=i,
+            def run_one(adapter=adapter, name=name, index=i,
                         options=recovery_options):
                 try:
+                    # A fresh folder per run (<adapter>, <adapter>-2, …):
+                    # converting the same scan again never overwrites
+                    # the earlier results (issue #212).
+                    out_dir = new_output_dir(output_base, name)
                     result = run_with_recovery(
                         adapter, self._input_path, out_dir, options
                     )
