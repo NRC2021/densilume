@@ -42,7 +42,7 @@ import threading
 from pathlib import Path
 
 from .. import edit_io, presets, recipe
-from ..adapters import get_all_adapters
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from .recovery_options import make_recovery_group
 from .scan_jobs_view import ScanJobsView
@@ -922,10 +922,6 @@ class QueuePage(Gtk.Box):
                         stopped = True
                         break
                     adapter = self._adapters[adapter_name]
-                    out_dir = os.path.join(
-                        input_dir, f"{base_name}_converted", adapter_name
-                    )
-                    os.makedirs(out_dir, exist_ok=True)
 
                     GLib.idle_add(
                         self._set_progress_label,
@@ -934,6 +930,13 @@ class QueuePage(Gtk.Box):
                     )
 
                     try:
+                        # A fresh folder per run (<adapter>, <adapter>-2,
+                        # …): converting a scan again never overwrites the
+                        # earlier results (issue #212).
+                        out_dir = new_output_dir(
+                            os.path.join(input_dir, f"{base_name}_converted"),
+                            adapter_name,
+                        )
                         result = run_with_recovery(
                             adapter, input_path, out_dir, recovery_options
                         )

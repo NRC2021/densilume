@@ -910,10 +910,12 @@ trials in `research/converter_trials.md`. Practical guidance:
 
 Click `Convert` to run every checked adapter. Outputs go to
 `<scanname>_converted/<adapter>/` **next to the input scan** —
-`MyScan.tiff` produces `MyScan_converted/negpy/…`. Each adapter folder
-also contains `<adapter>_manifest.json` recording the exact command,
-tool version, output hashes, stats and warnings — read it when
-something goes wrong.
+`MyScan.tiff` produces `MyScan_converted/negpy/…`. Converting the same
+scan again never overwrites earlier results: each later run gets a new
+folder, `negpy-2/`, then `negpy-3/`, and so on (the Queue pane does the
+same). Each adapter folder also contains `<adapter>_manifest.json`
+recording the exact command, tool version, output hashes, stats and
+warnings of that one run — read it when something goes wrong.
 
 ### Recovery options
 
@@ -1536,8 +1538,10 @@ input chooser (which also accepts `.ppm`).
 Every adapter writes to `<scanname>_converted/<adapter>/` **in the
 same folder as the input scan**: `~/Scans/MyScan.tiff` converted with
 NegPy and darktable gives `~/Scans/MyScan_converted/negpy/` and
-`~/Scans/MyScan_converted/darktable/`. Compare shows only file names —
-check this layout on disk.
+`~/Scans/MyScan_converted/darktable/`. Converting the same scan again
+writes into a new folder beside the first (`negpy-2/`, `negpy-3/`, …),
+so earlier results are kept. Compare shows only file names — check
+this layout on disk.
 
 ### The Export button won't enable, or it says "from unknown source"
 

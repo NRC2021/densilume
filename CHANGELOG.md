@@ -472,6 +472,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Converting a scan again keeps the earlier results and shows the new
+  ones** (GitHub #212). Every conversion of a scan wrote into the same
+  `<scanname>_converted/<adapter>/` folder under the same file names, so
+  a second run (Convert, Convert Frames or the Queue) silently replaced
+  the first run's files. Because no new file names appeared, the run
+  then said the converter "exited successfully but produced no output
+  files": nothing reached Compare, the `Edit` button was missing and the
+  manifest listed no outputs. Each run now claims a fresh folder:
+  `<adapter>` the first time, then `<adapter>-2`, `<adapter>-3`, … (an
+  existing folder is never reused, and two runs started together never
+  share one), so earlier results stay byte-identical and each run's
+  manifest lists exactly its own files.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
