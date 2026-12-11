@@ -472,6 +472,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Noise reduction works when a folder or file name has a curly
+  bracket** (GitHub #215). With multi-sampling on, a folder such as
+  `Roll {2026}` or a name such as `scan {A}` made the scan fail with a
+  cryptic "Replacement index … out of range" or "Single '}'" error,
+  because the name went into a format template unescaped. Brackets are
+  now kept exactly as written, in Scan Selected Exposures and Scan Jobs.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
