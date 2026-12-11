@@ -472,6 +472,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A wrong-typed value in the settings file no longer stops the app
+  window from opening** (GitHub #207). One hand-edited or foreign value
+  of the wrong type in `~/.config/densilume/settings.json` (for example
+  `"jpeg_quality": "high"` or `"depth_index": "x"`) left the app running
+  with no window. `Settings.load` now drops a known key whose value
+  doesn't fit its default's type and uses the default (a whole-number
+  decimal still counts for a number setting); unknown keys are kept.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its

@@ -51,6 +51,33 @@ DEFAULTS = {
 }
 
 
+def _coerce(default, value):
+    """``(ok, value)``: whether a loaded ``value`` fits ``default``'s type.
+
+    ``None`` defaults hold an optional path or name: ``None`` or a
+    string. Booleans must be booleans; whole numbers accept an int or a
+    float with no fraction (``95.0`` -> ``95``), never a bool; strings
+    and dicts must be exactly that (issue #207).
+    """
+    if default is None:
+        return (value is None or isinstance(value, str)), value
+    if isinstance(default, bool):
+        return isinstance(value, bool), value
+    if isinstance(default, int):
+        if isinstance(value, bool):
+            return False, value
+        if isinstance(value, int):
+            return True, value
+        if isinstance(value, float) and value.is_integer():
+            return True, int(value)
+        return False, value
+    if isinstance(default, float):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return True, float(value)
+        return False, value
+    return isinstance(value, type(default)), value
+
+
 class Settings:
     """Persistent settings backed by a JSON file.
 
@@ -68,7 +95,13 @@ class Settings:
     # -- persistence ---------------------------------------------------------
 
     def load(self):
-        """(Re)load from disk. Missing/corrupt files yield the defaults."""
+        """(Re)load from disk. Missing/corrupt files yield the defaults.
+
+        A known key whose stored value has the wrong type for its
+        default (``"jpeg_quality": "high"``) is dropped and the default
+        used, so a hand-edited or foreign file can never keep the app
+        from starting (issue #207). Unknown keys are kept as they are.
+        """
         data = {
             key: (dict(value) if isinstance(value, dict) else value)
             for key, value in DEFAULTS.items()
@@ -76,7 +109,13 @@ class Settings:
         try:
             parsed = json.loads(self.path.read_text())
             if isinstance(parsed, dict):
-                data.update(parsed)
+                for key, value in parsed.items():
+                    if key not in DEFAULTS:
+                        data[key] = value
+                        continue
+                    ok, value = _coerce(DEFAULTS[key], value)
+                    if ok:
+                        data[key] = value
         except (OSError, ValueError):
             pass
         self._data = data
