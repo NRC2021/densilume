@@ -1106,6 +1106,17 @@ Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings.
 
+A file opens looking exactly as it does on disk. The pane loads only
+the settings saved for that file itself (its own
+`<name>.tiff.densilume.json`, recording that file's name), never the
+settings of the capture it was made from, which are already part of
+its pixels (GitHub #194). So a scan's `_adjusted` file, the deep file
+of a 16-bit scan, and a raw-archive render saved in
+`<archive>_renders/` open with default settings. To change a scan's
+settings, open its capture (`<name>.tiff`, or `<name>_capture8.tiff`
+for a deep scan) instead. The Convert pane's `Saved settings` row
+still shows the capture's settings for an `_adjusted` or deep file.
+
 ### Live preview and Save Edited Copy
 
 The middle column is a live preview: move any slider and the image
@@ -1370,8 +1381,11 @@ folder that already holds an archive, before anything is copied, and
 the originals are never modified. When you re-edit an archive and
 save, the render goes **beside** the archive — a sibling
 `<archive>_renders/` folder — as `<name>_edited.tiff` (then
-`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus that
-render's own `.densilume.json` sidecar. The archived capture is never
+`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus a
+`.densilume.json` sidecar beside it that records the archived capture
+and the settings the render was made from. Those settings are already
+part of the render, so opening the render in Edit shows it as it is,
+with default settings. The archived capture is never
 touched: a re-edit never writes a byte inside the archive. A save
 reports like any Edit-pane save with
 `Saved {render_name} and its settings`, and anything that goes wrong

@@ -8,7 +8,11 @@ the original is ever written to (decision D9) — with the
 "byte-identical re-render" criterion checked as a pixel fingerprint
 over mode, size and raw 8-bit pixel bytes (decision D8).
 
+``RenderReopenTests`` covers issue #194: a re-edit render's sidecar
+names the archived capture, so the render reopens as itself.
+
 Issue: https://github.com/NRC2021/densilume/issues/112
+Issue: https://github.com/NRC2021/densilume/issues/194
 
 Run from the repo root:
 
@@ -281,6 +285,73 @@ class RawArchiveAcceptanceTests(unittest.TestCase):
         self.assertEqual(Path(capture), self.out / "scan.tiff")
         self.assertEqual(list(recipe.ops), [])
         self.assertEqual(note, NO_SETTINGS_NOTE)
+
+
+class _StubEditPage:
+    """The two hooks ``attach_to_edit_page`` uses; no GTK."""
+
+    def __init__(self):
+        self.openers = []
+        self.toasts = []
+
+    def register_opener(self, opener, _patterns, _label):
+        self.openers.append(opener)
+
+    def _toast(self, message):
+        self.toasts.append(message)
+
+
+class RenderReopenTests(unittest.TestCase):
+    """Issue #194: a saved re-edit reopens from ``_renders/`` as itself.
+
+    Headless: the Edit pane's archive opener and save hook run against a
+    stub page, with the real ``render_file``. Run from the repo root:
+
+        python3 -m unittest tests.test_raw_archive.RenderReopenTests -v
+    """
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.scan = self.tmp / "scan.tiff"
+        Image.linear_gradient("L").resize((32, 32)).convert("RGB").save(self.scan)
+        self.archive = self.tmp / "roll_01"
+        result = export_raw_archive(str(self.scan), str(self.archive))
+        self.assertTrue(result["ok"], result["message"])
+        self.archive_bytes = snapshot_tree(self.archive)
+
+    def tearDown(self):
+        self.assertEqual(
+            snapshot_tree(self.archive), self.archive_bytes, "the archive was written to"
+        )
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_render_reopens_empty_and_its_sidecar_names_the_capture(self):
+        """Saved render: empty recipe on reopen; sidecar source = the capture."""
+        from studio import edit_io
+        from studio.raw_archive import attach_to_edit_page
+
+        page = _StubEditPage()
+        attach_to_edit_page(page)
+        target = page.openers[0](str(self.archive))
+        capture = self.archive / "scan.tiff"
+        self.assertEqual(target.image_path, str(capture))
+        levels = {"op": "levels", "v": 1, "black": 40, "mid": 1.0, "white": 200}
+        saved = edit_io.save_target(target, recipes.Recipe(ops=[levels]))
+        self.assertTrue(saved["ok"], saved["message"])
+        render = Path(saved["render"])
+        self.assertEqual(render, self.tmp / "roll_01_renders" / "scan_edited.tiff")
+
+        sidecar = recipes.load(saved["sidecar"])
+        self.assertEqual(sidecar.source, recipes.source_from_file(str(capture)))
+        self.assertEqual(sidecar.ops, [levels])
+
+        reopened, note = edit_io.open_for_edit(render)
+        self.assertIsNone(note)
+        self.assertEqual(reopened.ops, [])
+        self.assertEqual(Path(reopened.source["path"]), render)
+        # The archive still verifies and opens as before.
+        self.assertTrue(verify_archive(str(self.archive))["ok"])
+        self.assertEqual(open_archive(str(self.archive))[0], str(capture))
 
 
 if __name__ == "__main__":
