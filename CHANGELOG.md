@@ -472,6 +472,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **16-, 48- and 64-bit outputs keep the scan's dpi** (GitHub #208).
+  The deeper copies said 1 dpi with no unit (48/64-bit) or had no
+  resolution at all (16-bit grey), so editors, layout programs and
+  print dialogs opened them at the wrong physical size while the 8-bit
+  capture beside them was right. Both conversion paths now copy the
+  capture's resolution and unit into the deeper file.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
