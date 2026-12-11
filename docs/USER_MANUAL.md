@@ -1204,6 +1204,12 @@ store.
   settings (entry placeholder `Preset name`, then `Save`); `Delete
   Preset…` removes one after the confirmation `Delete preset "{name}"?`.
   Applying one toasts `Applied preset "{name}"`.
+- Saving under an existing preset's name updates that preset. A file
+  name keeps only letters, digits, `.`, `_` and `-`, so names that
+  differ only in spaces, punctuation or accented letters (`B&W punchy`
+  and `B/W punchy`) would share one file; saving the second is refused
+  with `A preset with a similar name already exists: "{name}"`, and
+  the existing preset is left as it was. Pick a different name.
 
 ### Apply a preset to every open file
 

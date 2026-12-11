@@ -472,6 +472,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Two presets with similar names no longer overwrite each other, and a
+  failed preset save leaves nothing behind** (GitHub #199). A preset's
+  file name keeps only letters, digits, `.`, `_` and `-`, so names that
+  differ only in spaces, punctuation or accented letters ("B&W punchy"
+  and "B/W punchy") share one file, and saving the second silently
+  replaced the first. Such a save is now refused with `A preset with a
+  similar name already exists: "{name}"`; saving under the same name
+  still updates that preset. A save that fails part-way (a full disk,
+  say) now removes its `.json.tmp` file and leaves the old preset as it
+  was.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
