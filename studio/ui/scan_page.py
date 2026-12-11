@@ -55,6 +55,7 @@ from ..acquire import (
 )
 from ..export import batch_base_name, reserve_batch_index, sanitize_batch_name
 from .preview_canvas import PREVIEW_FILE
+from .plain_text import plain_row
 from .preview_window import PreviewWindow
 
 #: Preview-quality choice ids in ComboRow order (issues #46/#54/#55).
@@ -165,7 +166,7 @@ class ScanPage(Gtk.Box):
             title="Scanner Status",
             description="The Epson V550 must be powered on and ready to scan.",
         )
-        self._status_row = Adw.ActionRow(title="Checking…")
+        self._status_row = plain_row(title="Checking…")
         status_frame.add(self._status_row)
         self._refresh_button = Gtk.Button(label="Refresh")
         self._refresh_button.connect("clicked", self._on_refresh)

@@ -16,6 +16,7 @@ import threading
 from pathlib import Path
 
 from .. import recipe
+from .plain_text import plain_row
 
 # File extensions to show in the library
 SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
@@ -83,7 +84,7 @@ class LibraryPage(Gtk.Box):
         )
         self.append(dir_frame)
 
-        self._dir_row = Adw.ActionRow(
+        self._dir_row = plain_row(
             title=self._current_dir,
             subtitle="Click to choose a different directory",
         )

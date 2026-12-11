@@ -27,6 +27,7 @@ from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
 from ..framedetect import detect_frames, extract_frame
 from .recovery_options import make_recovery_group
+from .plain_text import plain_row
 
 
 def _set_accessible_label(widget, label):
@@ -114,7 +115,7 @@ class ConvertPage(Gtk.Box):
         )
         self.append(input_frame)
 
-        self._input_row = Adw.ActionRow(
+        self._input_row = plain_row(
             title="No file selected",
             subtitle="Click to choose a TIFF scan, or scan from the Scan pane first",
         )
@@ -125,7 +126,7 @@ class ConvertPage(Gtk.Box):
 
         # Saved settings for the input (issue #74): shown, not applied —
         # converters always receive the untouched file.
-        self._recipe_row = Adw.ActionRow(
+        self._recipe_row = plain_row(
             title="Saved settings",
             subtitle="None saved — defaults",
         )
@@ -492,7 +493,7 @@ class ConvertPage(Gtk.Box):
         else:
             header_title = f"{len(frames)} frames detected ({result.get('axis')} strip)"
 
-        header = Adw.ActionRow(title=header_title)
+        header = plain_row(title=header_title)
         header.set_activatable(False)
         _set_accessible_label(header, header_title)
         self._frames_header_row = header
@@ -854,7 +855,7 @@ class ConvertPage(Gtk.Box):
             # run_with_recovery(); 160 chars keeps it readable.
             subtitle = "; ".join(info.get("warnings", []))[:160]
 
-        row = Adw.ActionRow(title=name, subtitle=subtitle)
+        row = plain_row(title=name, subtitle=subtitle)
         row.set_activatable(False)
         status_icon = Gtk.Image.new_from_icon_name(icon)
         row.add_prefix(status_icon)
