@@ -472,6 +472,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Library shows each file's own thumbnail** (GitHub #220). Each
+  thumbnail went through a temporary file named after the first 30
+  characters of the file's name. Scans from one session share those
+  characters and are thumbnailed at the same time, so a file could show
+  another file's picture or no picture. Each thumbnail now has its own
+  temporary file, which is removed even when the thumbnail fails.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
