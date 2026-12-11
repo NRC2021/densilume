@@ -22,7 +22,11 @@ Headless, scanner-free checks mirroring tests/test_framedetect.py:
 No GTK, no scanner, no real converter tool. Runs under both the
 system python3 and the filmscan venv's pytest.
 
-Issue: https://github.com/NRC2021/densilume/issues/32
+Issue #208: the 16/48/64-bit outputs keep the capture's dpi (they
+said 1 dpi with no unit, or nothing at all).
+
+Issues: https://github.com/NRC2021/densilume/issues/32
+        https://github.com/NRC2021/densilume/issues/208
 
 Run from the repo root:
 
@@ -91,6 +95,33 @@ def build_spotcheck_tiff(path) -> Path:
     return path
 
 
+def build_dpi_tiff(path, dpi=2400) -> Path:
+    """The spot-check TIFF, saved at ``dpi`` (inches)."""
+    build_spotcheck_tiff(path)
+    with Image.open(path) as im:
+        im.load()
+        im.save(path, format="TIFF", dpi=(dpi, dpi))
+    return path
+
+
+def resolution_of(path) -> tuple:
+    """``(x_dpi, y_dpi, unit)`` from a TIFF's tags, read by PIL.
+
+    Only the tags are read (no pixel decode), so a 16-bit RGB file
+    is fine. Missing tags read back as None.
+    """
+    with Image.open(path) as im:
+        tags = im.tag_v2
+        x = tags.get(282)
+        y = tags.get(283)
+        unit = tags.get(296)
+    return (
+        None if x is None else float(x),
+        None if y is None else float(y),
+        unit,
+    )
+
+
 #: One-liner run BY the venv python: reads a TIFF with tifffile and
 #: prints one JSON line describing dtype, shape and spot samples.
 _VENV_READBACK = """
@@ -153,6 +184,18 @@ class DepthTests(unittest.TestCase):
         self.assertEqual(result["output_path"], str(out))
         self.assertTrue(result["input_unchanged"])
         self.assertEqual(_sha256(out), before)
+        self.assertEqual(_sha256(source), before)
+
+    def test_16bit_gray_keeps_the_capture_dpi(self):
+        """#208: a 2400 dpi capture gives a 2400 dpi 16-gray file."""
+        source = build_dpi_tiff(self.tmp / "capture.tiff")
+        before = _sha256(source)
+        out = self.tmp / "capture_16.tiff"
+
+        result = depth.convert_depth(str(source), str(out), "16-gray")
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))  # 2 = inch
         self.assertEqual(_sha256(source), before)
 
     def test_16bit_gray_readback(self):
@@ -294,6 +337,18 @@ class VenvDepthTests(unittest.TestCase):
         import shutil
 
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_48_and_64bit_keep_the_capture_dpi(self):
+        """#208: a 2400 dpi capture gives 2400 dpi deep files, in inches."""
+        source = build_dpi_tiff(self.tmp / "capture.tiff")
+        before = _sha256(source)
+        for depth_id in ("48-rgb", "64-rgba"):
+            with self.subTest(depth=depth_id):
+                out = self.tmp / f"capture_{depth_id}.tiff"
+                result = depth.convert_depth(str(source), str(out), depth_id)
+                self.assertTrue(result["success"], result)
+                self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))
+        self.assertEqual(_sha256(source), before)
 
     def test_48bit_rgb_output(self):
         """48-rgb: uint16, 3 channels, v * 257 samples, input untouched."""

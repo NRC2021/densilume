@@ -45,6 +45,26 @@ WIDEN_FACTOR = 257
 ALPHA_OPAQUE = 65535
 
 
+def _resolution_of(tifffile, input_path) -> dict:
+    """``imwrite`` keywords carrying INPUT's resolution (issue #208).
+
+    The X/Y resolution rationals and the unit are copied as they are, so
+    the deep file has the capture's dpi. Empty when the input records no
+    resolution (tifffile then writes its default).
+    """
+    with tifffile.TiffFile(input_path) as tif:
+        tags = tif.pages[0].tags
+        x = tags.get("XResolution")
+        y = tags.get("YResolution")
+        if x is None or y is None:
+            return {}
+        unit = tags.get("ResolutionUnit")
+        return {
+            "resolution": (tuple(x.value), tuple(y.value)),
+            "resolutionunit": int(unit.value) if unit is not None else 2,
+        }
+
+
 def main(argv) -> int:
     """Convert INPUT to a 16-bit-per-channel TIFF at OUTPUT.
 
@@ -80,7 +100,9 @@ def main(argv) -> int:
                 widened = widened[:, :, None]
             alpha = numpy.full((height, width, 1), ALPHA_OPAQUE, dtype=numpy.uint16)
             widened = numpy.concatenate([widened, alpha], axis=2)
-        tifffile.imwrite(output_path, widened, description=NOTE)
+        tifffile.imwrite(
+            output_path, widened, description=NOTE, **_resolution_of(tifffile, input_path)
+        )
     except Exception as e:
         print(f"depth conversion failed: {e}", file=sys.stderr)
         return 1
