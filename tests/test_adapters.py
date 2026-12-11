@@ -34,6 +34,7 @@ tests. Uses only the standard library plus PIL (project-blessed dep).
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -613,6 +614,138 @@ class DarktableAdapterTests(AdapterTestBase):
             result, "tool exited successfully but produced no output files"
         )
         self.assertManifest(result, "darktable")
+
+
+class DarktableShellQuotingTests(AdapterTestBase):
+    """Issue #210: scan names with spaces, brackets, quotes or ``$`` convert.
+
+    The adapter feeds a script to the darktable snap's shell. These tests run
+    that exact script through ``bash`` (a fake ``snap`` on PATH execs
+    ``bash -s`` in a private sandbox directory) with a stub ``darktable-cli``
+    that records its argv NUL-separated and copies INPUT to OUTPUT. No real
+    snap or darktable is ever run.
+
+    Issue: https://github.com/NRC2021/densilume/issues/210
+
+    Run from the repo root:
+
+        python3 -m unittest tests.test_adapters.DarktableShellQuotingTests -v
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.xmp_dir = self.tmp / "xmp"
+        self.xmp_dir.mkdir()
+        for name in darktable_module.XMP_PRESETS.values():
+            (self.xmp_dir / name).write_text("<xmp>stub preset</xmp>\n")
+        # The fake snap's shell works in this directory, so anything a name
+        # might run as a command (`touch pwned`) would land here.
+        self.sandbox = self.tmp / "sandbox"
+        self.sandbox.mkdir()
+        self.bin_dir = self.tmp / "bin"
+        self.bin_dir.mkdir()
+        write_stub_script(
+            self.bin_dir / "snap",
+            f"cd {shlex.quote(str(self.sandbox))} || exit 97\nexec bash -s",
+        )
+        self.argv_log = self.tmp / "cli-argv"
+        self.stub_cli = write_stub_script(
+            self.tmp / "stub-darktable-cli",
+            f"printf '%s\\0' \"$@\" > {shlex.quote(str(self.argv_log))}\n"
+            'cp "$1" "$3"',
+        )
+        self.staging_root = self.tmp / "staging"
+
+    @contextmanager
+    def patched_environment(self, cli=None):
+        with mock.patch.dict(
+            os.environ,
+            {"PATH": str(self.bin_dir) + os.pathsep + os.environ.get("PATH", "")},
+        ), mock.patch.object(
+            darktable_module, "DARKTABLE_CLI", str(cli or self.stub_cli)
+        ):
+            yield
+
+    def convert_named(self, name, staging_root=None):
+        """Copy the fixture scan to `name` and convert it; return the result."""
+        source = self.tmp / name
+        shutil.copy2(self.input_path, source)
+        source_sha = sha256_file(str(source))
+        adapter = DarktableAdapter(
+            xmp_dir=str(self.xmp_dir),
+            staging_root=str(staging_root or self.staging_root),
+        )
+        if self.argv_log.exists():
+            self.argv_log.unlink()
+        for leftover in self.sandbox.iterdir():  # each subtest starts clean
+            leftover.unlink()
+        with self.patched_environment():
+            result = adapter.convert(str(source), str(self.out_dir))
+        self.assertEqual(sha256_file(str(source)), source_sha, "original modified")
+        return result
+
+    def recorded_argv(self):
+        self.assertTrue(self.argv_log.is_file(), "the stub darktable-cli never ran")
+        return self.argv_log.read_bytes().decode().split("\0")[:-1]
+
+    def assertConvertedAsOneArgument(self, name, result):
+        stem = Path(name).stem
+        self.assertEqual(result.exit_code, 0, result.warnings)
+        self.assertEqual(result.warnings, [])
+        self.assertEqual(result.outputs, [str(self.out_dir / f"{stem}.jpg")])
+        argv = self.recorded_argv()
+        # INPUT XMP OUTPUT, each one whole argument, then the fixed flags.
+        self.assertEqual(Path(argv[0]).name, name)
+        self.assertEqual(Path(argv[1]).name, "preset.xmp")
+        self.assertEqual(Path(argv[2]).name, f"{stem}.jpg")
+        self.assertEqual(Path(argv[0]).parent, Path(argv[2]).parent)
+        self.assertEqual(argv[3:5], ["--verbose", "--core"])
+        self.assertEqual(argv[-1], "--disable-opencl")
+        self.assertEqual(len(argv), 20, argv)
+        self.assertEqual(list(self.sandbox.iterdir()), [])
+        if self.staging_root.exists():
+            self.assertEqual(list(self.staging_root.iterdir()), [])
+        self.assertManifest(result, "darktable")
+
+    def test_names_with_spaces_brackets_and_quotes_convert(self):
+        for name in ("Roll 1.tif", "scan (1).tif", "Mum's roll.tif"):
+            with self.subTest(name=name):
+                result = self.convert_named(name)
+                self.assertConvertedAsOneArgument(name, result)
+                (self.out_dir / f"{Path(name).stem}.jpg").unlink()
+
+    def test_shell_syntax_in_a_name_runs_nothing(self):
+        for name in (
+            "$(touch pwned).tif",
+            "`touch pwned`.tif",
+            "a; touch pwned; b.tif",
+            "x && touch pwned.tif",
+            'say "$HOME" $USER.tif',
+        ):
+            with self.subTest(name=name):
+                result = self.convert_named(name)
+                self.assertEqual(
+                    list(self.sandbox.iterdir()), [], "a command in the name ran"
+                )
+                self.assertConvertedAsOneArgument(name, result)
+                (self.out_dir / f"{Path(name).stem}.jpg").unlink()
+
+    def test_staging_and_tool_paths_with_spaces_are_quoted(self):
+        # The snap-private home, its config/cache dirs and the CLI path may
+        # all contain spaces too; each must still be one argument.
+        spaced_cli = self.tmp / "tool dir (x)" / "darktable-cli"
+        spaced_cli.parent.mkdir()
+        shutil.copy2(self.stub_cli, spaced_cli)
+        self.stub_cli = spaced_cli
+        self.staging_root = self.tmp / "snap home (2)" / "staging"
+        result = self.convert_named("Roll 2.tif", staging_root=self.staging_root)
+        self.assertConvertedAsOneArgument("Roll 2.tif", result)
+        argv = self.recorded_argv()
+        for flag in ("--configdir", "--cachedir"):
+            value = argv[argv.index(flag) + 1]
+            self.assertTrue(
+                value.startswith(str(self.staging_root) + os.sep), (flag, value)
+            )
 
 
 class NegativeVibesAdapterTests(AdapterTestBase):
