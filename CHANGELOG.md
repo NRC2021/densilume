@@ -472,6 +472,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **16-bit greyscale files open in Edit with their real tones, and
+  their edited copy is no longer all white** (GitHub #196). A 16-bit
+  grey TIFF, including the app's own `16-bit grayscale` output, was
+  turned into the 8-bit working copy by a conversion that clips every
+  value above 255, so almost every tone became white: the Edit pane's
+  preview was white and `Save Edited Copy` wrote a white file while
+  reporting success. Frame detection clipped the same way and found no
+  frames on such a strip. One shared helper now scales 16-bit values by
+  1/257, the inverse of the app's own upconversion, so an upconverted
+  file comes back exactly; the Edit pane, the saved render (8-bit and
+  16/48-bit) and frame detection all use it.
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its

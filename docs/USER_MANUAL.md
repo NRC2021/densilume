@@ -1106,6 +1106,12 @@ Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings.
 
+A 16-bit greyscale TIFF, such as the app's own `16-bit grayscale`
+output, opens with its real tones: its values are scaled down to the
+8-bit range every edit works in (65535 becomes 255), so an upconverted
+file shows exactly the tones of the scan it came from. Its edited copy
+is 8-bit greyscale unless the settings ask for a deeper file.
+
 ### Live preview and Save Edited Copy
 
 The middle column is a live preview: move any slider and the image

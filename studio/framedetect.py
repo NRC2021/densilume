@@ -82,6 +82,8 @@ import os
 
 from PIL import Image
 
+from .depth import narrow_to_8bit
+
 #: Hard cap on detected frames (one 36-exposure roll, worst case).
 MAX_FRAMES = 36
 
@@ -214,7 +216,8 @@ def detect_frames(image_path, options=None):
     try:
         with Image.open(image_path) as im:
             width, height = im.size
-            gray = im.convert("L")
+            # 16-bit grey is scaled to 8-bit, never clipped (#196).
+            gray = narrow_to_8bit(im).convert("L")
     except Exception as e:
         return _error_result(str(e))
 

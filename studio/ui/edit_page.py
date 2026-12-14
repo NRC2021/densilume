@@ -44,6 +44,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from .. import edit_io, presets  # noqa: E402
+from ..depth import narrow_to_8bit  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
@@ -732,8 +733,11 @@ class EditPage(Gtk.Box):
                     dpi = _dpi_pair(handle.info)
                     # A single-band "L" file renders as one grey channel
                     # (studio.render); the live preview works on RGB.
-                    single_band = handle.mode == "L"
-                    base = handle.convert("RGB")
+                    # A 16-bit grey file is scaled to 8-bit first, never
+                    # clipped to white (#196), and is single-band too.
+                    eight_bit = narrow_to_8bit(handle)
+                    single_band = eight_bit.mode == "L"
+                    base = eight_bit.convert("RGB")
             except Exception as exc:
                 GLib.idle_add(
                     self._on_load_done, generation, path, None, None, str(exc)
