@@ -134,6 +134,31 @@ class AdjustmentPanelTests(_DisplayTestCase):
             )
         self.assertEqual(self.changes, [])
 
+    def test_partial_film_look_strength_round_trips(self):
+        """#202: a look loaded at strength 0.5 comes back at 0.5.
+
+        The tool has no strength control: it keeps what it was given,
+        even when another control moves or the look itself changes. With
+        no look loaded, a newly chosen look is at full strength.
+        """
+        tool = self.panel.tools["film_look"]
+        look = {
+            "op": "film_look",
+            "v": 1,
+            "profile": filmprofiles.PROFILES[0]["id"],
+            "strength": 0.5,
+        }
+        self.panel.set_recipe(recipe_module.Recipe(ops=[look]))
+        self.assertEqual(self.panel.get_recipe().ops, [look])
+        self.panel.tools["sharpen"].row.set_value(2.5)
+        self.assertIn(look, self.panel.get_recipe().ops)
+        tool.dropdown.set_selected(2)
+        self.assertEqual(tool.get_op()["strength"], 0.5)
+
+        self.panel.set_recipe(recipe_module.Recipe())
+        tool.dropdown.set_selected(1)
+        self.assertEqual(tool.get_op()["strength"], 1.0)
+
     def test_identity_controls_leave_no_ops(self):
         self.assertEqual(self.panel.get_recipe().ops, [])
         # ... and turning every control of a full recipe back off

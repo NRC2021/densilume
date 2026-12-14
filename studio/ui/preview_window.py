@@ -304,6 +304,23 @@ def _master_only(op):
     return {key: value for key, value in op.items() if key not in levels_op.CHANNEL_PARAMS}
 
 
+def _full_strength_film_look(source_recipe):
+    """A NEW Recipe like ``source_recipe`` with any film look at strength 1.0.
+
+    The exposure dict has no film-look strength (issue #202): the
+    Preview window shows and scans a look at full strength only.
+    """
+    return recipe.Recipe(
+        ops=[
+            dict(op, strength=1.0) if op["op"] == "film_look" else op
+            for op in source_recipe.ops
+        ],
+        source=source_recipe.source,
+        output=source_recipe.output,
+        app=source_recipe.app,
+    )
+
+
 def _legacy_exposure_recipe(source_recipe):
     """A NEW Recipe holding only ``source_recipe``'s six legacy ops.
 
@@ -2102,8 +2119,13 @@ class PreviewWindow(Adw.Window):
         and the live-preview request are made explicitly — the same
         path the panel's own edits take, so the exposure, the live
         preview and the saved settings all follow.
+
+        An exposure only holds a film look at full strength, so a pasted
+        look at partial strength is shown at full strength here, as it
+        always was: the panel's Film look tool now keeps the strength it
+        is given (issue #202), and the exposure write-back would refuse it.
         """
-        self._adjust_panel.set_recipe(new_recipe)
+        self._adjust_panel.set_recipe(_full_strength_film_look(new_recipe))
         self._on_adjustments_changed(self._adjust_panel)
 
     def _request_live_preview(self):

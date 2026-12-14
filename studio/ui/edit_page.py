@@ -671,10 +671,17 @@ class EditPage(Gtk.Box):
         return False
 
     def _flush_pending_edit(self):
-        """Push any debounced edit now, before the state is left behind."""
-        if self._edit_timer is not None:
-            GLib.source_remove(self._edit_timer)
-            self._edit_timer = None
+        """Push any debounced edit now, before the state is left behind.
+
+        With no edit pending nothing is pushed and the file's recipe is
+        left exactly as it was opened or committed, so opening,
+        switching files, painting a stroke or saving never records a
+        history step on its own (issue #202).
+        """
+        if self._edit_timer is None:
+            return
+        GLib.source_remove(self._edit_timer)
+        self._edit_timer = None
         doc = self._current_doc()
         if doc is None:
             return
