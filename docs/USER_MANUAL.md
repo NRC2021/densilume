@@ -1357,6 +1357,17 @@ densilume_<timestamp>/
 └── export_manifest.json     # mode "raw-archive"
 ```
 
+After a Preview-window scan, the file passed on to Export is the
+`<name>_adjusted.tiff` copy (or, after a 16/48/64-bit scan, the
+upconverted `<name>.tiff`), not the capture. The raw archive finds
+the capture through the settings saved beside it and archives that
+instead — `<name>.tiff`, or `<name>_capture8.tiff` after a deep scan
+— so the settings are applied once, to the capture. If those settings
+are there but their capture is not, the export fails with
+`Cannot archive {file}: its settings belong to the capture {capture},
+which is missing.` and writes nothing. A file with no saved settings
+is archived as it is.
+
 The manifest records the usual archive fields and adds three of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
 archived file (the manifest cannot hash itself); and

@@ -133,6 +133,10 @@ def export_raw_archive(original_path, output_dir) -> dict:
     rendered with its settings. The manifest's own checksum is not
     stored: a file cannot hash itself.
 
+    Given a scan's ``_adjusted`` copy or deep output, it archives the
+    capture whose settings sit beside it instead (:func:`_capture_for`,
+    issue #195), so the settings are applied once, to the capture.
+
     Never raises. Returns ``{"ok", "archive_dir", "manifest_path",
     "capture_path", "recipe_path", "render_fingerprint", "errors",
     "message"}``: ``ok`` is False with the reasons in ``errors`` (the
@@ -166,9 +170,19 @@ def export_raw_archive(original_path, output_dir) -> dict:
         result["message"] = errors[0]
         return result
 
+    # Issue #195: a Preview-window scan passes on its ``_adjusted`` copy
+    # or its deep ``<name>.tiff``, not the capture. Archive the capture
+    # those settings belong to, so they are never paired with a file
+    # they were already applied to.
+    capture, capture_error = _capture_for(original_path)
+    if capture_error:
+        errors.append(capture_error)
+        result["message"] = errors[0]
+        return result
+
     try:
         scan = export_scan(
-            original_path=str(original_path),
+            original_path=str(capture),
             selected_output_path=None,
             output_dir=str(out_dir),
             options={"mode": "raw-archive"},
@@ -189,7 +203,7 @@ def export_raw_archive(original_path, output_dir) -> dict:
 
     # The fingerprint is the archived copy rendered with the settings
     # that were archived beside it — the two files the manifest names.
-    loaded = recipes.load_sidecar(str(original_path))
+    loaded = recipes.load_sidecar(str(capture))
     try:
         fingerprint = render_fingerprint(scan["original_path"], loaded["recipe"])
     except ValueError as exc:
@@ -217,6 +231,36 @@ def export_raw_archive(original_path, output_dir) -> dict:
     result["ok"] = True
     result["message"] = "; ".join(errors) if errors else ""
     return result
+
+
+def _capture_for(original_path):
+    """The capture ``original_path``'s settings belong to (issue #195).
+
+    Returns ``(capture, error)``. A Preview-window scan passes on
+    ``<name>_adjusted.tiff`` (settings already applied) or, after a
+    deep scan, ``<name>.tiff`` (the upconverted output); the untouched
+    capture is ``<name>.tiff`` or ``<name>_capture8.tiff``, and the
+    settings sit beside it. The capture is found through those settings
+    (:func:`studio.recipe.find_sidecar`, the lookup Convert's
+    `Saved settings` row uses). A file with its own settings, or with
+    none, is its own capture and comes back unchanged. When settings are
+    found for another file that is not there, ``error`` says so: the
+    settings must never be archived with a file they were already
+    applied to. Never raises.
+    """
+    try:
+        found = recipes.find_sidecar(original_path) if original_path else None
+    except (OSError, TypeError, ValueError):
+        found = None  # export_scan reports an unusable path
+    if found is None:
+        return original_path, None
+    capture = Path(str(found)[: -len(recipes.SIDECAR_SUFFIX)])
+    if capture == Path(original_path) or capture.is_file():
+        return capture, None
+    return None, (
+        f"Cannot archive {Path(original_path).name}: its settings belong to "
+        f"the capture {capture.name}, which is missing."
+    )
 
 
 def _write_json_atomic(path: Path, data: dict) -> Path:
