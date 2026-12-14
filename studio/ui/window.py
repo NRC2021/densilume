@@ -110,6 +110,8 @@ class StudioWindow(Adw.ApplicationWindow):
         self._pages = {}
         self._last_scan_path = None
         self._last_convert_results = None
+        #: The file the last conversion read: Export's original (#206).
+        self._last_convert_input = None
         #: One shared queue of scan jobs (issue #103): the Preview
         #: window's "Add to Scan Jobs" lands here and the Queue pane
         #: runs it through ``studio.jobs.run_jobs``.
@@ -567,21 +569,29 @@ class StudioWindow(Adw.ApplicationWindow):
         self.scan_jobs.add(job)
         self._show_toast(f'Added "{job.name}" to Scan Jobs')
 
-    def on_convert_complete(self, results):
-        """Called by ConvertPage — feeds the Compare and Export pages."""
+    def on_convert_complete(self, results, input_path=None):
+        """Called by ConvertPage — feeds the Compare and Export pages.
+
+        ``input_path`` is the file the conversion read. Export archives
+        it as the original beside the chosen positive, never the last
+        file scanned or opened, which may be a different frame
+        (issue #206).
+        """
         self._last_convert_results = results
+        self._last_convert_input = input_path
         compare_page = self._pages.get("compare")
         if compare_page and hasattr(compare_page, "set_results"):
-            compare_page.set_results(results)
-            # Register the selection callback so Export gets updated
+            # Register the selection callback BEFORE set_results, so the
+            # output Compare auto-selects reaches Export too (#206).
             compare_page.selection_callback = self.on_compare_selection_changed
+            compare_page.set_results(results)
 
     def on_compare_selection_changed(self, selected_path):
         """Called by ComparePage when the user picks an output — feeds Export."""
         export_page = self._pages.get("export")
         if export_page and isinstance(export_page, ExportPage):
             export_page.set_export_data(
-                original_path=self._last_scan_path,
+                original_path=self._last_convert_input,
                 selected_output=selected_path,
                 adapter_results=self._last_convert_results,
             )

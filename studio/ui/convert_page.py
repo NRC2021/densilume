@@ -74,6 +74,7 @@ class ConvertPage(Gtk.Box):
         self._adapter_rows = {}
         self._results = {}
         self._input_path = None
+        self._results_input_path = None  # the file _results came from (#206)
         self._converting = False
         self._stop_requested = False  # Escape sets this (issue #8)
 
@@ -747,14 +748,18 @@ class ConvertPage(Gtk.Box):
         self._converting = True
         self._convert_button.set_sensitive(False)
         self._results = {}
+        # The file this batch converts travels with its results, so
+        # Export archives it as the original (issue #206).
+        input_path = self._input_path
+        self._results_input_path = input_path
         self._stop_requested = False
         self._progress_bar.set_visible(True)
         self._progress_bar.set_fraction(0.0)
         _notify(self, "Conversion started")
 
         # Output directory next to the input
-        input_dir = str(Path(self._input_path).parent)
-        base_name = Path(self._input_path).stem
+        input_dir = str(Path(input_path).parent)
+        base_name = Path(input_path).stem
         output_base = os.path.join(input_dir, f"{base_name}_converted")
 
         total = len(selected)
@@ -772,10 +777,10 @@ class ConvertPage(Gtk.Box):
 
             # Run in a thread to keep the GUI responsive
             def run_one(adapter=adapter, name=name, out_dir=out_dir, index=i,
-                        options=recovery_options):
+                        options=recovery_options, input_path=input_path):
                 try:
                     result = run_with_recovery(
-                        adapter, self._input_path, out_dir, options
+                        adapter, input_path, out_dir, options
                     )
                     GLib.idle_add(self._adapter_done, name, result, index, total)
                 except Exception as e:
@@ -829,7 +834,9 @@ class ConvertPage(Gtk.Box):
             # Notify the Compare pane
             root = self.get_ancestor(Gtk.Window)
             if root and hasattr(root, "on_convert_complete"):
-                root.on_convert_complete(self._results)
+                root.on_convert_complete(
+                    self._results, input_path=self._results_input_path
+                )
 
     def _add_result_row(self, name, info):
         """Add a result row to the Results group."""

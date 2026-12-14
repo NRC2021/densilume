@@ -472,6 +472,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Export archives the scan you converted, and the first result is ready
+  to export at once** (GitHub #206). Export paired the positive picked
+  in Compare with the last file *scanned* or opened, not the file the
+  Convert pane converted: scan frame A, convert frame B from the Convert
+  pane's chooser, and the archive held A as B's original. In a fresh
+  session it also missed the result Compare selects automatically, and
+  a file picked in Convert's chooser could never be exported. The
+  Convert pane now hands over the file it converted with its results,
+  Export receives Compare's selection from the first conversion on, and
+  without a known original the row reads `Original scan unknown` with
+  the button off, never `Ready to export`.
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
