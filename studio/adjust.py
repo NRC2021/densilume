@@ -90,11 +90,15 @@ _LEVELS_MID_MAX = 10.0
 def _number(value, name, lo, hi):
     """Validate a numeric parameter in [lo, hi]; return it as float.
 
-    Bools are not numbers here; non-finite values are rejected.
+    Bools are not numbers here; non-finite values are rejected, and so
+    is an int too large for a float (a damaged recipe, issue #200).
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a number, got {value!r}")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be between {lo} and {hi}, got {value!r}") from None
     if not math.isfinite(result) or result < lo or result > hi:
         raise ValueError(f"{name} must be between {lo} and {hi}, got {value!r}")
     return result

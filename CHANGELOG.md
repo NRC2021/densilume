@@ -472,6 +472,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A damaged settings file or preset no longer crashes the Edit pane
+  or freezes a render** (GitHub #200). A number too large to handle
+  (for example a 400-digit value from a hand edit or a damaged file)
+  raised an unexpected overflow error instead of a validation error,
+  so opening the file in the Edit pane failed and one such preset
+  stopped the Presets toolbar from being built. It now counts as
+  invalid: the settings file opens with default settings and the note
+  that the saved settings could not be read, and the preset is
+  skipped. A retouch stroke whose radius is below the brush's smallest
+  size (0.5% of the long edge) is now rejected when the file is
+  loaded, instead of rendering for minutes; every stroke the brush can
+  paint is still accepted.
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
