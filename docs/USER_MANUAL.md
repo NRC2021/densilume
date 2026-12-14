@@ -1467,17 +1467,18 @@ leader or the gap between frames.
 5. Click **`Save darktable XMP preset`**. The app copies its
    measured-Dmin base template (`negadoctor_color_base.xmp`, expected
    at `~/.local/opt/densilume/share/xmp/`) to
-   `negadoctor_measured_<timestamp>.xmp` in the same folder, and
-   shows the saved path plus the measured values.
+   `negadoctor_measured_<timestamp>.xmp` in the same folder, with the
+   template's negadoctor Dmin replaced by your measured values (all
+   other negadoctor settings are kept). The file is read back before
+   the pane shows the saved path and the stored values; if the template
+   has no usable negadoctor entry, the pane shows `Save failed: ...`
+   and nothing is written.
 
-**Honest limitation:** the generated preset records your measured Dmin
-in a comment at the top of the file; it does not yet splice the
-numbers into darktable's internal negadoctor parameters. The
-saved-preset label shows how the darktable adapter accepts a custom
-XMP via its `xmp_path` option — used when driving adapters from code
-or scripts, since the Convert pane runs adapters with default options
-(darktable's default is its colour preset). Even so, `Measure Dmin`
-gives you a precise record of your film stock's base density.
+**Using the preset:** the saved-preset label shows how the darktable
+adapter accepts a custom XMP via its `xmp_path` option — used when
+driving adapters from code or scripts, since the Convert pane runs
+adapters with default options (darktable's default is its colour
+preset).
 
 ## Troubleshooting common issues
 
