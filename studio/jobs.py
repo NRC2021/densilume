@@ -606,7 +606,11 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
     ``[busy_result()]`` and scans nothing. The stop
     is honest and checked BETWEEN exposures (a file being written is
     never cut): the results collected so far come back. One
-    exposure's failure is recorded and the rest continue. ``progress``
+    exposure's failure is recorded and the rest continue — so is a
+    job whose output folder cannot be prepared (it cannot be created
+    or read): each of its exposures gets an error record, nothing is
+    scanned for it, and the run goes on with the next job (issue
+    #216). ``progress``
     is called after each exposure as ``progress(done, total, result)``.
 
     Output names NEVER overwrite: a named batch continues after the
@@ -626,46 +630,65 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
         for job in all_jobs:
             out_dir = str(job.output["dir"])
             batch_name = job.output["batch_name"]
+            # A folder that cannot be prepared (drive unplugged, parent
+            # read-only) fails THIS job's exposures only; the run goes
+            # on with the next job (issue #216).
+            job_error = None
             if batch_name:
-                Path(out_dir).mkdir(parents=True, exist_ok=True)
-                # Seed the counter past everything already on disk so
-                # two runs never share an index (issue #103).
-                existing = _existing_batch_index(out_dir, batch_name)
-                if existing > counters.get(batch_name, 0):
-                    counters[batch_name] = existing
+                try:
+                    Path(out_dir).mkdir(parents=True, exist_ok=True)
+                    # Seed the counter past everything already on disk
+                    # so two runs never share an index (issue #103).
+                    existing = _existing_batch_index(out_dir, batch_name)
+                except (OSError, ValueError) as exc:
+                    job_error = f"batch folder not ready: {exc}"
+                else:
+                    if existing > counters.get(batch_name, 0):
+                        counters[batch_name] = existing
             next_index = 1
             for nn, exposure in enumerate(job.exposures, start=1):
                 if stop_check is not None and stop_check():
                     return results
-                if batch_name:
-                    # Named batch (issue #105): one persistent index
-                    # per exposure, reserved at write time.
-                    base_name = batch_base_name(
-                        batch_name, reserve_batch_index(counters, batch_name)
-                    )
+                error = job_error
+                if error is None:
+                    try:
+                        if batch_name:
+                            # Named batch (issue #105): one persistent
+                            # index per exposure, reserved at write time.
+                            base_name = batch_base_name(
+                                batch_name,
+                                reserve_batch_index(counters, batch_name),
+                            )
+                        else:
+                            # Never assume 01 is free: an earlier run
+                            # may own it (issue #103).
+                            next_index = _first_free_exposure_index(
+                                out_dir, job.name, next_index
+                            )
+                            base_name = f"{job.name}_exposure{next_index:02d}"
+                            next_index += 1
+                    except (OSError, ValueError) as exc:
+                        # An unreadable folder fails this exposure,
+                        # never the run (issue #216).
+                        error = f"output name not chosen: {exc}"
+                if error is not None:
+                    result = _exposure_result(error=error)
                 else:
-                    # Never assume 01 is free: an earlier run may own
-                    # it (issue #103).
-                    next_index = _first_free_exposure_index(
-                        out_dir, job.name, next_index
+                    result = _run_exposure(
+                        exposure,
+                        out_dir,
+                        base_name,
+                        {
+                            "depth": job.output["depth"],
+                            "resolution": job.output["resolution"],
+                            "source": job.output["source"],
+                            "film_type": job.output["film_type"],
+                            "index": nn,
+                            "total": len(job.exposures),
+                        },
+                        stop_check,
+                        None,
                     )
-                    base_name = f"{job.name}_exposure{next_index:02d}"
-                    next_index += 1
-                result = _run_exposure(
-                    exposure,
-                    out_dir,
-                    base_name,
-                    {
-                        "depth": job.output["depth"],
-                        "resolution": job.output["resolution"],
-                        "source": job.output["source"],
-                        "film_type": job.output["film_type"],
-                        "index": nn,
-                        "total": len(job.exposures),
-                    },
-                    stop_check,
-                    None,
-                )
                 results.append(result)
                 done += 1
                 if progress is not None:

@@ -1040,11 +1040,15 @@ progress (it finishes honestly)`; screen-reader label `Stop scan
 jobs`) — like `Escape` — lands between exposures: the exposure in
 progress finishes and its files are written. The progress line counts
 `{done} of {total} exposures scanned`, and the summary reports what
-happened: `Scan jobs finished — {ok} of {total} exposures scanned`
-(with `, {failed} failed` added when some failed), `Scan jobs stopped
-— {ok} of {total} exposures scanned` when you stopped it, or `Scan
-jobs failed — {error}`. One exposure's failure is recorded and the
-rest continue. When another scan already owns the scanner, nothing is
+happened: `Scan jobs finished — {ok} of {total} exposures scanned`,
+`Scan jobs stopped — {ok} of {total} exposures scanned` when your Stop
+left exposures unscanned (a Stop pressed during the last exposure
+lets the run finish, so it says `finished`), or `Scan jobs failed —
+{error}`. Either summary adds `, {failed} failed` when some failed.
+One exposure's failure is recorded and the rest continue. A job
+whose output folder cannot be created or read (its drive was
+unplugged, or its parent folder is read-only) counts each of its
+exposures as failed, and the run carries on with the next job. When another scan already owns the scanner, nothing is
 scanned and the summary says `The scanner is busy with another scan`
 — one scanner, one session at a time.
 

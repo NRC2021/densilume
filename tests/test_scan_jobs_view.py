@@ -13,6 +13,10 @@ Layers:
    summary says so), one failing exposure does not stop the rest, and
    a scanner busy with another scan reports the honest sentence from
    ``studio.jobs``. Originals stay byte-identical (byte-compare).
+   ``HonestSummaryTests`` (issue #216) — a job whose batch folder
+   cannot be created fails alone and the summary counts it; the
+   summary says "stopped" only when exposures were skipped, and it
+   always counts the failures.
 
 2. ``WorkerThreadTests`` — the threading rule: ``jobs.run_jobs`` runs
    on a daemon thread and EVERY widget update goes through
@@ -360,6 +364,73 @@ class ScanJobsViewTests(_ScanJobsTestCase):
             jobs.SCANNER_LOCK.release()
         self.assertEqual(view._summary_label.get_text(), jobs.SCANNER_BUSY_ERROR)
         self.assertEqual(self.scan_calls, [])
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class HonestSummaryTests(_ScanJobsTestCase):
+    """Issue #216: the summary counts every exposure and every failure."""
+
+    def test_an_unwritable_batch_folder_does_not_end_the_run(self):
+        blocker = self.tmp / "unplugged"
+        blocker.write_bytes(b"not a folder")
+        view = self.make_view(count=2, dir=str(self.tmp / "one"))
+        self.queue.add(
+            jobs.ScanJob(
+                name="second",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(blocker / "batch"), "batch_name": "roll"},
+            )
+        )
+        self.queue.add(
+            jobs.ScanJob(
+                name="third",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(self.tmp / "three")},
+            )
+        )
+        view.refresh()
+        view._run_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: not view._running))
+
+        self.assertEqual(len(self.scan_calls), 4)
+        self.assertEqual(
+            sorted(path.name for path in (self.tmp / "one").glob("*.tiff")),
+            ["roll_exposure01.tiff", "roll_exposure02.tiff"],
+        )
+        self.assertEqual(
+            sorted(path.name for path in (self.tmp / "three").glob("*.tiff")),
+            ["third_exposure01.tiff", "third_exposure02.tiff"],
+        )
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Scan jobs finished — 4 of 6 exposures scanned, 2 failed",
+        )
+
+    def test_stop_during_the_last_exposure_reports_finished(self):
+        view = self.make_view(count=3)
+        self.fail_on_call = 2
+        self.stop_after_call = 3  # Stop pressed while the last one scans
+        view._run_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: not view._running))
+
+        self.assertEqual(len(self.scan_calls), 3)
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Scan jobs finished — 2 of 3 exposures scanned, 1 failed",
+        )
+
+    def test_a_real_stop_still_counts_the_failures(self):
+        view = self.make_view(count=3)
+        self.fail_on_call = 1
+        self.stop_after_call = 2
+        view._run_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: not view._running))
+
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Scan jobs stopped — 1 of 3 exposures scanned, 1 failed",
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

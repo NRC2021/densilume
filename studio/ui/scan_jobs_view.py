@@ -281,19 +281,16 @@ class ScanJobsView(Gtk.Box):
         else:
             ok = sum(1 for result in results if result.get("ok"))
             failed = sum(1 for result in results if result.get("error"))
-            stopped = self._stop_requested or any(
+            # "Stopped" only when exposures were really skipped: a Stop
+            # pressed during the last exposure lets the run finish
+            # (issue #216). Failures are counted either way.
+            skipped = len(results) < total or any(
                 result.get("stopped") for result in results
             )
-            if stopped:
-                summary = (
-                    f"Scan jobs stopped — {ok} of {total} exposures scanned"
-                )
-            else:
-                summary = (
-                    f"Scan jobs finished — {ok} of {total} exposures scanned"
-                )
-                if failed:
-                    summary += f", {failed} failed"
+            verb = "stopped" if skipped else "finished"
+            summary = f"Scan jobs {verb} — {ok} of {total} exposures scanned"
+            if failed:
+                summary += f", {failed} failed"
         self._summary_label.set_text(summary)
         self._update_controls()
         return GLib.SOURCE_REMOVE

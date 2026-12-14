@@ -11,6 +11,9 @@ here; no test in this file may ever touch a real scanner):
 2. ``JobRunTests`` — ``run_jobs``: N exposures give N files, an honest
    stop after the first exposure gives 1, one failing exposure does
    not stop the rest, and multi-pass scans two passes and merges.
+   ``UnpreparedFolderTests`` (issue #216) — a job whose output folder
+   cannot be created or read fails its own exposures only, and the run
+   goes on with the next job.
    ``NamingTests`` — output names NEVER overwrite (issue #103): two
    runs over the same jobs — batch or plain — write different files
    and leave the first run's byte-identical, and a run alongside an
@@ -357,6 +360,91 @@ class JobRunTests(_JobsTestCase):
             ],
         )
         self.assertIn("multi-pass offset -40", results[0]["summary"])
+
+
+class UnpreparedFolderTests(_JobsTestCase):
+    """Issue #216: a job whose folder cannot be prepared fails alone.
+
+    The folder is blocked by a plain FILE standing where its parent
+    directory should be, so ``mkdir`` fails for every user (root
+    included) without touching permissions.
+    """
+
+    def test_an_unwritable_batch_folder_fails_only_its_own_job(self):
+        blocker = self.tmp / "unplugged"
+        blocker.write_bytes(b"not a folder")
+        bad_dir = blocker / "batch"
+        job_list = [
+            jobs.ScanJob(
+                name="first",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(self.tmp / "one")},
+            ),
+            jobs.ScanJob(
+                name="second",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(bad_dir), "batch_name": "roll"},
+            ),
+            jobs.ScanJob(
+                name="third",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(self.tmp / "three")},
+            ),
+        ]
+        progress = []
+        results = jobs.run_jobs(
+            job_list,
+            progress=lambda done, total, result: progress.append((done, total)),
+        )
+
+        self.assertEqual(
+            [result["ok"] for result in results],
+            [True, True, False, False, True, True],
+        )
+        for result in results[2:4]:
+            self.assertIn("batch folder not ready", result["error"])
+            self.assertEqual(result["files"], [])
+        self.assertEqual(
+            [Path(result["files"][0]).name for result in results if result["ok"]],
+            [
+                "first_exposure01.tiff",
+                "first_exposure02.tiff",
+                "third_exposure01.tiff",
+                "third_exposure02.tiff",
+            ],
+        )
+        # Nothing was scanned for the job that could not be prepared.
+        self.assertEqual(len(self.scan_calls), 4)
+        self.assertFalse(any(str(blocker) in call["path"] for call in self.scan_calls))
+        self.assertEqual(blocker.read_bytes(), b"not a folder")
+        self.assertEqual(progress, [(n, 6) for n in range(1, 7)])
+
+    def test_an_unreadable_plain_folder_fails_the_exposure_not_the_run(self):
+        job_list = [
+            jobs.ScanJob(
+                name="first",
+                exposures=[make_exposure()],
+                output={"dir": str(self.tmp)},
+            ),
+            jobs.ScanJob(
+                name="second",
+                exposures=[make_exposure()],
+                output={"dir": str(self.tmp)},
+            ),
+        ]
+        real_first_free = jobs._first_free_exposure_index
+
+        def first_free(out_dir, job_name, start):
+            if job_name == "first":
+                raise PermissionError(13, "Permission denied", out_dir)
+            return real_first_free(out_dir, job_name, start)
+
+        with mock.patch.object(jobs, "_first_free_exposure_index", first_free):
+            results = jobs.run_jobs(job_list)
+
+        self.assertEqual([result["ok"] for result in results], [False, True])
+        self.assertIn("Permission denied", results[0]["error"])
+        self.assertEqual(len(self.scan_calls), 1)
 
 
 class NamingTests(_JobsTestCase):
