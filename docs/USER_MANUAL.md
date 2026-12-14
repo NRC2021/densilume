@@ -1209,7 +1209,9 @@ store.
 
 `Apply Preset to All Files…` asks which preset to use, then applies it
 to every file open in the pane, saving a new edited copy and sidecar
-for each. The status line counts the work as
+for each. The preset is added to the settings the pane shows for each
+file, unsaved changes included, so each saved copy matches what the
+pane shows afterwards. The status line counts the work as
 `Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
 honestly — the file already running finishes — with `Stopped — {ok} of
 {total} files saved; the file already running finished`. Either
