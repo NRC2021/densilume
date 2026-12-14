@@ -472,6 +472,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Multi-sampling without the filmscan venv is no longer slightly
+  dark** (GitHub #209). The built-in fallback averaged the passes one
+  at a time and rounded down at every step, so the result came out
+  about 0.25 levels darker than the true average at 2 passes and 0.8
+  at 4. It now adds every pass at full precision and rounds once at
+  the end, half to even, which gives exactly the venv path's result
+  for the same aligned passes. The issue's other two points (dust
+  detection at sensitivity 0, grain reduction at strength 0) are
+  still open: fixing them changes what existing saved settings
+  produce, so they wait for a versioning decision. Three tests in
+  `tests/test_hdr.py`.
+
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
