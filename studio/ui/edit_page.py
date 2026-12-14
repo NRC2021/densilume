@@ -477,7 +477,10 @@ class EditPage(Gtk.Box):
                 self._file_list.select_row(row)
             self._update_undo_buttons()
             if doc["base"] is None:
-                # No histogram from the previous file while this one loads.
+                # No picture, adjusted preview or histogram from the
+                # previous file while this one loads (issue #203).
+                self._live.cancel()
+                self._canvas.clear_preview()
                 self._panel.set_source_image(None)
                 self._panel.set_single_band(False)
                 self._start_load(path)
@@ -752,6 +755,10 @@ class EditPage(Gtk.Box):
         if doc is None or self._current != path:
             return False
         if error is not None:
+            # A file that cannot be read leaves the picture area empty,
+            # never showing another file's picture (issue #203).
+            self._live.cancel()
+            self._canvas.clear_preview()
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
