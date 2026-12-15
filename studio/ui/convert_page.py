@@ -25,7 +25,7 @@ from gi.repository import Adw, Gtk, GLib, Gio
 from .. import recipe
 from ..adapters import get_all_adapters
 from ..adapters.recovery import run_with_recovery
-from ..framedetect import detect_frames, extract_frame
+from ..framedetect import claim_frame_path, detect_frames, extract_frame
 from .recovery_options import make_recovery_group
 
 
@@ -78,7 +78,7 @@ class ConvertPage(Gtk.Box):
         self._stop_requested = False  # Escape sets this (issue #8)
 
         # Frames state (issue #5)
-        self._frames_rows = []  # [{"row", "check", "box"}] per detected frame
+        self._frames_rows = []  # [{"row", "check", "box", "number"}] per frame
         self._frame_batch = None  # state dict while a frames batch runs
         self._frames_group = None
         self._detect_row = None
@@ -536,8 +536,10 @@ class ConvertPage(Gtk.Box):
             frame_row.set_activatable(False)
             frame_row.add_prefix(check)
             self._frames_group.add(frame_row)
+            # "number" is the frame's own number, which names its files
+            # whichever frames are ticked (issue #214).
             self._frames_rows.append(
-                {"row": frame_row, "check": check, "box": box}
+                {"row": frame_row, "check": check, "box": box, "number": number}
             )
 
         self._update_frame_counter()
@@ -586,21 +588,41 @@ class ConvertPage(Gtk.Box):
         os.makedirs(frames_dir, exist_ok=True)
 
         # Extract phase: crop every checked frame out of the ORIGINAL
-        # scan (read-only) into <stem>_frames/frame_NN.tif.
+        # scan (read-only) into <stem>_frames/frame_NN.tif, NN being the
+        # frame's own number. A name an earlier run used (the crop or
+        # its _converted folder) is skipped for frame_NN-2.tif, … so
+        # no frame or result is ever overwritten (issue #214).
         total_frames = len(checked)
         extracted = []
         for position, entry in enumerate(checked, start=1):
-            frame_path = os.path.join(frames_dir, f"frame_{position:02d}.tif")
+            number = entry["number"]
             self._progress_label.set_text(
-                f"Extracting frame {position}/{total_frames}…"
+                f"Extracting frame {number} ({position}/{total_frames})…"
             )
-            outcome = extract_frame(self._input_path, entry["box"], frame_path)
-            if outcome.get("success") and outcome.get("path"):
-                extracted.append((position, outcome["path"]))
+            frame_path = None
+            try:
+                frame_path = claim_frame_path(frames_dir, number)
+            except OSError as e:
+                outcome = {"success": False, "error": str(e), "path": None}
             else:
+                outcome = extract_frame(self._input_path, entry["box"], frame_path)
+            if outcome.get("success") and outcome.get("path"):
+                # (frame number, path): the batch labels name the frame.
+                extracted.append((number, outcome["path"]))
+            else:
+                if frame_path is not None:
+                    # Never leave the claimed name behind as an empty or
+                    # half-written frame.
+                    try:
+                        os.remove(frame_path)
+                    except OSError:
+                        pass
+                    stem = Path(frame_path).stem
+                else:
+                    stem = f"frame_{number:02d}"
                 # Skip honestly: the failure becomes a result row.
                 self._add_result_row(
-                    f"frame_{position:02d} · extract",
+                    f"{stem} · extract",
                     {
                         "status": "error",
                         "message": outcome.get("error")
@@ -633,7 +655,6 @@ class ConvertPage(Gtk.Box):
             "launched": 0,
             "reported": 0,
             "succeeded": 0,
-            "frame_count": total_frames,
             "options": self._get_recovery_options(),
         }
         self._frame_launch_next()
@@ -653,7 +674,7 @@ class ConvertPage(Gtk.Box):
         index = batch["next_index"]
         position, frame_path, name, out_dir = batch["items"][index]
         self._progress_label.set_text(
-            f"Frame {position}/{batch['frame_count']} — {name} "
+            f"Frame {position} — {name} "
             f"({index + 1}/{batch['total']})…"
         )
         os.makedirs(out_dir, exist_ok=True)
