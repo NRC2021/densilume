@@ -267,6 +267,7 @@ class QueuePage(Gtk.Box):
         body.append(adapter_frame)
         self._adapter_frame = adapter_frame
         self._adapter_checks = {}
+        self._adapter_rows = {}  # name -> Adw.ActionRow (issue #176)
 
         # --- Recovery options (issue #2) ---
         self._recovery_group, self._get_recovery_options = make_recovery_group()
@@ -713,38 +714,62 @@ class QueuePage(Gtk.Box):
     # --- Convert body: today's behaviour, unchanged ----------------------
 
     def _populate_adapters(self):
-        """Create checkboxes for each available adapter."""
+        """Create one checkbox per converter, in the "checking…" state.
+
+        Availability is not asked here (issue #176): the window checks
+        every converter once per startup on a worker thread and calls
+        ``apply_adapter_availability``. Until then every checkbox is
+        unticked and insensitive.
+        """
         for adapter in get_all_adapters():
             name = adapter.name
-            available = adapter.is_available()
             self._adapters[name] = adapter
 
             check = Gtk.CheckButton()
-            check.set_active(available and name in ("negpy", "darktable"))
-            check.set_sensitive(available)
+            check.set_active(False)
+            check.set_sensitive(False)
             check.set_tooltip_text(adapter.description or name)
 
             row = Adw.ActionRow(
                 title=adapter.description or name,
-                subtitle=name + ("" if available else " (unavailable)"),
+                subtitle=f"{name} (checking…)",
             )
             row.set_activatable(False)
             check.set_valign(Gtk.Align.CENTER)
             row.add_prefix(check)
             self._adapter_frame.add(row)
             self._adapter_checks[name] = check
+            self._adapter_rows[name] = row
             check.connect("toggled", self._on_adapter_toggled)
 
-        # Restore checkbox states (issue #3), guarded against re-saving.
+    def get_adapters(self):
+        """This pane's converter adapters, in row order."""
+        return list(self._adapters.values())
+
+    def apply_adapter_availability(self, availability):
+        """Show which converters can run (issue #176). UI thread only.
+
+        ``availability`` maps adapter name → bool; a name it lacks
+        counts as unavailable. NegPy and darktable are ticked by
+        default when available, then the saved selection (issue #3) is
+        restored, guarded against re-saving.
+        """
         saved = self._settings.get("queue_adapters") if self._settings else None
-        if saved:
-            self._loading = True
-            try:
-                for name, check in self._adapter_checks.items():
-                    if name in saved:
-                        check.set_active(bool(saved[name]))
-            finally:
-                self._loading = False
+        self._loading = True
+        try:
+            for name, check in self._adapter_checks.items():
+                available = bool(availability.get(name, False))
+                self._adapter_rows[name].set_subtitle(
+                    name + ("" if available else " (unavailable)")
+                )
+                check.set_sensitive(available)
+                if saved and name in saved:
+                    check.set_active(bool(saved[name]))
+                else:
+                    check.set_active(available and name in ("negpy", "darktable"))
+        finally:
+            self._loading = False
+        self._update_run_state()
 
     def _on_adapter_toggled(self, check):
         """Persist the queue adapter selection and refresh the run state."""

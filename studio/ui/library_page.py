@@ -216,7 +216,8 @@ class LibraryPage(Gtk.Box):
         # Thumbnail (loaded asynchronously)
         thumb = Gtk.Image()
         thumb.set_size_request(THUMB_WIDTH, THUMB_HEIGHT)
-        thumb.set_icon_name("image-missing-symbolic")
+        # GTK 4 name; GTK 3's set_icon_name does not exist (issue #191).
+        thumb.set_from_icon_name("image-missing-symbolic")
         box.append(thumb)
 
         # Filename label
