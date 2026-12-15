@@ -915,6 +915,22 @@ also contains `<adapter>_manifest.json` recording the exact command,
 tool version, output hashes, stats and warnings — read it when
 something goes wrong.
 
+The checked adapters run **one after another**, in list order; the
+status line shows `Converting with <adapter> (<n>/<total>)…`. It says
+`Done — {passed}/{total} adapters succeeded` only once every adapter
+has finished, and Compare then receives every result. **Stop is
+honest:** `Escape` lands between adapters — the one already running
+finishes, the rest do not start, and the status reads
+`Stopped — {ran}/{total} adapters ran`; Compare receives the results
+of the adapters that ran. If the scan's folder can't be written (a
+read-only mount, another user's folder), nothing runs: the status
+reads `Conversion not started — can't create <folder>: <reason>`, a
+toast says the same, and `Convert` stays clickable.
+`Convert Selected Frames` reports the same problem as
+`Frames not converted — can't create <folder>: <reason>`. An adapter
+whose own folder can't be made gets an error row under "Results", and
+the others still run.
+
 ### Recovery options
 
 The "Recovery" group (Convert and Queue panes) controls failure
