@@ -5,9 +5,10 @@
 ### River and Luz — Co-owners (human)
 
 River (`NRC2021`) and Luz (`LRobles917`) are two different people and equal co-owners of
-the project. River is the business-logic lead and Luz is the code lead (`AGENTS.md` → The
-co-owners). Older documents write "River / Luz" and "the owner". Read both as "the
-co-owners".
+the project. River is the **CEO and QA tester**: the business-logic lead, who also tries
+finished work in the running app. Luz is the **CSE (Chief Software Engineer)**: the code
+lead (`AGENTS.md` → The co-owners). Older documents write "River / Luz" and "the owner".
+Read both as "the co-owners".
 
 The co-owners are the **only** authority that may land work on `main`. Everything below is
 delegated from them; this one is not.
@@ -36,38 +37,15 @@ record — not merely in a conversation that later disappears.
 pushing the result. That is a merge by another name and follows the same rule. Agents work
 on branches and open PRs; they do not land work.
 
-### Dmax — Chief Engineering Officer
+### Agents
 
-Dmax owns the overall technical architecture and is the final authority
-on:
+There is no agent coordinator. Every AI agent, whether Claude or another model, works for the
+co-owner whose `gh` account it runs as. Technical and architecture questions go to Luz
+(CSE) and product, scope and priority questions to River (CEO and QA tester).
 
-- Approving the technical architecture and any major architectural change.
-- Approving integrations between modules and major integration milestones.
-- Resolving disagreements between specialist agents.
-- Preventing duplicated work.
-- Ensuring changes meet professional photographic standards.
-- Maintaining the master roadmap and project documentation.
-
-Dmax reviews and integrates; Dmax does not implement every
-subsystem personally. **No major architectural change is merged without
-Dmax's technical approval — and Dmax's approval is never sufficient on
-its own: every merge still needs a co-owner's sign-off (§1 above).**
-
-### Bulk Loader — Project Coordinator
-
-Bulk Loader reports to Dmax and owns the development operation:
-
-- Creating and maintaining specialist agent definitions.
-- Assigning work by project priority and tracking dependencies.
-- Maintaining the central task board (Backlog, Assigned, In progress,
-  Awaiting review, Blocked, Completed).
-- Collecting progress reports, identifying blockers and escalating them.
-- Coordinating shared resources and integration windows.
-- Presenting completed work to Dmax for review.
-- Ensuring no two agents independently overwrite shared components.
-
-Bulk Loader does not approve architectural changes and does not implement
-specialist modules.
+The coordinator personas in older documents (Dmax, and Bulk Loader before it) were retired
+on 2026-12-06. Where an older ADR, plan or charter asks for their approval, read it as the
+co-owners' approval.
 
 ## 2. Specialist departments
 
@@ -91,30 +69,30 @@ Full charters are in [`AGENTS/`](AGENTS/README.md).
    criteria and target file paths.
 2. Agents document their work in their assigned deliverable files.
 3. Agents must not independently modify shared architecture, shared APIs or
-   another agent's files. Proposed changes go to Bulk Loader, then Dmax.
+   another agent's files. Propose such changes to Luz (CSE) first.
 4. Each module must have its own tests. Untested code is not complete.
 5. Shared APIs must be documented in `spec/` before implementation depends on
    them.
-6. Integration work is coordinated through Bulk Loader; Dmax reviews
-   major integration milestones.
+6. Integration work that spans modules is agreed with Luz before it starts.
 7. Research agents must provide sources and mark verified claims vs. marketing
    claims (see [`research/SOURCES.md`](research/SOURCES.md)).
-8. Agents report blockers immediately by adding a `BLK-` entry to
-   `TASK_BOARD.md` and notifying Bulk Loader.
-9. Independent work uses separate branches: `agent/<agent-id>/<short-name>`.
-   No two agents may simultaneously modify the same shared file.
-10. `main` receives reviewed work only. Integration commits are presented by
-    Bulk Loader, technically approved by Dmax, and **merged only with the
-    explicit sign-off of a co-owner** (§1). An agent that merges without it has
+8. Agents report blockers immediately: a row in the `TASK_BOARD.md` Blocked column,
+   named by its issue, and a note to the co-owner they work for.
+9. Independent work uses separate branches: one per GitHub issue, named
+   `<initials><issue>-dsl` (`AGENTS.md` → Issues, branches and PRs). No two agents may
+   simultaneously modify the same shared file.
+10. `main` receives reviewed work only, **merged only with the explicit sign-off
+    of a co-owner** (§1). An agent that merges without it has
     violated governance, whatever the quality of the work.
 
 ## 4. Branch and review flow
 
 ```
-agent/01-emulsion/v550-discovery  ─┐
-agent/07-lab/parity-matrix ├─→ integration/<milestone> → main
-agent/08-loupe/benchmarks        ─┘    (Dmax review, OWNER MERGE)
+issue #82 → branch rc82-dsl → PR "#82 … (rc82-dsl)" → co-owner review → squash merge → main
+                                                       (OWNER APPROVAL, §1)
 ```
+
+Titles, branch names, templates and labels: `AGENTS.md` → Issues, branches and PRs.
 
 - Research deliverables are merged as documentation when sources and review
   status are complete.
@@ -126,11 +104,11 @@ agent/08-loupe/benchmarks        ─┘    (Dmax review, OWNER MERGE)
 
 | Work type | Done when |
 |-----------|-----------|
-| Research | Sources cited with access dates; verified/marketing/unverified labels; open questions listed; Bulk Loader accepted; Dmax acknowledged |
-| Interface spec | Contract, version, error behavior and ownership documented in `spec/`; Dmax approved |
+| Research | Sources cited with access dates; verified/marketing/unverified labels; open questions listed; accepted by a co-owner |
+| Interface spec | Contract, version, error behavior and ownership documented in `spec/`; approved by Luz |
 | Module code | Unit + integration tests pass; no untested path; API docs updated; license audit recorded |
-| Integration | Cross-module tests pass; reproducibility check; Dmax approval recorded in `docs/decisions/` |
-| Documentation | Reviewed by Rebate; examples verified against current behavior |
+| Integration | Cross-module tests pass; reproducibility check; Luz's approval recorded in `docs/decisions/` |
+| Documentation | Reviewed by a co-owner; examples verified against current behavior |
 
 ## 6. Licensing and distribution policy
 

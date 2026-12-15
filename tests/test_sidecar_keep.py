@@ -124,6 +124,16 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
         self.assertEqual(kept.read_bytes(), data)
         self.assertEqual(self.backup(1).read_text(encoding="utf-8"), "earlier backup")
 
+    def test_a_dangling_symlink_at_a_backup_name_is_skipped(self):
+        # Path.exists() follows the link and called it free, but the
+        # exclusive create rejected it: the save looped forever.
+        _sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
+        os.symlink(self.tmp / "nonexistent", self.backup(1))
+        _written, kept = self.save()
+        self.assertEqual(kept, self.backup(2))
+        self.assertEqual(kept.read_bytes(), data)
+        self.assertTrue(self.backup(1).is_symlink())  # left as it was
+
     def test_save_sidecar_keeps_an_unreadable_file_then_writes(self):
         _sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
         written = recipe_module.save_sidecar(Recipe(ops=[LEVELS]), self.capture)

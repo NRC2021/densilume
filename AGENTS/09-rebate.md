@@ -19,7 +19,7 @@
 ## Definition of done
 
 Docs build/link check passes; examples reproducible; license register complete;
-release notes reviewed by Dmax.
+release notes reviewed by a co-owner.
 
 ## Current assignment
 

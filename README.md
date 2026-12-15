@@ -1,10 +1,9 @@
 # Densilume
 
-**Canonical project name:** Densilume (chosen by Dmax, 2026-11-29)  
+**Canonical project name:** Densilume (ADR-0004, 2026-11-29)  
 **Former project codename:** retired after a name collision with an
 existing package (BLK-003)  
-**Project co-owners (human):** River (business logic) and Luz (code), two people  
-**Chief Engineering Officer & coordinator (agent):** Dmax  
+**Project co-owners (human):** River (CEO and QA tester) and Luz (CSE, Chief Software Engineer), two people  
 **Current phase:** **Implementation** — Densilume Studio (GTK4/libadwaita)  
 **Direction:** [ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md)
 authorizes implementation; the "reuse existing software" principle from
@@ -36,7 +35,7 @@ densilume/
 ├── research/          Assigned research deliverables with sources
 ├── backlog/           Detailed implementation backlog
 ├── spec/              Documented internal interfaces (proposed)
-├── ARCHITECTURE.md    Proposed architecture — awaiting Dmax review
+├── ARCHITECTURE.md    Stale: a Rust design parked by ADR-0003
 ├── GOVERNANCE.md      Authority, coordination rules, definition of done
 ├── ROADMAP.md         Phase plan and exit requirements
 └── TASK_BOARD.md      Central task board
@@ -54,7 +53,7 @@ separate work and is outside this repository.
   through `epkowa` (full-platen TIFF verified), but 16-bit/48-bit capture is
   unavailable here — `epkowa` 16-bit transfer fails, `epsonscan2` has no depth
   control, and `iscan` offers no 48-bit option. Use 8-bit TIFFs for real work.
-- BLK-003 resolved: Dmax approved **Densilume** in ADR-0004.
+- BLK-003 resolved: **Densilume** approved in ADR-0004.
   An authenticated GitHub check is deferred until publishing (NAME-02).
 - BLK-004 resolved: Negative Vibes, minilab, NegPy and darktable `negadoctor`
   were all trialled successfully against the verified 8-bit TIFF. Details in

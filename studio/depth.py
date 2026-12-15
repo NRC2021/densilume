@@ -65,6 +65,11 @@ DEPTH_LABELS = {
     "64-rgba": "64-bit RGBA (16-bit per channel)",
 }
 
+#: Depth ids that need no venv: 8-bit passthrough and PIL 16-bit
+#: grayscale. The Scan pane offers these until the venv probe answers
+#: (issue #176).
+ALWAYS_AVAILABLE_DEPTHS = ("8", "16-gray")
+
 #: Honest note embedded in converted TIFFs and shown in the UI:
 #: the capture itself is 8-bit, deeper outputs are upconverted.
 DEPTH_NOTE = (
@@ -140,7 +145,7 @@ def available_depths() -> tuple:
     available; 48/64-bit TIFF writing needs the filmscan venv and
     honestly drops out of the list when it is absent.
     """
-    depths = ("8", "16-gray")
+    depths = ALWAYS_AVAILABLE_DEPTHS
     if venv_available():
         depths += ("48-rgb", "64-rgba")
     return depths

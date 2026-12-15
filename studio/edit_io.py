@@ -36,7 +36,7 @@ from .recipe import (
     save_sidecar_with_backup,
     source_from_file,
 )
-from .recipe_edit import merge_ops
+from .recipe_edit import merge_transferable_ops
 
 #: Between a source's stem and the output extension.
 EDITED_SUFFIX = "_edited"
@@ -268,7 +268,11 @@ def apply_preset_to_files(
     file's saved settings, merge the preset's ops (decision E4: a
     partial merge adds or replaces, never removes; ``replace_all=True``
     instead REPLACES the whole op set, dropping the ops the preset does
-    not carry) and :func:`save_edit` the result. Each entry is that
+    not carry) and :func:`save_edit` the result. The merge is
+    :func:`studio.recipe_edit.merge_transferable_ops` (decision D4, issue
+    #165): an incoming op in ``NON_TRANSFERABLE_OPS`` (retouch strokes)
+    is never applied, and each file keeps its own, even with
+    ``replace_all``. Each entry is that
     result dict plus ``"path"``; ``progress(index, total, result)`` is
     called after each file with a 1-based ``index``.
 
@@ -285,7 +289,7 @@ def apply_preset_to_files(
             break
         try:
             recipe, _note = open_for_edit(path)
-            merged = merge_ops(recipe, ops, replace_all)
+            merged = merge_transferable_ops(recipe, ops, replace_all)
             result = save_edit(path, merged, render_file)
         except Exception as exc:
             result = {

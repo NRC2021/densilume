@@ -22,6 +22,12 @@ This page keeps Scanner Status, Scan Settings, Output and Start Scan.
 Single-scanner contract: Start Scan, Preview and the preview window's
 Test Scan / Scan Selected Exposures are mutually exclusive.
 
+Scanner detection never runs on the UI thread (issue #176): the window
+runs ``create_scanner_probe()`` and ``create_output_depth_probe()`` on
+worker threads at startup and hands the answers to
+``apply_scanner_result`` and ``apply_output_depths``; ``Refresh`` runs
+the same scanner probe on its own worker thread.
+
 The preview TIFF (``~/.cache/densilume/preview.tiff``) is a
 DISPOSABLE preview, not an original scan; it is rewritten on every
 Preview click. Exposure scans and every pass/merge/adjust/depth
@@ -40,10 +46,9 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Adw, Gtk, GLib, Gio
 
-from .. import acquire, depth
+from .. import acquire, depth, jobs, startup
 from ..acquire import (
     list_scanners,
-    is_scanner_healthy,
     scan_8bit,
     ScannerNotReady,
     AcquisitionError,
@@ -54,6 +59,42 @@ from .preview_window import PreviewWindow
 
 #: Preview-quality choice ids in ComboRow order (issues #46/#54/#55).
 PREVIEW_QUALITY_IDS = ("detailed", "fast", "ultra")
+
+#: Toast when Refresh is clicked while something is scanning (issue #176).
+#: The user manual quotes it verbatim (Scanner status).
+REFRESH_BUSY_TEXT = "The scanner is busy — click Refresh when the scan has finished"
+
+
+def create_scanner_probe():
+    """A blocking scanner probe for a worker thread (issue #176).
+
+    The probe runs ``scanimage -L`` once (through this module's
+    ``list_scanners``) and works out readiness from that one list. The
+    lister is looked up NOW, on the calling thread, so a worker that
+    starts late still uses the function that was current when the
+    probe was made (tests stub it). The probe never touches GTK.
+    """
+    lister = list_scanners
+
+    def probe_scanner():
+        return startup.create_scanner_check_result(lister())
+
+    return probe_scanner
+
+
+def create_output_depth_probe():
+    """A blocking probe for the selectable output depths (issue #176).
+
+    Wraps ``depth.available_depths()``, whose venv probe can take up
+    to 30 s, for a worker thread. Bound now, like
+    ``create_scanner_probe``.
+    """
+    available_depths = depth.available_depths
+
+    def probe_output_depths():
+        return tuple(available_depths())
+
+    return probe_output_depths
 
 
 def _set_accessible_label(widget, label):
@@ -94,6 +135,7 @@ class ScanPage(Gtk.Box):
         self._loading = False  # suppress save-on-restore
         self._scan_result = None
         self._scanner_ready = False  # last known scanner health
+        self._scanner_check_running = False  # a Refresh probe is running
         self._preview_running = False  # a preview scan thread is running
         self._scan_running = False  # a Start Scan thread is running
         self._preview_requested_mm = None  # preview_scan geometry, for reference
@@ -177,8 +219,11 @@ class ScanPage(Gtk.Box):
         # Output bit depth (issue #35). Capture is 8-bit (verified
         # V550/epkowa limit); deeper outputs are upconverted after
         # the scan — the honest note is the row's subtitle.
+        # Until the venv probe answers (issue #176: it runs off the UI
+        # thread), only the depths that need no venv are offered;
+        # apply_output_depths() adds 48/64-bit when it can.
         self._depth_row = Adw.ComboRow(title="Output Bit Depth")
-        self._depth_ids = list(depth.available_depths())
+        self._depth_ids = list(depth.ALWAYS_AVAILABLE_DEPTHS)
         depth_model = Gtk.StringList()
         for depth_id in self._depth_ids:
             depth_model.append(depth.DEPTH_LABELS.get(depth_id, depth_id))
@@ -288,25 +333,31 @@ class ScanPage(Gtk.Box):
         self._progress_bar.set_visible(False)
         self.append(self._progress_bar)
 
-        # Initial device check
-        GLib.idle_add(self._check_scanner)
+        # No device check here (issue #176): ``scanimage -L`` can take
+        # up to 30 s, so the window runs it on a worker thread during
+        # startup and hands the result to apply_scanner_result(). The
+        # status row reads "Checking…" until then.
 
     # --- scanner detection ------------------------------------------------
 
-    def _check_scanner(self):
-        """Check scanner availability and update the status row."""
-        scanners = list_scanners()
-        healthy = is_scanner_healthy()
-        self._scanner_ready = bool(healthy)
+    def apply_scanner_result(self, result):
+        """Show a scanner probe's result (``startup.ScannerCheckResult``).
 
-        if healthy:
-            v550 = [s for s in scanners if "V550" in s.model][0]
-            self._status_row.set_title(f"Epson Perfection V550 — Ready")
-            self._status_row.set_subtitle(f"Device: {v550.device_name}")
-            self._scan_button.set_sensitive(True)
-            self._preview_button.set_sensitive(True)
+        UI thread only. Sets the status row and gates Start Scan and
+        Preview on the scanner being ready. It never turns them back on
+        under a running scan or check (:meth:`is_busy`): the scan's own
+        completion restores them from the recorded readiness.
+        """
+        state = result.get_state()
+        self._scanner_ready = state == startup.SCANNER_READY
+
+        if state == startup.SCANNER_READY:
+            self._status_row.set_title("Epson Perfection V550 — Ready")
+            self._status_row.set_subtitle(f"Device: {result.ready_scanner.device_name}")
+            self._scan_button.set_sensitive(not self.is_busy())
+            self._preview_button.set_sensitive(not self.is_busy())
             self._status_label.set_text("")
-        elif scanners:
+        elif state == startup.SCANNER_NOT_READY:
             self._status_row.set_title("Scanner detected but not ready")
             self._status_row.set_subtitle(
                 "Power-cycle the scanner and wait for a solid green light, "
@@ -321,13 +372,72 @@ class ScanPage(Gtk.Box):
             )
             self._scan_button.set_sensitive(False)
             self._preview_button.set_sensitive(False)
-        return GLib.SOURCE_REMOVE
+
+    def apply_scanner_check_failure(self, message):
+        """Show that the scanner probe raised or timed out. UI thread only."""
+        self._scanner_ready = False
+        self._status_row.set_title("Scanner check failed")
+        self._status_row.set_subtitle(f"{message}. Click Refresh to try again.")
+        self._scan_button.set_sensitive(False)
+        self._preview_button.set_sensitive(False)
+
+    def is_checking_scanner(self):
+        """True while a Refresh probe is running."""
+        return self._scanner_check_running
 
     def _on_refresh(self, button):
-        """Handle the refresh button."""
+        """Check for the scanner again, on a worker thread (issue #176).
+
+        One scanner user at a time. While this pane, the preview window
+        or a Scan Jobs run is scanning, Refresh is refused with a toast
+        and nothing runs. Otherwise the check holds
+        ``jobs.SCANNER_LOCK`` while ``scanimage -L`` runs, and Start
+        Scan and Preview stay off until it answers: with the UI thread
+        free, they could otherwise start a scan alongside the check.
+        """
+        if self._scanner_check_running:
+            return
+        preview_busy = (
+            self._preview_window is not None and self._preview_window.is_busy()
+        )
+        if (
+            self.is_busy()
+            or preview_busy
+            or not jobs.SCANNER_LOCK.acquire(blocking=False)
+        ):
+            _notify(self, REFRESH_BUSY_TEXT)
+            return
+        self._scanner_check_running = True
+        self._refresh_button.set_sensitive(False)
+        self._scan_button.set_sensitive(False)
+        self._preview_button.set_sensitive(False)
         self._status_row.set_title("Checking…")
         self._status_row.set_subtitle("")
-        GLib.idle_add(self._check_scanner)
+        probe = create_scanner_probe()
+
+        def run_probe():
+            result, reason = None, None
+            try:
+                result = probe()
+            except Exception as error:
+                reason = str(error) or type(error).__name__
+            finally:
+                jobs.SCANNER_LOCK.release()
+            GLib.idle_add(self._finish_refresh, result, reason)
+
+        threading.Thread(target=run_probe, name="scanner-refresh", daemon=True).start()
+
+    def _finish_refresh(self, result, failure_reason):
+        """Show a Refresh probe's outcome on the UI thread."""
+        self._scanner_check_running = False
+        self._refresh_button.set_sensitive(True)
+        if result is None:
+            self.apply_scanner_check_failure(
+                startup.describe_failure("Scanner", failure_reason)
+            )
+        else:
+            self.apply_scanner_result(result)
+        return GLib.SOURCE_REMOVE
 
     def _restore_scan_buttons(self):
         """Re-enable scan controls per the last known scanner health."""
@@ -367,6 +477,44 @@ class ScanPage(Gtk.Box):
         if not self._loading and self._settings is not None:
             self._settings.set("preview_quality", quality)
 
+    def apply_output_depths(self, depth_ids):
+        """Offer the depths the venv probe found (issue #176). UI thread only.
+
+        Rebuilds the Output Bit Depth list when it changed, then
+        restores the saved ``depth_index`` (a saved 48/64-bit choice
+        was clamped while only 8/16-bit were offered, but never
+        overwritten). Without settings, the selected depth is kept when
+        it is still offered. Unknown ids are ignored; nothing is saved.
+        """
+        depth_ids = [depth_id for depth_id in depth_ids if depth_id in depth.DEPTH_LABELS]
+        if not depth_ids:
+            depth_ids = list(depth.ALWAYS_AVAILABLE_DEPTHS)
+        if depth_ids == self._depth_ids:
+            return
+        previous_id = getattr(self, "_depth_id", "8")
+        self._loading = True
+        try:
+            self._depth_ids = depth_ids
+            depth_model = Gtk.StringList()
+            for depth_id in depth_ids:
+                depth_model.append(depth.DEPTH_LABELS.get(depth_id, depth_id))
+            self._depth_row.set_model(depth_model)
+            if self._settings is not None:
+                index = self._get_saved_depth_index()
+            elif previous_id in depth_ids:
+                index = depth_ids.index(previous_id)
+            else:
+                index = 0
+            self._depth_row.set_selected(index)
+        finally:
+            self._loading = False
+        self._sync_depth_id()
+
+    def _get_saved_depth_index(self):
+        """The saved ``depth_index``, clamped into the offered list."""
+        depth_index = int(self._settings.get("depth_index", 0) or 0)
+        return min(max(depth_index, 0), len(self._depth_ids) - 1)
+
     def _sync_depth_id(self):
         """Keep ``self._depth_id`` pointing at the selected depth id."""
         index = int(self._depth_row.get_selected())
@@ -388,9 +536,7 @@ class ScanPage(Gtk.Box):
             self._source_row.set_selected(
                 1 if self._settings.get("source_index", 0) == 1 else 0
             )
-            depth_index = int(self._settings.get("depth_index", 0) or 0)
-            depth_index = min(max(depth_index, 0), len(self._depth_ids) - 1)
-            self._depth_row.set_selected(depth_index)
+            self._depth_row.set_selected(self._get_saved_depth_index())
             quality = str(self._settings.get("preview_quality", "detailed"))
             if quality in PREVIEW_QUALITY_IDS:
                 self._quality_row.set_selected(PREVIEW_QUALITY_IDS.index(quality))
@@ -452,6 +598,8 @@ class ScanPage(Gtk.Box):
 
     def _on_scan(self, button):
         """Start the 8-bit scan (plus optional depth conversion)."""
+        if self.is_busy():
+            return  # one scan or scanner check at a time (issue #176)
         # Single-scanner contract: never scan while the preview
         # window's Test Scan / Scan Selected Exposures holds the
         # scanner (issue #55).
@@ -620,8 +768,13 @@ class ScanPage(Gtk.Box):
     # --- preview window (issue #55) --------------------------------------
 
     def is_busy(self):
-        """True while any scan (Start Scan or Preview) is running."""
-        return self._preview_running or self._scan_running
+        """True while Start Scan, Preview or a Refresh scanner check runs.
+
+        The Refresh check counts (issue #176): ``scanimage -L`` is using
+        the scanner until it answers, so the preview window (whose busy
+        provider this is) must not start a scan meanwhile.
+        """
+        return self._preview_running or self._scan_running or self._scanner_check_running
 
     def _scan_config(self):
         """The current scan settings for the preview window (issue #55)."""
@@ -662,7 +815,7 @@ class ScanPage(Gtk.Box):
 
     def _on_preview(self, button):
         """Preview: scan the whole platen into the preview window (Ctrl+P)."""
-        if self._preview_running or self._scan_running:
+        if self.is_busy():
             return
         window = self._get_preview_window()
         if window.is_busy():
