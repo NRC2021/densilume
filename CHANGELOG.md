@@ -473,16 +473,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Multi-sampling without the filmscan venv is no longer slightly
-  dark** (GitHub #209). The built-in fallback averaged the passes one
-  at a time and rounded down at every step, so the result came out
-  about 0.25 levels darker than the true average at 2 passes and 0.8
-  at 4. It now adds every pass at full precision and rounds once at
-  the end, half to even, which gives exactly the venv path's result
-  for the same aligned passes. The issue's other two points (dust
-  detection at sensitivity 0, grain reduction at strength 0) are
-  still open: fixing them changes what existing saved settings
-  produce, so they wait for a versioning decision. Three tests in
-  `tests/test_hdr.py`.
+  dark, and dust detection, grain reduction and film looks at 0
+  change nothing, as promised** (GitHub #209). The built-in fallback
+  averaged the passes one at a time and rounded down at every step,
+  so the result came out about 0.25 levels darker than the true
+  average at 2 passes and 0.8 at 4. It now adds every pass at full
+  precision and rounds once at the end, half to even, which gives
+  exactly the venv path's result for the same aligned passes. Dust
+  and scratch detection at sensitivity 0 still found and repaired a
+  pure-white speck on pure black (a hot pixel, a clipped film
+  border); 0 now finds nothing. Grain reduction and film looks at
+  strength 0 gave an image with transparency back with its
+  transparency, while every other strength drops it; 0 now returns
+  the same kind of image as any other strength. All three are
+  corrected in place in version 1 of the `defect_repair`, `grain` and
+  `film_look` edit steps, which already called 0 "off" (River's
+  decision, 2026-12-14): a step can have only one version, so a
+  version 2 would have stopped every saved recipe that uses one of
+  these steps from loading. A saved recipe at 0 now renders as off.
+  Three tests in `tests/test_hdr.py`, three in `tests/test_adjust.py`,
+  one in `tests/test_filmprofiles.py`, and the edit-step identity
+  test in `tests/test_ops.py` now also runs on a white speck on black
+  and on images with transparency.
 
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
