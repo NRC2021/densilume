@@ -235,7 +235,7 @@ request opens.
 
 | Order | Issue | What it fixes | Blocked by | Notes |
 |---|---|---|---|---|
-| 1 | #158 (bug) | A scan from the Preview window applies only the six original tools, so the file doesn't match the preview. A colour negative comes out unconverted | Nothing, but it rewrites the Preview window's scan path. Step 1b's #198, #234 and #238 and Step 1's #163, #166 and #184 touch it too. River's side starts it once the #211, #213 and #214 pull requests are open, and resolves those overlaps as they land | When it lands, re-check the three reports in Luz's triage comment on #158. Offer `Profile strength` in the Preview window again: #166 hid it as a workaround. River then confirms on the V550 that a scan matches its preview |
+| 1 | #158 (bug) | A scan from the Preview window applies only the six original tools, so the file doesn't match the preview. A colour negative comes out unconverted | Nothing, but it rewrites the Preview window's scan path. Step 1b's #198, #234 and #238 and Step 1's #163, #166 and #184 touch it too. **PR #245** (opened 2026-12-15). River's side resolves those overlaps as they land | When it lands, re-check the three reports in Luz's triage comment on #158. Offer `Profile strength` in the Preview window again: #166 hid it as a workaround. River then confirms on the V550 that a scan matches its preview |
 | 2 | #159 (cheap feature) | Settings saved by a newer version are called that, not "unreadable" | Nothing | It edits the same settings-file code as #173. #174 has merged, so it can start now |
 
 #158 comes before the negative-conversion work for a practical reason. Until it lands,
@@ -401,7 +401,7 @@ No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111,
 | #115 | Light-table Library | Archive and light table | feature | Not started | 4, lane D 2 |
 | #116 | Metadata editing and embedding | Archive and light table | feature | Not started | 4, lane D 4 |
 | #117 | Duplicate detection | Archive and light table | feature | Not started | 4, lane D 3 |
-| #158 | Preview window scans apply only the six legacy tools | Negative conversion | bug | Not started | 2, River's lane 1 |
+| #158 | Preview window scans apply only the six legacy tools | Negative conversion | bug | PR #245 | 2, River's lane 1 |
 | #159 | Tell "saved by a newer version" apart from "corrupt" | — | feature | Not started | 2, River's lane 2 |
 | #165 | Queue's Settings File… copies one file's strokes onto every file | — | bug | Closed 2026-12-09 (PR #175) | 1, row 2 |
 | #172 | Choose the project's name | — | chore | Decision pending | 0 |
