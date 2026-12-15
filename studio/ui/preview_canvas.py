@@ -724,9 +724,12 @@ class PreviewCanvas(Gtk.Widget):
         ``multipass``, and the issue #55 software-adjustment keys
         ``levels`` (black, mid gamma, white), ``profile`` (film stock
         id or None), ``sharpen`` (amount), ``grain`` (strength),
-        ``heal`` (bool), ``heal_sensitivity`` (0..100) and
+        ``heal`` (bool), ``heal_sensitivity`` (0..100),
         ``wb_gains`` ((r, g, b) floats or None — seeded from
-        ``default_wb_gains`` for new exposures).
+        ``default_wb_gains`` for new exposures) and ``extra_ops``
+        (issue #158: the recipe ops those keys cannot hold, such as a
+        curve or per-channel levels — see
+        ``studio.recipe.exposure_extra_ops``; empty for a new exposure).
         """
         px = self._clamp_box(px_box)
         mm = px_to_mm_v2(px, self._dpi[0], self._dpi[1])
@@ -744,6 +747,7 @@ class PreviewCanvas(Gtk.Widget):
             "heal": False,
             "heal_sensitivity": 50,
             "wb_gains": self.default_wb_gains,
+            "extra_ops": [],
         }
 
     def set_exposures(self, exposures):

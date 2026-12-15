@@ -102,29 +102,41 @@ def single_frame_output_pattern(directory, base):
 def adjustment_steps(exposure):
     """Names of the software adjustments ``exposure`` sets, in order.
 
-    Derived from the exposure's edit recipe
-    (``recipe.exposure_to_recipe``, issue #71), so it always matches
+    Derived from the exposure's whole edit recipe
+    (``recipe.exposure_full_recipe``: its six settings, issue #71, plus
+    its ``extra_ops``, issue #158), so it always matches
     :func:`apply_exposure_adjustments`. The order is
     ``ops.CANONICAL_ORDER``: smart heal -> white balance -> film
-    profile -> levels -> grain reduction -> sharpen. ``levels`` counts
-    only when it differs from the identity ``(0, 1.0, 255)``, so an
-    untouched exposure sets NO adjustments and NO ``_adjusted`` file is
-    produced for it. Raises ValueError on invalid settings.
+    profile -> levels -> curves -> grain reduction -> sharpen, and so
+    on. ``levels`` counts only when it differs from the identity
+    ``(0, 1.0, 255)`` or sets R/G/B values, so an untouched exposure
+    sets NO adjustments and NO ``_adjusted`` file is produced for it.
+    Raises ValueError on invalid settings.
     """
-    return ops.step_labels(recipe.exposure_to_recipe(exposure).ops)
+    return ops.step_labels(recipe.exposure_full_recipe(exposure).ops)
 
 
 def apply_exposure_adjustments(image, exposure):
     """Apply an exposure's software adjustments; return (image, steps).
 
-    The exposure becomes an edit recipe (``recipe.exposure_to_recipe``)
-    whose ops run through ``studio.render.render`` (issue #72). One op is
-    rendered at a time here so this legacy scan path keeps its historical
-    rounding between 8-bit steps; new whole-recipe consumers use LUT fusion.
-    Output remains byte-identical to the pre-recipe code
-    (``tests/test_exposure_golden.py``). Each step runs on a NEW image
-    — the input is never mutated or closed (originals are sacred).
-    Order is ``ops.CANONICAL_ORDER``:
+    Every scan path calls this: Scan Selected Exposures (also split
+    into exposures), Test Scan and Scan Jobs. The exposure becomes its
+    whole edit recipe (``recipe.exposure_full_recipe``), rendered by
+    ``studio.render.render`` (issue #72):
+
+    - An exposure with NO ``extra_ops`` (only the six settings below)
+      renders one op at a time, so this legacy scan path keeps its
+      historical rounding between 8-bit steps and stays byte-identical
+      to the pre-recipe code (``tests/test_exposure_golden.py``).
+    - An exposure with ``extra_ops`` (a curve, per-channel levels, …,
+      issue #158) renders its whole recipe at once, exactly as
+      ``render.render_file`` and the Edit pane do, so the scan applies
+      every tool the live preview shows and its sidecar reproduces the
+      file.
+
+    Each step runs on a NEW image — the input is never mutated or
+    closed (originals are sacred). The six settings, in
+    ``ops.CANONICAL_ORDER``:
 
     1. ``adjust.smart_heal`` when ``heal`` (with ``heal_sensitivity``)
     2. ``adjust.apply_white_balance`` when ``wb_gains``
@@ -138,7 +150,9 @@ def apply_exposure_adjustments(image, exposure):
     returned alongside ``[]`` and the caller writes NO file. Invalid
     settings raise ValueError before any step runs.
     """
-    exposure_recipe = recipe.exposure_to_recipe(exposure)
+    exposure_recipe = recipe.exposure_full_recipe(exposure)
+    if exposure.get("extra_ops"):
+        return render.render(image, exposure_recipe)
     current = image
     steps = []
     for op in exposure_recipe.ops:
@@ -150,8 +164,10 @@ def apply_exposure_adjustments(image, exposure):
 def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path, steps):
     """Write the capture's recipe sidecar and the ``_adjusted`` TIFF (issue #74).
 
-    The sidecar ``<capture>.densilume.json`` is a NEW file; the capture
-    is only read (to hash it). It is written when ``steps`` is non-empty,
+    The sidecar ``<capture>.densilume.json`` is a NEW file holding the
+    exposure's whole recipe (``recipe.exposure_full_recipe``, issue
+    #158); the capture is only read (to hash it). It is written when
+    ``steps`` is non-empty,
     or when a sidecar from an earlier capture of the same name exists
     (rewritten so it never describes a previous capture). With steps,
     ``adjusted_path`` is written with an ImageDescription naming the
@@ -163,14 +179,14 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
         return None, None
     sidecar, error = None, None
     try:
-        rec = recipe.exposure_to_recipe(
+        rec = recipe.exposure_full_recipe(
             exposure, source=recipe.source_from_file(capture_path)
         )
         sidecar = recipe.save_sidecar(rec, capture_path)
     except OSError as exc:
         # Unreadable capture or unwritable folder: keep the adjusted
         # file; its description still names the settings' hash.
-        rec = recipe.exposure_to_recipe(exposure)
+        rec = recipe.exposure_full_recipe(exposure)
         error = f"settings not saved: {exc}"
     if steps:
         adjusted_image.save(

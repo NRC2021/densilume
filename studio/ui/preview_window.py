@@ -73,6 +73,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 from PIL import Image
 
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
+from .. import recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
@@ -180,9 +181,10 @@ LIVE_PREVIEW_DESCRIPTION = (
 )
 LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
 
-#: Load Settings from Capture (issue #141): a sidecar whose tools the
-#: exposure dict cannot hold (e.g. retouch strokes) still loads, and
-#: the toast names what was left out rather than claiming it all applied.
+#: Load Settings from Capture (issue #141): a sidecar holding tools that
+#: never travel to another image (retouch strokes, decision D4) still
+#: loads, and the toast names what was left out rather than claiming it
+#: all applied. Every other tool in it loads and scans apply it (#158).
 SETTINGS_LOADED_PARTIAL = (
     "Settings loaded from {name} — not applied in this window: {tools}"
 )
@@ -195,12 +197,6 @@ SETTINGS_SAVED = "Settings saved beside {name}"
 SAVED_KEPT_PART = "kept from the existing settings: {tools}"
 SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
 
-#: Save Settings to Capture also writes the tools drawn in this window's
-#: Adjustments panel that an exposure cannot store (e.g. a curve), so they
-#: reach the Edit pane; the toast says scans from this window do not
-#: apply them (the fused scan seam is PAR-30, #88).
-SAVED_UNAPPLIED_PART = "saved but not applied to scans from this window: {tools}"
-
 #: Save Settings to Capture over a sidecar this build cannot read (e.g.
 #: one written by a newer version, issue #144): the old file is kept
 #: under a new name, never overwritten, and the toast names that file.
@@ -209,15 +205,13 @@ SAVED_UNREADABLE_PART = (
 )
 
 
-def _saved_message(name, kept, unapplied, backup=None):
+def _saved_message(name, kept, backup=None):
     """The Save Settings to Capture toast: the base line plus any parts."""
     parts = [SETTINGS_SAVED.format(name=name)]
     if backup:
         parts.append(SAVED_UNREADABLE_PART.format(backup=backup))
     if kept:
         parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
-    if unapplied:
-        parts.append(SAVED_UNAPPLIED_PART.format(tools=", ".join(unapplied)))
     return " — ".join(parts)
 
 VIEW_LABEL = "View:"
@@ -273,16 +267,16 @@ def _set_accessible_label(widget, label):
         pass
 
 
-#: The six ops an exposure dict can express — exactly the ops
-#: ``recipe.exposure_to_recipe`` writes (issue #141).
-LEGACY_EXPOSURE_OPS = frozenset(
-    ("defect_repair", "neutral", "film_look", "levels", "grain", "sharpen")
-)
+#: The six ops an exposure dict's own keys express — exactly the ops
+#: ``recipe.exposure_to_recipe`` writes (issue #141). The rest of what
+#: the panel shows is kept in the exposure's ``extra_ops`` (issue #158).
+LEGACY_EXPOSURE_OPS = recipe.LEGACY_EXPOSURE_OPS
 
 
 #: How the toasts name per-channel levels values (issue #77): the
-#: exposure dict holds one shared black/mid/white, so R/G/B overrides
-#: on a ``levels`` op are, like a non-legacy op, beyond this window.
+#: exposure's ``levels`` key holds one shared black/mid/white, so R/G/B
+#: overrides on a ``levels`` op are, like a non-legacy op, kept in its
+#: ``extra_ops`` (issue #158).
 PER_CHANNEL_LEVELS_LABEL = "per-channel levels"
 
 
@@ -309,16 +303,15 @@ def _legacy_exposure_recipe(source_recipe):
 
     ``recipe.exposure_settings_from_recipe`` and
     ``recipe.recipe_to_exposure`` raise ValueError for any other op, and
-    the Adjustments panel now carries ops the exposure dict cannot
+    the Adjustments panel carries ops the exposure's six keys cannot
     express (issue #141). Dropping those ops here keeps both helpers
     exact for the ops they do know — a legacy-only recipe behaves
-    exactly as before — while the live preview still renders the whole
-    recipe. Until the fused scan seam lands (PAR-30, #88) a scanned
-    ``_adjusted`` file applies the legacy six only, and no status line
-    claims otherwise.
+    exactly as before. What it drops is the exposure's ``extra_ops``
+    (``recipe.exposure_extra_ops``, issue #158), so the exposure still
+    holds the whole recipe and scans apply all of it.
 
-    A ``levels`` op keeps only its master black/mid/white: the exposure
-    dict has no per-channel values (issue #77).
+    A ``levels`` op keeps only its master black/mid/white: the
+    per-channel values (issue #77) go into ``extra_ops`` too.
     """
     return recipe.Recipe(
         ops=[
@@ -332,10 +325,10 @@ def _legacy_exposure_recipe(source_recipe):
 def _dropped_tool_labels(source_recipe):
     """The step labels of ``source_recipe``'s non-legacy ops, once each, in order.
 
-    These are the tools :func:`_legacy_exposure_recipe` leaves out; the
-    sidecar-load toast names them so it never claims they were applied
-    (issue #141). A ``levels`` op with R/G/B overrides contributes
-    :data:`PER_CHANNEL_LEVELS_LABEL` (issue #77).
+    The toasts use it to name tools: Load Settings from Capture names
+    the tools it left out (issue #141), and Save Settings to Capture the
+    tools it kept from the existing file. A ``levels`` op with R/G/B
+    overrides contributes :data:`PER_CHANNEL_LEVELS_LABEL` (issue #77).
     """
     labels = []
     for op in source_recipe.ops:
@@ -392,37 +385,50 @@ def _sorted_recipe(ops_list, like):
 def _with_panel_ops(new_recipe, panel_recipe):
     """A NEW Recipe: ``new_recipe`` plus what the panel shows beyond it.
 
-    ``new_recipe`` is built from the exposure dict (legacy ops, master
-    levels only); ``panel_recipe`` is what the Adjustments panel shows
-    for the same exposure. The tools the exposure cannot store (e.g. a
+    ``new_recipe`` is built from the exposure's six settings (legacy
+    ops, master levels only); ``panel_recipe`` is what the Adjustments
+    panel shows for the same exposure. The tools beyond the six (e.g. a
     curve) are added, and the panel's per-channel levels overrides go
     onto the ``levels`` op (issue #77), so Save Settings to Capture
-    writes what the window shows (issue #141 review). Source, output
-    and app come from ``new_recipe``.
+    writes what the window shows (issue #141 review). The same merge
+    as ``recipe.exposure_full_recipe`` (issue #158). Source, output and
+    app come from ``new_recipe``.
     """
-    extra = [op for op in panel_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
-    ops_list = _with_overrides(
-        new_recipe.ops, _panel_overrides(panel_recipe), fill_only=False
-    )
-    return _sorted_recipe(ops_list + extra, new_recipe)
+    return recipe.with_extra_ops(new_recipe, recipe.exposure_extra_ops(panel_recipe))
 
 
-def _kept_from_existing(new_recipe, existing_recipe):
-    """``existing_recipe``'s non-legacy ops that ``new_recipe`` lacks, in order.
+def _kept_from_existing(new_recipe, existing_recipe, has_tool):
+    """``existing_recipe``'s ops the window has no tool for, in order.
 
-    An op id ``new_recipe`` already holds (drawn in the panel) wins over
-    the saved one, so it is not kept.
+    ``has_tool(op_id)`` is the Adjustments panel's own answer
+    (``AdjustmentPanel.has_tool``). An op whose tool the panel has is
+    never kept: the window holds that tool's whole state since issue
+    #158, so a tool missing from ``new_recipe`` was removed on purpose
+    (e.g. a curve reset after the scan wrote it to the sidecar). An op
+    id ``new_recipe`` already holds (a passthrough op shown in the
+    panel) wins over the saved one, so it is not kept either.
     """
     present = {op["op"] for op in new_recipe.ops}
     return [
         op
         for op in existing_recipe.ops
-        if op["op"] not in LEGACY_EXPOSURE_OPS and op["op"] not in present
+        if op["op"] not in LEGACY_EXPOSURE_OPS
+        and not has_tool(op["op"])
+        and op["op"] not in present
     ]
 
 
-def _overrides_to_keep(new_recipe, existing_recipe):
-    """The saved per-channel overrides for channels ``new_recipe`` leaves unset."""
+def _overrides_to_keep(new_recipe, existing_recipe, has_tool):
+    """The saved per-channel overrides to keep: only without a Levels tool.
+
+    The panel's Levels tool shows and edits the R/G/B values (issue #77)
+    and the window keeps them since issue #158, so with that tool none
+    is kept: a channel the window leaves on the master was set so on
+    purpose. Without it, the saved overrides are kept for the channels
+    ``new_recipe`` leaves unset.
+    """
+    if has_tool(levels_op.ID):
+        return {}
     current = _panel_overrides(new_recipe)
     return {
         key: value
@@ -431,42 +437,48 @@ def _overrides_to_keep(new_recipe, existing_recipe):
     }
 
 
-def _kept_labels(new_recipe, existing_recipe):
+def _kept_labels(new_recipe, existing_recipe, has_tool):
     """How the save toast names what is kept from the existing sidecar."""
     labels = _dropped_tool_labels(
-        recipe.Recipe(ops=_kept_from_existing(new_recipe, existing_recipe))
+        recipe.Recipe(
+            ops=_kept_from_existing(new_recipe, existing_recipe, has_tool)
+        )
     )
-    if _overrides_to_keep(new_recipe, existing_recipe):
+    if _overrides_to_keep(new_recipe, existing_recipe, has_tool):
         labels.append(PER_CHANNEL_LEVELS_LABEL)
     return labels
 
 
-def _with_kept_ops(new_recipe, existing_recipe):
-    """A NEW Recipe: ``new_recipe`` plus ``existing_recipe``'s non-legacy ops.
+def _with_kept_ops(new_recipe, existing_recipe, has_tool):
+    """A NEW Recipe: ``new_recipe`` plus the saved ops the window has no tool for.
 
-    ``new_recipe`` is built from an exposure dict, so it holds legacy
-    ops only; ``existing_recipe`` is the sidecar about to be replaced.
-    The ops this window cannot express (e.g. Edit-pane retouch strokes)
-    are carried over in :data:`studio.ops.CANONICAL_ORDER`, so Save
-    Settings to Capture never drops them (issue #141). The legacy ops,
-    source and app come from ``new_recipe``; an op id ``new_recipe``
-    already holds is not duplicated (the new one wins). The ``output``
-    block (e.g. an Edit-pane depth choice) comes from
+    ``new_recipe`` is what the window shows (the exposure's settings plus
+    the panel's other tools); ``existing_recipe`` is the sidecar about to
+    be replaced. The ops whose tool the Adjustments panel lacks
+    (``has_tool``, e.g. Edit-pane retouch strokes) are carried over in
+    :data:`studio.ops.CANONICAL_ORDER`, so Save Settings to Capture never
+    drops them (issue #141). Every tool the panel has comes from
+    ``new_recipe`` alone, so one the window removed stays removed
+    (issue #158). Source and app come from ``new_recipe``; an op id
+    ``new_recipe`` already holds is not duplicated (the new one wins).
+    The ``output`` block (e.g. an Edit-pane depth choice) comes from
     ``existing_recipe``: this window has no output controls, so it has
     nothing to replace it with (issue #144).
 
-    Per-channel levels overrides (issue #77) are carried the same way:
-    they go onto ``new_recipe``'s ``levels`` op (whose master values
-    come from the exposure), or onto a master-identity ``levels`` op
-    when it has none, for each channel ``new_recipe`` leaves unset.
+    Per-channel levels overrides (issue #77) follow the same rule: with
+    a Levels tool none is kept. Without one they would go onto
+    ``new_recipe``'s ``levels`` op (whose master values come from the
+    exposure), or onto a master-identity ``levels`` op when it has none,
+    for each channel ``new_recipe`` leaves unset.
     """
     ops_list = _with_overrides(
         new_recipe.ops,
-        _overrides_to_keep(new_recipe, existing_recipe),
+        _overrides_to_keep(new_recipe, existing_recipe, has_tool),
         fill_only=True,
     )
     merged = _sorted_recipe(
-        ops_list + _kept_from_existing(new_recipe, existing_recipe), new_recipe
+        ops_list + _kept_from_existing(new_recipe, existing_recipe, has_tool),
+        new_recipe,
     )
     return recipe.Recipe(
         ops=merged.ops,
@@ -1878,7 +1890,10 @@ class PreviewWindow(Adw.Window):
             else "Scan this exposure to save its settings"
         )
         try:
-            self._adjust_panel.set_recipe(recipe.exposure_to_recipe(exposure))
+            # The whole recipe — the six settings plus extra_ops — so a
+            # curve or per-channel levels survive a reselection, a box
+            # nudge or the end of a scan (issue #158).
+            self._adjust_panel.set_recipe(recipe.exposure_full_recipe(exposure))
         except ValueError as exc:
             self.set_status(f"These adjustment settings are invalid: {exc}")
             self._adjust_panel.set_recipe(recipe.Recipe())
@@ -1990,13 +2005,14 @@ class PreviewWindow(Adw.Window):
     def _on_save_recipe(self, button):
         """Save Settings to Capture (issue #74): a NEW sidecar file.
 
-        The file holds what the window shows: the exposure's settings,
-        plus the tools drawn in the Adjustments panel that an exposure
-        cannot store (e.g. a curve), plus the ops in the capture's
-        existing sidecar this window has no control for (e.g. Edit-pane
-        retouch strokes) unless the panel holds the same tool. The toast
-        names the kept tools and the tools scans from this window do not
-        apply (issue #141).
+        The file holds what the window shows: the exposure's settings and
+        every other tool drawn in the Adjustments panel (e.g. a curve),
+        plus the ops in the capture's existing sidecar this window has no
+        control for (e.g. Edit-pane retouch strokes) unless the panel
+        holds the same tool. A tool the panel has is never brought back
+        from the old file, so a curve or per-channel levels reset after
+        the scan stay reset (issue #158). The toast names the kept tools
+        (issue #141).
         """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
@@ -2004,25 +2020,23 @@ class PreviewWindow(Adw.Window):
             return
         name = Path(capture).name
         kept = []
-        unapplied = []
         backup = None
         try:
             rec = recipe.exposure_to_recipe(
                 exposure, source=recipe.source_from_file(capture)
             )
-            panel = self._adjust_panel.get_recipe()
-            unapplied = _dropped_tool_labels(panel)
-            rec = _with_panel_ops(rec, panel)
+            rec = _with_panel_ops(rec, self._adjust_panel.get_recipe())
             existing = _existing_sidecar_recipe(capture)
             if existing is not None:
-                kept = _kept_labels(rec, existing)
-                rec = _with_kept_ops(rec, existing)
+                has_tool = self._adjust_panel.has_tool
+                kept = _kept_labels(rec, existing, has_tool)
+                rec = _with_kept_ops(rec, existing, has_tool)
             _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
             backup = kept_as.name if kept_as is not None else None
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
-        self._toast(_saved_message(name, kept, unapplied, backup))
+        self._toast(_saved_message(name, kept, backup))
 
     def _on_load_recipe_clicked(self, button):
         """Pick a capture whose saved settings to apply (issue #74)."""
@@ -2052,6 +2066,12 @@ class PreviewWindow(Adw.Window):
     def apply_saved_settings(self, image_path):
         """Apply ``image_path``'s sidecar to the selected exposure.
 
+        Every tool in the sidecar replaces the exposure's settings — the
+        six legacy ones and its ``extra_ops`` (e.g. a curve, issue #158)
+        — so scans apply them. Tools that never travel to another image
+        (``recipe_edit.NON_TRANSFERABLE_OPS``: retouch strokes, decision
+        D4) are left out through ``merge_transferable_ops``, the one
+        merge for a settings file (issue #165), and the toast names them.
         A missing or unreadable sidecar falls back to the default
         settings with a toast; it never raises (issue #74).
         """
@@ -2061,16 +2081,30 @@ class PreviewWindow(Adw.Window):
         name = Path(image_path).name
         loaded = recipe.load_sidecar(image_path)
         try:
-            values = recipe.recipe_to_exposure(
-                _legacy_exposure_recipe(loaded["recipe"])
+            merged = recipe_edit.merge_transferable_ops(
+                recipe.Recipe(ops=list(exposure.get("extra_ops") or ())),
+                loaded["recipe"].ops,
+                replace_all=True,
             )
+            values = recipe.recipe_to_exposure(_legacy_exposure_recipe(merged))
+            extra_ops = recipe.exposure_extra_ops(merged)
         except ValueError as exc:
             loaded = {"status": "corrupt", "message": str(exc)}
             values = dict(recipe.EXPOSURE_DEFAULTS)
+            extra_ops = []
         exposure.update(values)
+        exposure["extra_ops"] = extra_ops
         self._update_exposure_settings()
         if loaded["status"] == "loaded":
-            dropped = _dropped_tool_labels(loaded["recipe"])
+            dropped = _dropped_tool_labels(
+                recipe.Recipe(
+                    ops=[
+                        op
+                        for op in loaded["recipe"].ops
+                        if op["op"] in recipe_edit.NON_TRANSFERABLE_OPS
+                    ]
+                )
+            )
             if dropped:
                 self._toast(
                     SETTINGS_LOADED_PARTIAL.format(name=name, tools=", ".join(dropped))
@@ -2085,14 +2119,22 @@ class PreviewWindow(Adw.Window):
     # --- live preview (issue #73) ----------------------------------------
 
     def _on_adjustments_changed(self, panel):
+        """Write the panel's whole recipe into the selected exposure.
+
+        The six legacy settings go to their own keys and everything else
+        (a curve, per-channel levels, …) to ``extra_ops`` (issue #158),
+        so the exposure holds what the live preview shows and scans
+        apply all of it. A NEW list each time: a Test Scan snapshot
+        (a shallow copy) never sees a later edit.
+        """
         exposure = self._selected_exposure()
         if exposure is None:
             return
+        panel_recipe = panel.get_recipe()
         exposure.update(
-            recipe.exposure_settings_from_recipe(
-                _legacy_exposure_recipe(panel.get_recipe())
-            )
+            recipe.exposure_settings_from_recipe(_legacy_exposure_recipe(panel_recipe))
         )
+        exposure["extra_ops"] = recipe.exposure_extra_ops(panel_recipe)
         self._request_live_preview()
 
     def _on_toolbar_set_recipe(self, new_recipe):

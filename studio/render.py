@@ -12,10 +12,12 @@ result dictionary follows :func:`studio.depth.convert_depth`: failures are
 reported, never raised, and overwriting the source is refused. Deeper render
 outputs belong to PAR-06 and fail honestly in this build.
 
-The preview window's existing exposure path is a compatibility exception:
-it feeds one op at a time through ``render`` so its historically rounded
-8-bit output remains byte-identical to the golden oracle. New multi-op
-consumers get the fused path by calling ``render`` with the whole recipe.
+The scan path (``studio.jobs.apply_exposure_adjustments``) is a
+compatibility exception for an exposure that holds only its six original
+settings: it feeds one op at a time through ``render`` so its historically
+rounded 8-bit output remains byte-identical to the golden oracle. An
+exposure with any other tool (issue #158), and every other multi-op
+consumer, gets the fused path by calling ``render`` with the whole recipe.
 
 Issue: https://github.com/NRC2021/densilume/issues/72
 """
