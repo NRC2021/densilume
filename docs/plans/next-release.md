@@ -1,6 +1,8 @@
 # Next release: the open issues and the order to work them
 
-**Date:** 2026-12-08 (updated 2026-12-09: #173 and #165 closed; #183 added)
+**Date:** 2026-12-08 (updated 2026-12-09: #173 and #165 closed; #183 added. Updated
+2026-12-14: #176 and #191 closed; the 2026-12-10 bug hunt's 26 bugs and two task-board
+issues added in Step 1b)
 **Issue:** [#181](https://github.com/NRC2021/densilume/issues/181)
 **Rule:** the release after 1.1.2 has no number yet. It is cut only when **every open
 GitHub issue is closed** (`CLAUDE.md`).
@@ -19,9 +21,21 @@ Since then, two things changed:
 - A new bug was filed: #183, which stops two scans using the scanner at once. Its draft
   PR #184 is stacked on #178, so it joins Step 1.
 
-That makes **41 issues** in this release. **39 are still open.**
+That made **41 issues** in this release.
 
-This page puts all 41 in the order to work them. A bug found along the way becomes one
+Since 2026-12-09:
+
+- #176 closed on 2026-12-10, when #178 merged. #191 (filed by Luz on 2026-12-10) closed the
+  same day.
+- The 2026-12-10 bug hunt filed **26 bugs**: #193–#197, #199–#216 and #218–#220. Every one
+  has a pull request except #211, #213 and #214, which are being fixed. They are in the new
+  **Step 1b**.
+- Two task-board issues were filed: #185 (PR #186) and #189 (Luz's PR #190). They record the
+  same merged fixes, so one of them should close as a duplicate.
+
+That makes **69 issues** in this release. **66 are still open.**
+
+This page puts all 69 in the order to work them. A bug found along the way becomes one
 more open issue the release needs. Add it to the right step when it is filed.
 
 #181, this page's own issue, is not counted. It closes when this page merges.
@@ -61,12 +75,13 @@ The statuses below are a snapshot. The issues and pull requests are the source o
 | Step | What happens | Issues |
 |---|---|---|
 | 0 | Decisions, no code | 1 (#172), plus starting #110's licence audit |
-| 1 | Land the work already in flight | 14 (2 done) |
+| 1 | Land the work already in flight | 14 (3 done) |
+| 1b | Land the 2026-12-10 bug-hunt fixes | 26 bugs, plus 2 task-board issues |
 | 2 | Follow-up bugs | 4 |
 | 3 | In-house negative conversion | 6 |
 | 4 | The remaining tools, in four parallel lanes | 15 |
 | 5 | Release wrap-up | 1 (#70), plus the release itself |
-| | **Total** | **41** |
+| | **Total** | **69** |
 
 ---
 
@@ -113,11 +128,11 @@ Merge in this order:
 |---|---|---|---|---|---|
 | 1 | #174 | #173 (bug) | Saving over an unreadable settings file no longer hangs on a broken link | **Merged 2026-12-09.** #173 is closed | — |
 | 2 | #175 | #165 (bug) | Retouch strokes and densitometer points stay with the file they belong to | **Merged 2026-12-09.** #165 is closed | — (it merged before #163, so the `neutral.points` follow-up moves to row 9) |
-| 3 | #178 | #176 | A loading overlay while the app starts, instead of a frozen window | Targets `main`, CI green | River's review, and a start-up check with the V550 attached (`needs-scanner`). Land it before #180 starts: #180's scanner check runs with these start-up checks |
-| 3b | #184 | #183 (bug) | Start Scan, Preview and Scan Jobs never use the scanner at the same time | A draft, stacked on #178's branch (`lr176-dsl`) | After #178 merges: retarget it to `main`, mark it ready, and get Luz's approval. `needs-scanner`: River checks it on the V550 |
+| 3 | #178 | #176 | A loading overlay while the app starts, instead of a frozen window | **Merged 2026-12-10.** #176 is closed | — |
+| 3b | #184 | #183 (bug) | Start Scan, Preview and Scan Jobs never use the scanner at the same time | Targets `main`, ready, CI green (2026-12-14). Luz pushed `55a748a` from Luz's own review | Luz's approval. `needs-scanner`: River checks it on the V550 |
 | 4 | #153 | #82 | Global colour balance, saturation and vibrance | Targets `main`, CI green | Luz's approval |
 | 5 | #154 | #85 | Adaptive contrast: shadow lift, highlight roll-off and local contrast | Stacked on #153's branch. CI green. River's product items are done (`a442ea0`) | River's written approval. After #153 merges, retarget it to `main` with `gh api -X PATCH repos/NRC2021/densilume/pulls/154 -f base=main` |
-| 6 | #155 | #88 | In-house colour-negative conversion | Stacked on #154's branch. It conflicts with that branch, and Luz has requested changes | River reviews `94b617b`. After #154 merges, refresh the branch, retarget it to `main` and get Luz's approval. Landing it unblocks #177, #89, #91, #92 and #94 |
+| 6 | #155 | #88 | In-house colour-negative conversion | Stacked on #154's branch. **Luz approved `542255b` on 2026-12-10** | After #154 merges, refresh the branch, retarget it to `main`, check CI, then merge. Landing it unblocks #177, #89, #91, #92 and #94 |
 | 7 | #161 | #83 | Selective colour with an affected-area mask | Targets `main`, CI green | Luz's approval |
 | 8 | #162 | #84 | Colour to grey: black-and-white mix | Stacked on #161's branch. CI green | Retarget it to `main` after #161 merges. Luz's approval |
 | 9 | #163 | #80 | Multiple neutral points and black/white-point pipettes | Targets `main`, CI green | #175 merged first, so this PR must also strip incoming `neutral.points` in `merge_transferable_ops`, keep the target's own points on a whole replace, and add a test next to `MergeTransferableOpsTests`. Then Luz's approval |
@@ -137,6 +152,69 @@ Only the stacks and blockers force an order between rows:
 
 Rows 7–10 can merge alongside rows 4–6 as approvals arrive. When both are ready at once,
 take #155 first. It unblocks five issues, one of them a bug.
+
+## Step 1b: land the 2026-12-10 bug-hunt fixes (26 bugs)
+
+The bug hunt on 2026-12-10 filed 26 bugs. River's side fixed each one on its own
+`rc<issue>-dsl` branch, with a regression test that fails on the old code. Every pull
+request is assigned to Luz with a review requested. No issue here has a `Blocked by`
+line, so the only order comes from shared files.
+
+**Luz reviews** all of them. Each pull request adds a `CHANGELOG.md` entry and a
+`TASK_BOARD.md` row at the same place, so almost every merge leaves the next one with a
+one-line conflict there. River's side resolves those after each merge.
+
+Merge in this order. Inside a group, go top to bottom. The groups can interleave.
+
+**Group 1: standalone.** These share no code with each other or with Steps 1–2. Smallest
+first.
+
+| Order | Pull request | Closes | What it does for the user |
+|---|---|---|---|
+| 1 | #230 | #201 | The Guide's grain step says what its tool does |
+| 2 | #221 | #220 | Library thumbnails always show their own file's picture |
+| 3 | #231 | #204 | Each Presets menu lists the presets that exist |
+| 4 | #226 | #210 | darktable converts scans whose names contain spaces, brackets or quotes. **Also a security fix:** a file name could run shell commands |
+| 5 | #224 | #208 | 16-, 48- and 64-bit outputs keep the scan's dpi |
+| 6 | #217 | #207 | A wrong-typed value in settings.json no longer stops the window opening |
+| 7 | #227 | #199 | Presets with similar names no longer overwrite each other |
+| 8 | #233 | #200 | A damaged settings file or preset no longer crashes the Edit pane or freezes a render |
+| 9 | #235 | #218 | Calibration saves a darktable preset that holds the measured Dmin. River checks it in real darktable |
+| 10 | #223 | #205 | Export keeps a 16-bit positive's depth and never puts an RGB profile on a greyscale one |
+| 11 | #232 | #195 | A raw archive of a Preview-window scan keeps the untouched capture. Luz confirms the refusal when the capture is missing |
+| 12 | #239 | #209 | Multi-sampling, dust detection and grain reduction do what they promise. River chose to correct the `defect_repair` and `grain` v1 ops in place (2026-12-14) |
+
+**Group 2: Scan Jobs (`jobs.py`).**
+
+| Order | Pull request | Closes | What it does for the user |
+|---|---|---|---|
+| 1 | #198 | #193 | Scanning the next strip never overwrites the previous one |
+| 2 | #225 | #215 | Noise reduction works when a folder or file name has a curly bracket |
+| 3 | #234 | #216 | One bad batch folder no longer stops a Scan Jobs run, and the summary reports Stop honestly |
+
+**Group 3: the Convert and Queue panes.**
+
+| Order | Pull request | Closes | What it does for the user |
+|---|---|---|---|
+| 1 | #229 | #219 | File and folder names containing & show in full instead of a blank row. It touches rows in many panes, so it goes first |
+| 2 | #228 | #212 | Converting a scan again keeps the earlier results and shows the new ones |
+| 3 | #236 | #206 | Export archives the scan you converted, and the first result is ready to export |
+| 4 | to come | #214 | Convert Selected Frames names each frame by its own number and never overwrites one |
+| 5 | to come | #211 | Convert runs converters one at a time, says Done only when all finish, and Stop works |
+| 6 | to come | #213 | The Queue carries on past a read-only folder, counts only the current run, and marks failed files |
+
+**Group 4: the Edit pane.**
+
+| Order | Pull request | Closes | What it does for the user |
+|---|---|---|---|
+| 1 | #222 | #194 | A file opens in Edit looking exactly as it does on disk |
+| 2 | #237 | #196 | 16-bit greyscale files open in Edit with their real tones |
+| 3 | #240 | #203 | The Edit pane never shows the previous photo for a file that fails to load |
+| 4 | #241 | #197 | Apply Preset to All Files keeps the unsaved changes the pane shows |
+| 5 | #238 | #202 | A film look at partial strength keeps its strength when saved. River confirms that switching the look keeps the loaded strength |
+
+Group 4 and Step 1's #153, #154, #155 and #166 all edit `edit_page.py`. Whichever lands
+second gets a small conflict there.
 
 ## Step 2: follow-up bugs (4 issues)
 
@@ -158,7 +236,7 @@ request opens.
 
 | Order | Issue | What it fixes | Blocked by | Notes |
 |---|---|---|---|---|
-| 1 | #158 (bug) | A scan from the Preview window applies only the six original tools, so the file doesn't match the preview. A colour negative comes out unconverted | Nothing, but it rewrites the Preview window's scan path, which every Step 1 pull request touches. Start after Step 1 | When it lands, re-check the three reports in Luz's triage comment on #158. Offer `Profile strength` in the Preview window again: #166 hid it as a workaround. River then confirms on the V550 that a scan matches its preview |
+| 1 | #158 (bug) | A scan from the Preview window applies only the six original tools, so the file doesn't match the preview. A colour negative comes out unconverted | Nothing, but it rewrites the Preview window's scan path. Step 1b's #198, #234 and #238 and Step 1's #163, #166 and #184 touch it too. River's side starts it once the #211, #213 and #214 pull requests are open, and resolves those overlaps as they land | When it lands, re-check the three reports in Luz's triage comment on #158. Offer `Profile strength` in the Preview window again: #166 hid it as a workaround. River then confirms on the V550 that a scan matches its preview |
 | 2 | #159 (cheap feature) | Settings saved by a newer version are called that, not "unreadable" | Nothing | It edits the same settings-file code as #173. #174 has merged, so it can start now |
 
 #158 comes before the negative-conversion work for a practical reason. Until it lands,
@@ -289,7 +367,7 @@ flowchart LR
 No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111, #113,
 #116, #117, #158, #159, #172 and #176. #70 waits for all of them.
 
-## Index: all 41 issues (40 open on 2026-12-08, plus #183)
+## Index: all 69 issues (40 open on 2026-12-08, plus #183 and the 28 filed by 2026-12-14)
 
 | Issue | Title | Milestone | Type | Status | Step |
 |---|---|---|---|---|---|
@@ -329,8 +407,36 @@ No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111,
 | #165 | Queue's Settings File… copies one file's strokes onto every file | — | bug | Closed 2026-12-09 (PR #175) | 1, row 2 |
 | #172 | Choose the project's name | — | chore | Decision pending | 0 |
 | #173 | Saving over an unreadable settings file hangs on a broken link | — | bug | Closed 2026-12-09 (PR #174) | 1, row 1 |
-| #176 | Loading overlay while the app starts | — | feature | PR #178 | 1, row 3 |
+| #176 | Loading overlay while the app starts | — | feature | Closed 2026-12-10 (PR #178) | 1, row 3 |
 | #177 | Tools after the negative conversion measure the raw negative | Negative conversion | bug | Not started | 2, Luz's lane 1 |
 | #179 | Pick a selective-colour hue from the picture | Tone and colour | feature | Not started | 3c |
 | #180 | Local contrast's venv check | Tone and colour | bug | Not started | 2, Luz's lane 2 |
-| #183 | Start Scan can run at the same time as a Scan Jobs run | — | bug | Draft PR #184 (stacked on #178) | 1, row 3b |
+| #183 | Start Scan can run at the same time as a Scan Jobs run | — | bug | PR #184 | 1, row 3b |
+| #185 | Task board: record #144, #156, #165 and #173 as completed | — | docs | PR #186 (duplicates #189) | 1b |
+| #189 | Task board: move the merged #144 and #173 fixes to Completed | — | docs | Luz's PR #190 (duplicates #185) | 1b |
+| #193 | Scanning another strip overwrites the previous strip's files | — | bug | PR #198 | 1b, group 2 |
+| #194 | Edit applies saved settings again to a file that already has them | — | bug | PR #222 | 1b, group 4 |
+| #195 | Raw archive of a Preview-window scan keeps the adjusted copy | — | bug | PR #232 | 1b, group 1 |
+| #196 | 16-bit greyscale files open white in Edit | — | bug | PR #237 | 1b, group 4 |
+| #197 | Apply Preset to All Files leaves out unsaved changes | — | bug | PR #241 | 1b, group 4 |
+| #199 | Two presets with similar names overwrite each other | — | bug | PR #227 | 1b, group 1 |
+| #200 | A damaged settings file or preset can crash the Edit pane | — | bug | PR #233 | 1b, group 1 |
+| #201 | The Guide's grain step says to add grain | — | bug | PR #230 | 1b, group 1 |
+| #202 | A film look at partial strength is saved at full strength | — | bug | PR #238 | 1b, group 4 |
+| #203 | The Edit pane keeps showing the previous photo after a failed load | — | bug | PR #240 | 1b, group 4 |
+| #204 | The Edit pane's Presets menu misses presets saved elsewhere | — | bug | PR #231 | 1b, group 1 |
+| #205 | Export cuts a 16-bit positive to 8-bit | — | bug | PR #223 | 1b, group 1 |
+| #206 | Export archives the wrong original scan | — | bug | PR #236 | 1b, group 3 |
+| #207 | One wrong-typed value in settings.json stops the window opening | — | bug | PR #217 | 1b, group 1 |
+| #208 | 16-, 48- and 64-bit output files lose the scan's dpi | — | bug | PR #224 | 1b, group 1 |
+| #209 | Multi-sampling, dust detection and grain reduction at 0 | — | bug | PR #239 | 1b, group 1 |
+| #210 | darktable fails on scans whose names contain spaces or brackets | — | bug | PR #226 | 1b, group 1 |
+| #211 | Convert says Done before every converter finishes | — | bug | Being fixed (`rc211-dsl`) | 1b, group 3 |
+| #212 | Converting a scan again overwrites its earlier results | — | bug | PR #228 | 1b, group 3 |
+| #213 | Queue: a read-only folder hangs the run | — | bug | Being fixed (`rc213-dsl`) | 1b, group 3 |
+| #214 | Convert Selected Frames names frames by tick order | — | bug | Being fixed (`rc214-dsl`) | 1b, group 3 |
+| #215 | Noise reduction fails with a curly bracket in a name | — | bug | PR #225 | 1b, group 2 |
+| #216 | Scan Jobs: one unwritable batch folder stops the run | — | bug | PR #234 | 1b, group 2 |
+| #218 | Calibration's Save darktable XMP preset always fails | — | bug | PR #235 | 1b, group 1 |
+| #219 | A name containing & shows as a blank row | — | bug | PR #229 | 1b, group 3 |
+| #220 | Library thumbnails can show another file's picture | — | bug | PR #221 | 1b, group 1 |
