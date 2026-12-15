@@ -135,6 +135,8 @@ already running always finishes. Keep that "honest stop" wording.
 | `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (#96) |
 | `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (#103) |
 | `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (#103) |
+| `startup.py` | GTK-free startup checks behind the loading overlay: `StartupChecks` runs the scanner, converter and 48/64-bit output probes in parallel on worker threads, reports "started" then one "finished"/"failed" event each, never raises, 45 s deadline (#176) |
+| `ui/loading_overlay.py` | The startup `LoadingOverlay`: dark scrim over the panes, card with `Adw.Spinner` (`Gtk.Spinner` before libadwaita 1.6), heading and status lines; `StudioWindow` shows it until every startup check has reported (#176) |
 | `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (#104) |
 
 ### How adjustments work today (the main limitation for parity)
