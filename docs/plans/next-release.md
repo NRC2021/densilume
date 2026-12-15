@@ -28,8 +28,7 @@ Since 2026-12-09:
 - #176 closed on 2026-12-10, when #178 merged. #191 (filed by Luz on 2026-12-10) closed the
   same day.
 - The 2026-12-10 bug hunt filed **26 bugs**: #193–#197, #199–#216 and #218–#220. Every one
-  has a pull request except #211, #213 and #214, which are being fixed. They are in the new
-  **Step 1b**.
+  has a pull request, listed in the new **Step 1b**.
 - Two task-board issues were filed: #185 (PR #186) and #189 (Luz's PR #190). They record the
   same merged fixes, so one of them should close as a duplicate.
 
@@ -182,7 +181,7 @@ first.
 | 9 | #235 | #218 | Calibration saves a darktable preset that holds the measured Dmin. River checks it in real darktable |
 | 10 | #223 | #205 | Export keeps a 16-bit positive's depth and never puts an RGB profile on a greyscale one |
 | 11 | #232 | #195 | A raw archive of a Preview-window scan keeps the untouched capture. Luz confirms the refusal when the capture is missing |
-| 12 | #239 | #209 | Multi-sampling, dust detection and grain reduction do what they promise. River chose to correct the `defect_repair` and `grain` v1 ops in place (2026-12-14) |
+| 12 | #239 | #209 | Multi-sampling, dust detection, grain reduction and film looks do what they promise. River chose to correct the `defect_repair`, `grain` and `film_look` v1 ops in place (2026-12-14) |
 
 **Group 2: Scan Jobs (`jobs.py`).**
 
@@ -199,9 +198,9 @@ first.
 | 1 | #229 | #219 | File and folder names containing & show in full instead of a blank row. It touches rows in many panes, so it goes first |
 | 2 | #228 | #212 | Converting a scan again keeps the earlier results and shows the new ones |
 | 3 | #236 | #206 | Export archives the scan you converted, and the first result is ready to export |
-| 4 | to come | #214 | Convert Selected Frames names each frame by its own number and never overwrites one |
-| 5 | to come | #211 | Convert runs converters one at a time, says Done only when all finish, and Stop works |
-| 6 | to come | #213 | The Queue carries on past a read-only folder, counts only the current run, and marks failed files |
+| 4 | #244 | #214 | Convert Selected Frames names each frame by its own number and never overwrites one |
+| 5 | #243 | #211 | Convert runs converters one at a time, says Done only when all finish, and Stop works |
+| 6 | #242 | #213 | The Queue carries on past a read-only folder, counts only the current run, and marks failed files |
 
 **Group 4: the Edit pane.**
 
@@ -431,10 +430,10 @@ No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111,
 | #208 | 16-, 48- and 64-bit output files lose the scan's dpi | — | bug | PR #224 | 1b, group 1 |
 | #209 | Multi-sampling, dust detection and grain reduction at 0 | — | bug | PR #239 | 1b, group 1 |
 | #210 | darktable fails on scans whose names contain spaces or brackets | — | bug | PR #226 | 1b, group 1 |
-| #211 | Convert says Done before every converter finishes | — | bug | Being fixed (`rc211-dsl`) | 1b, group 3 |
+| #211 | Convert says Done before every converter finishes | — | bug | PR #243 | 1b, group 3 |
 | #212 | Converting a scan again overwrites its earlier results | — | bug | PR #228 | 1b, group 3 |
-| #213 | Queue: a read-only folder hangs the run | — | bug | Being fixed (`rc213-dsl`) | 1b, group 3 |
-| #214 | Convert Selected Frames names frames by tick order | — | bug | Being fixed (`rc214-dsl`) | 1b, group 3 |
+| #213 | Queue: a read-only folder hangs the run | — | bug | PR #242 | 1b, group 3 |
+| #214 | Convert Selected Frames names frames by tick order | — | bug | PR #244 | 1b, group 3 |
 | #215 | Noise reduction fails with a curly bracket in a name | — | bug | PR #225 | 1b, group 2 |
 | #216 | Scan Jobs: one unwritable batch folder stops the run | — | bug | PR #234 | 1b, group 2 |
 | #218 | Calibration's Save darktable XMP preset always fails | — | bug | PR #235 | 1b, group 1 |
