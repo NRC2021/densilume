@@ -17,7 +17,7 @@
 
 - Owns the film development crate and film-profile research files.
 - Does not implement color-management infrastructure or UI.
-- Consumes the shared types crate; proposes interface changes via `spec/` and Dmax.
+- Consumes the shared types crate; proposes interface changes via `spec/` and the co-owners.
 - Uses only documented inversion parameters; no hidden per-image heuristics
   that break reproducibility.
 

@@ -252,6 +252,23 @@ class EditPageTests(unittest.TestCase):
 
     # --- batch (acceptance 2 at page level) -------------------------------
 
+    def test_apply_preset_to_all_counts_kept_unreadable_settings(self):
+        """Issue #144: the summary counts the unreadable sidecars kept."""
+        from studio import presets
+
+        presets.save_preset(self.preset_dir, "Warm", [LEVELS])
+        self.sidecar_path(self.src).write_text("{not json", encoding="utf-8")
+        self.page.open_files([str(self.src), str(self.src2)])
+        results = self.page.apply_preset_to_all("Warm", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self.assertEqual(
+            self.page._status_label.get_text(),
+            'Preset "Warm": 2 of 2 files saved; 1 settings file(s) this '
+            "version could not read kept",
+        )
+        kept = self.tmp / f"{self.src.name}.densilume.unreadable-1.json"
+        self.assertEqual(kept.read_text(encoding="utf-8"), "{not json")
+
     def test_apply_preset_to_all_saves_every_file(self):
         """A preset over the open files: N results, N renders, N sidecars."""
         from studio import presets
@@ -272,6 +289,46 @@ class EditPageTests(unittest.TestCase):
         # The pane follows the sidecars and keeps it undoable.
         self.assertEqual(self.page.get_current_recipe().ops, [LEVELS])
         self.assertTrue(self.page.undo())
+
+    def test_apply_preset_to_all_keeps_each_files_own_strokes(self):
+        """Issue #165: a preset's strokes land nowhere; pane matches sidecar."""
+        from studio import presets
+        from studio.recipe import Recipe, load_sidecar, save_sidecar
+
+        own = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.05, "hardness": 1.0}
+            ],
+        }
+        other = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
+            ],
+        }
+        # save_preset validates but does not filter: like a hand-written file.
+        presets.save_preset(self.preset_dir, "Hand", [other, LEVELS])
+        save_sidecar(Recipe(ops=[own, GRAIN]), self.src)
+        self.page.open_files([str(self.src), str(self.src2)])
+        results = self.page.apply_preset_to_all("Hand", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        expected = {
+            str(self.src): [own, LEVELS, GRAIN],
+            str(self.src2): [LEVELS],
+        }
+        for source in (self.src, self.src2):
+            with self.subTest(source=source.name):
+                self.assertEqual(
+                    load_sidecar(source)["recipe"].ops, expected[str(source)]
+                )
+                self.assertEqual(
+                    self.page._docs[str(source)]["recipe"].ops,
+                    expected[str(source)],
+                )
+                self.assertEqual(source.read_bytes(), self.bytes_before[source])
 
     def test_apply_preset_to_all_without_files(self):
         """No open files: no batch, and it says so."""

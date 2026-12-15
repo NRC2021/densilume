@@ -120,8 +120,32 @@ to install nothing).
 
 The window opens (about 1200 × 800) with the eight panes in the
 sidebar; Scan is selected. The header-bar menu (top right) has
-**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit). Scan checks for
-the scanner immediately; Convert and Queue detect available adapters.
+**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
+
+#### The loading screen
+
+While the app starts, a dark overlay covers the sidebar and the panes.
+In front of it, a card shows a spinner, the heading `Starting
+Densilume Studio…` and a list of what the app is checking. The three
+checks run at the same time, and each adds a line when it starts and
+another when it finishes:
+
+| Check | While it runs | When it finishes |
+|---|---|---|
+| The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see the Scan pane` or `No scanner detected` |
+| The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
+| 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
+
+A check that goes wrong adds a warning line instead, such as
+`Scanner check failed: no answer after 45 s`, and the app carries on
+without that answer. The overlay disappears once all three checks have
+finished, usually within a few seconds; the slowest case is about 30
+seconds, when the scanner does not answer. Until then the panes and
+the keyboard shortcuts do not respond. The header bar stays usable, so
+you can still close the window.
+
+The checks no longer hold up the window, so the desktop no longer
+reports the app as "not responding" while it starts.
 
 Choices are remembered in `~/.config/densilume/settings.json`,
 written on every change: scan resolution and source (defaults 400 dpi,
@@ -160,7 +184,9 @@ file instead, click `Open in Edit` on the Convert pane's input row
 
 ### Scanner status
 
-"Scanner Status" shows one of three states:
+"Scanner Status" reads `Checking…` while the app looks for the
+scanner (at startup, and after `Refresh`), then shows one of three
+states:
 
 1. **`Epson Perfection V550 — Ready`** (device name beneath) —
    `Start Scan` is enabled.
@@ -169,6 +195,16 @@ file instead, click `Open in Edit` on the Convert pane's input row
    report). Power-cycle, wait for the solid green light, `Refresh`.
 3. **`No scanner detected`** — connect the scanner, power it on,
    click `Refresh`.
+
+If the check itself fails (for example, the scanner does not answer
+in time), the row reads **`Scanner check failed`** and its subtitle
+gives the reason and asks you to click `Refresh`. `Refresh` runs in
+the background: the window keeps responding while it waits, and the
+button is greyed out until the answer arrives. `Start Scan` and
+`Preview` are greyed out too while it checks, so no scan can start
+alongside it. While a scan is running (here, in the preview window or
+in Scan Jobs), `Refresh` leaves the scanner alone and shows
+`The scanner is busy — click Refresh when the scan has finished`.
 
 ### Scan settings
 
@@ -180,7 +216,9 @@ file instead, click `Open in Edit` on the Convert pane's input row
 - **`Output Bit Depth`**: what the OUTPUT file contains — `8-bit RGB
   (no conversion)`, `16-bit grayscale`, `48-bit RGB (16-bit per
   channel)` or `64-bit RGBA (16-bit per channel)` (the 48/64-bit
-  options appear only when the FilmScanKit venv is present). The
+  options appear only when the FilmScanKit venv is present; they are
+  added, and a saved 48/64-bit choice is restored, once the startup
+  check has found it). The
   row's subtitle is the honest contract: `Capture is 8-bit (verified
   V550/epkowa limit); output files are upconverted after the scan.`
   See [Output bit depth](#output-bit-depth) below.
@@ -797,6 +835,15 @@ The `Saved settings` row in the settings group holds the two buttons:
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
+  The saved file keeps the existing settings' output choices (for
+  example a bit depth chosen in the `Edit` pane), since this window
+  has no output controls. When the settings already beside the capture
+  cannot be read by this version (for example they were written by a
+  newer version of Densilume, or edited by hand), they are **kept**,
+  not overwritten — see
+  [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
+  and the confirmation says so:
+  `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
   exposure. `Settings loaded from <name>` confirms it. Saved settings
@@ -811,6 +858,29 @@ The `Saved settings` row in the settings group holds the two buttons:
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
+
+##### Settings files this version cannot read
+
+A settings file can hold a tool, or a newer version of a tool, that
+this version of Densilume does not have — for example one saved by a
+newer version on another computer — or it may have been edited by
+hand. This version cannot read it, so it opens the capture with
+default settings. It never throws that file away (GitHub #144): when
+a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
+`Apply Preset to All Files…` or a scan), the file is kept, byte for
+byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
+(`-1`, or the next free number: an earlier kept file is never
+replaced), and the save's confirmation names the kept file. The old
+file is only replaced once the new settings have been written; if the
+save fails, the old file stays exactly where it was and no kept copy
+is left behind. To go back to the old settings, open
+the capture in the version that wrote them, or rename the kept file
+back to `<capture>.densilume.json`. If the old file cannot be kept
+(for example the folder is read-only), nothing is written and the save
+reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
+the Queue's `Apply Preset` mode) counts the kept files at the end of
+its summary: `; {kept} settings file(s) this version could not read
+kept`.
 
 ### Scanning limitations
 
@@ -965,6 +1035,11 @@ different things:
   the file's entire saved set, dropping the ops the file did not
   carry.
 
+Retouch strokes are the one exception to both: they belong to the
+file they were painted on. Each file keeps its own strokes, and the
+strokes in a preset or settings file are never applied to any file in
+the list.
+
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's
 failure is recorded while the rest continue. The status line counts
@@ -975,7 +1050,10 @@ running finishes, and the summary wording is pinned — every finished
 run reports `Preset "{name}": {ok} of {total} files saved`, while a
 run that stops early reports `Stopped — {ok} of {total} files saved;
 the file already running finished` instead. A stop must say it
-stopped.
+stopped. Either summary ends with `; {kept} settings file(s) this version
+could not read kept` when some files had settings this version could
+not read (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### Queued scan jobs (the job manager)
 
@@ -1097,10 +1175,17 @@ byte-for-byte untouched:
   never overwrites anything.
 - `<name>.tiff.densilume.json` — the settings sidecar (see
   [Saved settings (recipes)](#saved-settings-recipes)), replaced on
-  each save so it always describes the latest settings.
+  each save so it always describes the latest settings. A settings
+  file this version could not read is kept, not replaced (see
+  [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 A clean save toasts `Saved {render_name} and its settings`; anything
-that goes wrong is reported as `Could not save: {message}`.
+that goes wrong is reported as `Could not save: {message}`. A save
+that succeeded with something to tell you adds it after a dash:
+`Saved {render_name} and its settings — {message}`. The message is,
+for example, `the settings file this version could not read was kept
+as <file>`, or the note that a deeper render was not available and
+the 8-bit file was written instead.
 
 ### Undo and redo
 
@@ -1137,8 +1222,10 @@ One drag paints one stroke, and one stroke is exactly one undo step:
 Each stroke is stored as fractions of the image rather than pixels, so
 it stays where you put it at any zoom and the saved copy renders it
 exactly as previewed. Strokes are file-specific — they never travel
-with `Copy Settings`, `Paste Settings` or a preset (see [Copy, paste
-and presets](#copy-paste-and-presets)) — and switching to another
+with `Copy Settings`, `Paste Settings`, a preset or the Queue's
+`Settings File…` (see [Copy, paste
+and presets](#copy-paste-and-presets)), and none of those ever
+removes or replaces a file's own strokes — and switching to another
 file resets the brush and its markers. The original file is never
 modified: a stroke is applied when `Save Edited Copy` writes its new
 files.
@@ -1172,7 +1259,10 @@ to every file open in the pane, saving a new edited copy and sidecar
 for each. The status line counts the work as
 `Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
 honestly — the file already running finishes — with `Stopped — {ok} of
-{total} files saved; the file already running finished`.
+{total} files saved; the file already running finished`. Either
+summary ends with `; {kept} settings file(s) this version could not
+read kept` when some files had settings this version could not read
+(see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### The guided workflow (`Guide`)
 

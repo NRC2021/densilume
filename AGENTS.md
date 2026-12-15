@@ -16,10 +16,9 @@
 
 | Role | Who | Authority |
 |---|---|---|
-| **River** (`NRC2021`) | Co-owner (human) | Ultimate authority, shared with Luz. The repository lives under River's GitHub account. Business-logic lead |
-| **Luz** (`LRobles917`) | Co-owner (human) | Ultimate authority, shared with River. Code lead |
-| **Dmax** | Project agent (AI coordinator) | Day-to-day implementation, task board, review, merges. Writes commits, but **every commit is authored by a human co-owner** — see Git conventions |
-| **Specialist agents** | Subagents | Research, testing, specific deliverables |
+| **River** (`NRC2021`) | Co-owner (human): **CEO and QA tester** | Ultimate authority, shared with Luz. The repository lives under River's GitHub account. Business-logic lead; tries finished work in the running app |
+| **Luz** (`LRobles917`) | Co-owner (human): **CSE (Chief Software Engineer)** | Ultimate authority, shared with River. Code lead |
+| **AI agents** | Claude or another model, working for the co-owner whose `gh` account they run as | Implementation, tests, task board, PRs. **Every commit is authored by that human co-owner** (see Git conventions); no agent merges without a co-owner's approval (see Merge policy) |
 
 ### The co-owners
 
@@ -28,20 +27,23 @@ River and Luz are **two different people** and **equal co-owners**. Older docume
 can authorize work, answer a question or approve a merge (see Merge policy). Their
 strengths differ, so send a question to the person best placed to answer it:
 
-- **River is the business-logic lead.** Ask River about product behaviour and scope: what a
-  feature should do, who it is for, how a workflow should feel, priorities and trade-offs,
-  and whether a result is right for a photographer.
-- **Luz is the code lead.** Ask Luz about how things are built: architecture, module
-  boundaries, the op registry and recipe schema, test strategy, tooling, CI, and code-level
-  trade-offs.
+- **River is the CEO and QA tester.** As CEO, River leads the business logic. Ask River
+  about product behaviour and scope: what a feature should do, who it is for, how a
+  workflow should feel, priorities and trade-offs, and whether a result is right for a
+  photographer. As QA tester, River tries finished work in the running app, on the real
+  scanner and real film. Whatever a PR could not verify by hand goes in its "Not verified"
+  note, so River's QA pass knows what to check.
+- **Luz is the CSE (Chief Software Engineer).** Luz leads the code. Ask Luz about how
+  things are built: architecture, module boundaries, the op registry and recipe schema,
+  test strategy, tooling, CI, and code-level trade-offs.
 
 When a question spans both (a feature whose behaviour and design are both open), say so
 and address both. Nobody is limited to their area: this guidance only tells you where to
 ask first. It does not limit what either co-owner may decide.
 
-Role charters live in `AGENTS/`: `AGENTS/dmax.md` (Dmax),
-`AGENTS/bulk-loader.md` (Bulk Loader — retired coordinator persona), and
-the specialist charters `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,
+There is no agent coordinator persona. Dmax and Bulk Loader, named in older documents,
+were retired on 2026-12-06; where an older document asks for their approval, read it as
+the co-owners'. The specialist charters, dormant under ADR-0003, are `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,
 `AGENTS/03-chroma.md`, `AGENTS/04-fixer.md`, `AGENTS/05-sleeve.md`,
 `AGENTS/06-platen.md`, `AGENTS/07-lab.md`, `AGENTS/08-loupe.md`,
 `AGENTS/09-rebate.md`.
@@ -270,7 +272,9 @@ the GUI to defaults.
   meaningful, and omit it when it cannot be determined — do not invent
   one. The trailers are informational; the author is always a human
   co-owner.
-- Message format: `type: description` (feat, docs, fix, refactor, test)
+- Message format: `<what it does> (<branch>)`, e.g.
+  `Global colour balance, saturation and vibrance (rc82-dsl)`. No `feat:`-style prefix:
+  the type lives in the `type:` label. See Issues, branches and PRs below.
 - Always commit with `PATH="$HOME/.local/bin:$PATH" git ...`
 - GitHub auth (since #13): the default `gh` token — the fine-grained PAT
   in the keyring — covers all issue/PR operations (Issues, Pull
@@ -279,6 +283,100 @@ the GUI to defaults.
   helper (`gh auth setup-git`). If an operation 403s, do not work around
   it with another token — report it; the token's repository permissions
   need adjusting (see `docs/plans/issue-13-pat-scope-widening.md`).
+
+## Issues, branches and PRs (binding)
+
+Each piece of work has **one name: its GitHub issue number**. An issue and the PR that
+closes it both start with that number, so either one leads you to the other.
+
+- **No other IDs.** Don't put PAR-xx codes, the milestone codes (M0–M6) or the older board
+  IDs (OFR-, BLK-, ADJ-, KBD-, …) in new issue titles, PR titles, branches or commits;
+  write `#82`. The PAR-xx → issue table in `docs/plans/silverfast-parity.md` is the one place
+  the old codes are kept, for reading older history. The GitHub milestones stay; they
+  group issues and are not names for them.
+- **Issue first.** Planning starts with the issues: check the open ones and create an
+  issue for every work item that lacks one, before any branch or worktree exists. The
+  issue number names the branch, the PR and the commit.
+- **Issue title: `#<issue> <short title>`**, e.g.
+  `#82 Global colour balance, saturation and vibrance`. GitHub assigns the number on
+  creation, so create the issue, then rename it:
+
+  ```bash
+  gh api -X PATCH repos/NRC2021/densilume/issues/<n> -f title="#<n> <short title>"
+  ```
+
+  This REST call also renames a PR (a PR is an issue to this endpoint). It works on every
+  `gh`; `gh pr edit` fails on the project host's `gh` 2.46 (see Review assignment).
+- **Branch: `<initials><issue>-dsl`**, one per issue, each worked in its own worktree. The
+  initials are those of the co-owner `gh` runs as (`gh api user --jq .login`):
+
+  | Co-owner | Initials | Example branch |
+  |---|---|---|
+  | Luz (`LRobles917`) | `lr` | `lr82-dsl` |
+  | River (`NRC2021`) | `rc` | `rc82-dsl` |
+
+  Branches opened before 2026-12-06 (`feat/issue-N-slug`, `fix/issue-N-slug`,
+  `docs/<slug>`) keep their names until they merge; don't rename them under an open PR.
+  Their PR titles still use the new tag, from the PR author's initials: PR #153 on
+  `feat/issue-82-global-colour` is titled `#82 … (rc82-dsl)`.
+- **PR title: `#<issue> <what it does for the user> (<branch>)`**, e.g.
+  `#82 Global colour balance, saturation and vibrance (rc82-dsl)`. The body starts with its
+  `# Type:` line, then `Closes #<issue>`.
+- **Squash commit subject: the PR title without the leading `#<issue> `**, e.g.
+  `Global colour balance, saturation and vibrance (rc82-dsl)`. The repository allows only
+  squash merging, and GitHub would otherwise copy the PR title as it stands. A subject
+  that starts with `#` gets dropped by git as a comment whenever the message is edited in
+  an editor. Whoever merges (with recorded approval, see Merge policy) sets it:
+
+  ```bash
+  gh pr merge <N> --squash --subject "Global colour balance, saturation and vibrance (rc82-dsl)"
+  ```
+
+  In the web UI, edit the commit-subject box before confirming. Commits on the branch use
+  the same `<what it does> (<branch>)` form.
+- **Bodies follow the templates.** Issues use the template for their type in
+  `.github/ISSUE_TEMPLATE/` (`bug.md`, `feature.md`, `performance.md`, `docs.md`,
+  `chore.md`). PRs use `.github/pull_request_template.md`. All share the same sections:
+
+  1. `# Type: <type>`, then `Closes #<issue>` (PR), or `Part of #<n> · Blocked by #<n>, …`
+     (issue, when it applies).
+  2. `## What this does for the user`: plain language for someone who never reads the
+     code. No file names, no op ids.
+  3. `## Changes`: one line per change, starting with its kind (**Add/Added**,
+     **Fix/Fixed**, **Change/Changed**, **Remove/Removed**, **Docs**).
+  4. `### Assumptions Made`: numbered. Every decision someone could have made differently,
+     or "None.".
+  5. `## Tests`: in an issue, the acceptance criteria as checkboxes. In a PR, one line
+     per test added, naming the test that proves each criterion.
+
+  A PR ticks two assertions: the code was reviewed and is as airtight as it can be within
+  the issue's scope (say how), and the full suite, `scripts/lint.sh` and CI passed (give
+  the counts). It ends with a "Not verified" note for anything only a hands-on check could
+  confirm. `gh issue create --body` and `gh pr create --body` skip the templates, so write
+  the body from the template, pass it with `--body-file`, and delete the comments.
+- **Exactly one `type:` label** on each issue and each PR, matching its `# Type:` line. The
+  web "New issue" page applies it through the template; from the CLI, pass
+  `--label "type: <type>"`.
+
+  | Label | Use it for |
+  |---|---|
+  | `type: bug` | Something that should work doesn't |
+  | `type: feature` | A new or changed capability for the photographer, including SilverFast parity items |
+  | `type: performance` | Speed, memory or responsiveness: slider lag, render or save time, long batches |
+  | `type: docs` | Manual, guides, plans, ADRs, README, `CLAUDE.md` or `AGENTS.md` only; no behaviour change |
+  | `type: chore` | Tests, tooling, CI, repo process or refactoring; nothing changes in the app |
+
+  Topic labels go on top of the type label, never instead of it: `silverfast-parity`,
+  `color-management`, `UX`, `robustness`, `testing`, `infrastructure`, `packaging`,
+  `legal`, `needs-scanner` (acceptance needs the real V550), `needs-decision` (an open
+  co-owner decision is recorded in the issue), `no-dependencies` (blocked by nothing) and
+  `status: active` (mirrors the `TASK_BOARD.md` In progress column).
+- **Blocked by.** An issue that can't start until others close lists them on its
+  `Blocked by` line *and* as GitHub "blocked by" links. Pick an issue up only when every
+  issue it is blocked by is closed.
+- **Done.** An issue's acceptance criteria are the checkboxes in its `## Tests` section.
+  Don't close an issue without a passing test. After the merge, update `TASK_BOARD.md`
+  and `CHANGELOG.md`.
 
 ## Merge policy (binding — read before opening or merging a PR)
 
@@ -349,9 +447,9 @@ the merge policy above.
 
 ## GitHub Issues (for future agents)
 
-Issues are created on GitHub and should be turned into PRs by future
-agents. Each Issue is a self-contained task with clear acceptance
-criteria. Do not close an Issue without a passing test.
+Issues are created on GitHub and turned into PRs by agents. Each issue is a self-contained
+task: what it does for the user, the changes, and its acceptance criteria in `## Tests`.
+How to title, branch, label and write them: Issues, branches and PRs above.
 
 ## What to do first as a new agent
 

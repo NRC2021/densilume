@@ -218,21 +218,28 @@ class ConvertPage(Gtk.Box):
         results_frame.add(self._results_empty_row)
 
     def _populate_adapters(self):
-        """Discover available adapters and create checkbox rows."""
+        """Create one checkbox row per converter, in the "checking…" state.
+
+        Whether a converter can run is NOT asked here (issue #176):
+        ``is_available()`` can start a subprocess (``minilab --version``
+        waits up to 30 s), so the window asks once per startup on a
+        worker thread and hands the answer to
+        ``apply_adapter_availability``. Until then every row is
+        unticked and insensitive.
+        """
         for adapter in get_all_adapters():
             name = adapter.name
-            available = adapter.is_available()
             self._adapters[name] = adapter
 
             check = Gtk.CheckButton()
-            check.set_active(available)
-            check.set_sensitive(available)
+            check.set_active(False)
+            check.set_sensitive(False)
             check.set_tooltip_text(adapter.description or name)
             check.connect("toggled", self._on_adapter_toggled)
 
             row = Adw.ActionRow(
                 title=adapter.description or name,
-                subtitle=name + ("" if available else " (unavailable)"),
+                subtitle=f"{name} (checking…)",
             )
             row.set_activatable(False)
             row.add_prefix(check)
@@ -240,20 +247,37 @@ class ConvertPage(Gtk.Box):
             self._adapter_rows[name] = {
                 "row": row,
                 "check": check,
-                "available": available,
+                "available": False,
             }
 
-        # Restore checkbox states (issue #3). The _loading guard keeps the
-        # programmatic set_active() calls from counting as user changes.
+    def get_adapters(self):
+        """This pane's converter adapters, in row order."""
+        return list(self._adapters.values())
+
+    def apply_adapter_availability(self, availability):
+        """Show which converters can run (issue #176). UI thread only.
+
+        ``availability`` maps adapter name → bool; a name it lacks
+        counts as unavailable. Available converters are ticked, then
+        the saved selection (issue #3) is restored for them. The
+        ``_loading`` guard keeps these programmatic changes from being
+        saved as user changes.
+        """
         saved = self._settings.get("adapters") if self._settings else None
-        if saved:
-            self._loading = True
-            try:
-                for name, info in self._adapter_rows.items():
-                    if name in saved and info["available"]:
-                        info["check"].set_active(bool(saved[name]))
-            finally:
-                self._loading = False
+        self._loading = True
+        try:
+            for name, info in self._adapter_rows.items():
+                available = bool(availability.get(name, False))
+                info["available"] = available
+                info["row"].set_subtitle(name + ("" if available else " (unavailable)"))
+                info["check"].set_sensitive(available)
+                if available and saved and name in saved:
+                    info["check"].set_active(bool(saved[name]))
+                else:
+                    info["check"].set_active(available)
+        finally:
+            self._loading = False
+        self._update_convert_state()
 
     def set_input_path(self, path):
         """Set the input file path (called from the Scan pane)."""

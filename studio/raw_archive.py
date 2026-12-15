@@ -442,6 +442,7 @@ def attach_to_edit_page(page) -> None:
                     "ok": False,
                     "render": None,
                     "sidecar": None,
+                    "backup": None,
                     "message": f"archive save needs a Recipe, got {recipe!r}",
                 }
             render_name = None
@@ -461,6 +462,7 @@ def attach_to_edit_page(page) -> None:
                         "ok": False,
                         "render": None,
                         "sidecar": None,
+                        "backup": None,
                         "message": message,
                     }
                 render_name = str(out)
@@ -478,6 +480,7 @@ def attach_to_edit_page(page) -> None:
                     "ok": True,
                     "render": render_name,
                     "sidecar": str(sidecar),
+                    "backup": None,
                     "message": str(note) if note else "",
                 }
             except Exception as exc:
@@ -485,6 +488,7 @@ def attach_to_edit_page(page) -> None:
                     "ok": False,
                     "render": render_name,
                     "sidecar": None,
+                    "backup": None,
                     "message": str(exc) or repr(exc),
                 }
 

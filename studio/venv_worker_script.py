@@ -14,6 +14,13 @@ Operations:
   render  -> apply one/three 256-entry float LUTs to an 8-bit TIFF and write
              16-bit grayscale (depth="16") or RGB (depth="48").
 
+``render`` at depth "16" takes an optional ``grey_output`` flag. With it the
+input is RGB and three tables are sent: each channel gets its own table and
+the result is converted to grey only at the end, with the ITU-R 601 weights
+Pillow's ``convert("L")`` uses. That is what "16-gray" means in
+``studio/depth.py`` (an RGB render, then grey), so a per-channel recipe such
+as white balance is not reduced to one channel's table (issue #156).
+
 ``render`` takes an optional ``spatial`` object. When present it runs before
 the LUT lookup and is the only way this worker can produce more distinct
 levels than its source: a pure per-channel lookup maps N distinct input
@@ -31,6 +38,9 @@ import json
 import sys
 
 PROTOCOL = 1
+
+#: ITU-R 601 luma weights, as Pillow's ``convert("L")`` applies them.
+_GREY_WEIGHTS = (0.299, 0.587, 0.114)
 
 
 def _box_blur(pixels, numpy, radius):
@@ -76,7 +86,15 @@ def _render(request, numpy, tifffile):
     if not isinstance(description, str) or "Capture is 8-bit" not in description:
         raise ValueError("worker output description must state that capture is 8-bit")
 
-    channels = 1 if depth == "16" else 3
+    grey_output = request.get("grey_output", False)
+    if not isinstance(grey_output, bool):
+        raise ValueError(f"worker grey_output must be true or false, got {grey_output!r}")
+    if grey_output and depth != "16":
+        raise ValueError("worker grey_output is only valid at depth '16'")
+
+    # ``channels`` is what the input and the tables carry; with grey_output a
+    # three-channel render is reduced to one channel after the lookup.
+    channels = 1 if depth == "16" and not grey_output else 3
     tables = numpy.asarray(luts, dtype=numpy.float64)
     if tables.shape != (channels, 256):
         raise ValueError(
@@ -126,6 +144,14 @@ def _render(request, numpy, tifffile):
             [_sample(tables[channel], sample[..., channel]) for channel in range(3)],
             axis=-1,
         )
+    if grey_output:
+        # Grey last, as depth.py's "16-gray" does after an 8-bit render. The
+        # channels are clipped first, exactly as an 8-bit RGB write would.
+        clipped = numpy.clip(mapped, 0.0, 255.0)
+        mapped = sum(
+            weight * clipped[..., channel]
+            for channel, weight in enumerate(_GREY_WEIGHTS)
+        )
     widened = numpy.rint(numpy.clip(mapped, 0.0, 255.0) * 257.0).astype(
         numpy.uint16
     )
@@ -134,7 +160,7 @@ def _render(request, numpy, tifffile):
     # it happens to pick, which can hide the honest capture note. The shape is
     # already carried by the standard tags, so nothing is lost.
     tifffile.imwrite(target, widened, description=description, shaped=False)
-    return {"bits_per_sample": 16 if channels == 1 else [16, 16, 16]}
+    return {"bits_per_sample": 16 if depth == "16" else [16, 16, 16]}
 
 
 def _handle(request, numpy, tifffile):
