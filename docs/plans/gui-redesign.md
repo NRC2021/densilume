@@ -61,9 +61,9 @@ The new structure (D1):
 | Today's control | New home | Notes |
 |---|---|---|
 | Separate window "Preview — Densilume Studio", title bar absent | Removed | No separate window; preview lives in Capture's canvas (D-boot). |
-| Tool: Draw / Pan / Pick | Capture › canvas toolbar | Unchanged labels. |
-| Pick readout "—" and RGB/mm position | Capture › canvas status line | Unchanged. |
-| Use as white balance | Capture › canvas toolbar (Pick tool) | Unchanged. |
+| Tool: Draw / Pan / Pick Color | Capture › canvas toolbar | Unchanged labels. |
+| Pick Color readout "—" and RGB/mm position | Capture › canvas status line | Unchanged. |
+| Use as white balance | Capture › canvas toolbar (Pick Color tool) | Unchanged. |
 | Zoom out, Zoom in, Fit, 100% | Capture › canvas toolbar | Unchanged. |
 | View: Before / After | Capture › canvas toolbar | Unchanged. |
 | Detect Frames button | Capture › canvas header / Frames section | Unchanged (no new scan). |
@@ -325,6 +325,7 @@ messages with placeholders are listed with their template text.
 - `Open Files…`
 - `Open a TIFF to edit it. The original file is never changed.`
 - `Out`
+- `Pick Color`
 - `Output Bit Depth`
 - `Paste Settings`
 - `Preset`
