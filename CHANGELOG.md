@@ -472,17 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Apply Preset to All Files keeps the unsaved changes the pane shows**
-  (GitHub #197). In the `Edit` pane, `Apply Preset to All Files…` merged
-  the preset into each file's last saved settings, while the pane then
-  showed it merged into the unsaved changes: the status line said the
-  files were saved, but the saved copy had the preset without, say, an
-  unsaved Levels move. The batch now merges the preset into the
-  settings the pane holds for each open file, unsaved changes included,
-  so the saved copy, its settings and the pane agree. The Queue's batch
-  still uses each file's saved settings. Tests in
-  `tests/test_edit_page.py` and `tests/test_edit_io.py`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
