@@ -472,22 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Convert Selected Frames names each frame by its own number and never
-  overwrites one** (GitHub #214). Each frame file was named by its
-  position among the *ticked* frames, so converting frames 1–3 and then
-  frame 3 alone saved frame 3 as `frame_01.tif` over frame 1's crop, put
-  its conversions in `frame_01_converted/` over frame 1's results, and
-  said "frame_01" in its result row. Leaving frame 1 unticked shifted
-  every name the same way. Each frame file now carries its own number
-  (`frame_03.tif` for Frame 3, whichever frames are ticked). When an
-  earlier run's crop or its `_converted` folder already holds that name,
-  the frame gets a new one (`frame_03-2.tif`, `frame_03-3.tif`, …), so
-  no earlier frame or result is overwritten. The name is claimed with an
-  exclusive create by the new `framedetect.claim_frame_path()`, a frame
-  that fails to extract leaves no empty file behind, and the progress
-  text, result rows and results folder all name the real frame. Tests in
-  `tests/test_framedetect.py`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
