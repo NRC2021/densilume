@@ -157,6 +157,33 @@ class RecipeToolbarTests(unittest.TestCase):
         self.assertEqual(self.holder["recipe"].ops[0], LEVELS_B)
         self.assertEqual(self.messages[-1], 'Applied preset "Warm"')
 
+    def test_apply_hand_written_preset_keeps_the_recipes_own_strokes(self):
+        """Issue #165: a preset's strokes are never applied (decision D4)."""
+        from studio import presets
+
+        own = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.05, "hardness": 1.0}
+            ],
+        }
+        other = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
+            ],
+        }
+        # save_preset validates but does not filter: like a hand-written file.
+        presets.save_preset(self.presets_dir, "Hand", [other, LEVELS_B])
+        self.holder["recipe"] = self._recipe(own, GRAIN)
+        self.assertTrue(self.toolbar.apply_preset("Hand"))
+        self.assertEqual(self.holder["recipe"].ops, [own, LEVELS_B, GRAIN])
+        self.holder["recipe"] = self._recipe(GRAIN)
+        self.assertTrue(self.toolbar.apply_preset("Hand"))
+        self.assertEqual(self.holder["recipe"].ops, [LEVELS_B, GRAIN])
+
     def test_apply_unknown_preset_notifies(self):
         """A missing preset: False and the ValueError message, no crash."""
         self.assertFalse(self.toolbar.apply_preset("Gone"))

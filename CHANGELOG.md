@@ -11,99 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Adaptive contrast: shadow lift, highlight compression and local
-  contrast** (GitHub #85, PAR-18). New `adaptive_contrast` op (v1,
-  spatial, no `lut()`): dark pixels in a dark neighbourhood are lifted
-  and bright pixels in a bright neighbourhood compressed, driven by a
-  large blurred-luminance mask; midtones stay put and the same delta
-  goes to every channel (greys stay neutral), capped per pixel so no
-  channel reaches pure white or black that was not there already — a
-  dark saturated red no longer clips (PR #154 review). `mask_size` is a percentage of the image's long edge,
-  not pixels, so the 1200 px live preview matches the full-size save
-  (the worker's first version used a pixel radius, which covered a
-  five times larger share of the picture in the preview). Optional
-  `local_contrast` runs CLAHE on LAB L in the filmscan venv through the
-  persistent worker, with a labelled in-process PIL fallback. The CLAHE
-  path keeps grey pixels grey: its LAB round trip had left them a level
-  off in one channel, so a B&W picture gained faint colour (PR #154
-  probe). The fallback brightens and darkens fine detail on luminance
-  only, a large-radius unsharp at full strength with one delta for R, G
-  and B (so greys stay grey and hues don't shift), and eases that push
-  off smoothly as a pixel nears black or white (`d' = d·h / (h + |d|)`,
-  where `h` is the room before the pixel's brightest or darkest channel
-  clips), so it hardly clips: at local contrast 1 it changes the
-  project's `Test.tiff` by 8.2 levels on average and newly clips 0.57 %
-  of its samples, against 62.5 % for the first version's 400 %
-  per-channel unsharp (River's decisions on PR #154: at most 1 %, and
-  full strength with a roll-off rather than a 6 % cap that barely
-  changed the picture). It is still not CLAHE, and weaker. Every
-  render records the engine it used
-  (`cv2-clahe` or `pil-usm`, `studio.ops.recording_engines`): the panel
-  note follows what each live preview really ran, `render_file` returns
-  it as `engines` and writes it into the TIFF description, a raw
-  archive's fingerprint records it, and a re-render from an archive
-  that used a different engine says so in its save toast, after the
-  dash of `Saved {render_name} and its settings — {message}` (PR #154
-  review, option 3). `Auto` (decision P3) writes explicit
-  values from the preview's luma percentiles; nothing is analysed at
-  render time. River's three follow-up decisions (PR #154): a save
-  writes WITH the fallback and says so — its toast carries the same
-  words as the panel note, `Local contrast: PIL fallback — CLAHE in the
-  filmscan venv did not run.` (`studio.ops.adaptive_contrast.
-  ENGINE_NOTES` is the one wording both read); a hand edit of any value
-  clears the "came from Auto" record, so `auto_clip_pct` stops claiming
-  the values are Auto's; and `Auto` writes `Mask size` only while it is
-  still at its default, leaving a size the photographer chose alone.
-  Panel tool `Adaptive contrast` in the Preview window and
-  the Edit pane; the Guide's `local contrast` step now focuses it. In
-  the Preview window it is previewed and saved but not applied by scans
-  yet (PAR-30, #88). Started by a worker agent (model
-  mimo-v2.6-flash), finished here. 67 tests in
-  `tests/test_adaptive_contrast.py` (venv parity within 2 levels where
-  both paths apply; the fallback's 1 % newly-clipped ceiling and its
-  5-level minimum mean change on a generated scene, and on `Test.tiff`
-  where present). Documented in
-  `docs/USER_MANUAL.md`.
-
-- **Global colour: colour balance by tonal range, saturation and
-  vibrance** (GitHub #82, PAR-15). Two new ops, both version 1, both
-  cross-channel (no `lut()`), so `studio.render` runs them through
-  `apply_pil` at 8-bit. `color_balance`: shadows, midtones and
-  highlights each take cyan–red, magenta–green and yellow–blue offsets
-  (−100..100) over smooth luminance windows (`(1 − t)²`, `4t(1 − t)`,
-  `t²`), so a full shadow shift leaves white untouched; `preserve
-  luminosity` (default on) takes each shift's Rec.601 brightness out
-  along the grey axis, `d − (w·d)(1, 1, 1)`, so the shift keeps its
-  own hue and an equal push on all three axes changes nothing, then
-  hands any brightness the 0..255 clamp cut off back to the channels
-  with room, so pure black and white stay put and every pixel keeps
-  its brightness within rounding (the first draft lost it exactly where
-  the shadow and highlight windows are strongest, fixed in the PR #153
-  review; it also removed the brightness along the luma weights
-  themselves, which tinted the result, so a neutral push turned grey 50
-  purple, fixed in the PR #153 probe). `saturation`: each pixel's colour scales around
-  its own Rec.601 brightness by `k = 1 + saturation + vibrance × (1 −
-  S)` (S its HSV saturation), capped so no channel clips, so brightness
-  and hue are kept and neutral greys stay exactly grey. Saturation −1
-  gives a grey at the same brightness, as in SilverFast and Lightroom
-  (the first draft kept the brightest channel instead, which turned a
-  pure blue white; changed in the PR #153 review). It runs per
-  band through `PIL.ImageMath` (about 0.05 s on a 1200 px proxy, ten
-  times faster than the first per-pixel loop). Panel tools `Colour
-  balance` (three cards, nine sliders and `Preserve luminosity`) and
-  `Saturation`/`Vibrance`, in the Preview window and the Edit pane; on
-  a greyscale file in the Edit pane both are greyed out, with a tooltip
-  saying why, and the live preview renders the file's own grey channel,
-  so a pasted colour balance no longer shows a cast that the saved file
-  does not have. A dragged colour-balance slider stores the whole number
-  its label shows, so dragging back to 0 turns the offset off. The Guide's `Adjust the colour` step now focuses them
-  (it pointed at a placeholder op id). In the Preview window they show
-  in the live preview and are saved by `Save Settings to Capture`, but
-  scans from that window do not apply them yet (PAR-30, #88), and the
-  toasts say so. The op and panel work was started by a worker agent
-  (model mimo-v2.6-flash) and finished here. 46 tests in
-  `tests/test_color_ops.py`, which now also imports cleanly without
-  GTK (the venv test run). Documented in `docs/USER_MANUAL.md`.
+- **Loading screen while the app starts** (GitHub #176). The window
+  now opens at once under a dark overlay with a spinner and a list of
+  what the app is checking: the scanner, the converters and 48/64-bit
+  output support. Each check adds a line when it starts and one when
+  it finishes (or fails), and the overlay closes when the last one has
+  answered. The checks used to run on the UI thread, where the
+  scanner's `scanimage -L` (run twice, up to 30 s each) froze the
+  window until GNOME offered to force-quit it. They now run in
+  parallel on worker threads (`studio/startup.py`, GTK-free, 45 s
+  deadline per check), and the overlay is `studio/ui/loading_overlay.py`
+  (`Adw.Spinner`, or `Gtk.Spinner` before libadwaita 1.6; no GIF
+  asset). The scanner check runs `scanimage -L` once
+  (`acquire.find_ready_scanner`); `Refresh` also runs off the UI
+  thread, holds `jobs.SCANNER_LOCK` and keeps `Start Scan` and `Preview`
+  off until it answers, and it is refused with a toast while anything
+  is scanning, so a scan never starts alongside `scanimage -L`; the Convert and Queue panes share one converter check, so
+  `minilab --version` runs once per startup instead of twice; and a
+  saved 48/64-bit output depth is restored once the venv check has
+  found it. While the overlay is up the panes are insensitive and the
+  window shortcuts are disabled; the header bar stays live. Tests:
+  `tests/test_startup.py` (15), `tests/test_loading_overlay.py` (20).
 
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
@@ -543,6 +471,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is present.
 
 ### Fixed
+
+- **Densilume opens when the Library folder holds a scan** (GitHub #191).
+  The Library built each file's thumbnail placeholder with a GTK 3
+  call that GTK 4 does not have, so a single image or scan in its
+  folder (`~/Pictures` unless another was chosen) stopped the main
+  window from being built: the app kept running with nothing on
+  screen. `Choose Folder` on such a folder failed the same way. The
+  placeholder now uses the GTK 4 call. CI never saw it because its
+  `~/Pictures` is empty, and the `timeout 5 python3 -m studio` smoke
+  check still exited 124. Two tests in `tests/test_library_page.py`.
+
+- **Retouch strokes stay with the file they were painted on** (GitHub
+  #165). The Queue's `Settings File…` copied the chosen file's strokes
+  onto every file in the list and dropped each file's own; `Apply
+  Preset` (Queue), `Apply Preset to All Files…` and the `Presets` menu
+  (Edit pane and Preview window) did the same with a hand-written
+  preset that held strokes. Every merge of settings from another file
+  now goes through one helper, `recipe_edit.merge_transferable_ops()`,
+  which `Paste Settings` already followed (decision D4): incoming
+  `NON_TRANSFERABLE_OPS` are never applied, and each file keeps its
+  own, for whole and partial applies alike. The rule keys on
+  `NON_TRANSFERABLE_OPS`, so densitometer points (#81, PR #164) are
+  covered as soon as that op lands; their tests are written and skip
+  until it does. Documented in `docs/USER_MANUAL.md`.
+
+- **Saving over an unreadable settings file no longer hangs on a broken
+  link** (GitHub #173). The name search for the kept copy
+  (`recipe.unreadable_backup_path`) used `Path.exists()`, which follows
+  symlinks. A broken link at `<capture>.densilume.unreadable-1.json`
+  therefore looked free, the exclusive create refused it, and the search
+  returned the same name forever. `Save Settings to Capture`, `Save
+  Edited Copy` and `Apply Preset to All Files…` never finished. It now
+  uses `os.path.lexists`, so a broken link counts as taken and the kept
+  file goes to the next free number; the link is left untouched. Found
+  in the review of PR #152. `studio/recipe.py`; one regression test in
+  `tests/test_sidecar_keep.py`.
 
 - **A settings file this version cannot read is kept, never overwritten**
   (GitHub #144). `recipe.load` rejects an op id or an op version this

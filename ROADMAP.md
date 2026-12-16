@@ -1,7 +1,7 @@
 # Densilume Master Roadmap
 
 **Co-owners:** River and Luz (two people)  
-**Maintained by:** Dmax (agent)  
+**Maintained by:** the co-owners  
 **Current state (2026-11-29):** Implementation is authorized (ADR-0005)
 and shipped as **Densilume Studio** — GTK4/libadwaita, five
 converter adapters, SANE `epkowa` acquisition: the "reuse existing
@@ -15,7 +15,7 @@ live in `backlog/implementation_backlog.md`.
 Activities: establish repository, architecture documentation, VueScan/SilverFast
 feature research, parity matrix, SANE investigation, Epson V550 investigation,
 development standards, inversion/restoration/color/QA requirement research,
-Dmax review.
+co-owner review.
 
 **Exit requirement:** Approved technical architecture (ADR-0002) plus completed
 Phase 1 research deliverables and detailed implementation backlog.

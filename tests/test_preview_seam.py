@@ -124,7 +124,6 @@ def stub_scanner_probes(test_case):
     """
     for name, stub in (
         ("list_scanners", lambda timeout=30: [HEALTHY_SCANNER]),
-        ("is_scanner_healthy", lambda timeout=30: True),
     ):
         probe = mock.patch.object(scan_module, name, stub)
         probe.start()
