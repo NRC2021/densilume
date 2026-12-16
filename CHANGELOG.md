@@ -472,20 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **One bad batch folder no longer stops a Scan Jobs run, and the
-  summary reports Stop and failures honestly** (GitHub #216). When a
-  job's batch folder could not be created (drive unplugged, parent
-  folder read-only), the whole run ended with `Scan jobs failed —
-  [Errno 13] …`: the later jobs never scanned and the summary forgot
-  the exposures already saved. Now that job's exposures each get an
-  error record, nothing is scanned for it, and the run goes on with
-  the next job; an unreadable plain job folder fails only the exposure
-  whose name could not be chosen. The summary says `stopped` only
-  when exposures were really skipped (a Stop pressed during the last
-  exposure used to report `stopped`), and it adds `, N failed` to the
-  stopped summary too. Five tests in `tests/test_jobs.py` and
-  `tests/test_scan_jobs_view.py`; documented in `docs/USER_MANUAL.md`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
