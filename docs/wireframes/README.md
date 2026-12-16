@@ -42,6 +42,12 @@ code is written from this issue.
   status-bar LED gives detail and the other workspaces stay usable.
 - **No pop-up windows:** the preview, test scan result and all dialogs render
   inside the main window.
+- **Film base tool:** Capture and Develop show the `Film base` canvas tool on
+  the canvas, with a live `Mean RGB` / `Dmin` / pixel-count readout, `Edit box…`
+  and `Save darktable XMP preset`; it replaces the Calibration pane.
+- **Consistent states:** the Capture first-run drawings have no exposures or
+  jobs yet; the no-scanner drawings show the red "No scanner detected" status
+  light and every scan action disabled; Export shows only the ready state.
 - **Labels:** every primary action uses the label map in
   [`docs/plans/gui-redesign.md`](../plans/gui-redesign.md).
 
