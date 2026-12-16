@@ -472,23 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A film look at partial strength is no longer saved at full strength**
-  (GitHub #202). A look saved at, say, 50 % (in a settings file or a
-  preset) was turned up to 100 % in the Edit pane: `Save Edited Copy`
-  with no change wrote the full-strength look to the picture and its
-  settings file, and Undo lit up although nothing had changed. The
-  `Film profile` tool has no strength control and used to emit
-  strength 1.0 whatever it was given; it now keeps the strength it was
-  loaded with (a look chosen from `None` is still at 1.0). The Edit
-  pane also no longer pushes a history state when no edit is pending,
-  so opening, switching files, painting a stroke or saving never adds
-  an undo step on its own, and an unchanged file saves exactly the
-  settings it was opened with. The Preview window, whose exposures
-  hold a look only at full strength, still shows a pasted
-  partial-strength look at 1.0, as before. No op changed; the golden
-  test is untouched. Tests in `tests/test_edit_page.py`,
-  `tests/test_adjust_panel.py` and `tests/test_preview_seam.py`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
