@@ -472,13 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Each Presets menu lists the presets that exist** (GitHub #204). The
-  Edit pane and the Preview window share one presets folder, but each
-  menu was built once and refreshed only after its own save or delete:
-  a preset saved in the Preview window was missing from the Edit pane's
-  menu, and one deleted there stayed listed and gave "preset … not
-  found". Both menus now re-read the folder every time they open.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
