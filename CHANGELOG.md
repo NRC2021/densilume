@@ -472,17 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The Edit pane never shows the previous photo for a file that fails
-  to load** (GitHub #203). Selecting a file that could not be read,
-  such as a truncated TIFF, showed the "Could not open …" message but
-  left the previous file's picture and adjusted preview on the canvas,
-  beside the new file's settings; a large file showed the previous
-  picture the same way until it arrived. Selecting a file now clears
-  the picture area and cancels any adjusted preview still being made
-  for the previous file until the new picture is ready, and a file
-  that fails to load leaves the area empty. Three tests in
-  `tests/test_edit_page_failed_load.py`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
