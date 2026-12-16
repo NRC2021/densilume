@@ -472,20 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A raw archive of a Preview-window scan keeps the untouched
-  capture** (GitHub #195). After a scan with any setting, Export is
-  handed the `_adjusted` copy (or the deep `<name>.tiff` after a
-  16-bit scan), and the raw archive stored that copy beside the
-  capture's settings: the real capture was not archived, opening the
-  archive applied the settings a second time, and the manifest's
-  fingerprint described that double render. The raw archive now finds
-  the capture through its settings file (the same lookup as Convert's
-  `Saved settings` row), archives `<name>.tiff` or
-  `<name>_capture8.tiff`, and fingerprints that; settings whose capture
-  is missing are refused before anything is written. A file with no
-  settings is archived unchanged, and the plain archive is not
-  affected. Five tests in `tests/test_raw_archive.py`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
