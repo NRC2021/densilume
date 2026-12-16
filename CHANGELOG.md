@@ -472,21 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Calibration's `Save darktable XMP preset` works, and the preset holds
-  the measured Dmin** (GitHub #218). Save looked for a
-  `darktable:iop_params` attribute that the installed negadoctor template
-  does not have (it uses `darktable:params`), so it always stopped with
-  "Could not find iop_params in template" and wrote nothing. Even past
-  that check, the measured Dmin only went into a comment at the top of
-  the file, while darktable kept inverting with the template's Dmin
-  (0.2105 / 0.2318 / 0.2643). Save now decodes negadoctor's hex params
-  (version 2: an int32 film stock, then the Dmin floats), replaces the
-  three Dmin values, writes the preset atomically and reads it back;
-  the pane reports success only when the file holds the measured values,
-  and any other template gives an honest `Save failed: ...` with no file
-  written. New GTK-free `studio/negadoctor_xmp.py`; eight tests in
-  `tests/test_calibration_preset.py`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
