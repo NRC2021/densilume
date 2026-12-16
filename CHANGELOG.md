@@ -472,23 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **The Queue carries on past a folder it cannot write to, counts only
-  the current run, and marks files that failed** (GitHub #213). A
-  queued scan whose folder was read-only stopped the run in the
-  background: the pane stayed "running", `Run Queue` stayed greyed out
-  and the remaining files never ran. That folder is now that file's
-  error and the queue moves on to the next file; the run always ends,
-  and if the queue itself breaks the summary reads `Queue failed — …`
-  instead of claiming it completed. Each run starts with clean
-  results, so `Queue complete: X/Y conversions succeeded` no longer
-  counts an earlier run's conversions (it could read "2/1"). A file
-  where no conversion succeeded shows the error icon instead of the
-  green check; a file where some failed keeps the check and its row
-  names the converters that failed. Files opened with Densilume from
-  the file manager (or sent by a finished scan) now enable `Run Queue`
-  straight away. Five tests in `tests/test_queue_page.py` and
-  `tests/test_open_with.py`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
