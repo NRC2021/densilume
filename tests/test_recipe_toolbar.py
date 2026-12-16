@@ -68,7 +68,6 @@ class RecipeToolbarTests(unittest.TestCase):
     def setUp(self):
         from studio.recipe import Recipe
         from studio.recipe_edit import RecipeClipboard
-        from studio.ui.recipe_toolbar import RecipeToolbar
 
         self.Recipe = Recipe
         self.tmp = make_scratch_dir()
@@ -76,7 +75,13 @@ class RecipeToolbarTests(unittest.TestCase):
         self.holder = {"recipe": Recipe(ops=[LEVELS])}
         self.messages = []
         self.clipboard = RecipeClipboard()
-        self.toolbar = RecipeToolbar(
+        self.toolbar = self._build_toolbar()
+
+    def _build_toolbar(self):
+        """A toolbar on this test's recipe holder and presets folder."""
+        from studio.ui.recipe_toolbar import RecipeToolbar
+
+        return RecipeToolbar(
             get_recipe=lambda: self.holder["recipe"],
             set_recipe=self._set_recipe,
             notify=self.messages.append,
@@ -257,7 +262,6 @@ class RecipeToolbarTests(unittest.TestCase):
         self.toolbar._on_delete_preset_clicked(None)
         self.assertEqual(self.messages[-1], "There are no presets to delete")
 
-
     # --- two toolbars on one presets folder (issue #204) -------------------
 
     def _menu_names_after_opening(self, toolbar):
@@ -278,21 +282,9 @@ class RecipeToolbarTests(unittest.TestCase):
             window.set_child(None)
             window.destroy()
 
-    def _other_toolbar(self):
-        from studio.recipe_edit import RecipeClipboard
-        from studio.ui.recipe_toolbar import RecipeToolbar
-
-        return RecipeToolbar(
-            get_recipe=lambda: self.holder["recipe"],
-            set_recipe=self._set_recipe,
-            notify=self.messages.append,
-            clipboard=RecipeClipboard(),
-            presets_dir=self.presets_dir,
-        )
-
     def test_preset_saved_in_the_other_toolbar_shows_when_the_menu_opens(self):
         """#204: the Edit pane's menu lists a preset the Preview window saved."""
-        edit_toolbar = self._other_toolbar()  # built before the save
+        edit_toolbar = self._build_toolbar()  # built before the save
         self.assertEqual(self._menu_names_after_opening(edit_toolbar), [])
 
         self.assertIsNotNone(self.toolbar.save_preset("Warm"))
@@ -302,7 +294,7 @@ class RecipeToolbarTests(unittest.TestCase):
     def test_preset_deleted_in_the_other_toolbar_is_gone_when_the_menu_opens(self):
         """#204: a preset deleted through one toolbar leaves the other's menu."""
         self.assertIsNotNone(self.toolbar.save_preset("Warm"))
-        edit_toolbar = self._other_toolbar()
+        edit_toolbar = self._build_toolbar()
         self.assertEqual(self._menu_names_after_opening(edit_toolbar), ["Warm"])
 
         self.assertTrue(self.toolbar.delete_preset("Warm"))
