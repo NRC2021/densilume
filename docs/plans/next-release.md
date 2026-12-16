@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-08 (updated 2026-12-09: #173 and #165 closed; #183 added. Updated
 2026-12-14: #176 and #191 closed; the 2026-12-10 bug hunt's 26 bugs and two task-board
-issues added in Step 1b)
+issues added in Step 1b. Updated 2026-12-16: #246, #248 and #250 added; the 27
+GUI-redesign issues added in Step 5)
 **Issue:** [#181](https://github.com/NRC2021/densilume/issues/181)
 **Rule:** the release after 1.1.2 has no number yet. It is cut only when **every open
 GitHub issue is closed** (`CLAUDE.md`).
@@ -33,9 +34,18 @@ Since 2026-12-09:
   the same merged fixes. On 2026-12-15, at River's direction, #189 and PR #190 were closed as
   duplicates of #185 and PR #186.
 
-That makes **69 issues** in this release. **65 are still open.**
+Since 2026-12-15:
 
-This page puts all 69 in the order to work them. A bug found along the way becomes one
+- Three housekeeping issues were filed: #246 (the project guide's file tree, PR #247),
+  #248 (CI's package install retries, PR #249) and #250 (the `Model:` trailer is lost on
+  squash merge; Luz decides).
+- On 2026-12-16 River approved a total GUI/UI redesign and put it in this release. It is
+  filed as **27 issues**, #251 (the tracker) and #252–#277, in the new **Step 5**. The
+  work starts once Gate G has merged.
+
+That makes **99 issues** in this release. **95 are still open.**
+
+This page puts all 99 in the order to work them. A bug found along the way becomes one
 more open issue the release needs. Add it to the right step when it is filed.
 
 #181, this page's own issue, is not counted. It closes when this page merges.
@@ -74,14 +84,15 @@ The statuses below are a snapshot. The issues and pull requests are the source o
 
 | Step | What happens | Issues |
 |---|---|---|
-| 0 | Decisions, no code | 1 (#172), plus starting #110's licence audit |
-| 1 | Land the work already in flight | 14 (3 done) |
+| 0 | Decisions, no code | 2 (#172, #250), plus starting #110's licence audit |
+| 1 | Land the work already in flight | 16 (3 done, including #246 and #248) |
 | 1b | Land the 2026-12-10 bug-hunt fixes | 26 bugs, plus 2 task-board issues |
 | 2 | Follow-up bugs | 4 |
 | 3 | In-house negative conversion | 6 |
 | 4 | The remaining tools, in four parallel lanes | 15 |
-| 5 | Release wrap-up | 1 (#70), plus the release itself |
-| | **Total** | **69** |
+| 5 | GUI redesign: four workspaces, a Jobs drawer and shareable themes | 27 |
+| 6 | Release wrap-up | 1 (#70), plus the release itself |
+| | **Total** | **99** |
 
 ---
 
@@ -89,14 +100,15 @@ The statuses below are a snapshot. The issues and pull requests are the source o
 
 | Issue | What it decides | Why now | Next action |
 |---|---|---|---|
-| #172 | The project's name: keep Densilume, or change to Densilium or Lumenosity | A rename is follow-up work that must also close before the release. Deciding now lets it be filed and planned | River decides. Record the decision in an ADR that supersedes ADR-0010. If the name changes, file the rename issue and do it in Step 5 |
+| #172 | The project's name: keep Densilume, or change to Densilium or Lumenosity | A rename is follow-up work that must also close before the release. Deciding now lets it be filed and planned | River decides. Record the decision in an ADR that supersedes ADR-0010. If the name changes, file the rename issue and do it in Step 6 |
+| #250 | How `Model:` traceability survives a squash merge | The trailer is lost when a PR is squash-merged, so `main` no longer says which model wrote the change | Luz decides; no PR yet |
 | #110 (its licence part) | Whether ArgyllCMS can ship. This is decision D5, the last open point in ADR-0011 | It takes the longest, and the answer may take #110 out of the release | Start the licence audit in `docs/LEGAL_COMPLIANCE.md` now. If the co-owners decide not to ship IT8 profiling, close #110 as not planned. The code part of #110 is in Step 4, lane C |
 
-The rename itself waits for Step 5. It touches every doc, the About dialog, the installer
+The rename itself waits for Step 6. It touches every doc, the About dialog, the installer
 and the config paths. Doing it while 25 other branches are open would conflict with
 nearly all of them.
 
-## Step 1: land the work already in flight (14 issues)
+## Step 1: land the work already in flight (16 issues)
 
 Each pull request needs the other co-owner's approval before it merges. A GitHub review
 approval counts, and so does a written instruction naming the pull request.
@@ -140,6 +152,8 @@ Merge in this order:
 | 11 | new, from `rc79-dsl` | #79 | Auto tone. It is coming back after the #167 revert | Branch only | Open the pull request once rows 4–10 have merged, because they all edit the Adjustments panel. Bring the branch up to date with `main`. Luz's approval |
 | 12 | new, from `rc86-dsl` | #86 | Restore faded colour | Branch only, built on #79 and #82 | Open it after #79 merges and bring it up to date with `main`. Luz's approval |
 | 13 | #166 | #87 | Beginner/Expert mode, with numeric entry for every control | Targets `main`, CI green | Merge it last. First add the numeric-row metadata for every tool from rows 4–12 (deferred item 5 of its probe notes). Luz's approval |
+| 14 | #247 | #246 | The project guide's file tree lists the startup checks and the loading overlay | Targets `main`, docs only | Luz's approval |
+| 15 | #249 | #248 | CI's package install retries when a package source hiccups | Targets `main`, CI green | Luz's approval |
 
 Only the stacks and blockers force an order between rows:
 
@@ -318,7 +332,83 @@ panel. Say so on the issue before starting.
 | 3 | #117 | Duplicate detection | Nothing | Start after #115, because both edit `library_page.py` |
 | 4 | #116 | Metadata editing and embedding (EXIF / XMP) | Nothing | Can run alongside the rest of the lane. Coordinate its `export.py` edits with lane C (#108, #111) |
 
-## Step 5: release wrap-up
+## Step 5: GUI redesign (27 issues)
+
+On 2026-12-16 River approved a total GUI/UI redesign: everything, including the workflow,
+is in scope. The app opens straight onto the scanner preview in one main window (never a
+pop-up window); the screens become four workspaces (Capture, Library, Develop and Export),
+a Jobs drawer and Preferences, with shareable themes and live layout options. River put
+the redesign in this release on 2026-12-16, so the release waits for it.
+
+The 27 issues were filed on 2026-12-16 with the label `gui-redesign`, one `type:` label
+each and milestones R0–R5. **#251** is the tracker; the 26 children are #252–#277.
+
+**It starts only once Gate G has merged:** the 26 open issues whose PRs touch
+`studio/ui/` — #80, #81, #82, #83, #84, #85, #87, #88, #158, #183, #193, #196, #197, #200,
+#202, #203, #204, #206, #211, #212, #213, #214, #216, #218, #219, #220. They are the work
+in Steps 1 and 1b. The two decision issues (#252, #253) can start right away. The two root
+issues (#254, #256) carry the gate as 26 individual blocked-by links; every later issue
+inherits it through its own blockers.
+
+**R0: Redesign decisions**
+
+| Issue | What it does | Blocked by |
+|---|---|---|
+| #252 | Redesign decision record: workspaces, theme files and layout options | none |
+| #253 | Wireframes of the four workspaces and the signature look | none |
+
+**R1: Redesign foundation**
+
+| Issue | What it does | Blocked by |
+|---|---|---|
+| #254 | Tests find controls by name and role, not internal widget names | #252, plus Gate G |
+| #255 | One way to show progress, errors and confirmations, from shared controls | #254 |
+| #256 | Theme engine: switch the whole look live, with a safe fallback | #252, plus Gate G |
+
+**R2: Shell and signature look**
+
+| Issue | What it does | Blocked by |
+|---|---|---|
+| #257 | Four workspaces, a Jobs button and a status bar in the main window | #255, #256 |
+| #258 | One workspace layout you can rearrange without losing a control | #257, #256 |
+| #259 | Preferences window with Appearance and a theme gallery | #258 |
+| #260 | The signature retro-scanner look becomes the default | #253, #258 |
+
+**R3: Workspaces**
+
+| Issue | What it does | Blocked by |
+|---|---|---|
+| #261 | Capture: preview, exposures and scanning in the main window | #258 |
+| #262 | Save to… beside Add to Scan Jobs, and no more scans in a temporary folder | #261 |
+| #263 | Measure the film base by dragging a box on the picture | #261, #265, #89 |
+| #264 | Library: browse and compare in one workspace, by mouse or keyboard | #258 |
+| #265 | Develop: filmstrip, picture and tool panel in one workspace | #258 |
+| #266 | Convert with the outside converters from a Develop panel | #265, #267 |
+| #267 | Jobs drawer: batches, preset runs and scan jobs from any workspace | #257 |
+| #268 | Export workspace with real file sizes and one clear Export button | #258 |
+
+**R4: Theme library and sharing**
+
+| Issue | What it does | Blocked by |
+|---|---|---|
+| #269 | A neutral dark studio look | #259, #260 |
+| #270 | A glossy glass-and-sky look | #259, #260 |
+| #271 | A glossy 2000s web look | #259, #260 |
+| #272 | A 90s web-page look | #259, #260 |
+| #273 | Import, export and remove theme files safely | #259 |
+| #274 | Theme editor: duplicate a look and make it your own | #273 |
+
+**R5: Identity, accessibility and docs**
+
+| Issue | What it does | Blocked by |
+|---|---|---|
+| #275 | The app's own icon in the dock and the real version in About | #260, #172 |
+| #276 | Every workspace works by keyboard and screen reader in every built-in look | #261–#268, #269–#272 |
+| #277 | User manual rewritten for the four workspaces and themes | every other child (#252–#276 except #277) |
+
+**Tracker:** #251 (milestone: none; blocked by: none; closes when all 26 children close).
+
+## Step 6: release wrap-up
 
 1. **The rename**, if #172 chose a new name. It is filed as its own issue, and it must also
    close before the release.
@@ -342,7 +432,8 @@ panel. Say so on the issue before starting.
 
 Only open issues are shown. A solid arrow is a `Blocked by` line. A dashed arrow is a pull
 request stacked on another pull request's branch, which fixes the merge order without
-being a blocker.
+being a blocker. The 27 GUI-redesign issues in Step 5 are not drawn here; their blockers
+are in that step's tables.
 
 ```mermaid
 flowchart LR
@@ -370,7 +461,7 @@ flowchart LR
 No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111, #113,
 #116, #117, #158, #159, #172 and #176. #70 waits for all of them.
 
-## Index: all 69 issues (40 open on 2026-12-08, plus #183 and the 28 filed by 2026-12-14)
+## Index: all 99 issues (40 open on 2026-12-08, plus #183, the 28 filed by 2026-12-14, #246, #248, #250 and the 27 GUI-redesign issues filed 2026-12-16)
 
 | Issue | Title | Milestone | Type | Status | Step |
 |---|---|---|---|---|---|
@@ -443,3 +534,33 @@ No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111,
 | #218 | Calibration's Save darktable XMP preset always fails | — | bug | PR #235 | 1b, group 1 |
 | #219 | A name containing & shows as a blank row | — | bug | PR #229 | 1b, group 3 |
 | #220 | Library thumbnails can show another file's picture | — | bug | PR #221 | 1b, group 1 |
+| #246 | AGENTS.md file tree lists the startup checks and the loading overlay | — | docs | PR #247 | 1 |
+| #248 | CI apt install step retries on failure | — | chore | PR #249 | 1 |
+| #250 | The Model trailer on branch commits is lost when a PR is squash-merged | — | chore | Decision pending (Luz decides) | 0 |
+| #251 | GUI redesign tracker: four workspaces, a Jobs drawer and shareable themes | — | feature | Tracker | 5 |
+| #252 | Redesign decision record: workspaces, theme files and layout options | Redesign decisions | docs | Not started | 5 |
+| #253 | Wireframes of the four workspaces and the signature look | Redesign decisions | docs | Not started | 5 |
+| #254 | Tests find controls by name and role, not internal widget names | Redesign foundation | chore | Not started | 5 |
+| #255 | One way to show progress, errors and confirmations, from shared controls | Redesign foundation | feature | Not started | 5 |
+| #256 | Theme engine: switch the whole look live, with a safe fallback | Redesign foundation | feature | Not started | 5 |
+| #257 | Four workspaces, a Jobs button and a status bar in the main window | Shell and signature look | feature | Not started | 5 |
+| #258 | One workspace layout you can rearrange without losing a control | Shell and signature look | feature | Not started | 5 |
+| #259 | Preferences window with Appearance and a theme gallery | Shell and signature look | feature | Not started | 5 |
+| #260 | The signature retro-scanner look becomes the default | Shell and signature look | feature | Not started | 5 |
+| #261 | Capture: preview, exposures and scanning in the main window | Workspaces | feature | Not started | 5 |
+| #262 | Save to… beside Add to Scan Jobs, and no more scans in a temporary folder | Workspaces | feature | Not started | 5 |
+| #263 | Measure the film base by dragging a box on the picture | Workspaces | feature | Not started | 5 |
+| #264 | Library: browse and compare in one workspace, by mouse or keyboard | Workspaces | feature | Not started | 5 |
+| #265 | Develop: filmstrip, picture and tool panel in one workspace | Workspaces | feature | Not started | 5 |
+| #266 | Convert with the outside converters from a Develop panel | Workspaces | feature | Not started | 5 |
+| #267 | Jobs drawer: batches, preset runs and scan jobs from any workspace | Workspaces | feature | Not started | 5 |
+| #268 | Export workspace with real file sizes and one clear Export button | Workspaces | feature | Not started | 5 |
+| #269 | A neutral dark studio look | Theme library and sharing | feature | Not started | 5 |
+| #270 | A glossy glass-and-sky look | Theme library and sharing | feature | Not started | 5 |
+| #271 | A glossy 2000s web look | Theme library and sharing | feature | Not started | 5 |
+| #272 | A 90s web-page look | Theme library and sharing | feature | Not started | 5 |
+| #273 | Import, export and remove theme files safely | Theme library and sharing | feature | Not started | 5 |
+| #274 | Theme editor: duplicate a look and make it your own | Theme library and sharing | feature | Not started | 5 |
+| #275 | The app's own icon in the dock and the real version in About | Identity, accessibility and docs | feature | Not started | 5 |
+| #276 | Every workspace works by keyboard and screen reader in every built-in look | Identity, accessibility and docs | feature | Not started | 5 |
+| #277 | User manual rewritten for the four workspaces and themes | Identity, accessibility and docs | docs | Not started | 5 |
