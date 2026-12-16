@@ -472,17 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Scanning the next strip no longer overwrites the previous one**
-  (GitHub #193). With no batch name, Scan Selected Exposures numbered
-  every session from `exposure01`, so a second strip scanned into the
-  same folder and name replaced the first strip's captures, settings
-  files and `_adjusted` copies (in split mode the `_splitsource.tiff`
-  capture too). It now takes the first free `<stem>_exposureNN`, as
-  Scan Jobs does. A named batch, in the Preview window and in Start
-  Scan, also carries on after the highest `<name>_NNN` already in its
-  folder, so a folder Scan Jobs filled, or one left from before a
-  settings reset, is never overwritten.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
