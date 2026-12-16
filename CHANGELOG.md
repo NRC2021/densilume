@@ -472,26 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Convert says Done only when every converter has finished, Stop
-  stops, and a read-only folder no longer freezes the pane** (GitHub
-  #211). With several converters ticked, Convert started them all at
-  once and wrapped up as soon as the last-listed one reported: it said
-  `Done — 1/5 adapters succeeded`, turned Convert back on and handed
-  Compare one result while the others still ran. `Escape` could not
-  stop anything, since every converter had already started. A scan
-  folder that could not be written raised an error and left the pane
-  greyed out until a restart. Convert now runs the converters one
-  after another, as `Convert Selected Frames` already did, and wraps
-  up only when every converter that started has reported; `Escape`
-  lands between converters (`Stopped — {ran}/{total} adapters ran`),
-  and Compare receives every result that ran. The output folder is
-  made before the run starts: if it can't be, the status says
-  `Conversion not started — can't create <folder>: <reason>` (or
-  `Frames not converted — …`), and Convert stays clickable. A
-  converter whose own folder fails gets an error row and the run goes
-  on. Five tests in `tests/test_convert_run.py`. Documented in
-  `docs/USER_MANUAL.md`.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
