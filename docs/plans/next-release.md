@@ -29,10 +29,11 @@ Since 2026-12-09:
   same day.
 - The 2026-12-10 bug hunt filed **26 bugs**: #193–#197, #199–#216 and #218–#220. Every one
   has a pull request, listed in the new **Step 1b**.
-- Two task-board issues were filed: #185 (PR #186) and #189 (Luz's PR #190). They record the
-  same merged fixes, so one of them should close as a duplicate.
+- Two task-board issues were filed: #185 (PR #186) and #189 (Luz's PR #190). They recorded
+  the same merged fixes. On 2026-12-15, at River's direction, #189 and PR #190 were closed as
+  duplicates of #185 and PR #186.
 
-That makes **69 issues** in this release. **66 are still open.**
+That makes **69 issues** in this release. **65 are still open.**
 
 This page puts all 69 in the order to work them. A bug found along the way becomes one
 more open issue the release needs. Add it to the right step when it is filed.
@@ -159,9 +160,12 @@ The bug hunt on 2026-12-10 filed 26 bugs. River's side fixed each one on its own
 request is assigned to Luz with a review requested. No issue here has a `Blocked by`
 line, so the only order comes from shared files.
 
-**Luz reviews** all of them. Each pull request adds a `CHANGELOG.md` entry and a
-`TASK_BOARD.md` row at the same place, so almost every merge leaves the next one with a
-one-line conflict there. River's side resolves those after each merge.
+**Luz reviews** all of them. None of these pull requests edits `CHANGELOG.md` or
+`TASK_BOARD.md`. Each used to add an entry to both files at the same place, so almost every
+merge left the next one conflicting. On 2026-12-15 River had those edits taken out of the
+open pull requests and kept for later. After each batch merges, one housekeeping pull request
+(with its own `type: docs` issue) adds the merged ones' changelog entries and moves their
+task-board rows to Completed, as `CLAUDE.md` asks.
 
 Merge in this order. Inside a group, go top to bottom. The groups can interleave.
 
@@ -412,7 +416,7 @@ No open issue blocks these: #80, #81, #87, #95, #97, #98, #99, #100, #101, #111,
 | #180 | Local contrast's venv check | Tone and colour | bug | Not started | 2, Luz's lane 2 |
 | #183 | Start Scan can run at the same time as a Scan Jobs run | — | bug | PR #184 | 1, row 3b |
 | #185 | Task board: record #144, #156, #165 and #173 as completed | — | docs | PR #186 (duplicates #189) | 1b |
-| #189 | Task board: move the merged #144 and #173 fixes to Completed | — | docs | Luz's PR #190 (duplicates #185) | 1b |
+| #189 | Task board: move the merged #144 and #173 fixes to Completed | — | docs | Closed 2026-12-15 as a duplicate of #185; PR #190 closed | 1b |
 | #193 | Scanning another strip overwrites the previous strip's files | — | bug | PR #198 | 1b, group 2 |
 | #194 | Edit applies saved settings again to a file that already has them | — | bug | PR #222 | 1b, group 4 |
 | #195 | Raw archive of a Preview-window scan keeps the adjusted copy | — | bug | PR #232 | 1b, group 1 |
