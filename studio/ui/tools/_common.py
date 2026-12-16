@@ -10,7 +10,8 @@ Issue: https://github.com/NRC2021/densilume/issues/73
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
 
 from ... import ops  # noqa: E402
 
@@ -21,6 +22,20 @@ def set_accessible_label(widget, label):
         widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
     except Exception:
         pass
+
+
+def spin_row(title, subtitle, value, lower, upper, step, page):
+    """A whole-number ``Adw.SpinRow`` (Selective colour #83, Colour to grey #84)."""
+    row = Adw.SpinRow(title=title)
+    row.set_subtitle(subtitle)
+    row.set_adjustment(
+        Gtk.Adjustment(
+            value=value, lower=lower, upper=upper,
+            step_increment=step, page_increment=page, page_size=0,
+        )
+    )
+    row.set_digits(0)
+    return row
 
 
 class Tool:
@@ -61,6 +76,24 @@ class Tool:
         """Call from widget handlers; silent while set_params is loading."""
         if not self._loading:
             self._on_changed()
+
+    def _set_rows_locked(self, locked, rows=None):
+        """Make ``rows`` (default: every row) insensitive while ``locked``.
+
+        Shared by the tools that have nothing to edit on a one-channel
+        grey file (Selective colour, issue #83; Colour to grey, issue
+        #84). Runs under the ``_loading`` guard, so it never emits.
+        Sensitivity only: unlike ``_lock_rows`` (issue #82), which also
+        swaps every row's tooltip, the caller sets whatever tooltip
+        explains the lock.
+        """
+        was_loading = self._loading
+        self._loading = True
+        try:
+            for row in self.rows if rows is None else rows:
+                row.set_sensitive(not locked)
+        finally:
+            self._loading = was_loading
 
     def _emit_view_changed(self):
         """Tell the page to redraw the live result: a view-only change.
