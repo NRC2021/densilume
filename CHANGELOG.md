@@ -472,36 +472,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Preview-window scans apply every tool the preview shows** (GitHub
-  #158). A curve or per-channel levels set in the Preview window showed
-  in the live preview, but `Test Scan`, `Scan Selected Exposures…` and
-  queued scan jobs applied only the six original tools, and the panel
-  dropped the curve or the per-channel values whenever the selection
-  changed, the box was moved or resized by even 1 px, the selected box
-  was clicked again, settings were loaded, or a scan finished. So
-  `Save Settings to Capture` after a scan never saved them either. Each
-  exposure now keeps those tools in an `extra_ops` list
-  (`recipe.exposure_extra_ops`), the panel is rebuilt from the whole
-  recipe (`recipe.exposure_full_recipe`), and every scan path renders
-  that recipe through `jobs.apply_exposure_adjustments` and records it
-  in the sidecar. The scanned `_adjusted` file equals
-  `render.render_file` of that recipe on the capture. An exposure with
-  only the six original tools still renders one op at a time and is
-  byte-identical to before (`tests/test_exposure_golden.py`
-  untouched). `Load Settings from Capture…` now loads curves and
-  per-channel levels too; retouch strokes still stay with their own
-  file (decision D4). The `saved but not applied to scans from this
-  window` toast part is gone. `Save Settings to Capture` now keeps from
-  the settings already beside the capture only the tools the window
-  has no control for (retouch strokes; `AdjustmentPanel.has_tool`), so
-  a curve or per-channel levels reset after the scan are no longer
-  brought back from the scan's own settings file. It used to keep any
-  tool beyond the six, and saved per-channel values for channels left
-  on `Use master levels`. Decision P2 is recorded in
-  `docs/plans/silverfast-parity.md` §5.2. Tests:
-  `tests/test_scan_full_recipe.py` (24), `tests/test_preview_seam.py`
-  updated.
-
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
   The Library built each file's thumbnail placeholder with a GTK 3
   call that GTK 4 does not have, so a single image or scan in its
