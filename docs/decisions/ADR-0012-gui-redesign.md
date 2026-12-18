@@ -1,7 +1,7 @@
 # ADR-0012: GUI redesign: four workspaces, a Jobs drawer and shareable themes
 
 - Status: **Proposed** — awaiting River (product and look) and Luz (architecture) approval
-- Date: 2026-12-16
+- Date: 2026-12-16; revised 2026-12-18 after review (theme name, shortcuts, safety rules)
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0009 decision 1 (the separate Preview window) and the single stylesheet
   from #56. It keeps ADR-0009's honesty rules.
@@ -19,7 +19,8 @@ The code inventory of `studio/ui/` backs this up:
 
 - **Shell:** a 200px list sidebar over a plain `Gtk.Stack`. The header bar holds only a
   menu. There is no Preferences window, and nothing adapts to the window size.
-- **Panes:** 7 of the 8 are hand-built stacks of `PreferencesGroup`s that do not scroll.
+- **Panes:** 7 of the 8 are hand-built stacks of `PreferencesGroup`s without a page-level
+  scroll; only the file lists in Queue, Library and Compare scroll on their own.
   The main action sits in five different places across the app.
 - **Preview window:** a separate window with no title bar or close button.
 - **Inconsistent code:** mixed control styles, deprecated dialogs, copy-pasted helpers,
@@ -63,28 +64,39 @@ The code inventory of `studio/ui/` backs this up:
 9. **D9 — Conversion flow.** Convert's results go to Library › Compare, and Develop and
    Jobs share one converter selection.
 10. **D10 — Shortcuts.**
-    - New: Ctrl+1–4 select the workspaces, Ctrl+J opens Jobs, Ctrl+, opens Preferences,
-      and F1 or Ctrl+? opens the shortcuts dialog.
-    - Changed: Ctrl+W closes the window instead of quitting.
-    - Kept: Ctrl+Q, Ctrl+O (now opens into Develop), Ctrl+S, Ctrl+P, Ctrl+E, Ctrl+Z,
-      Ctrl+Shift+Z and Esc.
+    - New: Ctrl+1–4 select the workspaces; Ctrl+J opens and closes Jobs; Ctrl+, opens
+      Preferences; Ctrl+? opens the shortcuts dialog.
+    - Changed: Ctrl+O opens files into Develop (was the Convert pane); Ctrl+3 switches to
+      Develop (was Convert); Ctrl+4 switches to Export (was Compare); Ctrl+1–2 keep
+      their keys with the new names Capture (was Scan) and Library; Ctrl+5–8 are freed
+      (they used to switch to Export, Queue, Calibration and Edit); Ctrl+W closes the
+      window instead of quitting; Ctrl+Z and Ctrl+Shift+Z say "in Develop" (was "in the
+      Edit pane").
+    - Kept: Ctrl+Q, Ctrl+S, Ctrl+P, Ctrl+E, Esc, F1 (it already opened the shortcuts
+      dialog; it stays), Ctrl+click (clone source) and the `\` key in Capture's canvas
+      (flips Before/After; from Split it goes to Before).
 11. **D11 — Labels and assets.**
     - Labels stay the same unless the label map in the redesign plan says otherwise.
     - Built-in assets are original work, licensed GPL-3.0-or-later, and no fonts are
       bundled.
     - User themes declare an SPDX licence.
-12. **D-boot — First screen is Capture.** The app opens directly into the Capture
-    workspace with the preview canvas front and centre; there is no landing page.
-    Capture is the first workspace (Ctrl+1). When a preview was saved from the last
-    session it is restored, with a `Preview again` action to replace it; otherwise the
-    canvas shows its empty state. The app never opens a separate window: the old
-    borderless Preview window is removed, not replaced. D-boot and D1 together supersede
-    ADR-0009 decision 1 and give the app its first screen.
-13. **D-modular — Panels built for multiple monitors.** The workspace frame slots
+12. **D-boot — First screen is Capture.** On a plain launch the app opens directly
+    into the Capture workspace with the preview canvas front and centre; there is no
+    landing page. Capture is the first workspace (Ctrl+1). When a preview was saved from
+    the last session it is restored, with a `Preview again` action to replace it;
+    otherwise the canvas shows its empty state. There is no separate preview window and
+    no pop-out for the preview or a test scan: the old borderless Preview window is
+    removed, not replaced. Preferences is the one separate window (opened from the main
+    menu or Ctrl+,). D-boot and D1 together supersede ADR-0009 decision 1 and give the
+    app its first screen.
+13. **D-openwith — Opening files from the file manager ("Open With").** One TIFF opens
+    in Develop; several TIFFs go to Jobs; anything that is not a TIFF still shows the
+    skip toast from #14. This moves the old Convert/Queue routing in R2-1.
+14. **D-modular — Panels built for multiple monitors.** The workspace frame slots
     (canvas, tools, filmstrip, actions, info) are built as self-contained panel widgets.
     A future SilverFast-style "float a panel to a second monitor" mode is a designed-for
     capability: this round builds nothing for it, and nothing in this round may block it.
-14. **D-noscanner — No scanner available.** When no scanner is available, Capture's
+15. **D-noscanner — No scanner available.** When no scanner is available, Capture's
     preview area shows a clear message — "Plug in a scanner to start scanning" — and
     the status-bar scanner light carries the detail. Every other workspace stays fully
     usable.
@@ -103,7 +115,10 @@ A `.densilume-theme` file is a zip; its extension follows the #172 name decision
 `theme.json` fields:
 
 - `format`: `densilume.theme/1`
-- `id`: lowercase, 2–48 characters
+- `id`: lowercase, 2–48 characters, must match `[a-z0-9][a-z0-9-]{1,47}` (no path
+  separators, dots or spaces); the built-in ids `native`, `film-gate`,
+  `neutral-density`, `fair-weather`, `wet-floor`, `dial-up` (and the other built-in
+  aliases) are reserved, and an import can never replace Native, the fallback
 - `name`, `version`, `author`, `description`, `licence`
 - `scheme`: light, dark or follow-system
 - `tokens`
@@ -150,13 +165,18 @@ a sheet.
 2. **Refused entries:** absolute paths, `..`, backslashes and NUL characters; names that
    differ only by case; symbolic links and encrypted entries; fonts, SVG and scripts.
 3. **Extraction:** into a private temporary folder, then moved into place with an atomic
-   rename. Never overwrites.
-4. **Images:** opened with Pillow under a pixel cap, re-encoded as PNG, and stripped of
-   metadata.
-5. **CSS restrictions:** no `@import`, `@font-face` or `!important`; `url()` only as
-   `assets/<file>`, pointing at an image in the theme; only allowed properties, so
-   opacity, font-size, transform and icon size cannot hide controls; GTK must report zero
-   parse errors.
+   rename. Never overwrites an existing theme except through the user's confirmed
+   `Replace` when an imported theme id already exists; the other choice is `Keep Both`.
+4. **Images:** opened with Pillow under a pixel cap, re-encoded in their own format
+   (PNG stays PNG, JPEG stays JPEG) with metadata stripped, so CSS `url()` references
+   keep working. A re-encoded image that exceeds the 4 MiB per-entry cap (or pushes the
+   theme past the 16 MiB total) is refused with that reason instead of being written.
+5. **CSS restrictions:** no `@import`, `@font-face`, `@define-color` or `!important`;
+   theme CSS may use token colours only (`@ds_*` token variables, optionally inside
+   `alpha()`), never literal hex, rgb/rgba, hsl/hsla or named colours, so theme CSS
+   cannot bypass the contrast rules; `url()` only as `assets/<file>`, pointing at an
+   image in the theme; only allowed properties, so opacity, font-size, transform and
+   icon size cannot hide controls; GTK must report zero parse errors.
 6. **Text fields** are shown as plain text, never as markup.
 7. **Failures** never raise; the current look stays.
 8. **No network access, and nothing in a theme is ever executed.**
@@ -164,19 +184,25 @@ a sheet.
 ### Platform and drawing
 
 - **Minimum platform:** libadwaita ≥ 1.9 and GTK ≥ 4.22 (Ubuntu 26.04).
-- **Drawn widgets:** one `Tokens` object that runs without GTK is the only source of
-  colours. It supplies `Gdk.RGBA` values and a `tokens-changed` signal, and drawn
-  widgets never read colours back from CSS.
+- **Drawn widgets:** the GTK-free theme model in `studio/theme.py` (its `Tokens`
+  view) is the only source of colour values; drawn widgets never read colours back
+  from CSS. The GTK theme manager owns the single style provider, the `Gdk.RGBA`
+  conversion and the `tokens-changed` signal; the plain model imports no GTK.
 
 ### Built-in themes
 
 Proposed names. Final after a name-collision search, as ADR-0010 did for the app name.
-The earlier proposal "Lamphouse" was dropped on 2026-12-16 after a collision search
-found unrelated apps using that name; the signature theme is proposed as **Darkroom**.
+**Name search (2026-12-18):** "Lamphouse" was dropped after finding an unrelated
+Plex dashboard app and a film-grain tool with that name. "Darkroom" was then dropped
+after finding the established Darkroom photo editor and darktable's "darkroom" editing
+view. "Safelight" was rejected before use because an open-source RAW editor already
+uses Library and Develop modules under that name. **Film Gate** is River's choice on
+2026-12-18; none of the six proposed names below showed a software-theme collision in
+the web search (generic English uses aside).
 
 | Look | Proposed name | Layout |
 |---|---|---|
-| Signature retro-scanner look (first-run default) | **Darkroom** | Signature layout: header tabs, tools on the right, accordion panels |
+| Signature retro-scanner look (first-run default) | **Film Gate** | Signature layout: header tabs, tools on the right, accordion panels |
 | Neutral dark studio | **Neutral Density** | Header tabs, tools on the right, accordion panels |
 | Native light/dark | **Native** | System defaults |
 | Glossy glass and sky | **Fair Weather** | Theme's own layout |
@@ -187,7 +213,7 @@ These avoid third-party trademarks: "Frutiger" and "Aero", plus "Aqua", "GNOME" 
 "Adwaita". Descriptions may still name the era, for example "in the spirit of mid-2000s
 glossy desktops".
 
-**More themes to come later.** On 2026-12-16 River asked for a darkroom-themed look and
+**More themes to come later.** On 2026-12-16 River asked for a darkroom-inspired look and
 a 90s film-scanner-software look (in the spirit of that era's scanner software, described
 by era and feel, never by a brand name), and noted that more themes are to come later.
 The theme engine (R1-3) and theme files (R4-5) are built so more built-in themes can be
@@ -208,7 +234,7 @@ added as follow-up issues without changing the shell or the theme format.
 **Negative:**
 
 - the separate Preview window and the eight-page sidebar are removed;
-- the redesign is large (27 issues in the tracker, #251) and blocks the next release;
+- the redesign is large (tracker #251 and its 26 child issues) and blocks the next release;
 - the theme system adds validation, fallback and contrast rules to maintain.
 
 **Unchanged:**
@@ -225,3 +251,7 @@ This record is proposed. It is accepted when both approvals are recorded here, a
 
 - **River (product and look):** ____________________  Date: __________
 - **Luz (architecture):** ____________________  Date: __________
+
+The next-release guide on PR #182 already lists this redesign as **Step 5** (commit
+`a556f31`); it merges with #182. Issue #252 stays open until both sign-off lines above
+are filled by the co-owners.

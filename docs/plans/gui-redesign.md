@@ -28,9 +28,11 @@ The new structure (D1):
 | Sidebar rows: Scan, Library, Convert, Compare, Export, Queue, Calibration, Edit | Header workspace switcher: Capture, Library, Develop, Export; Jobs button | Capture is first and selected on plain launch (D-boot). Calibration row removed. |
 | Header bar with main menu (About, Quit) | Header with workspace switcher, Jobs button, main menu (Preferences, About, Quit), status bar | Preferences is new (Ctrl+,). |
 | Loading overlay while startup checks run | Loading overlay over panes only | The header stays usable. |
-| Shortcut handling (Ctrl+1…8 pane switching, Ctrl+O/S/P/E/Z, Ctrl+Shift+Z) | D10 shortcut map | Ctrl+1–4 workspaces; Ctrl+J Jobs; Ctrl+, Preferences; F1/Ctrl+? shortcuts; Ctrl+W closes window; Ctrl+O/S/P/E/Z/Shift+Z/Esc kept. |
+| Shortcut handling (Ctrl+1…8 pane switching, Ctrl+O/S/P/E/Z, Ctrl+Shift+Z, F1, Esc, \ in Preview) | D10 shortcut map | Ctrl+1–4 workspaces; Ctrl+J Jobs; Ctrl+, Preferences; Ctrl+? shortcuts dialog; Ctrl+W closes the window; Ctrl+O/S/P/E/Z/Shift+Z/Esc/F1/`\` kept (see D10). |
 | Keyboard shortcuts help text | Shortcuts dialog (F1 or Ctrl+?) | Lists every key, no duplicate binding. |
 | Toast overlay | Toast overlay | Unchanged; one shared feedback style (R1-2). |
+| Open With: one TIFF opens Convert; several go to Queue; non-TIFF shows a skip toast | One TIFF opens Develop; several go to Jobs; non-TIFF keeps the skip toast | D-openwith; routed by the shell in R2-1. |
+| Preferences (opened from the main menu; no separate window today) | Preferences window (main menu or Ctrl+,) | The one separate window; Appearance page (R2-3). |
 
 ### 2. Scan pane (today) → Capture workspace
 
@@ -65,7 +67,7 @@ The new structure (D1):
 | Pick Color readout "—" and RGB/mm position | Capture › canvas status line | Unchanged. |
 | Use as white balance | Capture › canvas toolbar (Pick Color tool) | Unchanged. |
 | Zoom out, Zoom in, Fit, 100% | Capture › canvas toolbar | Unchanged. |
-| View: Before / After | Capture › canvas toolbar | Unchanged. |
+| View: Before / After / Split | Capture › canvas toolbar | Unchanged labels; `\` flips Before/After (from Split to Before). Split shows left half without adjustments and right half with them. |
 | Detect Frames button | Capture › canvas header / Frames section | Unchanged (no new scan). |
 | Sensitivity: 50 menu button + Detection sensitivity slider | Capture › Frames section | Unchanged labels. |
 | Layouts: Save…, Load, Rename…, Delete | Capture › Layouts row | Delete asks first (R3-1). |
@@ -101,7 +103,8 @@ The new structure (D1):
 | Measure Dmin | `Film base` tool | Live readout replaces the button. |
 | Measured Dmin row and "Not measured yet" | `Film base` readout | Unchanged meaning; live values. |
 | Region is empty message | `Film base` readout | Unchanged. |
-| Save as Preset group | `Film base` panel | Unchanged. |
+| Save as Preset group heading | `Film base` panel | Heading removed; the `Save darktable XMP preset` button below it moves into the Film base panel, label unchanged. |
+| X position, Y position, Width, Height spins | Film base panel / `Edit box…` | Exact box geometry; keyboard arrows move the box and Shift+arrows resize it. |
 | Save darktable XMP preset | `Film base` panel | Unchanged label; uses the box measurement (also per-roll base lock from #89). |
 | New: Edit box… | `Film base` panel | Exact numeric entry; keyboard arrows/Shift+arrows move and resize. |
 
@@ -166,7 +169,8 @@ The new structure (D1):
 | Clear button | Develop › Convert panel | Unchanged. |
 | Open in Edit button | Develop › Convert panel | Renamed `Open in Develop`. |
 | Converter Adapters group, adapter ticks | Develop › Convert panel | Shared converter selection with Jobs (`engines`, D9). |
-| Frames group: Detect frames, Frames selected for conversion, Convert Selected Frames, Convert this frame, Edit | Develop › Convert panel › Frames | Unchanged labels (`Edit` → `Open in Develop` where it opens outputs). |
+| Frames group: Detect frames, Frames selected for conversion, Convert Selected Frames, Convert this frame | Develop › Convert panel › Frames | Unchanged labels. |
+| `Edit` button (output rows) | Develop › Convert panel | Renamed `Open in Develop`. |
 | Convert button / "Convert this frame" | Develop › Convert panel | Unchanged. |
 | Recovery group: Max retries, Retry backoff (seconds), Timeout per adapter (seconds) | Develop › Convert panel › Recovery | Unchanged. |
 | Results group, no-results empty state | Develop › Convert panel › Results | Shows only this run. |
@@ -178,14 +182,11 @@ The new structure (D1):
 | Today's control | New home | Notes |
 |---|---|---|
 | Pane heading "Queue" | Jobs drawer header | Renamed `Jobs`; opens from any workspace (Ctrl+J). |
-| Mode selector / three modes: Scan Files, Preset Files, Scan Jobs | Jobs drawer modes: Convert, Apply Preset, Scan Jobs | Chosen mode is remembered. |
-| Scan Files group: Add Files…, Clear Queue, Batch files list | Jobs › Convert | Unchanged labels. |
-| Adapters group | Jobs › Convert | Shared converter selection with Develop. |
-| Run Queue | Jobs › Convert | Unchanged. |
-| Stop (Apply Preset mode only today) | Jobs › Convert, Apply Preset and Scan Jobs | Stop added to Convert (R3-7). |
-| Preset Files group: Add files (preset), Remove all files from the preset list, Preset combo, Choose a settings file, Apply Preset | Jobs › Apply Preset | Unchanged. |
-| Scan jobs view: No scan jobs queued, Remove, Run Scan Jobs, Stop | Jobs › Scan Jobs | Unchanged labels; Run the queued scan jobs. |
-| Empty states ("Queue is empty", others) | Jobs drawer | Unchanged wording. |
+| Pane mode switcher: Convert, Apply Preset, Scan Jobs | Jobs drawer modes: Convert, Apply Preset, Scan Jobs | Names already exist; chosen mode is remembered. |
+| Convert mode: Scan Files group, Add Files…, Clear Queue, Batch files list, Adapters group, Run Queue, empty state `Queue is empty` | Jobs › Convert | Unchanged labels. |
+| Stop (Apply Preset and Scan Jobs today; missing in Convert) | Jobs › Convert, Apply Preset and Scan Jobs | Stop added to Convert (R3-7). |
+| Apply Preset mode: Preset Files group, Add Files…, Clear Queue, Batch files list, Preset combo, `Settings File…`, Apply Preset, Stop | Jobs › Apply Preset | Unchanged labels; `Settings File…` opens a settings/recipe file. |
+| Scan Jobs mode: No scan jobs queued, Remove job, Run Scan Jobs, Run the queued scan jobs, Stop | Jobs › Scan Jobs | Unchanged labels and accessible names. |
 | New: Jobs button badge and status-bar progress | Header and status bar | Badge counts active jobs; progress shows while drawer is closed. |
 
 ### 10. Export pane (today) → Export workspace
@@ -204,21 +205,30 @@ The new structure (D1):
 
 ## Label map
 
-Labels stay the same unless listed under **Changed** or **New** (D11). Messages and
-tooltips quoted in the manual are included here as unchanged, so the check that every
-manual-quoted label still exists can start from this map.
+Labels stay the same unless listed under **Changed** or **New** (D11). The unchanged
+list includes every UI label, option, message and tooltip quoted in the user manual
+(paths, file names, manifest keys, code keys and shell commands are not labels).
 
 ### Changed labels
 
 | Old label | New label | Where |
 |---|---|---|
-| Scan (pane heading) | Capture | Workspace switcher and header |
-| Edit (pane heading) | Develop | Workspace switcher and header |
-| Queue (pane heading) | Jobs | Header button and drawer |
+| Scan (pane heading) | Capture | Workspace switcher and header; Ctrl+1 |
+| Edit (pane heading) | Develop | Workspace switcher and header; Ctrl+3 |
+| Queue (pane heading) | Jobs | Header button and drawer; Ctrl+J |
 | Open in Edit | Open in Develop | Library, Compare, Convert panel |
 | Edit Selected Output | Open in Develop | Library › Compare |
-| Measure Dmin | Film base | Canvas tool name; readout keeps `Measured Dmin` |
-| Save as Preset (Calibration group) | Save darktable XMP preset (in `Film base` panel) | Calibration controls move into the Film base tool |
+| Edit (output-row button in Convert) | Open in Develop | Develop › Convert panel |
+| Measure Dmin | Film base | Canvas tool name; readout keeps `Measured Dmin` and adds Mean RGB and pixel count |
+| Save as Preset (Calibration group heading) | — (heading removed; the `Save darktable XMP preset` button below it keeps its label) | Calibration moves into the Film base panel |
+| Scanner found but not ready — see the Scan pane | Scanner found but not ready — see Capture | Scanner status message |
+| The preview window is scanning — stop it first. | Capture is scanning — stop it first. | Capture stop/refusal message |
+| Ctrl+8 — Switch to the Edit pane | Removed (Ctrl+3 switches to Develop) | Shortcut help text (D10) |
+| Ctrl+8 | Removed (Ctrl+1–4 select the workspaces) | Shortcut key (D10) |
+| Ctrl+Z — Undo the last settings change in the Edit pane | Ctrl+Z — Undo the last settings change in Develop | Shortcut help text (D10) |
+| Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane | Ctrl+Shift+Z — Redo the settings change you undid in Develop | Shortcut help text (D10) |
+| Ctrl+W | Kept key, new meaning: closes the window instead of quitting | Shortcut key (D10) |
+| F1 | Kept: shows the shortcuts dialog; Ctrl+? is added | Shortcut key (D10) |
 
 ### New labels
 
@@ -229,7 +239,7 @@ manual-quoted label still exists can start from this map.
 | Develop | Workspace switcher |
 | Export | Workspace switcher |
 | Jobs | Header button and drawer |
-| Preferences | Main menu and window title |
+| Preferences | Main menu and Preferences window title |
 | Appearance | Preferences page |
 | Preview again | Capture action bar |
 | Plug in a scanner to start scanning | Capture canvas empty state |
@@ -246,7 +256,7 @@ manual-quoted label still exists can start from this map.
 | Export Theme… | Preferences › Appearance |
 | Remove | Preferences › Appearance (theme removal) |
 | Duplicate and Edit | Preferences › Appearance |
-| Darkroom (proposed name; final after collision search) | Signature built-in theme |
+| Film Gate (proposed name; final after collision search) | Signature built-in theme |
 | Neutral Density (proposed) | Built-in theme |
 | Native (proposed) | Built-in theme |
 | Fair Weather (proposed) | Built-in theme |
@@ -255,79 +265,156 @@ manual-quoted label still exists can start from this map.
 
 ### Unchanged labels quoted in the user manual
 
-Labels listed here keep their exact current text (old label = new label). Dynamic
-messages with placeholders are listed with their template text.
+Each label keeps its exact current text (old label = new label). Dynamic messages
+are listed with their template text. Shortcut keys and help lines are covered above
+and in D10.
 
+- `(unavailable)`
 - `+ Add Exposure`
+- `1 exposure scanned to …`
 - `100%`
+- `16-bit grayscale`
+- `2 passes`
+- `4 passes`
+- `48-bit RGB (16-bit per channel)`
+- `48/64-bit output: available`
+- `48/64-bit output: not available`
+- `8 passes`
+- `8-bit RGB (no conversion)`
 - `Add Files…`
+- `Add grain if you want the image to read as film rather than as a clean scan. Keep the strength low for images that will be viewed large.`
 - `Add to Scan Jobs`
+- `Add to scan jobs`
+- `Added "{name}" to Scan Jobs`
+- `Adjust the colour`
+- `Adjust the saturation and the colour balance once the tone is set. Keep the changes small and check each one against the preview.`
 - `Adjustments`
 - `After`
+- `Applied preset "{name}"`
 - `Apply Preset`
 - `Apply Preset to All Files…`
 - `Approximate preview; the final render runs at full resolution.`
+- `B`
 - `Back`
+- `Balance the colours`
+- `Batch name`
 - `Batch name (optional)`
 - `Before`
+- `Black point`
+- `Blue`
 - `Brightness`
 - `Channel`
 - `Channel:`
+- `Checking the converters…`
 - `Checking…`
 - `Choose a settings file`
 - `Choose destination…`
+- `Choose the format, bit depth and colour profile for the finished scan. The export is written as a new file; the original scan is never changed.`
 - `Clear Queue`
 - `Clone`
 - `Contrast`
 - `Convert`
+- `Converters: <n> of <total> available`
 - `Copy`
 - `Copy Selected Settings…`
 - `Copy Settings`
 - `Could not save: {message}`
+- `Ctrl+click`
 - `Ctrl+click to set the clone source first`
+- `Ctrl+Q`
+- `Ctrl+Shift+Z`
+- `Ctrl+Z`
+- `Curves`
 - `Delete`
+- `Detailed (400 dpi)`
 - `Detect Frames`
 - `Dimensions unknown`
+- `Dmin (linear): (r, g, b)`
 - `Don't show the guide again`
-- `Edit`
+- `Draw`
 - `Embedded profile`
+- `Epson 120 6×4.5 — 4 frames`
+- `Epson 120 6×6 — 3 frames`
+- `Epson 120 6×7 — 3 frames`
+- `Epson 120 6×9 — 2 frames`
+- `Epson 35mm strip — lane 1`
+- `Epson 35mm strip — lane 2`
+- `Epson 4-up mounted slides`
 - `Epson Perfection V550 — Ready`
+- `Escape`
 - `Export Archive`
+- `Export the scan`
+- `Exposure 1 — 36.5 × 24.0 mm`
 - `Exposure Settings`
 - `Extra-pass brightness offset`
-- `Film Type`
 - `Film profile`
+- `Film Type`
 - `Fit`
+- `Flatbed`
+- `Frame the photo`
+- `G`
 - `Generate contact sheet`
 - `Grain reduction`
+- `Green`
+- `Green levels`
 - `Guide`
 - `Hardness`
 - `Heal`
 - `Heal sensitivity`
+- `Height`
+- `ICC profile not assigned: <reason>`
 - `In`
+- `Invert the negative`
 - `JPEG Quality`
+- `kept from the existing settings`
+- `Last capture: <name>`
+- `Layout "NAME" deleted.`
+- `Layout "NAME" saved (N exposure boxes).`
 - `Layouts:`
+- `Levels`
+- `levels`
 - `Levels — drag the black / mid / white markers`
+- `Light S`
+- `Linear`
+- `Live preview failed: …`
 - `Load`
 - `Load Settings from Capture…`
 - `Loading preview…`
+- `Lomo 35mm — clean frames`
+- `Lomo 35mm — sprockets (full-bleed)`
+- `Looking for the scanner…`
+- `Luma`
+- `M boxes clamped to the scan area`
+- `Master`
 - `Max retries`
+- `Mean RGB: r, g, b`
 - `Median-filter strength (0 = off)`
+- `Mid gamma`
+- `Multi-pass capture`
 - `Multi-pass capture (auto-align and merge)`
+- `N exposures scanned to …`
+- `Negative Film`
 - `Next`
 - `No file selected`
+- `No saved settings for <name> — using defaults`
 - `No scanner detected`
 - `Noise reduction by averaging`
+- `noise reduction: averaged 4 passes`
+- `None`
 - `None saved — defaults`
 - `Not a TIFF scan — only .tif/.tiff files can be opened`
+- `not applied in this window`
 - `Nothing to paste — copy settings first`
 - `Off`
-- `Open Files…`
 - `Open a TIFF to edit it. The original file is never changed.`
+- `Open Files…`
 - `Out`
-- `Pick Color`
 - `Output Bit Depth`
+- `Pan`
 - `Paste Settings`
+- `per-channel levels`
+- `Pick Color`
+- `Positive Film`
 - `Preset`
 - `Preset "{name}": {ok} of {total} files saved`
 - `Preset Files`
@@ -335,37 +422,76 @@ messages with placeholders are listed with their template text.
 - `Presets`
 - `Preview`
 - `Preview Quality`
+- `Queue is empty`
+- `R`
 - `Radius`
+- `Raise local contrast`
+- `Raise the contrast in the midtones so texture and detail stand out. Too much of it draws dark halos around strong edges, so ease it back if the edges look ringed.`
 - `Raw archive`
+- `Raw archives`
+- `Recipe files`
+- `Red`
+- `Red levels`
 - `Redo (Ctrl+Shift+Z)`
 - `Refresh`
 - `Remove all files from the preset list`
+- `Remove dust, scratches and small blemishes from the scan. Work zoomed in so you can see what each repair changes. Repair a large damaged area in small pieces rather than all at once.`
+- `Remove job`
 - `Rename…`
+- `Repair defects`
 - `Reset`
 - `Resolution`
 - `Retouch`
 - `Retry backoff (seconds)`
+- `RGB`
+- `RGB(r, g, b) at (x mm, y mm)`
 - `Run Queue`
+- `Run scan jobs`
 - `Run Scan Jobs`
 - `Run the queued scan jobs`
 - `Save`
-- `Save Edited Copy`
-- `Save Settings to Capture`
 - `Save as Preset…`
 - `Save darktable XMP preset`
+- `Save Edited Copy`
+- `Save Settings to Capture`
 - `Save to…`
 - `Saved settings`
 - `Saved {render_name} and its settings`
+- `Saved {render_name} and its settings — {message}`
 - `Save…`
 - `Scan & Archive`
-- `Scan Selected Exposures…`
+- `Scan complete: <path> (<size> MiB in <seconds>s)`
+- `Scan failed:`
+- `Scan Jobs`
+- `Scan jobs finished — {ok} of {total} exposures scanned`
 - `Scan once, split into exposures`
+- `Scan Selected Exposures…`
 - `Scan this exposure to save its settings`
 - `Scanner check failed`
+- `Scanner check failed: no answer after 45 s`
 - `Scanner detected but not ready`
+- `Scanner ready: <model>`
+- `Scanning a preview of the whole platen…`
+- `Scanning exposure 2 of 4…`
+- `Scanning…`
+- `Selected for export: …`
+- `Sensitivity`
 - `Sensitivity: 50`
+- `Set the black point, the white point and the midtones so the photo has a full range. Use the curves when the levels alone cannot give the contrast you want.`
+- `Set the crop and rotation so the photo fills the frame. Drag the frame handles to trim away the borders and the film edge. Every later step works inside this crop.`
+- `Set the grain`
+- `Set the white balance so the film base reads as neutral. Then pick a film look if you want one, or leave it off to keep the colours as scanned.`
+- `Settings could not be saved: <reason>`
 - `Settings File…`
+- `Settings loaded from <name>`
+- `Settings loaded from <name> — not applied in this window: <tools>`
+- `settings not saved: <reason>`
+- `Settings saved beside <name>`
+- `Settings saved beside <name> — kept from the existing settings: <tools>`
+- `Shape the tone`
 - `Sharpen`
+- `Sharpen last, after every other change, so the edges stay clean. Too much sharpening leaves bright halos along high-contrast edges.`
+- `Sharpen the image`
 - `Show clipping`
 - `Skip`
 - `Smart Heal`
@@ -375,12 +501,22 @@ messages with placeholders are listed with their template text.
 - `Start Scan`
 - `Stop`
 - `Stop after the file in progress (it finishes honestly)`
+- `Stop applying`
+- `Strong S`
+- `Switch to Convert`
 - `Test Scan`
+- `the capture completed and was split into N files`
 - `The preset to apply`
+- `The scanner is busy with another scan`
 - `The scanner is busy — click Refresh when the scan has finished`
 - `This step's tools aren't available yet — press Skip`
+- `TIFF · RGB`
+- `Timeout per adapter`
 - `Timeout per adapter (seconds)`
 - `Tool:`
+- `Transparency Unit`
+- `Turn the scanned negative into a positive image. Do this before the balance and tone steps, which expect a positive image.`
+- `Ultra (800 dpi)`
 - `Undo (Ctrl+Z)`
 - `Unreadable — defaults`
 - `Unsharp-mask amount (0 = off)`
@@ -388,6 +524,10 @@ messages with placeholders are listed with their template text.
 - `Use as white balance`
 - `Use master levels`
 - `View:`
+- `W × H px`
 - `White balance`
-- `levels`
-- `per-channel levels`
+- `White point`
+- `Width`
+- `X position`
+- `Y position`
+- `{done} of {total} exposures scanned`
