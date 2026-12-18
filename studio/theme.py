@@ -106,6 +106,37 @@ ALLOWED_CSS_PROPERTIES = frozenset({
     "text-decoration-color",
 })
 
+#: CSS colour keywords refused as literal colours in theme.css.
+CSS_NAMED_COLOURS = (
+    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque",
+    "black", "blanchedalmond", "blue", "blueviolet", "brown", "burlywood",
+    "cadetblue", "chartreuse", "chocolate", "coral", "cornflowerblue", "cornsilk",
+    "crimson", "cyan", "darkblue", "darkcyan", "darkgoldenrod", "darkgray",
+    "darkgreen", "darkgrey", "darkkhaki", "darkmagenta", "darkolivegreen",
+    "darkorange", "darkorchid", "darkred", "darksalmon", "darkseagreen",
+    "darkslateblue", "darkslategray", "darkslategrey", "darkturquoise",
+    "darkviolet", "deeppink", "deepskyblue", "dimgray", "dimgrey", "dodgerblue",
+    "firebrick", "floralwhite", "forestgreen", "fuchsia", "gainsboro",
+    "ghostwhite", "gold", "goldenrod", "gray", "green", "greenyellow", "grey",
+    "honeydew", "hotpink", "indianred", "indigo", "ivory", "khaki", "lavender",
+    "lavenderblush", "lawngreen", "lemonchiffon", "lightblue", "lightcoral",
+    "lightcyan", "lightgoldenrodyellow", "lightgray", "lightgreen", "lightgrey",
+    "lightpink", "lightsalmon", "lightseagreen", "lightskyblue", "lightslategray",
+    "lightslategrey", "lightsteelblue", "lightyellow", "lime", "limegreen",
+    "linen", "magenta", "maroon", "mediumaquamarine", "mediumblue",
+    "mediumorchid", "mediumpurple", "mediumseagreen", "mediumslateblue",
+    "mediumspringgreen", "mediumturquoise", "mediumvioletred", "midnightblue",
+    "mintcream", "mistyrose", "moccasin", "navajowhite", "navy", "oldlace",
+    "olive", "olivedrab", "orange", "orangered", "orchid", "palegoldenrod",
+    "palegreen", "paleturquoise", "palevioletred", "papayawhip", "peachpuff",
+    "peru", "pink", "plum", "powderblue", "purple", "rebeccapurple", "red",
+    "rosybrown", "royalblue", "saddlebrown", "salmon", "sandybrown", "seagreen",
+    "seashell", "sienna", "silver", "skyblue", "slateblue", "slategray",
+    "slategrey", "snow", "springgreen", "steelblue", "tan", "teal", "thistle",
+    "tomato", "turquoise", "violet", "wheat", "white", "whitesmoke", "yellow",
+    "yellowgreen",
+)
+
 #: A set of clauses that are refused outright in theme CSS.
 _REFUSED_CSS_PATTERNS = (
     (re.compile(r"@import", re.IGNORECASE), "@import is not allowed"),
@@ -328,7 +359,12 @@ def validate_layout(raw: Any) -> dict:
 
 
 def validate_css(css: Any) -> str:
-    """Validate theme.css restrictions; return it stripped or raise ``ValueError``."""
+    """Validate theme.css restrictions; return it stripped or raise ``ValueError``.
+
+    Theme CSS may use token colours only (``@ds_*`` tokens, optionally inside
+    ``alpha()``); literal hex, rgb/hsl, named colours and gradients are refused,
+    as are all at-rules, unsafe properties and ``url()`` outside ``assets/``.
+    """
     if css is None:
         return ""
     if not isinstance(css, str):
@@ -337,16 +373,26 @@ def validate_css(css: Any) -> str:
         raise ValueError("theme.css is too large (128 KiB max)")
     no_comments = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     for pattern, reason in _REFUSED_CSS_PATTERNS:
-        if pattern.search(css):
+        if pattern.search(no_comments):
             raise ValueError(reason)
 
-    # Only @define-color at-rules may appear; nothing else starting with @.
-    for match in re.finditer(r"(?<![\w(])@[A-Za-z0-9_-]+", no_comments):
-        if match.group(0).lower() != "@define-color":
-            raise ValueError(f"CSS at-rule {match.group(0)} is not allowed")
+    # No at-rules in theme.css: tokens are the only colours and @define-color
+    # is generated from the tokens, not written by a theme.
+    if re.search(r"(?:^|[};])\s*@[A-Za-z-]+", no_comments, re.M):
+        raise ValueError("CSS at-rules are not allowed in theme.css")
+
+    # Literal colours are refused: theme CSS may use token colours only.
+    if re.search(r"#[0-9a-fA-F]{3,8}\b", no_comments):
+        raise ValueError("literal hex colours are not allowed in theme.css; use @ds_* tokens")
+    if re.search(r"\b(?:rgb|rgba|hsl|hsla)\s*\(", no_comments, re.IGNORECASE):
+        raise ValueError("literal rgb/hsl colours are not allowed in theme.css; use @ds_* tokens")
+    if re.search(r"\b(?:" + "|".join(CSS_NAMED_COLOURS) + r")\b", no_comments, re.IGNORECASE):
+        raise ValueError("named colours are not allowed in theme.css; use @ds_* tokens")
+    if re.search(r"gradient\s*\(", no_comments, re.IGNORECASE):
+        raise ValueError("gradients are not allowed in theme.css")
 
     # url() only as assets/<file> (no traversal, no external URLs).
-    for match in _URL_RE.finditer(css):
+    for match in _URL_RE.finditer(no_comments):
         target = match.group(1).strip().strip("'\"")
         if not re.fullmatch(r"assets/[A-Za-z0-9][A-Za-z0-9._-]*", target):
             raise ValueError("url() may only point at assets/<file> inside the theme")
@@ -357,6 +403,8 @@ def validate_css(css: Any) -> str:
             raise ValueError("url() images must be PNG or JPEG assets")
 
     # Declarations: allow only the safe property list.
+    token_ref = re.compile(r"^(?:@[a-z_][a-z0-9_]*|alpha\(\s*@[a-z_][a-z0-9_]*\s*,\s*[0-9.]+\s*\))$", re.IGNORECASE)
+    colour_props = {"color", "background-color", "border-color", "outline-color", "text-decoration-color"}
     for block in re.findall(r"\{([^{}]*)\}", no_comments):
         for raw_decl in block.split(";"):
             decl = raw_decl.strip()
@@ -366,12 +414,20 @@ def validate_css(css: Any) -> str:
                 raise ValueError(f"invalid CSS declaration: {decl!r}")
             prop, value = decl.split(":", 1)
             prop = prop.strip().lower()
-            if prop.startswith("@"):
-                continue
+            value = value.strip()
             if prop not in ALLOWED_CSS_PROPERTIES:
                 raise ValueError(f"CSS property {prop!r} is not allowed")
-            if not value.strip():
+            if not value:
                 raise ValueError(f"CSS property {prop!r} has an empty value")
+            if prop in colour_props and not token_ref.match(value):
+                raise ValueError(f"CSS property {prop!r} must use a token colour")
+            if prop == "background-image" and not (
+                value.lower() == "none" or re.fullmatch(r"url\(\s*['\"]?assets/[^)'\"]+['\"]?\s*\)", value, re.I)
+            ):
+                raise ValueError("background-image may only use an assets/<file> url() or none")
+            if prop in ("box-shadow", "text-shadow") and value.lower() != "none":
+                if not re.fullmatch(r"[@a-zA-Z0-9_.,()\s%+-]+", value):
+                    raise ValueError(f"CSS property {prop!r} has an unsafe value")
     return css.strip()
 
 
@@ -499,31 +555,18 @@ def generate_css(theme: Theme) -> str:
 
 
 class Tokens:
-    """The single source of colours for drawn widgets, running without GTK.
+    """Read-only token view for drawn widgets, running without GTK.
 
-    A future GTK adapter wraps this and exposes ``Gdk.RGBA`` values; this
-    class supplies the hex values and a tiny ``tokens-changed`` signal.
+    The GTK theme manager owns the style provider, the ``Gdk.RGBA`` conversion
+    and the ``tokens-changed`` signal; this plain model just supplies values.
     """
 
     def __init__(self, theme: Theme):
         self._theme = validate_theme(theme)
-        self._listeners: list[Any] = []
 
     @property
     def theme(self) -> Theme:
         return self._theme
-
-    def connect(self, signal: str, callback: Any) -> None:
-        """Connect to ``tokens-changed``; any other signal raises ``ValueError``."""
-        if signal != "tokens-changed":
-            raise ValueError(f"unknown signal: {signal!r}")
-        self._listeners.append(callback)
-
-    def set_theme(self, theme: Theme) -> None:
-        """Swap the theme and notify listeners of ``tokens-changed``."""
-        self._theme = validate_theme(theme)
-        for callback in list(self._listeners):
-            callback(self)
 
     def value(self, group: str, name: str) -> Any:
         """Return a token value by group and name."""
@@ -539,10 +582,10 @@ class Tokens:
             raise ValueError(f"unknown colour token {group}.{name}")
         return self._theme.tokens[group][name]
 
-    def rgba(self, group: str, name: str) -> tuple[float, float, float, float]:
-        """Return a colour token as ``(r, g, b, a)`` floats in 0..1."""
+    def rgb(self, group: str, name: str) -> tuple[float, float, float]:
+        """Return a colour token as ``(r, g, b)`` floats in 0..1."""
         r, g, b = _rgb(self.color(group, name))
-        return r / 255.0, g / 255.0, b / 255.0, 1.0
+        return r / 255.0, g / 255.0, b / 255.0
 
 
 def native_theme() -> Theme:

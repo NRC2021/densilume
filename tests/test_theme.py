@@ -16,12 +16,12 @@ if str(REPO_ROOT) not in sys.path:
 from studio import theme  # noqa: E402
 
 
-def darkroom_data():
-    """The proposed Darkroom tokens from the #253 look board."""
+def film_gate_data():
+    """The proposed Film Gate tokens from the #253 look board."""
     return {
         "format": theme.THEME_FORMAT,
-        "id": "darkroom",
-        "name": "Darkroom",
+        "id": "film-gate",
+        "name": "Film Gate",
         "version": "1.0.0",
         "author": "Densilume",
         "description": "Signature retro-scanner look.",
@@ -92,12 +92,12 @@ class ThemeModelTests(unittest.TestCase):
     def test_native_adds_no_css(self):
         self.assertEqual(theme.generate_css(theme.native_theme()), "")
 
-    def test_darkroom_proposed_tokens_validate(self):
-        darkroom = theme.validate_theme(darkroom_data())
-        self.assertEqual(darkroom.warnings, ())
-        self.assertEqual(darkroom.tokens["text"]["text"], "#f2e9dc")
-        self.assertEqual(darkroom.tokens["status"]["led-style"], "glow")
-        self.assertEqual(darkroom.layout, theme.DEFAULT_LAYOUT)
+    def test_film_gate_proposed_tokens_validate(self):
+        film_gate = theme.validate_theme(film_gate_data())
+        self.assertEqual(film_gate.warnings, ())
+        self.assertEqual(film_gate.tokens["text"]["text"], "#f2e9dc")
+        self.assertEqual(film_gate.tokens["status"]["led-style"], "glow")
+        self.assertEqual(film_gate.layout, theme.DEFAULT_LAYOUT)
 
     def test_look_board_contrast_values(self):
         self.assertAlmostEqual(theme.contrast_ratio("#F2E9DC", "#1E1B18"), 14.25, places=2)
@@ -107,106 +107,106 @@ class ThemeModelTests(unittest.TestCase):
         self.assertAlmostEqual(theme.contrast_ratio("#8A7F70", "#2A2622"), 3.82, places=2)
 
     def test_to_dict_round_trips(self):
-        darkroom = theme.validate_theme(darkroom_data())
-        again = theme.validate_theme(darkroom.to_dict())
-        self.assertEqual(again.tokens, darkroom.tokens)
-        self.assertEqual(again.layout, darkroom.layout)
+        film_gate = theme.validate_theme(film_gate_data())
+        again = theme.validate_theme(film_gate.to_dict())
+        self.assertEqual(again.tokens, film_gate.tokens)
+        self.assertEqual(again.layout, film_gate.layout)
 
     def test_short_hex_is_normalised(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["accent"]["accent"] = "#FA0"
-        darkroom = theme.validate_theme(data)
-        self.assertEqual(darkroom.tokens["accent"]["accent"], "#ffaa00")
+        film_gate = theme.validate_theme(data)
+        self.assertEqual(film_gate.tokens["accent"]["accent"], "#ffaa00")
 
     def test_layout_omitted_options_use_defaults(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["layout"] = {"switcher": "sidebar"}
-        darkroom = theme.validate_theme(data)
-        self.assertEqual(darkroom.layout["switcher"], "sidebar")
-        self.assertEqual(darkroom.layout["tool_side"], "right")
+        film_gate = theme.validate_theme(data)
+        self.assertEqual(film_gate.layout["switcher"], "sidebar")
+        self.assertEqual(film_gate.layout["tool_side"], "right")
 
     def test_missing_required_field_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         del data["licence"]
         with self.assertRaises(ValueError) as ctx:
             theme.validate_theme(data)
         self.assertIn("licence", str(ctx.exception))
 
     def test_wrong_format_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["format"] = "densilume.theme/2"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_bad_id_is_refused(self):
         for bad in ("A", "UPPER", "has space", "x"):
-            data = darkroom_data()
+            data = film_gate_data()
             data["id"] = bad
             with self.assertRaises(ValueError):
                 theme.validate_theme(data)
 
     def test_bad_scheme_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["scheme"] = "sepia"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_bad_hex_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["text"]["text"] = "cream"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_unknown_token_group_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["extra"] = {}
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_missing_token_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         del data["tokens"]["plot"]["blue"]
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_bad_led_style_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["status"]["led-style"] = "blink"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_bad_layout_value_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["layout"]["density"] = "cozy"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_unknown_layout_option_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["layout"]["sidebar_width"] = 200
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_font_file_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["fonts"]["heading"] = "MyFont.ttf"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_bad_font_weight_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["fonts"]["heading-weight"] = 650
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_gloss_out_of_range_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["shape"]["gloss"] = 1.5
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_missing_shape_token_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         del data["tokens"]["shape"]["bevel"]
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
@@ -214,46 +214,46 @@ class ThemeModelTests(unittest.TestCase):
 
 class ThemeContrastRuleTests(unittest.TestCase):
     def test_low_text_contrast_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["text"]["text"] = "#333333"
         with self.assertRaises(ValueError) as ctx:
             theme.validate_theme(data)
         self.assertIn("contrast too low", str(ctx.exception))
 
     def test_low_focus_contrast_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["accent"]["focus"] = "#2E2A26"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_low_border_contrast_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["surfaces"]["control-border"] = "#3A3530"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_low_status_contrast_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["status"]["error"] = "#7A3B3B"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
 
     def test_non_neutral_canvas_surround_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["canvas"]["surround"] = "#3C3C48"
         with self.assertRaises(ValueError) as ctx:
             theme.validate_theme(data)
         self.assertIn("neutral grey", str(ctx.exception))
 
     def test_plot_hue_rule_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["plot"]["red"] = "#00FF00"
         with self.assertRaises(ValueError) as ctx:
             theme.validate_theme(data)
         self.assertIn("plot", str(ctx.exception))
 
     def test_low_plot_contrast_is_refused(self):
-        data = darkroom_data()
+        data = film_gate_data()
         data["tokens"]["plot"]["blue"] = "#3F4750"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
@@ -261,7 +261,7 @@ class ThemeContrastRuleTests(unittest.TestCase):
 
 class ThemeCssTests(unittest.TestCase):
     def test_generated_css_maps_libadwaita_variables(self):
-        css = theme.generate_css(theme.validate_theme(darkroom_data()))
+        css = theme.generate_css(theme.validate_theme(film_gate_data()))
         self.assertIn("@define-color window_bg_color #1e1b18;", css)
         self.assertIn("@define-color window_fg_color #f2e9dc;", css)
         self.assertIn("@define-color accent_bg_color #e0a458;", css)
@@ -269,11 +269,11 @@ class ThemeCssTests(unittest.TestCase):
         self.assertIn("@define-color ds_canvas_surround #3c3c3c;", css)
 
     def test_custom_css_is_included(self):
-        data = darkroom_data()
-        data["css"] = ".ds-header { background-color: #dddddd; }"
-        darkroom = theme.validate_theme(data)
-        css = theme.generate_css(darkroom)
-        self.assertIn(".ds-header { background-color: #dddddd; }", css)
+        data = film_gate_data()
+        data["css"] = ".ds-header { background-color: @ds_surfaces_surface; }"
+        film_gate = theme.validate_theme(data)
+        css = theme.generate_css(film_gate)
+        self.assertIn(".ds-header { background-color: @ds_surfaces_surface; }", css)
 
     def test_allowed_value_functions_pass(self):
         css = ".ds-header { background-color: alpha(@ds_surfaces_surface, 0.9); }"
@@ -292,7 +292,13 @@ class ThemeCssTests(unittest.TestCase):
             ".a { font-size: 1px; }",
             ".a { transform: scale(0); }",
             ".a { -gtk-icon-size: 0; }",
-            "@media screen { .a { color: #fff; } }",
+            "@media screen { .a { color: @ds_text_text; } }",
+            "@define-color x #fff;",
+            ".a { color: #fff; }",
+            ".a { background-color: rgb(1, 2, 3); }",
+            ".a { color: red; }",
+            ".a { color: hsl(0, 0%, 0%); }",
+            ".a { background-image: linear-gradient(#fff, #000); }",
         ]
         for css in cases:
             with self.subTest(css=css):
@@ -301,8 +307,8 @@ class ThemeCssTests(unittest.TestCase):
 
     def test_allowed_css_is_accepted(self):
         css = (
-            ".ds-banner { color: #f2e9dc; background-color: #2a2622; "
-            "border-radius: 8px; border-color: #4a4239; }\n"
+            ".ds-banner { color: @ds_text_text; background-color: @ds_surfaces_surface; "
+            "border-radius: 8px; border-color: @ds_surfaces_control_border; }\n"
             ".ds-logo { background-image: url(assets/logo.png); }"
         )
         self.assertEqual(theme.validate_css(css), css.strip())
@@ -310,31 +316,22 @@ class ThemeCssTests(unittest.TestCase):
 
 class TokensTests(unittest.TestCase):
     def test_tokens_read_colours_and_values(self):
-        tokens = theme.Tokens(theme.validate_theme(darkroom_data()))
+        tokens = theme.Tokens(theme.validate_theme(film_gate_data()))
         self.assertEqual(tokens.color("accent", "accent"), "#e0a458")
         self.assertEqual(tokens.value("status", "led-style"), "glow")
-        self.assertEqual(tokens.rgba("canvas", "surround"), (0x3C / 255.0, 0x3C / 255.0, 0x3C / 255.0, 1.0))
+        self.assertEqual(tokens.rgb("canvas", "surround"), (0x3C / 255.0, 0x3C / 255.0, 0x3C / 255.0))
 
     def test_unknown_token_raises(self):
-        tokens = theme.Tokens(theme.validate_theme(darkroom_data()))
+        tokens = theme.Tokens(theme.validate_theme(film_gate_data()))
         with self.assertRaises(ValueError):
             tokens.color("accents", "accent")
         with self.assertRaises(ValueError):
             tokens.color("accent", "background")
 
-    def test_set_theme_emits_tokens_changed(self):
-        tokens = theme.Tokens(theme.validate_theme(darkroom_data()))
-        calls = []
-        tokens.connect("tokens-changed", lambda source: calls.append(source))
-        tokens.set_theme(theme.native_theme())
-        self.assertEqual(len(calls), 1)
-        self.assertIs(calls[0], tokens)
-        self.assertEqual(tokens.color("canvas", "surround"), "#3c3c3c")
-
-    def test_unknown_signal_is_refused(self):
+    def test_tokens_view_is_plain_no_signal(self):
         tokens = theme.Tokens(theme.native_theme())
-        with self.assertRaises(ValueError):
-            tokens.connect("style-changed", lambda _: None)
+        self.assertFalse(hasattr(tokens, "connect"))
+        self.assertFalse(hasattr(tokens, "set_theme"))
 
 
 if __name__ == "__main__":
