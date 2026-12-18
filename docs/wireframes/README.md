@@ -24,7 +24,7 @@ code is written from this issue.
 | Export — summary, destination, colour profile, options, `Export Archive` | [export-wide.svg](export-wide.svg) | [export-narrow.svg](export-narrow.svg) |
 | Jobs drawer — Convert, Apply Preset and Scan Jobs modes | [jobs-drawer-wide.svg](jobs-drawer-wide.svg) | [jobs-drawer-narrow.svg](jobs-drawer-narrow.svg) |
 | Preferences — Appearance theme cards, layout options, theme actions | [preferences-wide.svg](preferences-wide.svg) | [preferences-narrow.svg](preferences-narrow.svg) |
-| Signature look board — Darkroom (proposed): header, switcher, bevelled sections, LEDs, readouts, buttons, focus, contrast table | [signature-look-board.svg](signature-look-board.svg) | — |
+| Signature look board — Film Gate (proposed): header, switcher, bevelled sections, LEDs, readouts, buttons, focus, contrast table | [signature-look-board.svg](signature-look-board.svg) | — |
 
 ## Layout notes shown in the drawings
 

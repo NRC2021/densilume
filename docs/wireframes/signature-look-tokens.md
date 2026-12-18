@@ -6,7 +6,7 @@ River's approval; the final token format lands with the theme engine in #256.
 
 ## Look
 
-The signature retro-scanner look is the **Darkroom** proposal (formerly proposed
+The signature retro-scanner look is the **Film Gate** proposal (formerly proposed
 as "Lamphouse", dropped after a collision check on 2026-12-16): warm black and
 charcoal surfaces, cream text, amber accent, glowing LED status lights and
 bevelled sections, in the spirit of old scanner software brought into the 2020s.
