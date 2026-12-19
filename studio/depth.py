@@ -279,7 +279,8 @@ def _write_16bit_gray(source: Path, target: Path) -> None:
     The image is converted to "L" and each value v widened to
     ``v * WIDEN_FACTOR`` (0..255 onto 0..65535) in an
     ``array.array("H")``; ``Image.frombytes`` builds the 16-bit
-    image. ``DEPTH_NOTE`` is saved as the TIFF description tag when
+    image, saved with the source's dpi (issue #208). ``DEPTH_NOTE`` is
+    saved as the TIFF description tag when
     the PIL build accepts the kwarg — the note is a nicety and is
     never allowed to fail an otherwise correct save.
     """
@@ -287,17 +288,22 @@ def _write_16bit_gray(source: Path, target: Path) -> None:
         gray = im.convert("L")
         size = gray.size
         raw = gray.tobytes()
+        # Keep the capture's resolution (issue #208): PIL reports it as
+        # dpi (centimetre units are converted) and writes it in inches.
+        dpi = im.info.get("dpi")
 
     widened = array.array("H", (value * WIDEN_FACTOR for value in raw))
     image16 = Image.frombytes("I;16", size, widened.tobytes())
 
+    extra = {"dpi": tuple(float(v) for v in dpi)} if dpi else {}
+
     _ensure_parent(target)
     try:
-        image16.save(str(target), format="TIFF", description=DEPTH_NOTE)
+        image16.save(str(target), format="TIFF", description=DEPTH_NOTE, **extra)
     except Exception:
         # This PIL build rejects the description kwarg (or chokes on
         # it): save a correct file without the note rather than fail.
-        image16.save(str(target), format="TIFF")
+        image16.save(str(target), format="TIFF", **extra)
 
 
 def _run_venv_conversion(source: Path, target: Path, depth) -> None:

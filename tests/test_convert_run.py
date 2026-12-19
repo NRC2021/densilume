@@ -204,9 +204,9 @@ class _ConvertRunTestCase(unittest.TestCase):
         self.completed = []
         original = window.on_convert_complete
 
-        def record(results):
+        def record(results, input_path=None):
             self.completed.append(dict(results))
-            original(results)
+            original(results, input_path=input_path)
 
         window.on_convert_complete = record
 
@@ -415,10 +415,23 @@ class ReadOnlyFolderTests(_ConvertRunTestCase):
         window = self.make_window()
         scan_dir = self.tmp / "scans"
         convert = self.convert_page(window, self.make_scan(scan_dir))
-        # A FILE where minilab's folder would go: makedirs must fail.
-        converted = scan_dir / "scan_converted"
-        converted.mkdir()
-        (converted / "minilab").write_text("in the way\n")
+        # minilab's folder can't be made. A file in the way no longer
+        # does it: new_output_dir skips to minilab-2 (issue #212), so
+        # the folder call itself fails, as a read-only disk would.
+        from studio.ui import convert_page as convert_module
+
+        real_new_output_dir = convert_module.new_output_dir
+
+        def failing_new_output_dir(parent, name):
+            if name == "minilab":
+                raise PermissionError(f"can't create {name}")
+            return real_new_output_dir(parent, name)
+
+        patcher = mock.patch.object(
+            convert_module, "new_output_dir", failing_new_output_dir
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.fake.open_all()
 
         convert._convert_button.emit("clicked")

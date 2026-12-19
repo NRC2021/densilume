@@ -25,10 +25,11 @@ from pathlib import Path
 from gi.repository import Adw, Gtk, GLib, Gio
 
 from .. import recipe
-from ..adapters import get_all_adapters
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
-from ..framedetect import detect_frames, extract_frame
+from ..framedetect import claim_frame_path, detect_frames, extract_frame
 from .recovery_options import make_recovery_group
+from .plain_text import plain_row
 
 
 def _set_accessible_label(widget, label):
@@ -76,12 +77,13 @@ class ConvertPage(Gtk.Box):
         self._adapter_rows = {}
         self._results = {}
         self._input_path = None
+        self._results_input_path = None  # the file _results came from (#206)
         self._converting = False
         self._stop_requested = False  # Escape sets this (issue #8)
         self._convert_batch = None  # state dict while a Convert run goes (#211)
 
         # Frames state (issue #5)
-        self._frames_rows = []  # [{"row", "check", "box"}] per detected frame
+        self._frames_rows = []  # [{"row", "check", "box", "number"}] per frame
         self._frame_batch = None  # state dict while a frames batch runs
         self._frames_group = None
         self._detect_row = None
@@ -117,7 +119,7 @@ class ConvertPage(Gtk.Box):
         )
         self.append(input_frame)
 
-        self._input_row = Adw.ActionRow(
+        self._input_row = plain_row(
             title="No file selected",
             subtitle="Click to choose a TIFF scan, or scan from the Scan pane first",
         )
@@ -128,7 +130,7 @@ class ConvertPage(Gtk.Box):
 
         # Saved settings for the input (issue #74): shown, not applied —
         # converters always receive the untouched file.
-        self._recipe_row = Adw.ActionRow(
+        self._recipe_row = plain_row(
             title="Saved settings",
             subtitle="None saved — defaults",
         )
@@ -495,7 +497,7 @@ class ConvertPage(Gtk.Box):
         else:
             header_title = f"{len(frames)} frames detected ({result.get('axis')} strip)"
 
-        header = Adw.ActionRow(title=header_title)
+        header = plain_row(title=header_title)
         header.set_activatable(False)
         _set_accessible_label(header, header_title)
         self._frames_header_row = header
@@ -539,8 +541,10 @@ class ConvertPage(Gtk.Box):
             frame_row.set_activatable(False)
             frame_row.add_prefix(check)
             self._frames_group.add(frame_row)
+            # "number" is the frame's own number, which names its files
+            # whichever frames are ticked (issue #214).
             self._frames_rows.append(
-                {"row": frame_row, "check": check, "box": box}
+                {"row": frame_row, "check": check, "box": box, "number": number}
             )
 
         self._update_frame_counter()
@@ -593,21 +597,41 @@ class ConvertPage(Gtk.Box):
         self._progress_bar.set_fraction(0.0)
 
         # Extract phase: crop every checked frame out of the ORIGINAL
-        # scan (read-only) into <stem>_frames/frame_NN.tif.
+        # scan (read-only) into <stem>_frames/frame_NN.tif, NN being the
+        # frame's own number. A name an earlier run used (the crop or
+        # its _converted folder) is skipped for frame_NN-2.tif, … so
+        # no frame or result is ever overwritten (issue #214).
         total_frames = len(checked)
         extracted = []
         for position, entry in enumerate(checked, start=1):
-            frame_path = os.path.join(frames_dir, f"frame_{position:02d}.tif")
+            number = entry["number"]
             self._progress_label.set_text(
-                f"Extracting frame {position}/{total_frames}…"
+                f"Extracting frame {number} ({position}/{total_frames})…"
             )
-            outcome = extract_frame(self._input_path, entry["box"], frame_path)
-            if outcome.get("success") and outcome.get("path"):
-                extracted.append((position, outcome["path"]))
+            frame_path = None
+            try:
+                frame_path = claim_frame_path(frames_dir, number)
+            except OSError as e:
+                outcome = {"success": False, "error": str(e), "path": None}
             else:
+                outcome = extract_frame(self._input_path, entry["box"], frame_path)
+            if outcome.get("success") and outcome.get("path"):
+                # (frame number, path): the batch labels name the frame.
+                extracted.append((number, outcome["path"]))
+            else:
+                if frame_path is not None:
+                    # Never leave the claimed name behind as an empty or
+                    # half-written frame.
+                    try:
+                        os.remove(frame_path)
+                    except OSError:
+                        pass
+                    stem = Path(frame_path).stem
+                else:
+                    stem = f"frame_{number:02d}"
                 # Skip honestly: the failure becomes a result row.
                 self._add_result_row(
-                    f"frame_{position:02d} · extract",
+                    f"{stem} · extract",
                     {
                         "status": "error",
                         "message": outcome.get("error")
@@ -616,12 +640,14 @@ class ConvertPage(Gtk.Box):
                 )
 
         # Nested batch: every extracted frame × every selected adapter.
+        # Each item keeps the folder its run goes UNDER; the run's own
+        # folder is claimed only when it starts (issue #212).
         items = []
         for position, frame_path in extracted:
             frame_stem = Path(frame_path).stem
             for name in selected:
-                out_dir = os.path.join(frames_dir, f"{frame_stem}_converted", name)
-                items.append((position, frame_path, name, out_dir))
+                out_parent = os.path.join(frames_dir, f"{frame_stem}_converted")
+                items.append((position, frame_path, name, out_parent))
 
         if not items:
             # Every extraction failed; restore the pane honestly.
@@ -640,7 +666,6 @@ class ConvertPage(Gtk.Box):
             "launched": 0,
             "reported": 0,
             "succeeded": 0,
-            "frame_count": total_frames,
             "options": self._get_recovery_options(),
         }
         self._frame_launch_next()
@@ -658,18 +683,20 @@ class ConvertPage(Gtk.Box):
             return
 
         index = batch["next_index"]
-        position, frame_path, name, out_dir = batch["items"][index]
+        position, frame_path, name, out_parent = batch["items"][index]
         self._progress_label.set_text(
-            f"Frame {position}/{batch['frame_count']} — {name} "
+            f"Frame {position} — {name} "
             f"({index + 1}/{batch['total']})…"
         )
-        os.makedirs(out_dir, exist_ok=True)
         adapter = self._adapters[name]
         options = batch["options"]
 
-        def run_one(adapter=adapter, frame_path=frame_path, out_dir=out_dir,
-                    index=index, options=options):
+        def run_one(adapter=adapter, frame_path=frame_path, name=name,
+                    out_parent=out_parent, index=index, options=options):
             try:
+                # A fresh folder per run: an earlier conversion's results
+                # are never overwritten (issue #212).
+                out_dir = new_output_dir(out_parent, name)
                 result = run_with_recovery(adapter, frame_path, out_dir, options)
             except Exception as e:
                 result = e
@@ -688,7 +715,7 @@ class ConvertPage(Gtk.Box):
         if batch is None:
             return  # stale callback after the batch was finalized
 
-        _position, frame_path, name, _out_dir = batch["items"][index]
+        _position, frame_path, name, _out_parent = batch["items"][index]
         if isinstance(result, Exception):
             info = {"status": "error", "message": str(result)}
         else:
@@ -795,6 +822,9 @@ class ConvertPage(Gtk.Box):
         try:
             self._convert_button.set_sensitive(False)
             self._results = {}
+            # The file this batch converts travels with its results, so
+            # Export archives it as the original (issue #206).
+            self._results_input_path = input_path
             self._stop_requested = False
             self._progress_bar.set_visible(True)
             self._progress_bar.set_fraction(0.0)
@@ -843,14 +873,17 @@ class ConvertPage(Gtk.Box):
         )
         adapter = self._adapters[name]
         input_path = batch["input_path"]
-        out_dir = os.path.join(batch["output_base"], name)
+        output_base = batch["output_base"]
         options = batch["options"]
 
         def run_one():
             try:
                 # Made inside the try: a converter whose folder can't
                 # be created gets an error row, and the run goes on.
-                os.makedirs(out_dir, exist_ok=True)
+                # A fresh folder per run (<adapter>, <adapter>-2, …):
+                # converting the same scan again never overwrites the
+                # earlier results (issue #212).
+                out_dir = new_output_dir(output_base, name)
                 result = run_with_recovery(adapter, input_path, out_dir, options)
             except Exception as e:
                 result = e
@@ -919,7 +952,9 @@ class ConvertPage(Gtk.Box):
         if self._results:
             root = self.get_ancestor(Gtk.Window)
             if root and hasattr(root, "on_convert_complete"):
-                root.on_convert_complete(self._results)
+                root.on_convert_complete(
+                    self._results, input_path=self._results_input_path
+                )
 
     def _add_result_row(self, name, info):
         """Add a result row to the Results group."""
@@ -944,7 +979,7 @@ class ConvertPage(Gtk.Box):
             # run_with_recovery(); 160 chars keeps it readable.
             subtitle = "; ".join(info.get("warnings", []))[:160]
 
-        row = Adw.ActionRow(title=name, subtitle=subtitle)
+        row = plain_row(title=name, subtitle=subtitle)
         row.set_activatable(False)
         status_icon = Gtk.Image.new_from_icon_name(icon)
         row.add_prefix(status_icon)

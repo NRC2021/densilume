@@ -25,6 +25,7 @@ from ..icc import (
     available_choices,
     get_profile,
 )
+from .plain_text import plain_row
 
 
 def _set_accessible_label(widget, label):
@@ -93,7 +94,7 @@ class ExportPage(Gtk.Box):
         self.append(summary_frame)
         self._summary_frame = summary_frame
 
-        self._summary_row = Adw.ActionRow(
+        self._summary_row = plain_row(
             title="Nothing to export yet",
             subtitle=(
                 "Convert a scan, then pick a positive in the Compare "
@@ -163,7 +164,7 @@ class ExportPage(Gtk.Box):
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
-        self._custom_row = Adw.ActionRow(
+        self._custom_row = plain_row(
             title="Custom profile file",
             subtitle="Click to choose an .icc/.icm file",
         )
@@ -266,13 +267,19 @@ class ExportPage(Gtk.Box):
         self._selected_output = selected_output
         self._adapter_results = adapter_results
 
-        if selected_output:
+        if selected_output and original_path:
             self._summary_row.set_title("Ready to export")
             size_kb = Path(selected_output).stat().st_size // 1024 if Path(selected_output).exists() else 0
             self._summary_row.set_subtitle(
                 f"Selected: {Path(selected_output).name} "
-                f"({size_kb // 1024} MiB) from "
-                f"{Path(original_path).name if original_path else 'unknown source'}"
+                f"({size_kb // 1024} MiB) from {Path(original_path).name}"
+            )
+        elif selected_output:
+            # Never "Ready" without an original to archive (#206).
+            self._summary_row.set_title("Original scan unknown")
+            self._summary_row.set_subtitle(
+                f"Selected: {Path(selected_output).name} — convert its "
+                "scan again in the Convert pane to export it"
             )
         else:
             self._summary_row.set_title("No positive selected")
