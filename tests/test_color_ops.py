@@ -751,6 +751,58 @@ class IdentityWorkModeTests(unittest.TestCase):
                     self.assertEqual(out.tobytes(), image.tobytes())
 
 
+class RowStripTests(unittest.TestCase):
+    """PR #153 review: strips of rows give the whole-image bytes.
+
+    The float paths ran on the whole image at once (2.7 GB at 24 MP);
+    they now run strip by strip. ``STRIP_ROWS`` is shrunk to 7 so the
+    32-row scene needs five strips, the last one ragged (4 rows).
+    """
+
+    CASES = (
+        (color_balance, {"shadows": [70, -40, 20], "highlights": [0, 10, -60]}),
+        (
+            color_balance,
+            {"shadows": [70, -40, 20], "highlights": [0, 10, -60],
+             "preserve_luminosity": False},
+        ),
+        (saturation, {"saturation": 0.6, "vibrance": 0.8}),
+        (saturation, {"saturation": -0.7}),
+    )
+
+    def test_strips_give_the_whole_image_bytes(self):
+        from studio.ops import _rows
+
+        scene = scene_rgb()
+        self.assertEqual(scene.size[1] % 7, 4)  # a ragged last strip
+        for module, params in self.CASES:
+            with self.subTest(op=module.ID, params=params):
+                with mock.patch.object(_rows, "STRIP_ROWS", 10**6):
+                    whole = module.apply_pil(scene, params)
+                with mock.patch.object(_rows, "STRIP_ROWS", 7):
+                    strips = module.apply_pil(scene, params)
+                self.assertEqual(strips.mode, whole.mode)
+                self.assertEqual(strips.size, whole.size)
+                self.assertEqual(strips.tobytes(), whole.tobytes())
+                self.assertNotEqual(whole.tobytes(), scene.tobytes())
+
+    def test_the_float_paths_really_run_in_strips(self):
+        from studio.ops import _rows
+
+        scene = scene_rgb()
+        for module, name, params in (
+            (color_balance, "_preserved", {"shadows": [70, -40, 20]}),
+            (saturation, "_saturated", {"saturation": 0.6}),
+        ):
+            with self.subTest(op=module.ID):
+                with mock.patch.object(_rows, "STRIP_ROWS", 7), mock.patch.object(
+                    module, name, wraps=getattr(module, name)
+                ) as spy:
+                    module.apply_pil(scene, params)
+                heights = [call.args[0].size[1] for call in spy.call_args_list]
+                self.assertEqual(heights, [7, 7, 7, 7, 4])
+
+
 class OriginalFileTests(unittest.TestCase):
     """Standing requirement: originals are never modified."""
 

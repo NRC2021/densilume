@@ -47,7 +47,8 @@ neutral under both parameters.
 
 The arithmetic runs per band through ``PIL.ImageMath`` in 32-bit
 float, about ten times faster than a per-pixel Python loop, so the
-live preview stays responsive. Results are rounded half up
+live preview stays responsive. A tall image runs in strips of rows
+(:mod:`._rows`): the same bytes with bounded memory. Results are rounded half up
 (``int(value + 0.5)``).
 
 Identity is ``saturation`` 0 and ``vibrance`` 0. Any single-band
@@ -64,6 +65,7 @@ Issue: https://github.com/NRC2021/densilume/issues/82
 from PIL import Image, ImageChops, ImageMath
 
 from .. import adjust
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "saturation"
@@ -99,7 +101,7 @@ def apply_pil(image, params):
     if is_identity(p) or image.mode == "L":
         return adjust._work_copy(image)
     rgb = image if image.mode == "RGB" else image.convert("RGB")
-    return _saturated(rgb, p["saturation"], p["vibrance"])
+    return apply_in_row_strips(_saturated, rgb, p["saturation"], p["vibrance"])
 
 
 #: Rec.601 brightness weights: the Y every pixel keeps.

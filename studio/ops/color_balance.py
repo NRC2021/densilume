@@ -58,7 +58,8 @@ Parameters
     pixel keeps its brightness to within rounding (PR #153 review).
     Unclipped pixels need no pass and are unchanged by it. This path
     depends on the pixel's RGB, not on its luma alone, so it runs per
-    band through ``PIL.ImageMath`` in 32-bit float and rounds half up
+    band through ``PIL.ImageMath`` in 32-bit float, in strips of rows
+    (:mod:`._rows`, byte-identical, bounded memory), and rounds half up
     once at the end. When clear, the raw channel shifts are added as
     they are (which also brightens or darkens the range), through
     per-luma lookup tables.
@@ -77,6 +78,7 @@ Issue: https://github.com/NRC2021/densilume/issues/82
 from PIL import Image, ImageChops, ImageMath
 
 from .. import adjust
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "color_balance"
@@ -169,7 +171,7 @@ def apply_pil(image, params):
         return adjust._work_copy(image)
     rgb = image if image.mode == "RGB" else image.convert("RGB")
     if p["preserve_luminosity"]:
-        return _preserved(rgb, p)
+        return apply_in_row_strips(_preserved, rgb, p)
     luma = rgb.convert("L")
     red, green, blue = rgb.split()
     bands = []
