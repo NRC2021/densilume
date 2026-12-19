@@ -10,7 +10,11 @@ Every edit is an *op*: a module in this package that declares
 - ``apply_pil(image, params)``, which returns a NEW image and never
   touches its input;
 - optionally ``lut(params)``, per-channel float LUTs for later fusion
-  (PAR-02).
+  (PAR-02);
+- optionally ``MEASUREMENT_ONLY = True`` for an op that only stores
+  data and never renders (the ``densitometer``, issue #81):
+  :func:`apply_ops`, :func:`step_labels` and :mod:`studio.render` skip
+  it, so it is never a processing step (:func:`is_measurement_only`).
 
 Ops run in :data:`CANONICAL_ORDER` (plan ``docs/plans/silverfast-parity.md``
 §3.1, ADR-0011). Slots without a module yet are reserved for later
@@ -22,12 +26,23 @@ test (``tests/test_exposure_golden.py``) pins the output bytes. The ops
 call those functions through the module attribute at call time, so
 tests can patch ``studio.adjust.X`` as before. The ``retouch`` op
 (issue #96) has no pre-recipe function: it is a native op with a
-custom ``validate`` (see ``studio/ops/retouch.py``).
+custom ``validate`` (see ``studio/ops/retouch.py``). The
+``densitometer`` op (issue #81) is measurement-only.
 
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
-from . import curves, defect_repair, film_look, grain, levels, neutral, retouch, sharpen
+from . import (
+    curves,
+    defect_repair,
+    densitometer,
+    film_look,
+    grain,
+    levels,
+    neutral,
+    retouch,
+    sharpen,
+)
 
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
@@ -68,6 +83,7 @@ REGISTRY = {
         curves,
         grain,
         sharpen,
+        densitometer,
     )
 }
 
@@ -80,6 +96,16 @@ def get(op_id):
     if op_id in CANONICAL_ORDER:
         raise ValueError(f"op {op_id!r} is a reserved slot, not implemented yet")
     raise ValueError(f"unknown op {op_id!r}")
+
+
+def is_measurement_only(op_id):
+    """True when ``op_id``'s op never renders (``MEASUREMENT_ONLY``, issue #81).
+
+    Such an op only stores data in the recipe (the densitometer's pinned
+    points): it is skipped by :func:`apply_ops`, :func:`step_labels` and
+    :mod:`studio.render`. Raises ValueError for an unknown or reserved id.
+    """
+    return bool(getattr(get(op_id), "MEASUREMENT_ONLY", False))
 
 
 def validate_op(op):
@@ -139,8 +165,16 @@ def validate_ops(ops):
 
 
 def step_labels(ops):
-    """The step names ``ops`` would report, in order; raises ValueError."""
-    return [get(op["op"]).LABEL for op in validate_ops(ops)]
+    """The step names ``ops`` would report, in order; raises ValueError.
+
+    Measurement-only ops (issue #81) are not processing steps and are
+    left out.
+    """
+    return [
+        get(op["op"]).LABEL
+        for op in validate_ops(ops)
+        if not is_measurement_only(op["op"])
+    ]
 
 
 def apply_ops(image, ops):
@@ -150,12 +184,16 @@ def apply_ops(image, ops):
     image; the input is never mutated or closed. Everything is
     validated before the first op runs. With no ops the input image
     itself is returned with ``[]``, so callers write no file.
+    Measurement-only ops (issue #81) are validated but skipped: they
+    never run and report no step.
     """
     checked = validate_ops(ops)
     current = image
     steps = []
     for op in checked:
         module = get(op["op"])
+        if is_measurement_only(module.ID):
+            continue
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         current = module.apply_pil(current, params)
         steps.append(module.LABEL)
