@@ -1353,10 +1353,12 @@ per-export choice, not a setting: it is not remembered between
 exports. With the switch on no rendered positive is needed —
 `Export Archive` enables once the original scan and a destination are
 known — and the completion status reports the archive folder where
-the positive path usually appears:
+the positive path usually appears, and names the capture it archived
+(see below for why that can be a different file from the one shown):
 
 ```
 Export complete: {archive_dir}
+Archived capture: {capture}
 Manifest: {manifest_path}
 ```
 
@@ -1378,11 +1380,25 @@ After a Preview-window scan, the file passed on to Export is the
 upconverted `<name>.tiff`), not the capture. The raw archive finds
 the capture through the settings saved beside it and archives that
 instead — `<name>.tiff`, or `<name>_capture8.tiff` after a deep scan
-— so the settings are applied once, to the capture. If those settings
-are there but their capture is not, the export fails with
-`Cannot archive {file}: its settings belong to the capture {capture},
-which is missing.` and writes nothing. A file with no saved settings
-is archived as it is.
+— so the settings are applied once, to the capture:
+
+- For `<name>_adjusted.tiff`, the capture's settings come first, even
+  when the `_adjusted` copy has settings of its own from a save in
+  the Edit pane.
+- `<name>.tiff` leads to `<name>_capture8.tiff` only when the file
+  really is 16/48/64-bit. An 8-bit `<name>.tiff` is a capture itself:
+  it is archived with its own settings or none, never with the
+  settings of a `_capture8` file an earlier deep scan of the same name
+  left behind.
+- A deep scan made with **no** adjustments saves no settings, so
+  nothing leads back to its capture: the raw archive then holds the
+  upconverted `<name>.tiff` itself. To archive the 8-bit capture,
+  export `<name>_capture8.tiff` instead.
+
+If those settings are there but their capture is not, the export
+fails with `Cannot archive {file}: its settings belong to the capture
+{capture}, which is missing.` and writes nothing. Any other file with
+no saved settings is archived as it is.
 
 The manifest records the usual archive fields and adds three of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
