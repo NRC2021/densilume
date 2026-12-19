@@ -27,6 +27,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import ops as oplib
+from .depth import narrow_to_8bit
 from .recipe import SCHEMA, Recipe, recipe_hash
 
 #: Single-band conversion used by the existing white-balance operation.
@@ -170,7 +171,9 @@ def _render_high_bit(source, target, recipe, depth, description):
     """
     from . import venv_worker
 
-    with Image.open(source) as image:
+    with Image.open(source) as opened:
+        # A 16-bit grey source is scaled to 8-bit, never clipped (#196).
+        image = narrow_to_8bit(opened)
         grey_source = depth == "16" and image.mode == "L"
         if grey_source:
             payload_luts = [_fused_single_band_lut(recipe)]
@@ -285,7 +288,7 @@ def render_file(src, recipe, out, depth="8"):
                 f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}"
             )
             with Image.open(source) as image:
-                rendered, steps = render(image, recipe)
+                rendered, steps = render(narrow_to_8bit(image), recipe)
                 result["steps"] = steps
                 rendered.save(str(target), format="TIFF", description=description)
             result["success"] = True
@@ -306,7 +309,7 @@ def render_file(src, recipe, out, depth="8"):
                 f"deep render unavailable ({exc}); writing the 8-bit path instead"
             )
             with Image.open(source) as image:
-                rendered, steps = render(image, recipe)
+                rendered, steps = render(narrow_to_8bit(image), recipe)
                 result["steps"] = steps
                 if depth == "16" and rendered.mode != "L":
                     # Depth 16 is grey: the fallback keeps that meaning,
