@@ -402,7 +402,7 @@ class ValidationTests(unittest.TestCase):
                 {
                     "mode": "heal",
                     "points": [[0.0, 0.0]] * 2000,
-                    "radius": 0.001,
+                    "radius": RETOUCH.MIN_RADIUS,
                     "hardness": 1.0,
                 },
             ]
