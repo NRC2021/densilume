@@ -569,7 +569,12 @@ unaffected.
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
-  after stocks, not measured manufacturer curves.
+  after stocks, not measured manufacturer curves. The row has no
+  strength control: a look saved at partial strength (in a settings
+  file or a preset) keeps that strength in the Edit pane, also when
+  another look is chosen, and a look chosen from `None` is at full
+  strength. The Preview window applies a look at full strength only,
+  so a partial-strength look pasted there is shown at full strength.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -1212,7 +1217,10 @@ the 8-bit file was written instead.
 `Ctrl+Shift+Z` redoes it. The two toolbar buttons do the same and
 carry the tooltips `Undo (Ctrl+Z)` / `Redo (Ctrl+Shift+Z)`. Each open
 file has its own history of the last 100 settings states, and an undo
-restores a state exactly — the preview re-renders from it. The three
+restores a state exactly — the preview re-renders from it. Opening a
+file, switching files and `Save Edited Copy` are not settings changes:
+they never add an undo step, and saving an unchanged file keeps every
+setting exactly as it was opened. The three
 keys this pane adds to the `F1` shortcut list are
 `Ctrl+8 — Switch to the Edit pane`,
 `Ctrl+Z — Undo the last settings change in the Edit pane` and
