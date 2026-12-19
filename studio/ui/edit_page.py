@@ -44,6 +44,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from .. import edit_io, presets  # noqa: E402
+from ..depth import narrow_to_8bit  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
@@ -478,7 +479,10 @@ class EditPage(Gtk.Box):
                 self._file_list.select_row(row)
             self._update_undo_buttons()
             if doc["base"] is None:
-                # No histogram from the previous file while this one loads.
+                # No picture, adjusted preview or histogram from the
+                # previous file while this one loads (issue #203).
+                self._live.cancel()
+                self._canvas.clear_preview()
                 self._panel.set_source_image(None)
                 self._panel.set_single_band(False)
                 self._start_load(path)
@@ -737,9 +741,12 @@ class EditPage(Gtk.Box):
                     # A single-band "L" file renders as one grey channel
                     # (studio.render), so the live render gets that grey
                     # image too; the canvas and histograms show RGB.
-                    single_band = handle.mode == "L"
-                    base = handle.convert("RGB")
-                    render_base = handle.convert("L") if single_band else base
+                    # A 16-bit grey file is scaled to 8-bit first, never
+                    # clipped to white (#196), and is single-band too.
+                    eight_bit = narrow_to_8bit(handle)
+                    single_band = eight_bit.mode == "L"
+                    base = eight_bit.convert("RGB")
+                    render_base = eight_bit.convert("L") if single_band else base
             except Exception as exc:
                 GLib.idle_add(
                     self._on_load_done, generation, path, None, None, str(exc)
@@ -767,6 +774,10 @@ class EditPage(Gtk.Box):
         if doc is None or self._current != path:
             return False
         if error is not None:
+            # A file that cannot be read leaves the picture area empty,
+            # never showing another file's picture (issue #203).
+            self._live.cancel()
+            self._canvas.clear_preview()
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
@@ -894,12 +905,14 @@ class EditPage(Gtk.Box):
                 dialog.close()
 
     def apply_preset_to_all(self, name, run_sync=False) -> list:
-        """Merge the preset into every open file's saved settings and save.
+        """Merge the preset into every open file's settings and save.
 
         Runs ``edit_io.apply_preset_to_files`` over every open file with
         ``stop_check`` wired to the ``Stop`` button (an honest stop:
-        between files). Documents whose target kind is not ``"file"``
-        (archives) are skipped and counted in the status. With
+        between files). The preset is merged into the settings the pane
+        holds for each file, unsaved changes included, not into its last
+        saved settings (issue #197). Documents whose target kind is not
+        ``"file"`` (archives) are skipped and counted in the status. With
         ``run_sync=True`` it runs inline and returns the result list
         (tests use this); otherwise it runs on a worker thread and ``[]``
         is returned. Open documents get the same merge applied to their
@@ -916,6 +929,8 @@ class EditPage(Gtk.Box):
             key for key in self._order
             if self._docs[key]["target"].kind == "file"
         ]
+        # Snapshot on the main thread: what each file shows right now.
+        recipes = {key: self._docs[key]["recipe"] for key in paths}
         skipped = len(self._order) - len(paths)
         total = len(paths)
         if not self._order:
@@ -936,7 +951,7 @@ class EditPage(Gtk.Box):
         def run():
             results = edit_io.apply_preset_to_files(
                 paths, ops, stop_check=lambda: self._stop_requested,
-                progress=progress,
+                progress=progress, recipes=recipes,
             )
             if run_sync:
                 self._finish_batch(display, results, total, ops, skipped)
