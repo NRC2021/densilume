@@ -86,6 +86,7 @@ from ..export import (
 )
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
+from .plain_text import plain_row
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
     MM_PER_INCH,
@@ -972,7 +973,7 @@ class PreviewWindow(Adw.Window):
         sidebar.append(self._adjust_panel)
 
         # --- saved settings (issue #74) ---------------------------------
-        self._recipe_row = Adw.ActionRow(title="Saved settings")
+        self._recipe_row = plain_row(title="Saved settings")
         self._recipe_row.set_subtitle("Scan this exposure to save its settings")
         self._save_recipe_button = Gtk.Button(label="Save Settings to Capture")
         self._save_recipe_button.set_valign(Gtk.Align.CENTER)

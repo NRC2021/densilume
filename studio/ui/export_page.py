@@ -25,6 +25,7 @@ from ..icc import (
     available_choices,
     get_profile,
 )
+from .plain_text import plain_row
 
 
 def _set_accessible_label(widget, label):
@@ -93,7 +94,7 @@ class ExportPage(Gtk.Box):
         self.append(summary_frame)
         self._summary_frame = summary_frame
 
-        self._summary_row = Adw.ActionRow(
+        self._summary_row = plain_row(
             title="Nothing to export yet",
             subtitle=(
                 "Convert a scan, then pick a positive in the Compare "
@@ -163,7 +164,7 @@ class ExportPage(Gtk.Box):
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
-        self._custom_row = Adw.ActionRow(
+        self._custom_row = plain_row(
             title="Custom profile file",
             subtitle="Click to choose an .icc/.icm file",
         )

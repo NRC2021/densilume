@@ -16,6 +16,7 @@ from gi.repository import Adw, Gtk, GdkPixbuf
 from pathlib import Path
 from datetime import datetime
 
+from .plain_text import plain_row
 from ..negadoctor_xmp import save_measured_preset
 
 
@@ -85,7 +86,7 @@ class CalibrationPage(Gtk.Box):
         )
         self.append(input_frame)
 
-        self._input_row = Adw.ActionRow(
+        self._input_row = plain_row(
             title="No file selected",
             subtitle="Click to choose a TIFF scan with visible film base",
         )
@@ -163,7 +164,7 @@ class CalibrationPage(Gtk.Box):
         self.append(results_frame)
         self._results_frame = results_frame
 
-        self._result_row = Adw.ActionRow(
+        self._result_row = plain_row(
             title="Not measured yet",
             subtitle="Measure a region to see the film base density",
         )
