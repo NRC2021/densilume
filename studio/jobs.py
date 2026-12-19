@@ -95,8 +95,15 @@ def single_frame_output_pattern(directory, base):
     string's maximum length). The pattern therefore passes
     ``scan_frames``' validation and the pass files land precisely on
     the naming seam, with no renaming step.
+
+    The folder and base name are escaped for ``str.format`` (issue
+    #215): a ``{`` or ``}`` in either is doubled, so it comes out of
+    the format call exactly as the user wrote it.
     """
-    return os.path.join(str(directory), "{index!s:.0s}" + f"{base}.tiff")
+    def escaped(text):
+        return str(text).replace("{", "{{").replace("}", "}}")
+
+    return os.path.join(escaped(directory), "{index!s:.0s}" + escaped(base) + ".tiff")
 
 
 def adjustment_steps(exposure):

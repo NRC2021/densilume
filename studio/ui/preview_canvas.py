@@ -729,6 +729,26 @@ class PreviewCanvas(Gtk.Widget):
     def get_dpi(self):
         return self._dpi
 
+    def clear_preview(self):
+        """Show no picture at all: drop the preview, overlay and boxes.
+
+        The Edit pane calls this while a newly selected file loads and
+        after one fails to load, so the canvas never shows another
+        file's picture (issue #203). The dpi is kept; the next
+        ``set_preview`` replaces it.
+        """
+        self.clear_overlay()
+        self._texture = None
+        self._preview_px_size = None
+        self._fit_pending = False
+        self.exposures = []
+        self._selected = None
+        self._band = None
+        self._grab = None
+        self._fire_exposures_changed()
+        self._fire_selection_changed()
+        self.queue_draw()
+
     # --- tool marks (issue #75) ------------------------------------------
 
     def set_marks(self, marks):
