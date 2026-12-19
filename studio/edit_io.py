@@ -124,7 +124,11 @@ def open_for_edit(src) -> tuple:
       only, so a moved folder still matches; ``source.sha256`` is not
       re-hashed, decision D9 of the #74 plan), or it has no source:
       its recipe, no note;
-    - sidecar valid but its ``source.path`` names another file (e.g. a
+    - sidecar valid, its ``source.path`` names another file, but its
+      ``source.sha256`` equals ``src``'s (a capture renamed together
+      with its sidecar: the same pixels): its recipe, no note. The hash
+      is the one the default source block below computes anyway;
+    - sidecar valid but it names another file with other pixels (e.g. a
       raw-archive render's sidecar records the archived capture): a
       default ``Recipe`` with a fresh source block, no note;
     - sidecar missing: that default recipe, no note;
@@ -138,6 +142,10 @@ def open_for_edit(src) -> tuple:
     if status == "loaded" and _names_file(loaded, src):
         return loaded, None
     default = Recipe(ops=[], source=source_from_file(src))
+    if status == "loaded" and loaded.source["sha256"] == default.source["sha256"]:
+        # Renamed together with its capture: the same pixels, so these
+        # are still this file's own settings.
+        return loaded, None
     if status == "corrupt":
         return default, _UNREADABLE_NOTE.format(file=Path(src).name)
     return default, None

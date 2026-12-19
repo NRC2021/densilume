@@ -1108,7 +1108,9 @@ defaults` and shows the file with default settings.
 
 A file opens looking exactly as it does on disk. The pane loads only
 the settings saved for that file itself (its own
-`<name>.tiff.densilume.json`, recording that file's name), never the
+`<name>.tiff.densilume.json`, recording that file's name, or that
+file's exact contents when a capture was renamed together with its
+settings file), never the
 settings of the capture it was made from, which are already part of
 its pixels (GitHub #194). So a scan's `_adjusted` file, the deep file
 of a 16-bit scan, and a raw-archive render saved in

@@ -578,7 +578,9 @@ class OpenOnlyOwnSettingsTests(unittest.TestCase):
 
     def test_own_sidecar_naming_another_file_gives_defaults(self):
         """A file's own sidecar whose source is another file: no ops, no note."""
-        other = make_gradient(self.dir / "other.tiff")
+        # Other pixels than the capture's: a byte-identical copy would be
+        # the renamed-capture case below.
+        other = make_tiff(self.dir / "other.tiff")
         save_sidecar(
             Recipe(ops=[LEVELS], source=source_from_file(self.capture)), other
         )
@@ -586,6 +588,21 @@ class OpenOnlyOwnSettingsTests(unittest.TestCase):
         self.assertIsNone(note)
         self.assertEqual(recipe.ops, [])
         self.assertEqual(Path(recipe.source["path"]).name, "other.tiff")
+
+    def test_renamed_capture_keeps_its_settings(self):
+        """A capture renamed together with its sidecar opens with its settings.
+
+        The sidecar's ``source.path`` keeps the old name, but its
+        ``source.sha256`` matches the file, so they are still its own.
+        """
+        renamed = self.dir / "wedding_01.tiff"
+        renamed_sidecar = sidecar_path(renamed)
+        shutil.copy2(self.capture, renamed)
+        shutil.copy2(self.capture_sidecar, renamed_sidecar)
+        recipe, note = edit_io.open_for_edit(renamed)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, self.scan_ops)
+        self.assertEqual(renamed_sidecar.read_bytes(), self.capture_sidecar.read_bytes())
 
     def test_capture_and_edit_pane_saves_still_reopen(self):
         """No regression: a capture's and an Edit-pane save's settings reload."""
