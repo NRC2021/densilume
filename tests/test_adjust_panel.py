@@ -159,6 +159,32 @@ class AdjustmentPanelTests(_DisplayTestCase):
         tool.dropdown.set_selected(1)
         self.assertEqual(tool.get_op()["strength"], 1.0)
 
+    def test_look_chosen_after_none_is_at_full_strength(self):
+        """#202: None, then a look, in one session gives full strength.
+
+        Switching straight from one look to another keeps the loaded
+        strength (assumption 1 of the PR); a look picked while the
+        dropdown shows None starts at full strength, as the manual says.
+        """
+        tool = self.panel.tools["film_look"]
+        look = {
+            "op": "film_look",
+            "v": 1,
+            "profile": filmprofiles.PROFILES[0]["id"],
+            "strength": 0.5,
+        }
+        self.panel.set_recipe(recipe_module.Recipe(ops=[look]))
+        tool.dropdown.set_selected(0)
+        self.assertIsNone(tool.get_op())
+        tool.dropdown.set_selected(2)
+        self.assertEqual(tool.get_op()["strength"], 1.0)
+        tool.dropdown.set_selected(3)
+        self.assertEqual(tool.get_op()["strength"], 1.0)
+        # Loading a partial look again restores its strength.
+        self.panel.set_recipe(recipe_module.Recipe(ops=[look]))
+        tool.dropdown.set_selected(3)
+        self.assertEqual(tool.get_op()["strength"], 0.5)
+
     def test_identity_controls_leave_no_ops(self):
         self.assertEqual(self.panel.get_recipe().ops, [])
         # ... and turning every control of a full recipe back off
