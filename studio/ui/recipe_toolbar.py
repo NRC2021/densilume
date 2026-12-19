@@ -143,6 +143,10 @@ class RecipeToolbar(Gtk.Box):
         self.delete_preset_button.connect("clicked", self._on_delete_preset_clicked)
         outer.append(self.delete_preset_button)
         self._presets_popover.set_child(outer)
+        # Re-read the presets folder every time the menu opens (issue
+        # #204): the Edit pane and the Preview window share the folder,
+        # so a preset saved or deleted in one must show in the other.
+        self._presets_popover.connect("show", lambda _popover: self.refresh_presets())
         self.presets_button.set_popover(self._presets_popover)
 
     # --- methods the buttons call (also called by tests directly) --------
