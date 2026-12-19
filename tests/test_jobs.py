@@ -12,8 +12,9 @@ here; no test in this file may ever touch a real scanner):
    stop after the first exposure gives 1, one failing exposure does
    not stop the rest, and multi-pass scans two passes and merges.
    ``UnpreparedFolderTests`` (issue #216) — a job whose output folder
-   cannot be created or read fails its own exposures only, and the run
-   goes on with the next job.
+   cannot be created, read or written fails its own exposures only,
+   with or without a batch name, the scanner is never called for it,
+   and the run goes on with the next job.
    ``NamingTests`` — output names NEVER overwrite (issue #103): two
    runs over the same jobs — batch or plain — write different files
    and leave the first run's byte-identical, and a run alongside an
@@ -402,7 +403,7 @@ class UnpreparedFolderTests(_JobsTestCase):
             [True, True, False, False, True, True],
         )
         for result in results[2:4]:
-            self.assertIn("batch folder not ready", result["error"])
+            self.assertIn("output folder not ready", result["error"])
             self.assertEqual(result["files"], [])
         self.assertEqual(
             [Path(result["files"][0]).name for result in results if result["ok"]],
@@ -445,6 +446,73 @@ class UnpreparedFolderTests(_JobsTestCase):
         self.assertEqual([result["ok"] for result in results], [False, True])
         self.assertIn("Permission denied", results[0]["error"])
         self.assertEqual(len(self.scan_calls), 1)
+
+
+    def test_a_plain_job_whose_folder_cannot_be_created_is_never_scanned(self):
+        """Issue #216: a job without a batch name is prepared too."""
+        blocker = self.tmp / "unplugged"
+        blocker.write_bytes(b"not a folder")
+        job_list = [
+            jobs.ScanJob(
+                name="plain",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(blocker / "plain")},
+            ),
+            jobs.ScanJob(
+                name="next",
+                exposures=[make_exposure()],
+                output={"dir": str(self.tmp / "next")},
+            ),
+        ]
+        results = jobs.run_jobs(job_list)
+
+        self.assertEqual([result["ok"] for result in results], [False, False, True])
+        for result in results[:2]:
+            self.assertIn("output folder not ready", result["error"])
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls],
+            [str(self.tmp / "next" / "next_exposure01.tiff")],
+        )
+        self.assertEqual(blocker.read_bytes(), b"not a folder")
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "root ignores folder permissions",
+    )
+    def test_a_read_only_existing_folder_is_never_scanned(self):
+        """Issue #216: an existing read-only folder fails before the scan.
+
+        ``mkdir(exist_ok=True)`` and listing the folder both succeed on
+        it, so the write check is what keeps the scanner out — for a
+        batch job and a plain job alike.
+        """
+        locked = self.tmp / "locked"
+        locked.mkdir()
+        (locked / "keep.txt").write_bytes(b"already here")
+        locked.chmod(0o555)
+        # Runs before setUp's rmtree (cleanups are last in, first out).
+        self.addCleanup(locked.chmod, 0o755)
+        job_list = [
+            jobs.ScanJob(
+                name="batch",
+                exposures=[make_exposure()],
+                output={"dir": str(locked), "batch_name": "roll"},
+            ),
+            jobs.ScanJob(
+                name="plain",
+                exposures=[make_exposure()],
+                output={"dir": str(locked)},
+            ),
+        ]
+        results = jobs.run_jobs(job_list)
+
+        self.assertEqual([result["ok"] for result in results], [False, False])
+        for result in results:
+            self.assertIn("output folder not ready", result["error"])
+            self.assertIn("Permission denied", result["error"])
+        self.assertEqual(self.scan_calls, [])
+        self.assertEqual(sorted(p.name for p in locked.iterdir()), ["keep.txt"])
+        self.assertEqual((locked / "keep.txt").read_bytes(), b"already here")
 
 
 class NamingTests(_JobsTestCase):

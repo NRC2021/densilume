@@ -15,8 +15,11 @@ Layers:
    ``studio.jobs``. Originals stay byte-identical (byte-compare).
    ``HonestSummaryTests`` (issue #216) — a job whose batch folder
    cannot be created fails alone and the summary counts it; the
-   summary says "stopped" only when exposures were skipped, and it
-   always counts the failures.
+   summary says "stopped" only when exposures were skipped (a Stop
+   during a multi-pass exposure lands between its passes, so it says
+   "stopped"), it always counts the failures and names the first one
+   with its job and exposure number, and the progress line counts
+   exposures "processed", failed ones included.
 
 2. ``WorkerThreadTests`` — the threading rule: ``jobs.run_jobs`` runs
    on a daemon thread and EVERY widget update goes through
@@ -351,7 +354,8 @@ class ScanJobsViewTests(_ScanJobsTestCase):
         )
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs finished — 2 of 3 exposures scanned, 1 failed",
+            "Scan jobs finished — 2 of 3 exposures scanned, 1 failed"
+            " — roll, exposure 2: scan exploded (stubbed)",
         )
 
     def test_a_busy_scanner_reports_the_honest_sentence(self):
@@ -401,10 +405,15 @@ class HonestSummaryTests(_ScanJobsTestCase):
             sorted(path.name for path in (self.tmp / "three").glob("*.tiff")),
             ["third_exposure01.tiff", "third_exposure02.tiff"],
         )
-        self.assertEqual(
-            view._summary_label.get_text(),
-            "Scan jobs finished — 4 of 6 exposures scanned, 2 failed",
+        summary = view._summary_label.get_text()
+        self.assertTrue(
+            summary.startswith(
+                "Scan jobs finished — 4 of 6 exposures scanned, 2 failed"
+                " — second, exposure 1: output folder not ready: "
+            ),
+            summary,
         )
+        self.assertIn(str(blocker), summary)
 
     def test_stop_during_the_last_exposure_reports_finished(self):
         view = self.make_view(count=3)
@@ -416,7 +425,8 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 3)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs finished — 2 of 3 exposures scanned, 1 failed",
+            "Scan jobs finished — 2 of 3 exposures scanned, 1 failed"
+            " — roll, exposure 2: scan exploded (stubbed)",
         )
 
     def test_a_real_stop_still_counts_the_failures(self):
@@ -429,7 +439,77 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 2)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs stopped — 1 of 3 exposures scanned, 1 failed",
+            "Scan jobs stopped — 1 of 3 exposures scanned, 1 failed"
+            " — roll, exposure 1: scan exploded (stubbed)",
+        )
+
+    def test_the_summary_says_why_a_blocked_job_failed(self):
+        """Issue #216: a lone blocked job's summary names the cause."""
+        blocker = self.tmp / "unplugged"
+        blocker.write_bytes(b"not a folder")
+        view = self.make_view(
+            count=2, dir=str(blocker / "batch"), batch_name="roll"
+        )
+        view._run_button.emit("clicked")
+        self.assertTrue(wait_until(lambda: not view._running))
+
+        self.assertEqual(self.scan_calls, [])
+        summary = view._summary_label.get_text()
+        self.assertTrue(
+            summary.startswith(
+                "Scan jobs finished — 0 of 2 exposures scanned, 2 failed"
+                " — roll, exposure 1: output folder not ready: "
+            ),
+            summary,
+        )
+        self.assertIn(str(blocker), summary)
+        self.assertEqual(blocker.read_bytes(), b"not a folder")
+
+    def test_stop_during_a_multi_pass_last_exposure_reports_stopped(self):
+        """Issue #216: with multi-pass, Stop lands between the passes.
+
+        Stop pressed during the first pass of the LAST exposure: the
+        second pass never runs, that exposure is not finished, so the
+        summary honestly says "stopped" (the manual's caveat).
+        """
+        self.queue = jobs.JobQueue()
+        view = self.view = ScanJobsView(settings=None, job_queue=self.queue)
+        self.queue.add(
+            jobs.ScanJob(
+                name="roll",
+                exposures=[make_exposure(multipass=40) for _ in range(2)],
+                output={"dir": str(self.tmp)},
+            )
+        )
+        view.refresh()
+        self.stop_after_call = 3  # first pass of exposure 2
+        with mock.patch.object(
+            jobs.hdr,
+            "merge_passes",
+            lambda paths, target: (
+                shutil.copyfile(paths[0], target) and {"success": True}
+            ),
+        ):
+            view._run_button.emit("clicked")
+            self.assertTrue(wait_until(lambda: not view._running))
+
+        self.assertEqual(len(self.scan_calls), 3)
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Scan jobs stopped — 1 of 2 exposures scanned",
+        )
+        # The pass already scanned stays on disk; no second pass and
+        # no merged exposure for the stopped one.
+        self.assertTrue((self.tmp / "roll_exposure02_p1.tiff").is_file())
+        self.assertFalse((self.tmp / "roll_exposure02_p2.tiff").exists())
+        self.assertFalse((self.tmp / "roll_exposure02.tiff").exists())
+
+    def test_the_progress_line_counts_exposures_processed(self):
+        """Issue #216: a failed exposure is processed, not scanned."""
+        view = self.make_view(count=3)
+        view._set_progress(2, 3)
+        self.assertEqual(
+            view._summary_label.get_text(), "2 of 3 exposures processed"
         )
 
 

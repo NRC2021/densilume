@@ -33,6 +33,7 @@ Run from the repo root:
 """
 
 import copy
+import errno
 import os
 import re
 import threading
@@ -597,6 +598,21 @@ def _first_free_exposure_index(out_dir, job_name, start):
     return nn
 
 
+def _prepare_output_dir(out_dir):
+    """Create ``out_dir`` and prove it can take new files (issue #216).
+
+    ``mkdir(exist_ok=True)`` succeeds on an existing read-only folder,
+    so the folder must also be writable and searchable for this user;
+    otherwise ``PermissionError`` is raised. Raises ``OSError`` when
+    the folder cannot be created (drive unplugged, parent read-only,
+    a file standing in its place).
+    """
+    directory = Path(out_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    if not os.access(directory, os.W_OK | os.X_OK):
+        raise PermissionError(errno.EACCES, "Permission denied", str(directory))
+
+
 def run_jobs(jobs, stop_check=None, progress=None) -> list:
     """Run every exposure of every job; return their records (issue #103).
 
@@ -607,9 +623,9 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
     is honest and checked BETWEEN exposures (a file being written is
     never cut): the results collected so far come back. One
     exposure's failure is recorded and the rest continue — so is a
-    job whose output folder cannot be prepared (it cannot be created
-    or read): each of its exposures gets an error record, nothing is
-    scanned for it, and the run goes on with the next job (issue
+    job whose output folder cannot be prepared (it cannot be created,
+    read or written): each of its exposures gets an error record,
+    nothing is scanned for it, and the run goes on with the next job (issue
     #216). ``progress``
     is called after each exposure as ``progress(done, total, result)``.
 
@@ -631,20 +647,21 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
             out_dir = str(job.output["dir"])
             batch_name = job.output["batch_name"]
             # A folder that cannot be prepared (drive unplugged, parent
-            # read-only) fails THIS job's exposures only; the run goes
-            # on with the next job (issue #216).
+            # or folder read-only) fails THIS job's exposures only,
+            # before the scanner is touched; the run goes on with the
+            # next job (issue #216). Every job is prepared, batch name
+            # or not.
             job_error = None
-            if batch_name:
-                try:
-                    Path(out_dir).mkdir(parents=True, exist_ok=True)
+            try:
+                _prepare_output_dir(out_dir)
+                if batch_name:
                     # Seed the counter past everything already on disk
                     # so two runs never share an index (issue #103).
                     existing = _existing_batch_index(out_dir, batch_name)
-                except (OSError, ValueError) as exc:
-                    job_error = f"batch folder not ready: {exc}"
-                else:
                     if existing > counters.get(batch_name, 0):
                         counters[batch_name] = existing
+            except (OSError, ValueError) as exc:
+                job_error = f"output folder not ready: {exc}"
             next_index = 1
             for nn, exposure in enumerate(job.exposures, start=1):
                 if stop_check is not None and stop_check():

@@ -1052,22 +1052,28 @@ untouched; the original scans are never modified.
 **Stop is honest.** `Stop` (tooltip `Stop after the exposure in
 progress (it finishes honestly)`; screen-reader label `Stop scan
 jobs`) — like `Escape` — lands between exposures: the exposure in
-progress finishes and its files are written. The progress line counts
-`{done} of {total} exposures scanned`, and the summary reports what
-happened: `Scan jobs finished — {ok} of {total} exposures scanned`,
-`Scan jobs stopped — {ok} of {total} exposures scanned` when your Stop
-left exposures unscanned (a Stop pressed during the last exposure
-lets the run finish, so it says `finished`), or `Scan jobs failed —
-{error}`. Either summary adds `, {failed} failed` when some failed.
-One exposure's failure is recorded and the rest continue. A job
-whose output folder cannot be created or read (its drive was
-unplugged, or its parent folder is read-only) counts each of its
-exposures as failed, and the run carries on with the next job. When
-another scan already owns the scanner (including a `Start Scan` or
-`Preview` from the Scan pane, or a `Test Scan`, `Scan Selected
-Exposures…` or `Scan & Archive` from the preview window), nothing is
-scanned and the summary says `The scanner is busy with another scan`
-— one scanner, one session at a time.
+progress finishes and its files are written. With multi-pass, Stop
+lands between the passes of the exposure in progress: its second pass
+is not scanned, that exposure is not finished, and the pass already
+scanned stays on disk. The progress line counts `{done} of {total}
+exposures processed` (failed ones included), and the summary reports
+what happened: `Scan jobs finished — {ok} of {total} exposures
+scanned`, `Scan jobs stopped — {ok} of {total} exposures scanned`
+when your Stop left exposures unscanned, or `Scan jobs failed —
+{error}`. A Stop pressed during the last exposure lets the run finish,
+so it says `finished` — unless that exposure is multi-pass, when
+the Stop lands between its passes and the summary says `stopped`.
+Either summary adds `, {failed} failed — {job}, exposure {n}:
+{error}` when some failed, naming the first failure. One exposure's
+failure is recorded and the rest continue. A job whose output folder
+cannot be created, read or written (its drive was unplugged, or the
+folder or its parent is read-only) counts each of its exposures as
+failed without scanning them, and the run carries on with the next
+job. When another scan already owns the scanner (including a `Start
+Scan` or `Preview` from the Scan pane, or a `Test Scan`, `Scan
+Selected Exposures…` or `Scan & Archive` from the preview window),
+nothing is scanned and the summary says `The scanner is busy with
+another scan` — one scanner, one session at a time.
 
 ## Understanding the Compare pane stats
 
