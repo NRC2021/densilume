@@ -2224,17 +2224,32 @@ class PreviewWindow(Adw.Window):
         contrast = int(exposure.get("contrast") or 0)
         snapshot = dict(exposure)
 
-        self._test_running = True
-        self._set_session_ui(True)
-        self.set_status(
-            f"Test-scanning Exposure {self._canvas.get_selected_index() + 1}…"
-        )
-        self._toast("Test scan started")
-        threading.Thread(
-            target=self._test_scan_worker,
-            args=(snapshot, mm, brightness, contrast, config),
-            daemon=True,
-        ).start()
+        # One scanner user at a time (issue #183): Test Scan holds
+        # ``jobs.SCANNER_LOCK`` like every other scan, so it never runs
+        # alongside a Queue Scan Jobs run (which ``is_busy()`` cannot
+        # see). Its worker releases the lock when the scan ends, however
+        # it ends.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self.set_status(jobs.SCANNER_BUSY_ERROR)
+            return
+        try:
+            self._test_running = True
+            self._set_session_ui(True)
+            self.set_status(
+                f"Test-scanning Exposure "
+                f"{self._canvas.get_selected_index() + 1}…"
+            )
+            self._toast("Test scan started")
+            threading.Thread(
+                target=self._test_scan_worker,
+                args=(snapshot, mm, brightness, contrast, config),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            # The worker never started, so nothing else would free the
+            # scanner: release it here and leave the window usable.
+            jobs.SCANNER_LOCK.release()
+            self._test_scan_failed(str(exc) or type(exc).__name__)
 
     def _test_scan_worker(self, exposure, mm, brightness, contrast, config):
         try:
@@ -2257,12 +2272,17 @@ class PreviewWindow(Adw.Window):
                 adjusted.save(result_path, format="TIFF")
             else:
                 result_path = capture
-            GLib.idle_add(
+            done = (
                 self._test_scan_done,
                 str(result_path), steps, brightness, contrast,
             )
         except Exception as exc:
-            GLib.idle_add(self._test_scan_failed, str(exc))
+            done = (self._test_scan_failed, str(exc))
+        finally:
+            jobs.SCANNER_LOCK.release()  # taken by _on_test_scan (issue #183)
+        # The window hears the test scan ended only once the scanner is
+        # free (issue #183).
+        GLib.idle_add(*done)
 
     def _test_scan_done(self, result_path, steps, brightness, contrast):
         self._test_running = False
@@ -2475,6 +2495,7 @@ class PreviewWindow(Adw.Window):
         # slip in mid-session. Taken before the first item and released
         # after the last one (the post step touches no scanner).
         acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2529,6 +2550,13 @@ class PreviewWindow(Adw.Window):
                     output_nns.append(nn)
                     settings_used.append(result["summary"])
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2541,14 +2569,11 @@ class PreviewWindow(Adw.Window):
                     "multisample": multisample_reports,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                 },
             )
             return
-        finally:
-            if acquired:
-                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): convert (optional) + archive
         # each finished scan. Failures never lose the scans — they are
@@ -2605,6 +2630,13 @@ class PreviewWindow(Adw.Window):
         with nothing scanned; once the capture exists every crop is
         produced from it (crops are free) and the status says the
         capture completed and was split into N files.
+
+        The scanner is a SESSION lock here too (issues #103 and #183):
+        the worker holds ``jobs.SCANNER_LOCK`` exactly as
+        :meth:`_exposure_worker` does, so a Queue Scan Jobs run cannot
+        scan alongside the capture. A session that finds it held scans
+        NOTHING and every ticked exposure reports
+        ``jobs.SCANNER_BUSY_ERROR``.
         """
         outputs = []
         output_nns = []
@@ -2619,10 +2651,20 @@ class PreviewWindow(Adw.Window):
             "split_stopped_during_capture": False,
         }
 
+        # Session lock (issue #183): taken before the capture, released
+        # once the crops are made (the post step touches no scanner).
+        acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if self._stop_requested:
                 # Stop before the capture starts: nothing is scanned.
                 stopped = True
+            elif not acquired:
+                # Another scan holds the scanner: scan NOTHING, and
+                # report the same honest busy error for every exposure.
+                errors.extend(
+                    (nn, jobs.SCANNER_BUSY_ERROR) for nn in range(1, total + 1)
+                )
             else:
                 if batch_name:
                     Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2778,6 +2820,13 @@ class PreviewWindow(Adw.Window):
                         except Exception as exc:  # one failure never stops the rest
                             errors.append((nn, str(exc)))
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2789,7 +2838,7 @@ class PreviewWindow(Adw.Window):
                     "multipass_used": False,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                     **split_info,
                 },
