@@ -36,6 +36,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib
 
 from .. import jobs
+from .plain_text import plain_row
 
 
 def _set_accessible_label(widget, label):
@@ -171,7 +172,7 @@ class ScanJobsView(Gtk.Box):
         queued = self._job_queue.list()
         for job in queued:
             count = len(job.exposures)
-            row = Adw.ActionRow(
+            row = plain_row(
                 title=job.name,
                 subtitle=f"{count} exposure" + ("s" if count != 1 else ""),
             )

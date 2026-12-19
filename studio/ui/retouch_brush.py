@@ -8,7 +8,7 @@ recipe through ``page.commit_recipe``:
   the canvas in the ``"custom"`` tool (issue #75 seams) and ``Off``
   restores ``"pan"``;
 - ``Radius`` and ``Hardness`` are baked into every stroke as the op's
-  ``radius`` (a fraction of the long edge, in (0, 0.25]) and
+  ``radius`` (a fraction of the long edge, in [0.005, 0.25]) and
   ``hardness`` (in [0, 1]);
 - Ctrl+press sets the clone source (a ``"source"`` mark), a ``"brush"``
   mark follows the pointer, and one drag paints ONE stroke as exactly
@@ -56,8 +56,8 @@ NO_SOURCE_TEXT = "Ctrl+click to set the clone source first"
 # --- slider bounds --------------------------------------------------------
 
 #: Smallest brush radius: a fraction of the image's long edge (the op
-#: allows (0, ``retouch.MAX_RADIUS``]).
-RADIUS_MIN = 0.005
+#: allows [``retouch.MIN_RADIUS``, ``retouch.MAX_RADIUS``]).
+RADIUS_MIN = retouch.MIN_RADIUS
 RADIUS_MAX = retouch.MAX_RADIUS
 RADIUS_DEFAULT = 0.02
 HARDNESS_DEFAULT = 0.5
