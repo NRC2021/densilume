@@ -1,7 +1,8 @@
 # ADR-0012: GUI redesign: four workspaces, a Jobs drawer and shareable themes
 
 - Status: **Proposed** — awaiting River (product and look) and Luz (architecture) approval
-- Date: 2026-12-16; revised 2026-12-18 after review (theme name, shortcuts, safety rules)
+- Date: 2026-12-16; revised 2026-12-18 after review (theme name, shortcuts, safety rules);
+  revised 2026-12-19 (theme names chosen after a recorded name search, label map completed)
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0009 decision 1 (the separate Preview window) and the single stylesheet
   from #56. It keeps ADR-0009's honesty rules.
@@ -117,8 +118,9 @@ A `.densilume-theme` file is a zip; its extension follows the #172 name decision
 - `format`: `densilume.theme/1`
 - `id`: lowercase, 2–48 characters, must match `[a-z0-9][a-z0-9-]{1,47}` (no path
   separators, dots or spaces); the built-in ids `native`, `film-gate`,
-  `neutral-density`, `fair-weather`, `wet-floor`, `dial-up` (and the other built-in
-  aliases) are reserved, and an import can never replace Native, the fallback
+  `stop-bath`, `fair-weather`, `wet-floor`, `dial-up` (and the other built-in
+  aliases) are reserved, along with `amber-lamp`, the name of the planned later look,
+  and an import can never replace Native, the fallback
 - `name`, `version`, `author`, `description`, `licence`
 - `scheme`: light, dark or follow-system
 - `tokens`
@@ -191,19 +193,52 @@ a sheet.
 
 ### Built-in themes
 
-Proposed names. Final after a name-collision search, as ADR-0010 did for the app name.
-**Name search (2026-12-18):** "Lamphouse" was dropped after finding an unrelated
-Plex dashboard app and a film-grain tool with that name. "Darkroom" was then dropped
-after finding the established Darkroom photo editor and darktable's "darkroom" editing
-view. "Safelight" was rejected before use because an open-source RAW editor already
-uses Library and Develop modules under that name. **Film Gate** is River's choice on
-2026-12-18; none of the six proposed names below showed a software-theme collision in
-the web search (generic English uses aside).
+The names were checked the way ADR-0010 checked the app name, and River chose them on
+2026-12-18 and 2026-12-19.
 
-| Look | Proposed name | Layout |
+**Name search (2026-12-19).** Where it looked:
+
+- GitHub repository names (`gh api search/repositories`, name match; for the
+  photo-related count, the name plus the word "photo").
+- PyPI (a lookup of the project of that name).
+- Flathub (its search API).
+- The web (a US-only search), for photo, scanning and imaging products, apps, packages and
+  desktop themes.
+
+Trademark registries were not searched, and none of this is legal clearance.
+
+| Name | GitHub | PyPI | Flathub | Web: photo, scanning and imaging products, desktop themes | Result |
+|---|---|---|---|---|---|
+| Darkroom | 1,094 repos; 17 more with "photo" | `darkroom` exists | no app of that name | The established Darkroom: Photo & Video Editor (Bergen Co., iPhone, iPad and Mac, 2015; Apple Design Award 2020); darktable, which this app wraps, calls its editing view "darkroom" | **Ruled out** |
+| Neutral Density | 21 | `neutral-density` exists | none | Photo apps already named for the ND filter: Neutral Density Calculator, ND Filter Calc, ND Slow Shutter, AutoND. No theme or editor | **Replaced** by Stop Bath |
+| Film Gate | 5 | none | none | No product of that name. "Film gate" is a plain term for the film aperture of a scanner, projector or camera | **Kept**; River's choice, 2026-12-18 |
+| Native | many (a common word) | none | none | No GTK theme, photo app or scanner program found | **Kept**; the neutral system look |
+| Fair Weather | 79 | none | none | No theme, photo or imaging product | **Kept** |
+| Wet Floor | 17 | none | none | No theme, photo or imaging product | **Kept** |
+| Dial-Up | 228 | none | none | No theme, photo or scanner product | **Kept** |
+
+Earlier on 2026-12-18, "Lamphouse" was dropped (an unrelated Plex dashboard app and a
+film-grain tool with that name) and so was "Safelight" (an open-source RAW editor uses
+Library and Develop modules under that name; an iPad app, Safelight – Film Photo
+Scanner, also exists).
+
+**Replacements for Neutral Density that were checked** (2026-12-19):
+
+| Candidate | What turned up | River's choice |
+|---|---|---|
+| Stop Bath | 4 unrelated GitHub repos, no photo app, nothing on PyPI, Flathub or the web | **Chosen** for the neutral dark studio look |
+| Grey Card | A small Rust "Greycard" project on SourceForge; iOS colour-card apps (ColorCard Pro, Exp3rt Gray Card) | Not chosen |
+| Contact Sheet | 9 small photo repos; gThumb had a contact-sheet feature | Not chosen |
+| Light Table | A Linux RAW editor, LightTable, ships as a snap; Photographers Light Table is an iOS app | Not usable |
+
+**The later darkroom-inspired look** is called **Amber Lamp** (2026-12-19 choice): 9
+unrelated GitHub repos and nothing on PyPI, Flathub or the web. "Red Lamp" was also
+clean, and River picked Amber Lamp. It is not built this round (see below).
+
+| Look | Name | Layout |
 |---|---|---|
 | Signature retro-scanner look (first-run default) | **Film Gate** | Signature layout: header tabs, tools on the right, accordion panels |
-| Neutral dark studio | **Neutral Density** | Header tabs, tools on the right, accordion panels |
+| Neutral dark studio | **Stop Bath** | Header tabs, tools on the right, accordion panels |
 | Native light/dark | **Native** | System defaults |
 | Glossy glass and sky | **Fair Weather** | Theme's own layout |
 | Glossy 2000s web | **Wet Floor** | Theme's own layout |
@@ -213,9 +248,10 @@ These avoid third-party trademarks: "Frutiger" and "Aero", plus "Aqua", "GNOME" 
 "Adwaita". Descriptions may still name the era, for example "in the spirit of mid-2000s
 glossy desktops".
 
-**More themes to come later.** On 2026-12-16 River asked for a darkroom-inspired look and
-a 90s film-scanner-software look (in the spirit of that era's scanner software, described
-by era and feel, never by a brand name), and noted that more themes are to come later.
+**More themes to come later.** On 2026-12-16 River asked for a darkroom-inspired look
+(**Amber Lamp**) and a 90s film-scanner-software look (in the spirit of that era's
+scanner software, described by era and feel, never by a brand name), and noted that more
+themes are to come later.
 The theme engine (R1-3) and theme files (R4-5) are built so more built-in themes can be
 added as follow-up issues without changing the shell or the theme format.
 

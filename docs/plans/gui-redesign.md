@@ -223,6 +223,9 @@ list includes every UI label, option, message and tooltip quoted in the user man
 | Save as Preset (Calibration group heading) | — (heading removed; the `Save darktable XMP preset` button below it keeps its label) | Calibration moves into the Film base panel |
 | Scanner found but not ready — see the Scan pane | Scanner found but not ready — see Capture | Scanner status message |
 | The preview window is scanning — stop it first. | Capture is scanning — stop it first. | Capture stop/refusal message |
+| Add ticked exposures from the Preview window to queue them here. | Add ticked exposures from Capture to queue them here. | Jobs › Scan Jobs empty state |
+| Settings loaded from {name} — not applied in this window: {tools} | Settings loaded from {name} — not applied in Capture: {tools} | Capture status message (was the Preview window) |
+| saved but not applied to scans from this window: {tools} | saved but not applied to scans from Capture: {tools} | Capture toast (was the Preview window) |
 | Ctrl+8 — Switch to the Edit pane | Removed (Ctrl+3 switches to Develop) | Shortcut help text (D10) |
 | Ctrl+8 | Removed (Ctrl+1–4 select the workspaces) | Shortcut key (D10) |
 | Ctrl+Z — Undo the last settings change in the Edit pane | Ctrl+Z — Undo the last settings change in Develop | Shortcut help text (D10) |
@@ -256,12 +259,12 @@ list includes every UI label, option, message and tooltip quoted in the user man
 | Export Theme… | Preferences › Appearance |
 | Remove | Preferences › Appearance (theme removal) |
 | Duplicate and Edit | Preferences › Appearance |
-| Film Gate (proposed name; final after collision search) | Signature built-in theme |
-| Neutral Density (proposed) | Built-in theme |
-| Native (proposed) | Built-in theme |
-| Fair Weather (proposed) | Built-in theme |
-| Wet Floor (proposed) | Built-in theme |
-| Dial-Up (proposed) | Built-in theme |
+| Film Gate | Signature built-in theme (name chosen by River, 2026-12-18) |
+| Stop Bath | Built-in theme: neutral dark studio (name chosen by River, 2026-12-19) |
+| Native | Built-in theme (name kept after the 2026-12-19 search) |
+| Fair Weather | Built-in theme (name kept after the 2026-12-19 search) |
+| Wet Floor | Built-in theme (name kept after the 2026-12-19 search) |
+| Dial-Up | Built-in theme (name kept after the 2026-12-19 search) |
 
 ### Unchanged labels quoted in the user manual
 
@@ -283,6 +286,8 @@ and in D10.
 - `8-bit RGB (no conversion)`
 - `Add Files…`
 - `Add grain if you want the image to read as film rather than as a clean scan. Keep the strength low for images that will be viewed large.`
+- `Add scan files to apply the preset to.`
+- `Add scan files to the preset list`
 - `Add to Scan Jobs`
 - `Add to scan jobs`
 - `Added "{name}" to Scan Jobs`
@@ -291,8 +296,13 @@ and in D10.
 - `Adjustments`
 - `After`
 - `Applied preset "{name}"`
+- `Apply a preset or a settings file to every TIFF in the list.`
+- `Apply a settings file`
+- `Apply a whole recipe file to every TIFF in the list`
 - `Apply Preset`
+- `Apply preset`
 - `Apply Preset to All Files…`
+- `Apply the selected preset to every TIFF in the list`
 - `Approximate preview; the final render runs at full resolution.`
 - `B`
 - `Back`
@@ -305,6 +315,7 @@ and in D10.
 - `Brightness`
 - `Channel`
 - `Channel:`
+- `Checking 48/64-bit output support…`
 - `Checking the converters…`
 - `Checking…`
 - `Choose a settings file`
@@ -325,12 +336,15 @@ and in D10.
 - `Ctrl+Shift+Z`
 - `Ctrl+Z`
 - `Curves`
+- `Curves — click the curve to add, drag to move, right-click to delete`
 - `Delete`
+- `Delete preset "{name}"?`
 - `Detailed (400 dpi)`
 - `Detect Frames`
 - `Dimensions unknown`
 - `Dmin (linear): (r, g, b)`
 - `Don't show the guide again`
+- `Done — {passed}/{total} adapters succeeded`
 - `Draw`
 - `Embedded profile`
 - `Epson 120 6×4.5 — 4 frames`
@@ -347,6 +361,7 @@ and in D10.
 - `Exposure 1 — 36.5 × 24.0 mm`
 - `Exposure Settings`
 - `Extra-pass brightness offset`
+- `Fast (preview mode)`
 - `Film profile`
 - `Film Type`
 - `Fit`
@@ -364,6 +379,7 @@ and in D10.
 - `Height`
 - `ICC profile not assigned: <reason>`
 - `In`
+- `Inspired by stock characteristics — not manufacturer data`
 - `Invert the negative`
 - `JPEG Quality`
 - `kept from the existing settings`
@@ -371,8 +387,8 @@ and in D10.
 - `Layout "NAME" deleted.`
 - `Layout "NAME" saved (N exposure boxes).`
 - `Layouts:`
-- `Levels`
 - `levels`
+- `Levels`
 - `Levels — drag the black / mid / white markers`
 - `Light S`
 - `Linear`
@@ -403,15 +419,18 @@ and in D10.
 - `None`
 - `None saved — defaults`
 - `Not a TIFF scan — only .tif/.tiff files can be opened`
-- `not applied in this window`
+- `Not a TIFF — skipped`
 - `Nothing to paste — copy settings first`
+- `Nothing to save — draw or detect exposure boxes first.`
 - `Off`
 - `Open a TIFF to edit it. The original file is never changed.`
 - `Open Files…`
+- `Original scan unknown`
 - `Out`
 - `Output Bit Depth`
 - `Pan`
 - `Paste Settings`
+- `Pasted {n} setting(s)`
 - `per-channel levels`
 - `Pick Color`
 - `Positive Film`
@@ -422,6 +441,7 @@ and in D10.
 - `Presets`
 - `Preview`
 - `Preview Quality`
+- `Queue failed — …`
 - `Queue is empty`
 - `R`
 - `Radius`
@@ -437,6 +457,7 @@ and in D10.
 - `Remove all files from the preset list`
 - `Remove dust, scratches and small blemishes from the scan. Work zoomed in so you can see what each repair changes. Repair a large damaged area in small pieces rather than all at once.`
 - `Remove job`
+- `Remove the highlighted job`
 - `Rename…`
 - `Repair defects`
 - `Reset`
@@ -456,6 +477,7 @@ and in D10.
 - `Save Settings to Capture`
 - `Save to…`
 - `Saved settings`
+- `Saved settings for {file} could not be read — starting from defaults`
 - `Saved {render_name} and its settings`
 - `Saved {render_name} and its settings — {message}`
 - `Save…`
@@ -463,7 +485,9 @@ and in D10.
 - `Scan complete: <path> (<size> MiB in <seconds>s)`
 - `Scan failed:`
 - `Scan Jobs`
+- `Scan jobs failed — {error}`
 - `Scan jobs finished — {ok} of {total} exposures scanned`
+- `Scan jobs stopped — {ok} of {total} exposures scanned`
 - `Scan once, split into exposures`
 - `Scan Selected Exposures…`
 - `Scan this exposure to save its settings`
@@ -474,6 +498,7 @@ and in D10.
 - `Scanning a preview of the whole platen…`
 - `Scanning exposure 2 of 4…`
 - `Scanning…`
+- `Select an exposure (or add one) to adjust its settings.`
 - `Selected for export: …`
 - `Sensitivity`
 - `Sensitivity: 50`
@@ -484,7 +509,6 @@ and in D10.
 - `Settings could not be saved: <reason>`
 - `Settings File…`
 - `Settings loaded from <name>`
-- `Settings loaded from <name> — not applied in this window: <tools>`
 - `settings not saved: <reason>`
 - `Settings saved beside <name>`
 - `Settings saved beside <name> — kept from the existing settings: <tools>`
@@ -499,9 +523,16 @@ and in D10.
 - `Split`
 - `Stacked`
 - `Start Scan`
+- `Starting Densilume Studio…`
 - `Stop`
+- `Stop after the exposure in progress (it finishes honestly)`
 - `Stop after the file in progress (it finishes honestly)`
 - `Stop applying`
+- `Stop scan jobs`
+- `stopped before the capture started — nothing was scanned`
+- `stopped early — the scan in progress was allowed to finish`
+- `Stopped — {ok} of {total} files saved; the file already running finished`
+- `Stopped — {ran}/{total} adapters ran`
 - `Strong S`
 - `Switch to Convert`
 - `Test Scan`
@@ -509,6 +540,8 @@ and in D10.
 - `The preset to apply`
 - `The scanner is busy with another scan`
 - `The scanner is busy — click Refresh when the scan has finished`
+- `This file has one grey channel, so only the Master curve applies`
+- `This file has one grey channel, so only the master levels apply`
 - `This step's tools aren't available yet — press Skip`
 - `TIFF · RGB`
 - `Timeout per adapter`
