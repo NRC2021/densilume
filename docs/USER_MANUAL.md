@@ -513,10 +513,15 @@ an overlay inside that exposure's box. The `View:` toolbar buttons —
 adjustments, right half with them) — choose what the box shows, and
 the `\` key flips Before ↔ After (from Split it goes to Before).
 Adjustments still run at scan time in a fixed order — smart heal →
-white balance → film profile → levels → grain reduction → sharpen —
-each on a NEW image; with none set, no adjusted file is produced, and
-with adjustments set the scan writes them to a NEW
-`<stem>_exposureNN_adjusted.tiff` — originals are never modified. If
+white balance → film profile → levels → curves → grain reduction →
+sharpen — each on a NEW image; with none set, no adjusted file is
+produced, and with adjustments set the scan writes them to a NEW
+`<stem>_exposureNN_adjusted.tiff` — originals are never modified.
+Every tool the live preview shows is applied: `Test Scan`, `Scan
+Selected Exposures…` (also with `Scan once, split into exposures`) and
+the scan jobs queued with `Add to Scan Jobs` all apply the curve and
+the per-channel levels too, and each exposure keeps its own tools when
+you select another exposure, move or resize its box, or scan. If
 a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
@@ -543,8 +548,8 @@ unaffected.
   rows, to give that channel its own black point, mid gamma and white
   point; tick it again to make the channel follow the master values.
   Levels on one channel leave the other two channels exactly as they
-  were. Per-channel values are applied in the Edit pane; see the
-  limitation below for the Preview window. In the Edit pane, a
+  were. Per-channel values are applied in the Edit pane and by scans
+  from the Preview window alike. In the Edit pane, a
   greyscale file has one grey channel, so `Channel:` stays on `RGB`,
   the per-channel rows stay hidden, and the tooltip reads `This file
   has one grey channel, so only the master levels apply`.
@@ -593,35 +598,16 @@ unaffected.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
 
-**Curves and scanning — a limitation of this build.** A curve takes
-effect in the Edit pane, where it is saved with the file's settings
-(see [Editing existing files](#editing-existing-files-the-edit-pane)).
-The Preview window shows the `Curves` card too, and a curve drawn there
-shows in the live preview, but an exposure cannot store a curve yet:
-`Test Scan` and `Scan Selected Exposures…` do not apply it, and it is
-cleared when you select another exposure. `Save Settings to Capture`
-does save it with the capture's settings, so it reaches the Edit pane,
-and its confirmation says `saved but not applied to scans from this
-window: curves`. The other `Adjustments` cards keep working normally
-while a curve is drawn. Until this is fixed, set curves in the Edit
-pane after scanning, or save them from the Preview window and finish in
-the Edit pane.
-
-**Per-channel levels and scanning — a limitation of this build.** An
-exposure stores one set of levels shared by R, G and B. Per-channel
-values set in the Preview window (`Red levels`, `Green levels`, `Blue
-levels`) show in the live preview, but `Test Scan` and `Scan Selected
-Exposures…` apply only the master `Black point`, `Mid gamma` and
-`White point`, and the per-channel values are cleared when you select
-another exposure. `Load Settings from Capture…` names them as
-`per-channel levels` in its `not applied in this window` list.
-`Save Settings to Capture` saves the per-channel values shown in the
-window (naming them in its `saved but not applied to scans from this
-window` list) and keeps per-channel values already saved beside the
-capture for any channel the window leaves on `Use master levels`
-(naming them in its `kept from the existing settings` list). Set
-per-channel levels in the Edit pane after scanning, or save them from
-the Preview window and finish in the Edit pane.
+**Curves and per-channel levels in scans.** A curve and per-channel
+levels (`Red levels`, `Green levels`, `Blue levels`) drawn in the
+Preview window belong to the selected exposure, like its other
+settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
+Jobs` apply them, and the scan's settings file beside the capture
+records them, so the `Edit` pane opens the scan with them. An exposure
+that uses only the other tools is scanned exactly as before. If you
+reset a curve or tick `Use master levels` again after scanning, `Save
+Settings to Capture` saves it reset: it never brings a tool back from
+the settings saved by the scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -792,13 +778,12 @@ The `Saved settings` row in the settings group holds the two buttons:
   example Retouch strokes painted in the `Edit` pane), those tools are
   kept rather than overwritten, and the confirmation names them:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
-  The file holds what the `Adjustments` panel shows, including tools
-  an exposure cannot store (for example a curve). Those reach the
-  `Edit` pane, but scans from this window do not apply them, and the
-  confirmation says so:
-  `— saved but not applied to scans from this window: <tools>`. Where
-  the panel and the saved settings hold the same tool, the panel's
-  version is saved. A failure toasts
+  The file holds what the `Adjustments` panel shows, curves and
+  per-channel levels included. Every tool the panel has is saved
+  exactly as the panel shows it: a tool you reset or removed there (for
+  example a curve, or a channel set back to `Use master levels`) is
+  left out of the file even when the saved settings held it, and the
+  panel's version wins when both hold it. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
@@ -813,14 +798,13 @@ The `Saved settings` row in the settings group holds the two buttons:
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
-  exposure. `Settings loaded from <name>` confirms it. Saved settings
-  can hold tools this window has no control for (for example Retouch
-  strokes painted in the `Edit` pane). They are left out, and the
-  confirmation names them:
+  exposure. `Settings loaded from <name>` confirms it. Every tool in
+  them loads, curves and per-channel levels included, and scans of the
+  exposure apply them. Retouch strokes painted in the `Edit` pane
+  belong to the file they were painted on and never travel to another
+  one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. Until the scan path learns those
-  tools, a scanned `_adjusted` file applies only this window's own
-  six software settings. A capture with
+  The rest of the settings still load. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
