@@ -2398,8 +2398,6 @@ class PreviewWindow(Adw.Window):
             # Named batch (issue #105): everything lands in a folder
             # named after the batch, next to the chosen output path.
             out_dir = str(output.parent / batch_name)
-            # Never restart at 001 over files already there (#193).
-            self._seed_batch_counter(batch_name, out_dir)
         else:
             out_dir = str(output.parent)
         stem = output.stem
@@ -2480,6 +2478,11 @@ class PreviewWindow(Adw.Window):
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
+                if acquired:
+                    # Never restart at 001 over files already there
+                    # (#193); in the worker, so a failure reaches the
+                    # session status instead of the click handler.
+                    self._seed_batch_counter(batch_name, out_dir)
             next_index = 1
             for nn, (_index, exposure) in enumerate(selected, start=1):
                 if self._stop_requested:
@@ -2658,6 +2661,9 @@ class PreviewWindow(Adw.Window):
                     # first free number, then onward from there.
                     next_index = 1
                     if batch_name:
+                        # Never restart at 001 over files already there
+                        # (#193); a failure lands in the session status.
+                        self._seed_batch_counter(batch_name, out_dir)
                         first_base = batch_base_name(
                             batch_name, self._reserve_batch_index(batch_name)
                         )
@@ -2842,12 +2848,13 @@ class PreviewWindow(Adw.Window):
     def _seed_batch_counter(self, batch, out_dir):
         """Move ``batch``'s counter past what ``out_dir`` holds (#193).
 
-        Called once per session, on the GTK thread, before the worker
-        starts: the counter jumps to the highest ``<batch>_NNN`` already
-        in the folder, exactly as ``jobs.run_jobs`` seeds its own. A
-        folder Scan Jobs filled (Scan Jobs keeps its own count), or one
-        left from before the settings were reset, is never overwritten.
-        The counter never moves backwards.
+        Called once per session, in the worker thread inside its error
+        handling, before the first index is reserved: the counter jumps
+        to the highest ``<batch>_NNN`` already in the folder, exactly as
+        ``jobs.run_jobs`` seeds its own. A folder Scan Jobs filled (Scan
+        Jobs keeps its own count), or one left from before the settings
+        were reset, is never overwritten. The counter never moves
+        backwards.
         """
         jobs.seed_batch_counter(
             self._settings if self._settings is not None else self._batch_counters,

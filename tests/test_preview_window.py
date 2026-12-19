@@ -2517,6 +2517,25 @@ class BatchSessionTests(_DisplayTestCase):
         ]
         self.assertEqual(counters, {"Gig": 4})
 
+    @unittest.skipIf(os.geteuid() == 0, "root lists any folder")
+    def test_unlistable_batch_folder_gives_a_status(self):
+        """Issue #193: the counter seed runs in the worker, so a batch
+        folder that cannot be listed ends the session with a status
+        instead of a click that does nothing and says nothing."""
+        self.install_scan_stub()
+        folder = self.tmp / "Gig"
+        folder.mkdir()
+        os.chmod(folder, 0o300)  # writable, not listable
+        self.addCleanup(os.chmod, folder, 0o700)
+        window = self.make_window(batch_name="Gig")
+        self.add_exposure(window, (0, 0, 100, 100))
+        window.set_status("")
+
+        self.run_session(window)
+
+        self.assertIn("session error", window._status_label.get_text())
+        self.assertEqual(self.scan_calls, [])
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class ScanAndArchiveTests(_DisplayTestCase):
@@ -3089,6 +3108,25 @@ class SplitScanSessionTests(_DisplayTestCase):
         self.assertTrue(ok, "the stubbed split session never completed")
 
     # -- the tests --------------------------------------------------------
+
+    @unittest.skipIf(os.geteuid() == 0, "root lists any folder")
+    def test_unlistable_batch_folder_gives_a_status(self):
+        """Issue #193: in split mode too, a batch folder that cannot be
+        listed ends the session with a status, never a silent click."""
+        self.install_scan_stub()
+        folder = self.tmp / "Gig"
+        folder.mkdir()
+        os.chmod(folder, 0o300)  # writable, not listable
+        self.addCleanup(os.chmod, folder, 0o700)
+        window = self.make_window(batch_name="Gig")
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        window.set_status("")
+
+        self.run_session(window)
+
+        self.assertIn("session error", window._status_label.get_text())
+        self.assertEqual(self.scan_calls, [])
 
     def test_a_second_split_session_never_overwrites_the_first(self):
         """Issue #193: a second split session into the same folder and
