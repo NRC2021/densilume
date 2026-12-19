@@ -42,9 +42,10 @@ import threading
 from pathlib import Path
 
 from .. import edit_io, presets, recipe
-from ..adapters import get_all_adapters
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from .recovery_options import make_recovery_group
+from .plain_text import plain_row
 from .scan_jobs_view import ScanJobsView
 
 # --- the mode switcher (issue #103) --------------------------------------
@@ -513,7 +514,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "tiff": tiff, "row": None}
         self._preset_queue.append(entry)
 
-        row = Adw.ActionRow(
+        row = plain_row(
             title=Path(path).name,
             subtitle=path if tiff else NOT_TIFF_TEXT,
         )
@@ -827,7 +828,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "status": "pending", "result": None}
         self._queue.append(entry)
 
-        row = Adw.ActionRow(
+        row = plain_row(
             title=Path(path).name,
             subtitle=path,
         )
@@ -929,9 +930,6 @@ class QueuePage(Gtk.Box):
                         stopped = True
                         break
                     adapter = self._adapters[adapter_name]
-                    out_dir = os.path.join(
-                        input_dir, f"{base_name}_converted", adapter_name
-                    )
 
                     GLib.idle_add(
                         self._set_progress_label,
@@ -942,8 +940,13 @@ class QueuePage(Gtk.Box):
                     try:
                         # Inside the try: a folder that can't be written
                         # is this file's error, and the queue carries on
-                        # (issue #213).
-                        os.makedirs(out_dir, exist_ok=True)
+                        # (issue #213). A fresh folder per run (<adapter>,
+                        # <adapter>-2, …): converting a scan again never
+                        # overwrites the earlier results (issue #212).
+                        out_dir = new_output_dir(
+                            os.path.join(input_dir, f"{base_name}_converted"),
+                            adapter_name,
+                        )
                         result = run_with_recovery(
                             adapter, input_path, out_dir, recovery_options
                         )

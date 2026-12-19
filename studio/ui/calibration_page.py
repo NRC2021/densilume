@@ -13,9 +13,11 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk, GdkPixbuf
 
-import re
 from pathlib import Path
 from datetime import datetime
+
+from .plain_text import plain_row
+from ..negadoctor_xmp import save_measured_preset
 
 
 def srgb_to_linear(value: float) -> float:
@@ -84,7 +86,7 @@ class CalibrationPage(Gtk.Box):
         )
         self.append(input_frame)
 
-        self._input_row = Adw.ActionRow(
+        self._input_row = plain_row(
             title="No file selected",
             subtitle="Click to choose a TIFF scan with visible film base",
         )
@@ -162,7 +164,7 @@ class CalibrationPage(Gtk.Box):
         self.append(results_frame)
         self._results_frame = results_frame
 
-        self._result_row = Adw.ActionRow(
+        self._result_row = plain_row(
             title="Not measured yet",
             subtitle="Measure a region to see the film base density",
         )
@@ -317,49 +319,25 @@ class CalibrationPage(Gtk.Box):
             self._preset_label.set_text(f"Template not found: {template_path}")
             return
 
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        output_path = xmp_dir / f"negadoctor_measured_{timestamp}.xmp"
         try:
-            content = template_path.read_text()
-
-            # Replace the Dmin values in the XMP
-            # Look for the Dmin property and replace its values
-            # The XMP stores Dmin as "R G B flag" format
-            dmin_old = re.search(
-                r'darktable:iop_params="[^"]*"', content
+            # Splice the measured Dmin into negadoctor's darktable:params
+            # (#218); success only once the written file reads back with it.
+            r, g, b = save_measured_preset(
+                template_path, output_path, (lin_r, lin_g, lin_b)
             )
-            if not dmin_old:
-                self._preset_label.set_text("Could not find iop_params in template")
-                return
-
-            # The base XMP has Dmin embedded; we need to find the specific
-            # negadoctor params line and replace the Dmin component
-            # For now, create a new XMP with the measured values
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = xmp_dir / f"negadoctor_measured_{timestamp}.xmp"
-
-            # Replace the Dmin values in the XMP content
-            # The format in the XMP is a space-separated list of floats
-            # Look for the existing Dmin pattern (0.210516 0.231777 0.264252)
-            new_content = re.sub(
-                r'(creator="Adobe Photoshop Lightroom"[^>]*>)',
-                r'\1',
-                content,
-            )
-            # Simply write the template with the new Dmin noted in a comment
-            new_content = (
-                f"<!-- Measured Dmin: {lin_r:.6f} {lin_g:.6f} {lin_b:.6f} "
-                f"({timestamp}) -->\n" + new_content
-            )
-            output_path.write_text(new_content)
-
-            self._preset_label.set_text(
-                f"Saved: {output_path}\n"
-                f"Dmin: ({lin_r:.6f}, {lin_g:.6f}, {lin_b:.6f})\n"
-                f"Use this preset with the darktable adapter via: "
-                f'options={{"xmp_path": "{output_path}"}}'
-            )
-            _notify(self, "Preset saved")
-        except Exception as e:
+        except (OSError, ValueError) as e:
             self._preset_label.set_text(f"Save failed: {e}")
+            return
+
+        self._preset_label.set_text(
+            f"Saved: {output_path}\n"
+            f"Dmin: ({r:.6f}, {g:.6f}, {b:.6f})\n"
+            f"Use this preset with the darktable adapter via: "
+            f'options={{"xmp_path": "{output_path}"}}'
+        )
+        _notify(self, "Preset saved")
 
 
 def _wrap_in_row(widget: Gtk.Widget, title: str) -> Adw.ActionRow:
