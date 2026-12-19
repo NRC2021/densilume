@@ -81,6 +81,9 @@ The statuses below are a snapshot. The issues and pull requests are the source o
 4. **Review is the bottleneck.** On 2026-12-08, none of the 11 open pull requests had an
    approval, and nothing merges without the other co-owner's approval. Clearing that queue comes
    before starting new work.
+5. **Screens.** On 2026-12-19 River decided that the redesign shell comes first, and each
+   remaining feature is then built straight into the workspace that will hold it (see
+   Step 5). Only work with no screen starts before the redesign gate.
 
 ## At a glance
 
@@ -92,7 +95,7 @@ The statuses below are a snapshot. The issues and pull requests are the source o
 | 2 | Follow-up bugs | 4 |
 | 3 | In-house negative conversion | 6 |
 | 4 | The remaining tools, in four parallel lanes | 15 |
-| 5 | GUI redesign: four workspaces, a Jobs drawer and shareable themes | 27 |
+| 5 | GUI redesign: four workspaces, a Jobs drawer and shareable themes. From 2026-12-19, 10 issues in Steps 3 and 4 wait for their workspace | 27 |
 | 6 | Release wrap-up | 1 (#70), plus the release itself |
 | | **Total** | **99** |
 
@@ -375,17 +378,24 @@ blockers. #256 has a draft pull request, #280, opened before the gate. It only a
 doesn't list them. Step 1 merges #87 after both, and #87 is in the gate. Keep to that order,
 or the redesign could start before they land.
 
-**Not decided yet (River's call): how this step fits with Steps 3 and 4.** The gate doesn't
-cover those steps, and some of their issues build on screens that this step replaces. The
-tracker (#251) notes the overlaps without adding blockers:
+**Decided 2026-12-19 (River): how this step fits with Steps 3 and 4.** The redesign shell
+comes first, and each remaining feature is then built straight into the workspace that will
+hold it, so it is built once. Only work with no screen starts before the redesign gate. The
+gate doesn't cover Steps 3 and 4, so River's decision is recorded as blocked-by links, on each
+issue's `Blocked by` line and as a GitHub blocked-by link, with one comment on each issue.
+The tracker (#251) points here.
 
-| Steps 3 and 4 | Overlaps with |
-|---|---|
-| #89 (film-base pipette) | #263, which is already blocked by #89 |
-| #94 (in-house conversion in Compare), #115 (light-table Library) | #264 (Library workspace, with Compare) |
-| #111 (export formats), #113 (printing) | #268 (Export workspace), which leaves room for both |
+| Issue | Now also blocked by | Built in |
+|---|---|---|
+| #89 (film-base pipette) | #261, #265 | Capture and Develop |
+| #94 (in-house conversion in Compare) | #264 | Library |
+| #115 (light-table Library), #117 (duplicate detection) | #264 | Library |
+| #111 (export formats), #113 (printing) | #268 | Export |
+| #95 (dust and scratch repair v2), #100 (rotate, flip, straighten and crop) | #261, #265 | Capture and Develop |
+| #101 (output size and scaling) | #261 | Capture |
+| #109 (soft-proofing) | #265 | Develop |
 
-The question is on pull request #182.
+#263 was already blocked by #89, and still is.
 
 **R0: Redesign decisions**
 
