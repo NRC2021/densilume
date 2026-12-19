@@ -157,7 +157,11 @@ class DarktableAdapter(BaseAdapter):
         stem = Path(input_path).stem
         staging_input = staging / f"{stem}{Path(input_path).suffix}"
         staging_xmp = staging / "preset.xmp"
-        staging_output = staging / f"{stem}.jpg"
+        # darktable-cli expands its own $(...) variables and drops
+        # backslashes in the output name, so the output is staged under a
+        # fixed name and copied back as <stem>.jpg (#210).
+        staging_output = staging / "output.jpg"
+        final_output = out_dir / f"{stem}.jpg"
         shutil.copy2(input_path, staging_input)  # read-only: the original is never touched
         # The snap cannot read ~/.local, so the preset is staged too.
         shutil.copy2(xmp_path, staging_xmp)
@@ -190,7 +194,7 @@ class DarktableAdapter(BaseAdapter):
         try:
             exit_code, _, stderr, duration = self._run_snap_shell(script, timeout)
             if staging_output.exists():
-                shutil.copy2(staging_output, out_dir / staging_output.name)
+                shutil.copy2(staging_output, final_output)
             elif exit_code == 0:
                 warnings.append("darktable exited 0 but produced no output file")
             if exit_code != 0:

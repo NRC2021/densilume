@@ -695,9 +695,11 @@ class DarktableShellQuotingTests(AdapterTestBase):
         self.assertEqual(result.outputs, [str(self.out_dir / f"{stem}.jpg")])
         argv = self.recorded_argv()
         # INPUT XMP OUTPUT, each one whole argument, then the fixed flags.
+        # The output is staged under a fixed name (darktable expands $(...)
+        # in it) and copied back as <stem>.jpg.
         self.assertEqual(Path(argv[0]).name, name)
         self.assertEqual(Path(argv[1]).name, "preset.xmp")
-        self.assertEqual(Path(argv[2]).name, f"{stem}.jpg")
+        self.assertEqual(Path(argv[2]).name, "output.jpg")
         self.assertEqual(Path(argv[0]).parent, Path(argv[2]).parent)
         self.assertEqual(argv[3:5], ["--verbose", "--core"])
         self.assertEqual(argv[-1], "--disable-opencl")
@@ -727,6 +729,24 @@ class DarktableShellQuotingTests(AdapterTestBase):
                 self.assertEqual(
                     list(self.sandbox.iterdir()), [], "a command in the name ran"
                 )
+                self.assertConvertedAsOneArgument(name, result)
+                (self.out_dir / f"{Path(name).stem}.jpg").unlink()
+
+    def test_darktable_variables_in_a_name_still_give_stem_jpg(self):
+        # darktable-cli expands $(VARIABLE) and drops backslashes in its
+        # OUTPUT argument (darktable 5.4 src/common/variables.c). This stub
+        # does the same to OUTPUT before writing it, so the adapter must not
+        # rely on darktable writing the scan's own name.
+        self.stub_cli = write_stub_script(
+            self.tmp / "expanding-darktable-cli",
+            f"printf '%s\\0' \"$@\" > {shlex.quote(str(self.argv_log))}\n"
+            "out=$(printf '%s' \"$3\" | sed -e 's/[$]([A-Za-z._]*)/2026/g' "
+            "-e 's/[\\\\]\\(.\\)/\\1/g')\n"
+            'cp "$1" "$out"',
+        )
+        for name in ("Roll $(YEAR).tif", "back\\slash.tif"):
+            with self.subTest(name=name):
+                result = self.convert_named(name)
                 self.assertConvertedAsOneArgument(name, result)
                 (self.out_dir / f"{Path(name).stem}.jpg").unlink()
 
