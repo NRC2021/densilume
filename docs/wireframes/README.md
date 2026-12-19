@@ -24,13 +24,14 @@ code is written from this issue.
 | Export — summary, destination, colour profile, options, `Export Archive` | [export-wide.svg](export-wide.svg) | [export-narrow.svg](export-narrow.svg) |
 | Jobs drawer — Convert, Apply Preset and Scan Jobs modes | [jobs-drawer-wide.svg](jobs-drawer-wide.svg) | [jobs-drawer-narrow.svg](jobs-drawer-narrow.svg) |
 | Preferences — Appearance theme cards, layout options, theme actions | [preferences-wide.svg](preferences-wide.svg) | [preferences-narrow.svg](preferences-narrow.svg) |
-| Signature look board — Film Gate (proposed): header, switcher, bevelled sections, LEDs, readouts, buttons, focus, contrast table | [signature-look-board.svg](signature-look-board.svg) | — |
+| Signature look board — Film Gate (River's name, 2026-12-18; tokens still proposed): header, switcher, bevelled sections, LEDs, readouts, buttons, focus, contrast table | [signature-look-board.svg](signature-look-board.svg) | — |
 
 ## Layout notes shown in the drawings
 
 - **Wide (≥ 900 px):** header with the workspace switcher (Capture, Library,
-  Develop, Export), `Jobs` button with badge, menu and Preferences; status bar
-  with the scanner LED and job progress. Tools sit on the right, filmstrip on
+  Develop, Export), `Jobs` button with badge and the main menu (Preferences
+  opens from the menu or Ctrl+,); status bar with the scanner LED and job
+  progress. Tools sit on the right, filmstrip on
   the left, action bar along the bottom of the content area.
 - **Narrow (< 900 px):** the switcher moves to the bottom and the tools become a
   sheet; an item switcher replaces the hidden filmstrip. Every primary action
@@ -48,6 +49,9 @@ code is written from this issue.
 - **Consistent states:** the Capture first-run drawings have no exposures or
   jobs yet; the no-scanner drawings show the red "No scanner detected" status
   light and every scan action disabled; Export shows only the ready state.
+- **Theme names:** the built-in looks use the names River chose on #252 (see
+  ADR-0012): Film Gate, Stop Bath, Native, Fair Weather, Wet Floor and Dial-Up.
+  The Preferences drawings show all six.
 - **Labels:** every primary action uses the label map in
   [`docs/plans/gui-redesign.md`](../plans/gui-redesign.md).
 
