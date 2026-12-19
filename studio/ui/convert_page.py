@@ -1,8 +1,10 @@
 """Convert pane — run selectable converter adapters on a scan.
 
 Shows available adapters with checkboxes, an input file selector,
-and a convert button that runs each selected adapter in a background
-thread, collecting results and stats.
+and a convert button that runs the selected adapters one after
+another on a background thread, collecting results and stats. One at
+a time is what makes Escape honest: it stops between converters, and
+"Done" waits for every converter that started (issue #211).
 
 A "Frames" group (issue #5) splits a multi-frame strip scan into
 individual frames: detection lists one row per frame, checkboxes
@@ -78,6 +80,7 @@ class ConvertPage(Gtk.Box):
         self._results_input_path = None  # the file _results came from (#206)
         self._converting = False
         self._stop_requested = False  # Escape sets this (issue #8)
+        self._convert_batch = None  # state dict while a Convert run goes (#211)
 
         # Frames state (issue #5)
         self._frames_rows = []  # [{"row", "check", "box", "number"}] per frame
@@ -576,6 +579,15 @@ class ConvertPage(Gtk.Box):
         if not checked or not selected:
             return
 
+        input_dir = str(Path(self._input_path).parent)
+        base_name = Path(self._input_path).stem
+        frames_dir = os.path.join(input_dir, f"{base_name}_frames")
+        # Made before the pane goes busy: a folder that can't be
+        # written ends here with an error, Convert still clickable
+        # (issue #211).
+        if not self._make_output_folder(frames_dir, "Frames not converted"):
+            return
+
         self._converting = True
         self._stop_requested = False
         self._convert_button.set_sensitive(False)
@@ -583,11 +595,6 @@ class ConvertPage(Gtk.Box):
             self._frames_convert_button.set_sensitive(False)
         self._progress_bar.set_visible(True)
         self._progress_bar.set_fraction(0.0)
-
-        input_dir = str(Path(self._input_path).parent)
-        base_name = Path(self._input_path).stem
-        frames_dir = os.path.join(input_dir, f"{base_name}_frames")
-        os.makedirs(frames_dir, exist_ok=True)
 
         # Extract phase: crop every checked frame out of the ORIGINAL
         # scan (read-only) into <stem>_frames/frame_NN.tif, NN being the
@@ -762,8 +769,38 @@ class ConvertPage(Gtk.Box):
         self._progress_bar.set_visible(False)
         self._update_convert_state()
 
+    def _make_output_folder(self, folder, not_started):
+        """Create a run's output folder on the GTK thread (issue #211).
+
+        Returns True when the folder exists. When it can't be created
+        (a read-only mount, another user's folder) the status line
+        says why, a toast says the run did not start, and the pane is
+        left ready: this runs before the pane is marked busy, so
+        nothing stays greyed out. ``not_started`` opens both messages.
+        """
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            reason = e.strerror or str(e)
+            self._progress_label.set_text(
+                f"{not_started} — can't create {folder}: {reason}"
+            )
+            self._progress_bar.set_visible(False)
+            _notify(
+                self, f"{not_started} — can't create {Path(folder).name}"
+            )
+            self._update_convert_state()
+            return False
+        return True
+
     def _on_convert(self, button):
-        """Run all selected adapters on the input file."""
+        """Run the selected adapters on the input file, one at a time.
+
+        Issue #211: the converters run one after another (as Convert
+        Selected Frames does), so Escape stops honestly between them
+        and the run wraps up only when every converter that started
+        has reported back.
+        """
         if self._converting or not self._input_path:
             return
 
@@ -771,64 +808,101 @@ class ConvertPage(Gtk.Box):
         if not selected:
             return
 
-        self._converting = True
-        self._convert_button.set_sensitive(False)
-        self._results = {}
-        # The file this batch converts travels with its results, so
-        # Export archives it as the original (issue #206).
+        # Output directory next to the input, made before the pane
+        # goes busy (issue #211). The run keeps the file it started
+        # on, even if the input row changes while it runs.
         input_path = self._input_path
-        self._results_input_path = input_path
-        self._stop_requested = False
-        self._progress_bar.set_visible(True)
-        self._progress_bar.set_fraction(0.0)
-        _notify(self, "Conversion started")
-
-        # Output directory next to the input
         input_dir = str(Path(input_path).parent)
         base_name = Path(input_path).stem
         output_base = os.path.join(input_dir, f"{base_name}_converted")
+        if not self._make_output_folder(output_base, "Conversion not started"):
+            return
 
-        total = len(selected)
-        ran = 0
-        recovery_options = self._get_recovery_options()
-        for i, name in enumerate(selected):
-            if self._stop_requested:
-                break
-            self._progress_label.set_text(
-                f"Converting with {name} ({i + 1}/{total})…"
-            )
-            adapter = self._adapters[name]
+        self._converting = True
+        try:
+            self._convert_button.set_sensitive(False)
+            self._results = {}
+            # The file this batch converts travels with its results, so
+            # Export archives it as the original (issue #206).
+            self._results_input_path = input_path
+            self._stop_requested = False
+            self._progress_bar.set_visible(True)
+            self._progress_bar.set_fraction(0.0)
+            _notify(self, "Conversion started")
 
-            # Run in a thread to keep the GUI responsive
-            def run_one(adapter=adapter, name=name, index=i,
-                        options=recovery_options, input_path=input_path):
-                try:
-                    # A fresh folder per run (<adapter>, <adapter>-2, …):
-                    # converting the same scan again never overwrites
-                    # the earlier results (issue #212).
-                    out_dir = new_output_dir(output_base, name)
-                    result = run_with_recovery(
-                        adapter, input_path, out_dir, options
-                    )
-                    GLib.idle_add(self._adapter_done, name, result, index, total)
-                except Exception as e:
-                    GLib.idle_add(self._adapter_done, name, e, index, total)
-
-            thread = threading.Thread(target=run_one, daemon=True)
-            thread.start()
-            ran += 1
-
-        if self._stop_requested:
-            # Escape stopped the batch: finish with the adapters
-            # launched so far (threads already in flight still run to
-            # completion) and restore the pane to a usable state.
+            self._convert_batch = {
+                "names": selected,
+                "total": len(selected),
+                "next_index": 0,
+                "launched": 0,
+                "reported": 0,
+                "input_path": input_path,
+                "output_base": output_base,
+                "options": self._get_recovery_options(),
+            }
+            self._convert_launch_next()
+        except Exception as e:
+            # Nothing may leave the pane greyed out (issue #211).
+            self._convert_batch = None
             self._converting = False
-            self._progress_label.set_text(f"Stopped — {ran}/{total} adapters ran")
+            self._progress_label.set_text(f"Conversion not started — {e}")
             self._progress_bar.set_visible(False)
+            _notify(self, "Conversion not started")
             self._update_convert_state()
 
-    def _adapter_done(self, name, result, index, total):
-        """Handle completion of one adapter conversion."""
+    def _convert_launch_next(self):
+        """Launch the next converter of a Convert run, honouring Stop.
+
+        A run whose every converter already ran ends as "Done" even
+        if Escape came during the last one: nothing was left to stop.
+        """
+        batch = self._convert_batch
+        if batch is None:
+            return
+        if batch["next_index"] >= batch["total"]:
+            self._convert_batch_finalize(stopped=False)
+            return
+        if self._stop_requested:
+            self._convert_batch_finalize(stopped=True)
+            return
+
+        index = batch["next_index"]
+        name = batch["names"][index]
+        self._progress_label.set_text(
+            f"Converting with {name} ({index + 1}/{batch['total']})…"
+        )
+        adapter = self._adapters[name]
+        input_path = batch["input_path"]
+        output_base = batch["output_base"]
+        options = batch["options"]
+
+        def run_one():
+            try:
+                # Made inside the try: a converter whose folder can't
+                # be created gets an error row, and the run goes on.
+                # A fresh folder per run (<adapter>, <adapter>-2, …):
+                # converting the same scan again never overwrites the
+                # earlier results (issue #212).
+                out_dir = new_output_dir(output_base, name)
+                result = run_with_recovery(adapter, input_path, out_dir, options)
+            except Exception as e:
+                result = e
+            GLib.idle_add(self._convert_item_done, index, result)
+
+        # One converter at a time: the next launches from the
+        # completion callback, so Escape between converters stops the
+        # run honestly — the one in flight finishes (issues #8, #211).
+        threading.Thread(target=run_one, daemon=True).start()
+        batch["next_index"] = index + 1
+        batch["launched"] += 1
+
+    def _convert_item_done(self, index, result):
+        """Idle callback: one converter of a Convert run finished."""
+        batch = self._convert_batch
+        if batch is None:
+            return  # stale callback after the run was finalized
+
+        name = batch["names"][index]
         if isinstance(result, Exception):
             self._results[name] = {
                 "status": "error",
@@ -843,23 +917,39 @@ class ConvertPage(Gtk.Box):
                 "duration": result.duration_seconds,
             }
 
-        progress = (index + 1) / total
-        self._progress_bar.set_fraction(progress)
+        batch["reported"] += 1
+        self._progress_bar.set_fraction(batch["reported"] / batch["total"])
 
         self._add_result_row(name, self._results[name])
 
-        if index + 1 >= total:
-            self._converting = False
-            passed = sum(1 for r in self._results.values() if r['status'] == 'pass')
-            self._progress_label.set_text(
-                f"Done — {passed}"
-                f"/{total} adapters succeeded"
-            )
-            self._progress_bar.set_visible(False)
-            self._update_convert_state()
-            _notify(self, f"Conversion finished — {passed}/{total} succeeded")
+        if batch["reported"] < batch["launched"]:
+            return  # wrap up only once every launched converter reported
+        self._convert_launch_next()
 
-            # Notify the Compare pane
+    def _convert_batch_finalize(self, stopped):
+        """Finish a Convert run, restore the pane and feed Compare."""
+        batch = self._convert_batch
+        self._convert_batch = None
+        self._converting = False
+        total = batch["total"]
+        if stopped:
+            self._progress_label.set_text(
+                f"Stopped — {batch['launched']}/{total} adapters ran"
+            )
+            _notify(self, "Conversion stopped")
+        else:
+            passed = sum(
+                1 for r in self._results.values() if r["status"] == "pass"
+            )
+            self._progress_label.set_text(
+                f"Done — {passed}/{total} adapters succeeded"
+            )
+            _notify(self, f"Conversion finished — {passed}/{total} succeeded")
+        self._progress_bar.set_visible(False)
+        self._update_convert_state()
+
+        # Notify the Compare pane with every converter that ran.
+        if self._results:
             root = self.get_ancestor(Gtk.Window)
             if root and hasattr(root, "on_convert_complete"):
                 root.on_convert_complete(
