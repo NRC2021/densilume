@@ -8,6 +8,7 @@ StudioWindow:
 - non-TIFF (single or many) -> a toast appears, nothing is routed
 - mixed TIFF + non-TIFF -> the TIFFs are routed and the skips are toasted
 - TIFFs only -> routed exactly as before, no toast
+- several TIFFs after startup -> Run Queue is enabled (issue #213)
 
 Display-gated like tests/test_settings.py: skips politely with no
 display; adapter discovery is stubbed so no real converter tool runs;
@@ -186,6 +187,22 @@ class OpenWithToastTests(unittest.TestCase):
         )
         self.assertIs(window._list_box.get_selected_row(), window._nav_rows["queue"])
         self.assertEqual(self.toast_titles(), [])
+
+    def test_open_with_after_startup_enables_run_queue(self):
+        """Issue #213: TIFFs opened once the app is up can be run at once.
+
+        The startup converter check refreshes Run Queue only once, so
+        files arriving later must refresh it themselves.
+        """
+        window = self.make_window()
+        queue_page = window._pages["queue"]
+        self.assertTrue(queue_page._get_selected_adapters())
+        self.assertFalse(queue_page._run_button.get_sensitive())
+
+        tiffs = [str(self.tmp / "one.tiff"), str(self.tmp / "two.tiff")]
+        self.assertEqual(window.handle_opened_files(tiffs), 2)
+
+        self.assertTrue(queue_page._run_button.get_sensitive())
 
 
 if __name__ == "__main__":

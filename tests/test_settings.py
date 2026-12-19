@@ -236,6 +236,20 @@ class SettingsGuiWiringTests(unittest.TestCase):
     def on_disk(self):
         return json.loads(self.path.read_text())
 
+    def test_window_builds_with_a_wrong_typed_value_for_every_key(self):
+        """Issue #207: one wrong-typed value in settings.json (a hand
+        edit, another version) must never keep the window from opening.
+        Every key in DEFAULTS gets a value of the wrong type in turn."""
+        for key, default in DEFAULTS.items():
+            if isinstance(default, (dict, str)) or default is None:
+                wrong = 5
+            else:
+                wrong = "x"
+            with self.subTest(key=key, value=wrong):
+                self.path.write_text(json.dumps({key: wrong}))
+                window = self.make_window(Settings(path=self.path))
+                self.assertIsNotNone(window)
+
     def test_scan_preferences_survive_a_restart(self):
         """Change resolution + source, 'restart', values are restored."""
         first = self.make_window()
@@ -351,6 +365,37 @@ class BatchSettingsTests(unittest.TestCase):
         import shutil
 
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_wrong_typed_values_fall_back_to_defaults(self):
+        """Issue #207: a loaded value of the wrong type for its default
+        is dropped; whole-number floats still count for int settings;
+        unknown keys are kept as they are."""
+        self.path.write_text(
+            json.dumps(
+                {
+                    "jpeg_quality": "high",
+                    "depth_index": "x",
+                    "contact_sheet": "no",
+                    "batch_counters": [1],
+                    "last_output_dir": 5,
+                    "resolution_index": 2.0,
+                    "multiexposure_offset": True,
+                    "library_dir": "/films",
+                    "someone_elses_key": [1, 2],
+                }
+            )
+        )
+        settings = Settings(path=self.path)
+        self.assertEqual(settings.get("jpeg_quality"), 95)
+        self.assertEqual(settings.get("depth_index"), 0)
+        self.assertIs(settings.get("contact_sheet"), True)
+        self.assertEqual(settings.get("batch_counters"), {})
+        self.assertIsNone(settings.get("last_output_dir"))
+        self.assertEqual(settings.get("resolution_index"), 2)
+        self.assertIsInstance(settings.get("resolution_index"), int)
+        self.assertEqual(settings.get("multiexposure_offset"), -40)
+        self.assertEqual(settings.get("library_dir"), "/films")
+        self.assertEqual(settings.get("someone_elses_key"), [1, 2])
 
     def test_batch_keys_default_to_empty(self):
         settings = Settings(path=self.path)

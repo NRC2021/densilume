@@ -403,7 +403,7 @@ class ScanPageDepthTests(unittest.TestCase):
     def test_scan_failure_reenables_buttons_and_is_honest(self):
         """A scanner error is reported honestly and the pane recovers."""
         def broken_scan(output_path, **kwargs):
-            raise scan_module.AcquisitionError("scanimage exploded (stubbed)")
+            raise acquire_module.AcquisitionError("scanimage exploded (stubbed)")
 
         with mock.patch.object(scan_module, "scan_8bit", broken_scan):
             page, _root = self.make_page()

@@ -278,6 +278,13 @@ scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
 
+Inside Densilume, too, only one scan runs at a time. While another
+scan is running, `Start Scan` and `Preview` (and Ctrl+S / Ctrl+P)
+start nothing. While the Queue pane's `Scan Jobs` is scanning, the
+status reads `The scanner is busy with another scan`; while the
+preview window is scanning, it reads `The preview window is scanning —
+stop it first.` Click again once that scan has finished.
+
 ### Named batches
 
 Naming a batch (the `Batch name (optional)` field in Output) is for
@@ -710,7 +717,14 @@ its raw capture live in that cache folder and are disposable.
 file (the status narrates `Scanning exposure 2 of 4…`); one
 exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
-boxes by hand) before scanning.`
+boxes by hand) before scanning.` Only one scan uses the scanner at a
+time: while the Queue pane's `Scan Jobs` is scanning, `Test Scan`
+starts nothing and the status reads `The scanner is busy with another
+scan`, and `Scan Selected Exposures…` and `Scan & Archive` (with
+`Scan once, split into exposures` on or off) scan nothing and report
+every ticked exposure as failed with that sentence, as in `No
+exposures were scanned; 3 of 3 exposure(s) failed — exposure 1: The
+scanner is busy with another scan`.
 
 **Scan once, split into exposures.** The `Scan once, split into
 exposures` checkbox (off by default, above the scan buttons) governs
@@ -993,10 +1007,28 @@ trials in `research/converter_trials.md`. Practical guidance:
 
 Click `Convert` to run every checked adapter. Outputs go to
 `<scanname>_converted/<adapter>/` **next to the input scan** —
-`MyScan.tiff` produces `MyScan_converted/negpy/…`. Each adapter folder
-also contains `<adapter>_manifest.json` recording the exact command,
-tool version, output hashes, stats and warnings — read it when
-something goes wrong.
+`MyScan.tiff` produces `MyScan_converted/negpy/…`. Converting the same
+scan again never overwrites earlier results: each later run gets a new
+folder, `negpy-2/`, then `negpy-3/`, and so on (the Queue pane does the
+same). Each adapter folder also contains `<adapter>_manifest.json`
+recording the exact command, tool version, output hashes, stats and
+warnings of that one run — read it when something goes wrong.
+
+The checked adapters run **one after another**, in list order; the
+status line shows `Converting with <adapter> (<n>/<total>)…`. It says
+`Done — {passed}/{total} adapters succeeded` only once every adapter
+has finished, and Compare then receives every result. **Stop is
+honest:** `Escape` lands between adapters — the one already running
+finishes, the rest do not start, and the status reads
+`Stopped — {ran}/{total} adapters ran`; Compare receives the results
+of the adapters that ran. If the scan's folder can't be written (a
+read-only mount, another user's folder), nothing runs: the status
+reads `Conversion not started — can't create <folder>: <reason>`, a
+toast says the same, and `Convert` stays clickable.
+`Convert Selected Frames` reports the same problem as
+`Frames not converted — can't create <folder>: <reason>`. An adapter
+whose own folder can't be made gets an error row under "Results", and
+the others still run.
 
 ### Recovery options
 
@@ -1021,8 +1053,16 @@ Click `Add Files…` to select multiple scans (`.tif`, `.tiff`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`), check the adapters (NegPy and darktable are
 pre-checked when available), then `Run Queue`. Files process
 sequentially, each into its own `<scanname>_converted/<adapter>/`
-folder, ending with `Queue complete: X/Y conversions succeeded`. The
-same Recovery settings apply; `Clear Queue` empties the list.
+folder, ending with `Queue complete: X/Y conversions succeeded` —
+counting that run only, never an earlier one. Each finished file shows
+a check; a file where no conversion succeeded (a converter failed, or
+its folder could not be written) shows an error icon instead, and the
+queue carries on with the next file. A file where only some
+conversions failed keeps its check, and its row names them after the
+path (`— failed: darktable`). If the queue itself breaks, the summary
+reads `Queue failed — …` with the error, and the files it did not
+reach go back to waiting. The same Recovery settings apply; `Clear
+Queue` empties the list.
 
 ### The Queue pane's three modes
 
@@ -1127,9 +1167,11 @@ happened: `Scan jobs finished — {ok} of {total} exposures scanned`
 (with `, {failed} failed` added when some failed), `Scan jobs stopped
 — {ok} of {total} exposures scanned` when you stopped it, or `Scan
 jobs failed — {error}`. One exposure's failure is recorded and the
-rest continue. When another scan already owns the scanner, nothing is
-scanned and the summary says `The scanner is busy with another scan`
-— one scanner, one session at a time.
+rest continue. When another scan already owns the scanner (including
+a `Start Scan` or `Preview` from the Scan pane, or a `Test Scan`,
+`Scan Selected Exposures…` or `Scan & Archive` from the preview
+window), nothing is scanned and the summary says `The scanner is busy
+with another scan` — one scanner, one session at a time.
 
 ## Understanding the Compare pane stats
 
@@ -1188,6 +1230,12 @@ that routing is unchanged — and `Open in Edit` there moves it to
 Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings.
+
+A 16-bit greyscale TIFF, such as the app's own `16-bit grayscale`
+output, opens with its real tones: its values are scaled down to the
+8-bit range every edit works in (65535 becomes 255), so an upconverted
+file shows exactly the tones of the scan it came from. Its edited copy
+is 8-bit greyscale unless the settings ask for a deeper file.
 
 ### Live preview and Save Edited Copy
 
@@ -1293,12 +1341,20 @@ store.
   settings (entry placeholder `Preset name`, then `Save`); `Delete
   Preset…` removes one after the confirmation `Delete preset "{name}"?`.
   Applying one toasts `Applied preset "{name}"`.
+- Saving under an existing preset's name updates that preset. A file
+  name keeps only letters, digits, `.`, `_` and `-`, so names that
+  differ only in spaces, punctuation or accented letters (`B&W punchy`
+  and `B/W punchy`) would share one file; saving the second is refused
+  with `A preset with a similar name already exists: "{name}"`, and
+  the existing preset is left as it was. Pick a different name.
 
 ### Apply a preset to every open file
 
 `Apply Preset to All Files…` asks which preset to use, then applies it
 to every file open in the pane, saving a new edited copy and sidecar
-for each. The status line counts the work as
+for each. The preset is added to the settings the pane shows for each
+file, unsaved changes included, so each saved copy matches what the
+pane shows afterwards. The status line counts the work as
 `Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
 honestly — the file already running finishes — with `Stopped — {ok} of
 {total} files saved; the file already running finished`. Either
@@ -1341,7 +1397,7 @@ The ten steps, in order, exactly as the bar shows them:
 5. `Shape the tone` — `Set the black point, the white point and the midtones so the photo has a full range. Use the curves when the levels alone cannot give the contrast you want.`
 6. `Adjust the colour` — `Adjust the saturation and the colour balance once the tone is set. Keep the changes small and check each one against the preview.`
 7. `Raise local contrast` — `Raise the contrast in the midtones so texture and detail stand out. Too much of it draws dark halos around strong edges, so ease it back if the edges look ringed.`
-8. `Set the grain` — `Add grain if you want the image to read as film rather than as a clean scan. Keep the strength low for images that will be viewed large.`
+8. `Reduce grain and noise` — `Smooth away film grain and scan noise if they distract from the photo. Keep the strength low, because a strong setting also softens fine detail.`
 9. `Sharpen the image` — `Sharpen last, after every other change, so the edges stay clean. Too much sharpening leaves bright halos along high-contrast edges.`
 10. `Export the scan` — `Choose the format, bit depth and colour profile for the finished scan. The export is written as a new file; the original scan is never changed.`
 
@@ -1355,7 +1411,10 @@ works through them.
 *Screenshot: Export pane — TODO (to be captured on a desktop session)*
 
 Export archives the **original scan plus the positive selected in
-Compare**. The "Ready for Export" row confirms it: `Selected: <file>
+Compare**. The original is always the file the Convert pane converted
+— however it got there (Scan pane, Library, "Open With" or the Convert
+pane's own file chooser) — never just the last file scanned or opened.
+The "Ready for Export" row confirms it: `Selected: <file>
 (<size> MiB) from <original>`.
 
 1. **`Choose destination…`** — the archive is a new subfolder
@@ -1376,6 +1435,15 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
    the archived original stays byte-identical — and the assignment is
    recorded in the manifest. If the profile cannot be loaded, the
    export still completes with `ICC profile not assigned: <reason>`.
+
+   The profile is embedded only when the positive can take it without
+   losing anything: an 8-bit RGB (or RGBA) TIFF with an RGB profile,
+   or an 8-bit greyscale TIFF with a grey profile. The rewritten TIFF
+   keeps its pixels, compression and description. Any other positive —
+   a 16-bit TIFF (NegPy's default), a JPEG, or a greyscale positive
+   with an RGB profile (all three built-in profiles are RGB) — is
+   archived byte-identical **without** the profile, and the manifest
+   says why (see below).
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
@@ -1394,6 +1462,7 @@ densilume_<timestamp>/
 │                            # the capture's recipe sidecar, when it
 │                            # has one (issue #74)
 ├── <positive>              # chosen conversion, ICC profile embedded
+│                            # when lossless, else byte-identical
 │                            # (named <stem>_positive<ext> on a name clash)
 ├── export_manifest.json
 └── contact_sheet.jpg        # when 2+ outputs existed
@@ -1406,7 +1475,10 @@ densilume_<timestamp>/
 name); the **selected positive** (source path, SHA-256, dimensions,
 format, pixel mode, mean RGB, archived name, the producing adapter's
 name, tool version, exact command and exit code, and the ICC entry —
-choice, label, source, availability, embedded yes/no); the **other
+choice, label, source, availability, embedded yes/no, and, when the
+profile was not embedded, `embed_skip_reason`: a plain-language reason
+such as a 16-bit or JPEG positive, or a colour-space mismatch — or
+`embed_error` if the rewrite itself failed); the **other
 adapters** (status, duration, warnings); the **recipe** (issue #74 —
 `status` (`archived`, or `unreadable` for a sidecar that could not be
 read), `schema`, `sha256` (the canonical recipe hash), `steps`,
@@ -1561,17 +1633,18 @@ leader or the gap between frames.
 5. Click **`Save darktable XMP preset`**. The app copies its
    measured-Dmin base template (`negadoctor_color_base.xmp`, expected
    at `~/.local/opt/densilume/share/xmp/`) to
-   `negadoctor_measured_<timestamp>.xmp` in the same folder, and
-   shows the saved path plus the measured values.
+   `negadoctor_measured_<timestamp>.xmp` in the same folder, with the
+   template's negadoctor Dmin replaced by your measured values (all
+   other negadoctor settings are kept). The file is read back before
+   the pane shows the saved path and the stored values; if the template
+   has no usable negadoctor entry, the pane shows `Save failed: ...`
+   and nothing is written.
 
-**Honest limitation:** the generated preset records your measured Dmin
-in a comment at the top of the file; it does not yet splice the
-numbers into darktable's internal negadoctor parameters. The
-saved-preset label shows how the darktable adapter accepts a custom
-XMP via its `xmp_path` option — used when driving adapters from code
-or scripts, since the Convert pane runs adapters with default options
-(darktable's default is its colour preset). Even so, `Measure Dmin`
-gives you a precise record of your film stock's base density.
+**Using the preset:** the saved-preset label shows how the darktable
+adapter accepts a custom XMP via its `xmp_path` option — used when
+driving adapters from code or scripts, since the Convert pane runs
+adapters with default options (darktable's default is its colour
+preset).
 
 ## Troubleshooting common issues
 
@@ -1630,17 +1703,20 @@ input chooser (which also accepts `.ppm`).
 Every adapter writes to `<scanname>_converted/<adapter>/` **in the
 same folder as the input scan**: `~/Scans/MyScan.tiff` converted with
 NegPy and darktable gives `~/Scans/MyScan_converted/negpy/` and
-`~/Scans/MyScan_converted/darktable/`. Compare shows only file names —
-check this layout on disk.
+`~/Scans/MyScan_converted/darktable/`. Converting the same scan again
+writes into a new folder beside the first (`negpy-2/`, `negpy-3/`, …),
+so earlier results are kept. Compare shows only file names — check
+this layout on disk.
 
-### The Export button won't enable, or it says "from unknown source"
+### The Export button won't enable, or it says "Original scan unknown"
 
 `Export Archive` needs a positive selected in Compare, a known
-original scan, and a destination. The original is known from the Scan
-pane, a Library double-click, or "Open With" — picking the input
-directly in the Convert pane's chooser leaves the archive without a
-scan to pair it with. Reopen via Library or "Open With", then
-reselect the output in Compare.
+original scan, and a destination. The original is the file the
+Convert pane converted, and Export gets it together with the result
+Compare selects first, so a destination is usually all that is
+missing. If the row reads `Original scan unknown`, the positive
+arrived without the file it came from: convert its scan again in the
+Convert pane, and the row changes to `Ready to export`.
 
 ### Resetting the app to defaults
 
