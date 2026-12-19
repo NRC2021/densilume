@@ -970,8 +970,16 @@ Click `Add Files…` to select multiple scans (`.tif`, `.tiff`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`), check the adapters (NegPy and darktable are
 pre-checked when available), then `Run Queue`. Files process
 sequentially, each into its own `<scanname>_converted/<adapter>/`
-folder, ending with `Queue complete: X/Y conversions succeeded`. The
-same Recovery settings apply; `Clear Queue` empties the list.
+folder, ending with `Queue complete: X/Y conversions succeeded` —
+counting that run only, never an earlier one. Each finished file shows
+a check; a file where no conversion succeeded (a converter failed, or
+its folder could not be written) shows an error icon instead, and the
+queue carries on with the next file. A file where only some
+conversions failed keeps its check, and its row names them after the
+path (`— failed: darktable`). If the queue itself breaks, the summary
+reads `Queue failed — …` with the error, and the files it did not
+reach go back to waiting. The same Recovery settings apply; `Clear
+Queue` empties the list.
 
 ### The Queue pane's three modes
 
