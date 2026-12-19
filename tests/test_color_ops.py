@@ -718,6 +718,39 @@ class SaturationTests(unittest.TestCase):
         self.assertEqual(repr(params), snapshot)
 
 
+class IdentityWorkModeTests(unittest.TestCase):
+    """PR #153 review: identity returns the same mode as a real setting.
+
+    "L" and "RGB" keep their mode at identity; any other mode (here
+    RGBA) comes back as the input converted to RGB, exactly what a
+    non-zero setting returns, on a NEW image (the #209 op contract).
+    """
+
+    def test_identity_on_rgba_returns_rgb_for_both_ops(self):
+        rgba = scene_rgb().convert("RGBA")
+        rgba.putalpha(128)
+        for module, params in (
+            (color_balance, {}),
+            (color_balance, {"preserve_luminosity": False}),
+            (saturation, {}),
+        ):
+            with self.subTest(op=module.ID, params=params):
+                out = module.apply_pil(rgba, params)
+                self.assertIsNot(out, rgba)
+                self.assertEqual(out.mode, "RGB")
+                self.assertEqual(out.tobytes(), rgba.convert("RGB").tobytes())
+                self.assertEqual(rgba.mode, "RGBA")  # the input is untouched
+
+    def test_identity_keeps_l_and_rgb(self):
+        for image in (scene_rgb(), grey_ramp().convert("L")):
+            for module in (color_balance, saturation):
+                with self.subTest(op=module.ID, mode=image.mode):
+                    out = module.apply_pil(image, {})
+                    self.assertIsNot(out, image)
+                    self.assertEqual(out.mode, image.mode)
+                    self.assertEqual(out.tobytes(), image.tobytes())
+
+
 class OriginalFileTests(unittest.TestCase):
     """Standing requirement: originals are never modified."""
 
