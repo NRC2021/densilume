@@ -287,6 +287,9 @@ def export_scan(
             original scan copy is never touched. Requires a matching
             ``options["icc_profile"]`` entry so the assignment is
             recorded in the manifest. Ignored without a positive.
+            Embedded only when lossless (issue #205); otherwise the
+            positive is copied byte-identical and the manifest's
+            ``embed_skip_reason`` says why.
 
     Returns:
         dict with keys: success, manifest_path, original_path,
@@ -398,6 +401,11 @@ def export_scan(
                 icc_entry["embedded"] = True
                 # The archived file changed — re-hash the final bytes.
                 positive_hash = sha256_file(str(positive_dest))
+            elif embed.get("skip_reason"):
+                # Issue #205: the profile could not be added without
+                # changing the positive, so its copy stays byte-identical.
+                icc_entry["embedded"] = False
+                icc_entry["embed_skip_reason"] = embed["skip_reason"]
             else:
                 icc_entry["embedded"] = False
                 icc_entry["embed_error"] = embed["error"]
