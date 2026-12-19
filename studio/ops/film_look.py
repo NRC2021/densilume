@@ -6,6 +6,13 @@ after ``neutral`` and before ``levels`` (owner decision, 2026-11-30,
 ADR-0011). The default strength 0 is the op's "off" setting; exposure
 dicts use strength 1.0, as the preview window always has.
 
+Version 1 was corrected in place (issue #209) to match its declared
+"0 = off": strength 0 used to return an RGBA input as RGBA while every
+other strength returns RGB. Saved recipes at strength 0 now render as
+off, in the same mode as any other strength. The registry accepts one
+version per op, so a v2 would have made every saved recipe with this
+op fail to load.
+
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
