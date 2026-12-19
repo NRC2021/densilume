@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GdkPixbuf, GLib, Gio
 
 import os
+import tempfile
 import threading
 from pathlib import Path
 
@@ -258,21 +259,29 @@ class LibraryPage(Gtk.Box):
 
     def _generate_thumbnail(self, path: str):
         """Generate a thumbnail GdkPixbuf for a scan file."""
+        # Each thumbnail gets its own temporary file (issue #220): a name
+        # built from the file's stem made scans from one session, which
+        # share their first characters, overwrite each other's picture.
+        temp_path = None
         try:
             from PIL import Image
 
-            im = Image.open(path)
-            im.thumbnail((THUMB_WIDTH, THUMB_HEIGHT))
-            temp_path = f"/tmp/pn_thumb_{os.getpid()}_{Path(path).stem[:30]}.png"
-            im.save(temp_path, "PNG")
-            im.close()
-            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(
+            fd, temp_path = tempfile.mkstemp(prefix="densilume-thumb-", suffix=".png")
+            os.close(fd)
+            with Image.open(path) as im:
+                im.thumbnail((THUMB_WIDTH, THUMB_HEIGHT))
+                im.save(temp_path, "PNG")
+            return GdkPixbuf.Pixbuf.new_from_file_at_size(
                 temp_path, THUMB_WIDTH, THUMB_HEIGHT
             )
-            os.unlink(temp_path)
-            return pixbuf
         except Exception:
             return None
+        finally:
+            if temp_path is not None:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
 
     def _on_selection_changed(self, flow_box):
         """"Open in Edit" is sensitive only while a file is selected."""
