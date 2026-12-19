@@ -16,6 +16,7 @@ from .base import (
     run_tool,
     sha256_file,
 )
+from ._common import new_output_dir
 from .darktable import DarktableAdapter
 from .filmscankit import FilmScanKitAdapter
 from .minilab import MinilabAdapter
@@ -32,6 +33,7 @@ __all__ = [
     "NegativeVibesAdapter",
     "get_all_adapters",
     "image_stats",
+    "new_output_dir",
     "run_tool",
     "sha256_file",
 ]
