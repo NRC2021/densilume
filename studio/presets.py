@@ -87,12 +87,35 @@ def _validate_payload(payload) -> dict:
 
 
 def _write_payload(path, payload):
-    """Atomically write one preset JSON file (temp file + rename)."""
+    """Atomically write one preset JSON file (temp file + rename).
+
+    A write or rename that fails part-way removes its temp file, as
+    :func:`studio.recipe.save` does, so a failed save leaves nothing
+    behind and the previous file (if any) untouched (issue #199).
+    """
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _existing_name(path):
+    """Display name of the valid preset stored at ``path``, else ``None``.
+
+    A missing, unreadable or corrupt file yields ``None``: it is not a
+    preset the Presets menu shows (``list_presets`` skips it), so saving
+    over it replaces nothing the user can see.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        return _validate_payload(payload)["name"]
+    except (OSError, ValueError):
+        return None
 
 
 def save_preset(directory, name, ops) -> Path:
@@ -101,6 +124,11 @@ def save_preset(directory, name, ops) -> Path:
     ``name`` is the display name (1..NAME_MAX characters);
     ``ops`` must validate to at least one op. The directory is created
     when missing. Saving again under the same name replaces the file.
+
+    Two names can sanitise to one file name ("B&W punchy" and
+    "B/W punchy" are both ``B-W-punchy.json``). When that file already
+    holds a preset with a *different* name, the save is refused with a
+    ``ValueError`` instead of silently replacing it (issue #199).
     """
     display = _validate_name(name)
     checked = oplib.validate_ops(ops)
@@ -110,6 +138,11 @@ def save_preset(directory, name, ops) -> Path:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / preset_filename(display)
+    existing = _existing_name(path)
+    if existing is not None and existing != display:
+        raise ValueError(
+            f'A preset with a similar name already exists: "{existing}"'
+        )
     _write_payload(path, payload)
     return path
 
