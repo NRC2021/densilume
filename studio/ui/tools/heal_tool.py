@@ -13,6 +13,7 @@ HEAL_PROXY_NOTE = "Approximate preview; the final render runs at full resolution
 
 class HealTool(Tool):
     OP_ID = "defect_repair"
+    NUMERIC_CONTROLS = {"sensitivity": ("sensitivity_row",)}
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -53,6 +54,10 @@ class HealTool(Tool):
         active = self.switch.get_active()
         self.sensitivity_row.set_sensitive(active)
         self.note_label.set_visible(active)
+
+    def refresh_visibility(self):
+        """The note follows the switch again after Beginner mode (#87)."""
+        self._update_visibility()
 
     def _on_switch(self, row, param):
         self._update_visibility()

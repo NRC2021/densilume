@@ -1,4 +1,9 @@
-"""Film-look tool: creative stock-inspired profiles (issue #73, PAR-03)."""
+"""Film-look tool: creative stock-inspired profiles (issues #73, #87).
+
+``Profile strength`` (issue #87, PAR-20) is the op's ``strength``
+param as a numeric row: 1.0 (the default) is the full look, lower
+values blend it back toward the unprofiled image.
+"""
 
 import gi
 
@@ -10,8 +15,17 @@ from ... import filmprofiles  # noqa: E402
 from ._common import Tool, set_accessible_label  # noqa: E402
 
 
+#: The strength row (issue #87), documented verbatim in the user manual.
+STRENGTH_TITLE = "Profile strength"
+STRENGTH_SUBTITLE = "1.00 = the full look; lower blends it out"
+
+#: The strength a newly chosen profile starts at (the scan-time value).
+DEFAULT_STRENGTH = 1.0
+
+
 class FilmLookTool(Tool):
     OP_ID = "film_look"
+    NUMERIC_CONTROLS = {"strength": ("strength_row",)}
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -31,9 +45,62 @@ class FilmLookTool(Tool):
             "Film-stock-inspired profile applied at scan time"
         )
         set_accessible_label(self.dropdown, "Film profile")
-        self.dropdown.connect("notify::selected", lambda row, param: self._emit())
+        self.dropdown.connect("notify::selected", self._on_profile_selected)
         self.row.add_suffix(self.dropdown)
-        self.rows = [self.row]
+
+        self.strength_row = Adw.SpinRow(title=STRENGTH_TITLE)
+        self.strength_row.set_adjustment(
+            Gtk.Adjustment(
+                value=DEFAULT_STRENGTH, lower=0, upper=1,
+                step_increment=0.05, page_increment=0.25, page_size=0,
+            )
+        )
+        self.strength_row.set_digits(2)
+        self.strength_row.set_subtitle(STRENGTH_SUBTITLE)
+        self.strength_row.set_tooltip_text("Film profile strength, 0 to 1")
+        set_accessible_label(self.strength_row, "Film profile strength")
+        self.strength_row.connect("notify::value", lambda row, param: self._emit())
+        self.rows = [self.row, self.strength_row]
+        #: False in the Preview window: its scans apply a profile at full
+        #: strength only, so it does not offer the row (River, 2026-12-07).
+        self._strength_offered = True
+        self._update_sensitivity()
+
+    def set_strength_offered(self, offered):
+        """Show or hide ``Profile strength``; never emits, keeps the value.
+
+        The Preview window hides it: an exposure stores only a
+        full-strength profile, so a lower strength would vanish from
+        the exposure and be left out of the scan. The Edit pane keeps
+        it. Expert mode re-applies this through
+        :meth:`refresh_visibility`, so a mode switch cannot bring the
+        row back.
+        """
+        self._strength_offered = bool(offered)
+        self.refresh_visibility()
+        if self._strength_offered:
+            self.strength_row.set_visible(True)
+
+    def refresh_visibility(self):
+        if not self._strength_offered:
+            self.strength_row.set_visible(False)
+
+    def _update_sensitivity(self):
+        """The strength row only means something with a profile chosen."""
+        self.strength_row.set_sensitive(self.dropdown.get_selected() > 0)
+
+    def _on_profile_selected(self, _dropdown, _param):
+        if not self._loading:
+            # A newly chosen profile starts at full strength (the manual's
+            # promise), never at the previous profile's leftover value.
+            # Under the loading guard: the choice stays ONE change.
+            self._loading = True
+            try:
+                self.strength_row.set_value(DEFAULT_STRENGTH)
+            finally:
+                self._loading = False
+        self._update_sensitivity()
+        self._emit()
 
     def set_params(self, params):
         self._loading = True
@@ -44,6 +111,10 @@ class FilmLookTool(Tool):
             except ValueError:
                 selected = 0
             self.dropdown.set_selected(selected)
+            self.strength_row.set_value(
+                float((params or {}).get("strength", DEFAULT_STRENGTH))
+            )
+            self._update_sensitivity()
         finally:
             self._loading = False
 
@@ -51,4 +122,7 @@ class FilmLookTool(Tool):
         selected = self.dropdown.get_selected()
         if selected <= 0 or selected >= len(self.profile_ids):
             return None
-        return {"profile": self.profile_ids[selected], "strength": 1.0}
+        return {
+            "profile": self.profile_ids[selected],
+            "strength": float(self.strength_row.get_value()),
+        }

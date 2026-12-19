@@ -16,6 +16,15 @@ def format_gains(gains):
 
 class NeutralTool(Tool):
     OP_ID = "neutral"
+    #: Beginner shows the White balance row (River's decision, issue
+    #: #87); the numeric gain rows are Expert-only automatic rows.
+    ESSENTIAL_ROWS = ("row",)
+    PARAM_TITLES = {"gains": "Gain"}
+    #: Gains run 0 to 255 but live near 1.00, so the spin steps 0.01
+    #: (issue #87 probe: one arrow press must not take 1.00 to 2.00).
+    PARAM_STEPS = {"gains": 0.01}
+    #: The row's own Reset button is the whole-tool reset.
+    RESET_BUTTON = "reset_button"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -52,9 +61,8 @@ class NeutralTool(Tool):
         self._emit()
 
     def reset(self):
-        self._gains = None
-        self._refresh_subtitle()
-        self._emit()
+        """Remove the gains: ONE change when there were any (issue #87)."""
+        self.reset_tool()
         if self.on_reset is not None:
             self.on_reset()
 
