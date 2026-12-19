@@ -151,6 +151,28 @@ def available_depths() -> tuple:
     return depths
 
 
+#: Grey modes whose values sit on the 16-bit 0..65535 scale: the modes
+#: Pillow opens a 16-bit greyscale file in, and its 32-bit integer "I".
+WIDE_GREY_MODES = ("I;16", "I;16L", "I;16B", "I;16N", "I")
+
+
+def narrow_to_8bit(image):
+    """An 8-bit ``"L"`` copy of a 16-bit (or 32-bit integer) grey image.
+
+    Each value v becomes ``round(v / WIDEN_FACTOR)``, the inverse of the
+    "16-gray" upconversion, so an upconverted file comes back exactly;
+    values outside 0..65535 clamp to 0 or 255. Pillow's own
+    ``convert("L")`` / ``convert("RGB")`` clip these modes at 255 instead,
+    which turns every tone white (issue #196). Any other mode is returned
+    as it is (the same object), so 8-bit callers are unaffected. The input
+    is never mutated.
+    """
+    if image.mode not in WIDE_GREY_MODES:
+        return image
+    wide = image if image.mode == "I" else image.convert("I")
+    return wide.point(lambda value: value * (1 / WIDEN_FACTOR) + 0.5).convert("L")
+
+
 def convert_depth(input_path, output_path, depth) -> dict:
     """Convert an 8-bit capture to the requested output depth.
 
