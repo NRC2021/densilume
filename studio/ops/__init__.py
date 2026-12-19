@@ -12,6 +12,11 @@ Every edit is an *op*: a module in this package that declares
 - optionally ``lut(params)``, per-channel float LUTs for later fusion
   (PAR-02).
 
+An op that picks an engine at render time (``adaptive_contrast``'s
+local contrast: venv CLAHE or the PIL fallback) calls
+:func:`record_engine`; a renderer wraps its work in
+:func:`recording_engines` to learn what ran (issue #85 review).
+
 Ops run in :data:`CANONICAL_ORDER` (plan ``docs/plans/silverfast-parity.md``
 §3.1, ADR-0011). Slots without a module yet are reserved for later
 issues; output settings are the recipe's ``output`` block, not an op.
@@ -27,7 +32,15 @@ custom ``validate`` (see ``studio/ops/retouch.py``).
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
+from ._engines import (  # noqa: F401 (re-exported)
+    ENGINES_INFO_KEY,
+    describe_engines,
+    engine_notes,
+    record_engine,
+    recording_engines,
+)
 from . import (
+    adaptive_contrast,
     color_balance,
     curves,
     defect_repair,
@@ -80,6 +93,7 @@ REGISTRY = {
         curves,
         color_balance,
         saturation,
+        adaptive_contrast,
         grain,
         sharpen,
     )
