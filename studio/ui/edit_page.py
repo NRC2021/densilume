@@ -889,12 +889,14 @@ class EditPage(Gtk.Box):
                 dialog.close()
 
     def apply_preset_to_all(self, name, run_sync=False) -> list:
-        """Merge the preset into every open file's saved settings and save.
+        """Merge the preset into every open file's settings and save.
 
         Runs ``edit_io.apply_preset_to_files`` over every open file with
         ``stop_check`` wired to the ``Stop`` button (an honest stop:
-        between files). Documents whose target kind is not ``"file"``
-        (archives) are skipped and counted in the status. With
+        between files). The preset is merged into the settings the pane
+        holds for each file, unsaved changes included, not into its last
+        saved settings (issue #197). Documents whose target kind is not
+        ``"file"`` (archives) are skipped and counted in the status. With
         ``run_sync=True`` it runs inline and returns the result list
         (tests use this); otherwise it runs on a worker thread and ``[]``
         is returned. Open documents get the same merge applied to their
@@ -911,6 +913,8 @@ class EditPage(Gtk.Box):
             key for key in self._order
             if self._docs[key]["target"].kind == "file"
         ]
+        # Snapshot on the main thread: what each file shows right now.
+        recipes = {key: self._docs[key]["recipe"] for key in paths}
         skipped = len(self._order) - len(paths)
         total = len(paths)
         if not self._order:
@@ -931,7 +935,7 @@ class EditPage(Gtk.Box):
         def run():
             results = edit_io.apply_preset_to_files(
                 paths, ops, stop_check=lambda: self._stop_requested,
-                progress=progress,
+                progress=progress, recipes=recipes,
             )
             if run_sync:
                 self._finish_batch(display, results, total, ops, skipped)

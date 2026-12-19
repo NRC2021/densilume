@@ -37,6 +37,7 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 GRAIN = {"op": "grain", "v": 1, "strength": 2}
+SHARPEN = {"op": "sharpen", "v": 1, "amount": 1.5}
 
 
 def make_scratch_dir() -> Path:
@@ -342,6 +343,28 @@ class ApplyPresetTests(unittest.TestCase):
         self.assertTrue(all(not item["ok"] for item in results))
         for item in results:
             self.assertIn("banana", item["message"])
+
+    def test_recipes_merge_into_the_settings_the_caller_shows(self):
+        """Issue #197: a path in ``recipes`` merges into THAT recipe.
+
+        a.tiff's caller holds an unsaved Levels change (its sidecar has
+        only Grain); b.tiff is not in ``recipes``, so its saved settings
+        are used exactly as before.
+        """
+        save_sidecar(Recipe(ops=[GRAIN]), self.sources[0])
+        save_sidecar(Recipe(ops=[GRAIN]), self.sources[1])
+        shown = Recipe(ops=[LEVELS])
+        results = edit_io.apply_preset_to_files(
+            self.sources[:2],
+            [SHARPEN],
+            recipes={str(self.sources[0]): shown},
+        )
+        self.assertTrue(all(item["ok"] for item in results), results)
+        reopened_a, _note = edit_io.open_for_edit(self.sources[0])
+        reopened_b, _note = edit_io.open_for_edit(self.sources[1])
+        self.assertEqual(reopened_a.ops, [LEVELS, SHARPEN])
+        self.assertEqual(reopened_b.ops, [GRAIN, SHARPEN])
+        self.assertEqual(shown.ops, [LEVELS], "the caller's recipe was mutated")
 
 
 #: File-specific ops (decision D4): retouch strokes (#96) and, once
