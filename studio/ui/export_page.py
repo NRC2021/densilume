@@ -267,13 +267,19 @@ class ExportPage(Gtk.Box):
         self._selected_output = selected_output
         self._adapter_results = adapter_results
 
-        if selected_output:
+        if selected_output and original_path:
             self._summary_row.set_title("Ready to export")
             size_kb = Path(selected_output).stat().st_size // 1024 if Path(selected_output).exists() else 0
             self._summary_row.set_subtitle(
                 f"Selected: {Path(selected_output).name} "
-                f"({size_kb // 1024} MiB) from "
-                f"{Path(original_path).name if original_path else 'unknown source'}"
+                f"({size_kb // 1024} MiB) from {Path(original_path).name}"
+            )
+        elif selected_output:
+            # Never "Ready" without an original to archive (#206).
+            self._summary_row.set_title("Original scan unknown")
+            self._summary_row.set_subtitle(
+                f"Selected: {Path(selected_output).name} — convert its "
+                "scan again in the Convert pane to export it"
             )
         else:
             self._summary_row.set_title("No positive selected")

@@ -1290,7 +1290,10 @@ works through them.
 *Screenshot: Export pane — TODO (to be captured on a desktop session)*
 
 Export archives the **original scan plus the positive selected in
-Compare**. The "Ready for Export" row confirms it: `Selected: <file>
+Compare**. The original is always the file the Convert pane converted
+— however it got there (Scan pane, Library, "Open With" or the Convert
+pane's own file chooser) — never just the last file scanned or opened.
+The "Ready for Export" row confirms it: `Selected: <file>
 (<size> MiB) from <original>`.
 
 1. **`Choose destination…`** — the archive is a new subfolder
@@ -1579,14 +1582,15 @@ writes into a new folder beside the first (`negpy-2/`, `negpy-3/`, …),
 so earlier results are kept. Compare shows only file names — check
 this layout on disk.
 
-### The Export button won't enable, or it says "from unknown source"
+### The Export button won't enable, or it says "Original scan unknown"
 
 `Export Archive` needs a positive selected in Compare, a known
-original scan, and a destination. The original is known from the Scan
-pane, a Library double-click, or "Open With" — picking the input
-directly in the Convert pane's chooser leaves the archive without a
-scan to pair it with. Reopen via Library or "Open With", then
-reselect the output in Compare.
+original scan, and a destination. The original is the file the
+Convert pane converted, and Export gets it together with the result
+Compare selects first, so a destination is usually all that is
+missing. If the row reads `Original scan unknown`, the positive
+arrived without the file it came from: convert its scan again in the
+Convert pane, and the row changes to `Ready to export`.
 
 ### Resetting the app to defaults
 
