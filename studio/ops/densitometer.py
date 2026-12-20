@@ -8,7 +8,7 @@ file's settings sidecar, and it NEVER changes pixels:
   :func:`studio.ops.apply_ops` skip it: it adds no processing step, it
   never breaks a LUT run, and 16/48-bit renders do not refuse a recipe
   that holds it (``studio.render._fused_luts`` skips it too);
-- as a second guard, :func:`apply_pil` returns an unchanged copy and
+- as a second guard, :func:`apply_pil` returns an unchanged work copy and
   :func:`lut` is the identity, so a consumer that does not know the flag
   still renders the same pixels.
 
@@ -31,7 +31,7 @@ numbers points from 1 in that order.
 Issue: https://github.com/NRC2021/densilume/issues/81
 """
 
-from .. import measure
+from .. import adjust, measure
 from ._schema import Param, check_params
 
 ID = "densitometer"
@@ -83,9 +83,13 @@ def is_identity(params):
 
 
 def apply_pil(image, params):
-    """An unchanged copy of ``image`` (the op never renders)."""
+    """An unchanged work copy of ``image`` (the op never renders).
+
+    "L" and "RGB" come back as they are; any other mode comes back
+    converted to "RGB", like every op at identity (issue #209).
+    """
     validate(params)
-    return image.copy()
+    return adjust._work_copy(image)
 
 
 def lut(params):

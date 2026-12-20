@@ -362,6 +362,20 @@ class OpSchemaTests(unittest.TestCase):
         luts = densitometer.lut({"points": POINTS})
         self.assertEqual(luts, [[float(v) for v in range(256)]] * 3)
 
+    def test_apply_pil_returns_rgb_for_other_modes_like_every_op(self):
+        """The op contract (issue #209): an op at identity returns "L"/"RGB"
+        as they are and any other mode as RGB, with or without points."""
+        rgba = scene().convert("RGBA")
+        rgba.putalpha(128)
+        before = rgba.tobytes()
+        for params in ({}, {"points": POINTS}):
+            with self.subTest(params=params):
+                out = densitometer.apply_pil(rgba, params)
+                self.assertIsNot(out, rgba)
+                self.assertEqual(out.mode, "RGB")
+                self.assertEqual(out.tobytes(), rgba.convert("RGB").tobytes())
+                self.assertEqual(rgba.tobytes(), before)
+
 
 class NeverRendersTests(unittest.TestCase):
     def test_render_skips_the_op_and_reports_no_step(self):
