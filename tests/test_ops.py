@@ -269,6 +269,7 @@ class RegistryTests(unittest.TestCase):
                 "saturation",
                 "adaptive_contrast",
                 "grain",
+                "noise_reduction",
                 "sharpen",
                 "densitometer",
             ),

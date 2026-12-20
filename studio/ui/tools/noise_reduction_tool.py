@@ -1,0 +1,102 @@
+"""Noise-reduction tool: edge-preserving grain and noise reduction (issue #97).
+
+Edits the ``noise_reduction`` op: separate strengths for brightness and
+colour noise, plus how much edge detail to keep. Building the tool never
+probes the filmscan venv (issue #180): the probe runs with the startup
+checks, off the GTK thread. Which engine actually ran is reported by the
+render (``studio.denoise``), not guessed here.
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
+
+from ._common import Tool, set_accessible_label  # noqa: E402
+
+#: The note under the rows (docs/USER_MANUAL.md quotes it verbatim).
+NOISE_REDUCTION_NOTE = (
+    "Keeps edges sharp when the filmscan venv can run it; otherwise the "
+    "median filter runs instead and softens fine detail."
+)
+
+
+def _spin_row(title, subtitle, tooltip, value):
+    row = Adw.SpinRow(title=title)
+    row.set_adjustment(
+        Gtk.Adjustment(
+            value=value, lower=0, upper=100,
+            step_increment=5, page_increment=25, page_size=0,
+        )
+    )
+    row.set_subtitle(subtitle)
+    row.set_tooltip_text(tooltip)
+    set_accessible_label(row, title)
+    return row
+
+
+class NoiseReductionTool(Tool):
+    OP_ID = "noise_reduction"
+
+    def __init__(self, on_changed):
+        super().__init__(on_changed)
+        self.luminance_row = _spin_row(
+            "Luminance noise",
+            "Brightness grain and noise (0 = off)",
+            "Luminance noise reduction strength, 0 to 100",
+            0,
+        )
+        self.color_row = _spin_row(
+            "Colour noise",
+            "Colour speckle and blotches (0 = off)",
+            "Colour noise reduction strength, 0 to 100",
+            0,
+        )
+        self.detail_row = _spin_row(
+            "Noise reduction detail",
+            "How much edge detail to keep",
+            "Edge detail kept by noise reduction, 0 to 100",
+            50,
+        )
+        for row in (self.luminance_row, self.color_row, self.detail_row):
+            row.connect("notify::value", self._on_value)
+
+        self.note_label = Gtk.Label(label=NOISE_REDUCTION_NOTE)
+        self.note_label.add_css_class("dim-label")
+        self.note_label.set_wrap(True)
+        self.note_label.set_halign(Gtk.Align.START)
+        self.rows = [self.luminance_row, self.color_row, self.detail_row, self.note_label]
+        self._update_sensitivity()
+
+    def _is_on(self):
+        return self.luminance_row.get_value() > 0 or self.color_row.get_value() > 0
+
+    def _update_sensitivity(self):
+        on = self._is_on()
+        self.detail_row.set_sensitive(on)
+        self.note_label.set_visible(on)
+
+    def _on_value(self, row, param):
+        self._update_sensitivity()
+        self._emit()
+
+    def set_params(self, params):
+        self._loading = True
+        try:
+            params = params or {}
+            self.luminance_row.set_value(float(params.get("luminance", 0.0)))
+            self.color_row.set_value(float(params.get("color", 0.0)))
+            self.detail_row.set_value(float(params.get("detail", 50.0)))
+            self._update_sensitivity()
+        finally:
+            self._loading = False
+
+    def _params(self):
+        if not self._is_on():
+            return None
+        return {
+            "luminance": float(self.luminance_row.get_value()),
+            "color": float(self.color_row.get_value()),
+            "detail": float(self.detail_row.get_value()),
+        }

@@ -25,7 +25,7 @@ from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
 from .edit_page import EditPage
-from .. import jobs, startup
+from .. import denoise, jobs, startup
 from ..settings import Settings
 
 
@@ -195,7 +195,7 @@ class StudioWindow(Adw.ApplicationWindow):
         self._startup_checks.start()
 
     def _build_startup_checks(self):
-        """The three startup checks, with their probes bound on the UI thread."""
+        """The four startup checks, with their probes bound on the UI thread."""
         adapters = self._pages["convert"].get_adapters() + self._pages["queue"].get_adapters()
 
         def probe_converters():
@@ -222,6 +222,13 @@ class StudioWindow(Adw.ApplicationWindow):
                 started_text=startup.OUTPUT_DEPTHS_STARTED_TEXT,
                 probe=create_output_depth_probe(),
                 describe=startup.describe_output_depth_result,
+            ),
+            startup.StartupCheck(
+                check_id=startup.CHECK_NOISE_REDUCTION,
+                label="Noise reduction",
+                started_text=startup.NOISE_REDUCTION_STARTED_TEXT,
+                probe=denoise.check,
+                describe=startup.describe_noise_reduction_result,
             ),
         ]
 

@@ -6,6 +6,7 @@ from .grain_tool import GrainTool
 from .heal_tool import HealTool
 from .levels_tool import LevelsTool
 from .neutral_tool import NeutralTool
+from .noise_reduction_tool import NoiseReductionTool
 from .sharpen_tool import SharpenTool
 
 #: The tools in DISPLAY order (plan decision 3): levels card, curves,
@@ -18,6 +19,7 @@ TOOL_CLASSES = (
     FilmLookTool,
     SharpenTool,
     GrainTool,
+    NoiseReductionTool,
     HealTool,
     NeutralTool,
 )
@@ -30,5 +32,6 @@ __all__ = [
     "HealTool",
     "LevelsTool",
     "NeutralTool",
+    "NoiseReductionTool",
     "SharpenTool",
 ]
