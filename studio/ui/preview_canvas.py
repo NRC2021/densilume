@@ -446,6 +446,9 @@ class PreviewCanvas(Gtk.Widget):
         self.on_exposures_changed = None
         self.on_selection_changed = None
         self.on_pick = None
+        #: Modifier mask of the last left-button press (issue #81): an
+        #: ``on_pick`` callback reads Shift here, from the click itself.
+        self.pick_state = 0
         self.on_motion = None
         #: issue #80: called as ``on_pin_moved(index, x, y)`` (preview
         #: px) once at the end of a pin drag.
@@ -1122,6 +1125,9 @@ class PreviewCanvas(Gtk.Widget):
 
     def _on_pressed(self, gesture, n_press, x, y):
         self.grab_focus()
+        self.pick_state = (
+            (gesture.get_current_event_state() or 0) if gesture is not None else 0
+        )
         if self._tool == "custom":
             # Custom tool (issue #75): the press goes to the installed
             # handler in preview px and NOTHING else happens — no

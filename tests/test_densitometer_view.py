@@ -107,6 +107,7 @@ class DensitometerViewTests(unittest.TestCase):
         )
         modifier.start()
         self.addCleanup(modifier.stop)
+        self._modifier_patch = modifier
         notify = mock.patch.object(densitometer_view, "_notify")
         self.notify = notify.start()
         self.addCleanup(notify.stop)
@@ -225,6 +226,11 @@ class DensitometerViewTests(unittest.TestCase):
         finally:
             self.shift = False
         self._pump(0.15)
+
+    def _modifier_patch_off(self):
+        """Use the real _modifier_state (the canvas's recorded click state)."""
+        self._modifier_patch.stop()
+        self.addCleanup(self._modifier_patch.start)  # its own cleanup stops it again
 
     def _units(self, units):
         dropdown = self._find(
@@ -442,6 +448,28 @@ class DensitometerViewTests(unittest.TestCase):
         pick.set_active(False)
         self.assertEqual(self.page.canvas.get_tool(), "pan")
         self.assertEqual(self.page.canvas.on_pick, previous)
+
+    def test_shift_is_read_from_the_click_not_the_keyboard(self):
+        from types import SimpleNamespace
+
+        self._modifier_patch_off()
+        self._toggle("Pick").set_active(True)
+        canvas = self.page.canvas
+        shift = SimpleNamespace(
+            get_current_event_state=lambda: self.Gdk.ModifierType.SHIFT_MASK
+        )
+        plain = SimpleNamespace(get_current_event_state=lambda: 0)
+        from studio.ui.preview_canvas import preview_to_widget
+
+        x, y = preview_to_widget((16.0, 12.0), canvas._zoom, canvas._pan)
+        canvas._on_pressed(plain, 1, x, y)
+        canvas._on_released(plain, 1, x, y)
+        self._pump(0.1)
+        self.assertEqual(self._points(), [])
+        canvas._on_pressed(shift, 1, x, y)
+        canvas._on_released(plain, 1, x, y)  # Shift let go before the button
+        self._pump(0.15)
+        self.assertEqual(len(self._points()), 1)
 
     def test_a_pipette_turns_pick_off_and_gets_the_click(self):
         self._toggle("Pick").set_active(True)

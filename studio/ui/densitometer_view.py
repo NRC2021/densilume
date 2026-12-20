@@ -94,18 +94,13 @@ def _notify(widget, title):
         root._show_toast(title)
 
 
-def _modifier_state(widget):
-    """The keyboard's current modifier mask, or 0 when it cannot be read.
+def _modifier_state(canvas):
+    """The modifier mask of the click that fired ``on_pick``, or 0.
 
-    The canvas's Pick callback carries only the point, so Shift is read
-    from the seat's keyboard at the click (tests patch this function).
+    The canvas records it from the press event (``pick_state``), so a
+    Shift released before the button still counts (tests patch this).
     """
-    try:
-        seat = widget.get_display().get_default_seat()
-        keyboard = seat.get_keyboard() if seat is not None else None
-        return keyboard.get_modifier_state() if keyboard is not None else 0
-    except Exception:
-        return 0
+    return int(getattr(canvas, "pick_state", 0) or 0)
 
 
 def attach_to_edit_page(page):
