@@ -35,6 +35,8 @@ from typing import Callable, List, Optional
 
 from PIL import Image
 
+from . import metadata
+
 
 class ScannerNotReady(Exception):
     """Raised when the scanner is not detected or not responsive."""
@@ -164,7 +166,10 @@ def scan_8bit(
             the command stays identical to the pre-contrast format.
 
     Returns:
-        dict with keys: exit_code, bytes_read, duration, output_path, command
+        dict with keys: exit_code, bytes_read, duration, output_path, command,
+        and (issue #116) captured_at — when the scan happened, UTC — plus
+        metadata_record, the small ``<output>.densilume.meta.json`` file that
+        records it (None if it could not be written).
 
     Raises:
         ScannerNotReady: If no V550 is detected.
@@ -219,6 +224,7 @@ def scan_8bit(
         cmd.extend(["--contrast", str(contrast)])
 
     start = time.time()
+    captured_at = metadata.now_utc()  # when the scan happened (issue #116)
     try:
         proc = subprocess.run(
             cmd,
@@ -250,6 +256,12 @@ def scan_8bit(
         raise AcquisitionError("Scan produced no valid output file")
 
     result["file_size"] = output.stat().st_size
+    # The capture time is written now, at scan time, beside the scan: a
+    # small new file, never a change to the scan (issue #116). It never
+    # fails a scan that worked.
+    result["captured_at"] = captured_at
+    record = metadata.record_capture_time(output, captured_at)
+    result["metadata_record"] = str(record) if record is not None else None
     return result
 
 
