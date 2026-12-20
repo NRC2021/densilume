@@ -500,11 +500,11 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the nine SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Film profile`, the three `Colour balance` cards,
-`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal`
-(with `Heal sensitivity`) and `White balance` — in the order listed
-below.
+`Adjustments` holds the ten SOFTWARE adjustments — the `Levels` card,
+the `Curves` card, `Selective colour`, `Film profile`, the three `Colour
+balance` cards, `Saturation` and `Vibrance`, `Sharpen`, `Grain
+reduction`, `Smart Heal` (with `Heal sensitivity`) and `White balance`
+— in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -515,10 +515,10 @@ adjustments, right half with them) — choose what the box shows, and
 the `\` key flips Before ↔ After (from Split it goes to Before).
 Adjustments still run at scan time in a fixed order — smart heal →
 white balance → film profile → levels → curves → colour balance →
-saturation → grain reduction → sharpen — each on a NEW image; with
-none set, no adjusted file is produced, and with adjustments set the
-scan writes them to a NEW `<stem>_exposureNN_adjusted.tiff` —
-originals are never modified.
+selective colour → saturation → grain reduction → sharpen — each on a
+NEW image; with none set, no adjusted file is produced, and with
+adjustments set the scan writes them to a NEW
+`<stem>_exposureNN_adjusted.tiff` — originals are never modified.
 Every tool the live preview shows is applied: `Test Scan`, `Scan
 Selected Exposures…` (also with `Scan once, split into exposures`) and
 the scan jobs queued with `Add to Scan Jobs` all apply the curve and
@@ -572,6 +572,58 @@ unaffected.
   greyscale file has one grey channel, so `Channel` stays on `Master`
   and its tooltip reads `This file has one grey channel, so only the
   Master curve applies`.
+- `Selective colour` — change one range of colours and leave the
+  others alone. `Colour range` picks the range the rows below edit:
+  `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues`, `Magentas`, `Custom 1`
+  or `Custom 2`; choosing a range changes nothing by itself. For the
+  chosen range:
+  - `Hue shift` (`Degrees; positive turns red toward yellow`) turns the
+    range's colours around the colour wheel. Its range follows `Range
+    width`: about ±34 degrees at the default 60, from about ±6 at 10 to
+    about ±103 at 180 (0.9 × 2 × width ÷ π). That stops just short of
+    the point where neighbouring colours inside the range would cross
+    over each other and a smooth gradient would break into bands.
+    Narrowing `Range width` pulls any shift beyond the new limit back to
+    it; widening it again does not restore the old value. A shift saved
+    past the limit (for example pasted from an older recipe) is shown
+    and applied at the limit. Two ranges that overlap still add up:
+    pushed toward each other (say `Reds` toward yellow and `Yellows`
+    toward red) or stacked on the same colours, they can still make
+    colours meet between them. That comes from combining ranges and is
+    expected, not a fault.
+  - `Saturation` (`Percent; -100 turns the range grey`), −100 to 100:
+    −100 turns the range grey at its own brightness, +100 doubles its
+    colour (never pushing a channel past black or white).
+  - `Lightness` (`Percent; toward white or black`), −100 to 100.
+  - `Custom hue` (`Centre of the custom range, in degrees`), 0–359,
+    shows only for `Custom 1` and `Custom 2`: the hue the custom range
+    is centred on (0 red, 60 yellow, 120 green, 180 cyan, 240 blue,
+    300 magenta). They start at 30 (orange, for skin tones) and 210
+    (sky blue).
+
+  `Range width` (`Degrees each range reaches from its centre`), 10–180,
+  default 60, is shared by every range: a range's effect fades out
+  smoothly from its centre and stops completely at that many degrees
+  away. At 60, `Reds` fades out exactly where `Yellows` and `Magentas`
+  are centred, so it never touches blues, and neighbouring ranges blend
+  into each other without a seam. The effect also scales with how
+  colourful a pixel is: neutral greys, whites and blacks are never
+  changed, and nearly grey pixels change only a little.
+
+  `Show affected area` (`View only — saved files never carry it`)
+  shows the chosen range's reach on the live preview, as grey levels:
+  white where a pixel gets the range's full effect, black where it is
+  untouched. It is measured on the picture as it reaches this step,
+  after the adjustments that run before it (`Smart Heal`, `White
+  balance`, `Film profile`, `Levels`, `Curves` and `Colour balance`).
+  It only changes what the preview shows; saved files and scans never
+  carry it, and while it is on it replaces the `Show clipping` marks.
+  Like those marks it is drawn over the live preview, which appears
+  once any adjustment is set. In the Edit pane a greyscale file has no
+  colour to select, so the rows are greyed out and the `Colour range`
+  tooltip reads `This file has one grey channel, so there is no colour
+  to select`. The custom hue is set with `Custom hue`; this build has
+  no pick-from-image for it.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -640,16 +692,16 @@ unaffected.
   `Reset` removes them.
 
 **Curves, per-channel levels and colour tools in scans.** A curve,
-per-channel levels (`Red levels`, `Green levels`, `Blue levels`), the
-three `Colour balance` cards, `Saturation` and `Vibrance` set in the
-Preview window belong to the selected exposure, like its other
-settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
-Jobs` apply them, and the scan's settings file beside the capture
-records them, so the `Edit` pane opens the scan with them. An exposure
-that uses none of these tools is scanned exactly as before. If you
-reset a curve or tick `Use master levels` again after scanning, `Save
-Settings to Capture` saves it reset: it never brings a tool back from
-the settings saved by the scan.
+per-channel levels (`Red levels`, `Green levels`, `Blue levels`),
+`Selective colour`, the three `Colour balance` cards, `Saturation` and
+`Vibrance` set in the Preview window belong to the selected exposure,
+like its other settings: `Test Scan`, `Scan Selected Exposures…` and
+`Add to Scan Jobs` apply them, and the scan's settings file beside the
+capture records them, so the `Edit` pane opens the scan with them. An
+exposure that uses none of these tools is scanned exactly as before.
+If you reset a curve or tick `Use master levels` again after scanning,
+`Save Settings to Capture` saves it reset: it never brings a tool back
+from the settings saved by the scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -1203,10 +1255,11 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Colour balance`, `Saturation` and
-`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` and `White
-balance` — and every one of them, curves and colour included, is
-rendered into the saved copy and stored in its settings file. The
+`Curves`, `Selective colour`, `Film profile`, `Colour balance`,
+`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart
+Heal` and `White balance` — and every one of them, curves and colour
+included, is rendered into the saved copy and stored in its settings
+file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the

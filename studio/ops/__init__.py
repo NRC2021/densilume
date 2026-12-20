@@ -40,6 +40,7 @@ from . import (
     neutral,
     retouch,
     saturation,
+    selective_color,
     sharpen,
 )
 
@@ -82,6 +83,7 @@ REGISTRY = {
         levels,
         curves,
         color_balance,
+        selective_color,
         saturation,
         grain,
         sharpen,
