@@ -31,6 +31,7 @@ Issue: https://github.com/NRC2021/densilume/issues/80
 import json
 
 from .. import pipettes
+from .tools._common import canvas_owner, claim_canvas, release_canvas
 from .tools.neutral_tool import format_gains
 
 # --- status wording (issue #80 — quoted verbatim in the user manual) -----
@@ -93,6 +94,12 @@ class PipetteController:
             self._set_status(NO_IMAGE_TEXT)
             return
         if self._armed is None:
+            if self._canvas.get_tool() == "pick" or canvas_owner(self._canvas) is None:
+                # One canvas tool at a time (issue #81): the densitometer's
+                # Pick turns off first, and turning it on later disarms
+                # this pipette. The Retouch brush is only interrupted: a
+                # pick hands the canvas back to it (see disarm).
+                claim_canvas(self._canvas, self)
             self._restore_tool = self._canvas.get_tool()
         self._armed = kind
         if self._canvas.get_tool() != "pick":
@@ -121,6 +128,11 @@ class PipetteController:
         ):
             self._set_tool(restore)
         self._panel.show_armed(None)
+        release_canvas(self._canvas, self)
+
+    def release_canvas(self):
+        """Another canvas tool took the canvas (issue #81): stop waiting."""
+        self.disarm()
 
     # --- geometry + sampling ----------------------------------------------
 

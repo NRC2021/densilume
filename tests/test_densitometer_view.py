@@ -443,6 +443,24 @@ class DensitometerViewTests(unittest.TestCase):
         self.assertEqual(self.page.canvas.get_tool(), "pan")
         self.assertEqual(self.page.canvas.on_pick, previous)
 
+    def test_a_pipette_turns_pick_off_and_gets_the_click(self):
+        self._toggle("Pick").set_active(True)
+        self.page._pipettes.arm("neutral")
+        self.assertFalse(self._toggle("Pick").get_active())
+        self.assertEqual(self.page.canvas.get_tool(), "pick")
+        self.page.canvas.on_pick(16.0, 12.0)
+        self._pump(0.15)
+        self.assertIsNone(self.page._pipettes.armed)
+        self.assertEqual(self._points(), [])
+        self.assertEqual(len(self.page._panel.tools["neutral"].points()), 1)
+        self.assertEqual(self.page.canvas.get_tool(), "pan")
+
+    def test_pick_disarms_a_waiting_pipette(self):
+        self.page._pipettes.arm("neutral")
+        self._toggle("Pick").set_active(True)
+        self.assertIsNone(self.page._pipettes.armed)
+        self.assertEqual(self.page.canvas.get_tool(), "pick")
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "GTK 4 / libadwaita not available")
 class CanvasOwnerTests(unittest.TestCase):

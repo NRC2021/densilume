@@ -1454,7 +1454,10 @@ adjust it: up to 8 pinned points, each showing its value **before**
   reads under the pointer`). With it on, **`Shift+click` pins the
   point** under the pointer; the cursor line reads wherever you point.
   `Pick` and the `Retouch` brush share the canvas: turning one on turns
-  the other off. Turning `Pick` off returns the canvas to panning.
+  the other off. The pipettes (`Add Point`, `Pick Black Point` and
+  `Pick White Point`) take the canvas from `Pick` the same way: turning
+  one on turns `Pick` off, and turning `Pick` on cancels a waiting
+  pipette. Turning `Pick` off returns the canvas to panning.
 - `Densitometer` — the section above the settings toolbar. It opens by
   itself when you turn `Pick` on or a file has pinned points.
 - `Units` — how every reading is shown: `RGB 0–255`, `RGB %`, `HSL`,
