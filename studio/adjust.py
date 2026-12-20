@@ -53,9 +53,10 @@ _HEAL_RING = 2
 _DEFECT_MIN_THRESHOLD = 20
 
 #: Sensitivity maps to the contrast threshold as
-#: ``20 + 235 * ((100 - sens) / 100) ** _DEFECT_CURVE_EXP`` — t(0)=255
-#: (off), t(25)=94, t(50)=35, t(75)=21, t(100)=20 (issue #68
-#: recalibration of the curve for real film).
+#: ``20 + 235 * ((100 - sens) / 100) ** _DEFECT_CURVE_EXP`` — t(0)=255,
+#: t(25)=94, t(50)=35, t(75)=21, t(100)=20 (issue #68 recalibration of
+#: the curve for real film). Sensitivity 0 never reaches the threshold:
+#: it is off (issue #209).
 _DEFECT_CURVE_EXP = 4
 
 #: Real dust is sparse. When the thresholded mask covers more of the
@@ -338,12 +339,13 @@ def reduce_grain(image, strength=3) -> Image:
     The kernel size is ``strength`` forced odd (PIL requires odd
     kernels) with a floor of 3 — PIL's rank filter aborts on kernel
     size 1, and strength 1..3 all mean "lightest". ``strength`` 0
-    returns a plain untouched copy. Raises ValueError on invalid
-    parameters.
+    returns an untouched copy in the same work mode as every other
+    strength ("L" and "RGB" keep their mode, anything else converts to
+    "RGB"; issue #209). Raises ValueError on invalid parameters.
     """
     strength_i = _integer(strength, "strength", 0, 7)
     if strength_i == 0:
-        return image.copy()
+        return _work_copy(image)
     kernel = max(3, strength_i | 1)
     work = _work_copy(image)
     return work.filter(ImageFilter.MedianFilter(size=kernel))
@@ -357,8 +359,14 @@ def _detect_defects_mask(image, sensitivity):
     pixels :func:`smart_heal` may repaint. Everything else in the
     image stays untouched (issue #68: repairs are pixel-scoped, never
     flat blocks).
+
+    Sensitivity 0 is off and returns ``([], None)`` before any work
+    (issue #209): its threshold of 255 alone would still catch a
+    pure-white speck on pure black.
     """
     sens = _number(sensitivity, "sensitivity", 0.0, 100.0)
+    if sens == 0.0:
+        return [], None
     gray = image if image.mode == "L" else image.convert("L")
     w, h = gray.size
     if w == 0 or h == 0:

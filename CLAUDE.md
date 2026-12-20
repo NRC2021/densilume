@@ -175,7 +175,9 @@ Several things don't exist yet:
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from
 `exposure_to_recipe()`, so they cannot drift apart. `tests/test_exposure_golden.py` pins their
 output bytes and steps against a frozen copy of the pre-recipe code: an op change that alters
-output needs a new op version, not an edit to a v1 op.
+output needs a new op version, not an edit to a v1 op. The one recorded exception is #209
+(River's decision, 2026-12-14), which corrected the `defect_repair`, `grain` and `film_look` v1
+ops in place as a one-off; the rule otherwise stands.
 
 ## Invariants (tests and review enforce these)
 
@@ -198,6 +200,10 @@ output needs a new op version, not an edit to a v1 op.
   return `None` or an error dict so the caller can fall back.
 - New persisted settings go into `settings.DEFAULTS`. New dependencies or tools get a
   license audit in `docs/LEGAL_COMPLIANCE.md` (the app is GPL-3.0).
+- **Shared tool behaviour lives in `ui/tools/_common.py`.** When two or more Adjustments
+  panel tools need the same behaviour, it goes on the `Tool` base class (or a helper) in
+  `studio/ui/tools/_common.py` and each tool calls it. Never copy it between tools (Luz,
+  PR #153 review; first case: `Tool._lock_rows`).
 - Don't use LaserSoft's trademarked tool names (NegaFix, SRDx, GANE, AACO, …) in UI or
   code. Name features for what they do.
 

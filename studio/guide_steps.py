@@ -95,7 +95,7 @@ STEPS: tuple[Step, ...] = (
         "Adjust the saturation and the colour balance once the tone is "
         "set. Keep the changes small and check each one against the "
         "preview.",
-        ("color",),
+        ("color_balance", "selective_color", "to_grey", "saturation"),
     ),
     Step(
         "local_contrast",
