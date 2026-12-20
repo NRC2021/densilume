@@ -175,7 +175,9 @@ Several things don't exist yet:
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from
 `exposure_to_recipe()`, so they cannot drift apart. `tests/test_exposure_golden.py` pins their
 output bytes and steps against a frozen copy of the pre-recipe code: an op change that alters
-output needs a new op version, not an edit to a v1 op.
+output needs a new op version, not an edit to a v1 op. The one recorded exception is #209
+(River's decision, 2026-12-14), which corrected the `defect_repair`, `grain` and `film_look` v1
+ops in place as a one-off; the rule otherwise stands.
 
 ## Invariants (tests and review enforce these)
 

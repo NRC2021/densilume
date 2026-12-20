@@ -514,10 +514,16 @@ an overlay inside that exposure's box. The `View:` toolbar buttons —
 adjustments, right half with them) — choose what the box shows, and
 the `\` key flips Before ↔ After (from Split it goes to Before).
 Adjustments still run at scan time in a fixed order — smart heal →
-white balance → film profile → levels → grain reduction → sharpen —
-each on a NEW image; with none set, no adjusted file is produced, and
-with adjustments set the scan writes them to a NEW
-`<stem>_exposureNN_adjusted.tiff` — originals are never modified. If
+white balance → film profile → levels → curves → colour balance →
+saturation → grain reduction → sharpen — each on a NEW image; with
+none set, no adjusted file is produced, and with adjustments set the
+scan writes them to a NEW `<stem>_exposureNN_adjusted.tiff` —
+originals are never modified.
+Every tool the live preview shows is applied: `Test Scan`, `Scan
+Selected Exposures…` (also with `Scan once, split into exposures`) and
+the scan jobs queued with `Add to Scan Jobs` all apply the curve and
+the per-channel levels too, and each exposure keeps its own tools when
+you select another exposure, move or resize its box, or scan. If
 a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
@@ -544,8 +550,8 @@ unaffected.
   rows, to give that channel its own black point, mid gamma and white
   point; tick it again to make the channel follow the master values.
   Levels on one channel leave the other two channels exactly as they
-  were. Per-channel values are applied in the Edit pane; see the
-  limitation below for the Preview window. In the Edit pane, a
+  were. Per-channel values are applied in the Edit pane and by scans
+  from the Preview window alike. In the Edit pane, a
   greyscale file has one grey channel, so `Channel:` stays on `RGB`,
   the per-channel rows stay hidden, and the tooltip reads `This file
   has one grey channel, so only the master levels apply`.
@@ -570,7 +576,12 @@ unaffected.
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
-  after stocks, not measured manufacturer curves.
+  after stocks, not measured manufacturer curves. The row has no
+  strength control: a look saved at partial strength (in a settings
+  file or a preset) keeps that strength in the Edit pane, also when
+  another look is chosen, and a look chosen from `None` is at full
+  strength. The Preview window applies a look at full strength only,
+  so a partial-strength look pasted there is shown at full strength.
 - `Colour balance` — three cards, `Colour balance — Shadows (dark
   areas)`, `Colour balance — Midtones (middle tones)` and `Colour
   balance — Highlights (bright areas)`, each with three sliders from
@@ -628,39 +639,17 @@ unaffected.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
 
-**Curves and scanning — a limitation of this build.** A curve takes
-effect in the Edit pane, where it is saved with the file's settings
-(see [Editing existing files](#editing-existing-files-the-edit-pane)).
-The Preview window shows the `Curves` card too, and a curve drawn there
-shows in the live preview, but an exposure cannot store a curve yet:
-`Test Scan` and `Scan Selected Exposures…` do not apply it, and it is
-cleared when you select another exposure. `Save Settings to Capture`
-does save it with the capture's settings, so it reaches the Edit pane,
-and its confirmation says `saved but not applied to scans from this
-window: curves`. `Colour balance`, `Saturation` and `Vibrance` work
-the same way (shown in the live preview, saved with the capture's
-settings, not applied by scans from this window; the confirmation
-names them as `colour balance` and `saturation`). The other
-`Adjustments` cards keep working normally
-while a curve is drawn. Until this is fixed, set curves in the Edit
-pane after scanning, or save them from the Preview window and finish in
-the Edit pane.
-
-**Per-channel levels and scanning — a limitation of this build.** An
-exposure stores one set of levels shared by R, G and B. Per-channel
-values set in the Preview window (`Red levels`, `Green levels`, `Blue
-levels`) show in the live preview, but `Test Scan` and `Scan Selected
-Exposures…` apply only the master `Black point`, `Mid gamma` and
-`White point`, and the per-channel values are cleared when you select
-another exposure. `Load Settings from Capture…` names them as
-`per-channel levels` in its `not applied in this window` list.
-`Save Settings to Capture` saves the per-channel values shown in the
-window (naming them in its `saved but not applied to scans from this
-window` list) and keeps per-channel values already saved beside the
-capture for any channel the window leaves on `Use master levels`
-(naming them in its `kept from the existing settings` list). Set
-per-channel levels in the Edit pane after scanning, or save them from
-the Preview window and finish in the Edit pane.
+**Curves, per-channel levels and colour tools in scans.** A curve,
+per-channel levels (`Red levels`, `Green levels`, `Blue levels`), the
+three `Colour balance` cards, `Saturation` and `Vibrance` set in the
+Preview window belong to the selected exposure, like its other
+settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
+Jobs` apply them, and the scan's settings file beside the capture
+records them, so the `Edit` pane opens the scan with them. An exposure
+that uses none of these tools is scanned exactly as before. If you
+reset a curve or tick `Use master levels` again after scanning, `Save
+Settings to Capture` saves it reset: it never brings a tool back from
+the settings saved by the scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -775,7 +764,12 @@ takes the exposure's name and the 8-bit capture is preserved as
 `<stem>_exposure01_capture8.tiff`. With a `Batch name` set, naming
 switches to the batch scheme (see [Named batches](#named-batches)):
 everything lands in the `<name>/` folder as `<name>_001.tiff`,
-`<name>_002.tiff`, … with the same suffixes on the same index. The
+`<name>_002.tiff`, … with the same suffixes on the same index. A
+scan never overwrites an earlier one: scanning the next strip into
+the same folder and name carries on from the first free number
+(`<stem>_exposure03.tiff`, … after `01` and `02`), and a named batch
+carries on after the highest `<name>_NNN` already in its folder,
+the same rule Scan Jobs follows. The
 completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, `multi-pass exposures were
@@ -831,13 +825,12 @@ The `Saved settings` row in the settings group holds the two buttons:
   example Retouch strokes painted in the `Edit` pane), those tools are
   kept rather than overwritten, and the confirmation names them:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
-  The file holds what the `Adjustments` panel shows, including tools
-  an exposure cannot store (for example a curve). Those reach the
-  `Edit` pane, but scans from this window do not apply them, and the
-  confirmation says so:
-  `— saved but not applied to scans from this window: <tools>`. Where
-  the panel and the saved settings hold the same tool, the panel's
-  version is saved. A failure toasts
+  The file holds what the `Adjustments` panel shows, curves and
+  per-channel levels included. Every tool the panel has is saved
+  exactly as the panel shows it: a tool you reset or removed there (for
+  example a curve, or a channel set back to `Use master levels`) is
+  left out of the file even when the saved settings held it, and the
+  panel's version wins when both hold it. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
@@ -852,14 +845,13 @@ The `Saved settings` row in the settings group holds the two buttons:
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
-  exposure. `Settings loaded from <name>` confirms it. Saved settings
-  can hold tools this window has no control for (for example Retouch
-  strokes painted in the `Edit` pane). They are left out, and the
-  confirmation names them:
+  exposure. `Settings loaded from <name>` confirms it. Every tool in
+  them loads, curves and per-channel levels included, and scans of the
+  exposure apply them. Retouch strokes painted in the `Edit` pane
+  belong to the file they were painted on and never travel to another
+  one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. Until the scan path learns those
-  tools, a scanned `_adjusted` file applies only this window's own
-  six software settings. A capture with
+  The rest of the settings still load. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
@@ -1187,6 +1179,19 @@ Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings.
 
+A file opens looking exactly as it does on disk. The pane loads only
+the settings saved for that file itself (its own
+`<name>.tiff.densilume.json`, recording that file's name, or that
+file's exact contents when a capture was renamed together with its
+settings file), never the
+settings of the capture it was made from, which are already part of
+its pixels (GitHub #194). So a scan's `_adjusted` file, the deep file
+of a 16-bit scan, and a raw-archive render saved in
+`<archive>_renders/` open with default settings. To change a scan's
+settings, open its capture (`<name>.tiff`, or `<name>_capture8.tiff`
+for a deep scan) instead. The Convert pane's `Saved settings` row
+still shows the capture's settings for an `_adjusted` or deep file.
+
 A 16-bit greyscale TIFF, such as the app's own `16-bit grayscale`
 output, opens with its real tones: its values are scaled down to the
 8-bit range every edit works in (65535 becomes 255), so an upconverted
@@ -1234,7 +1239,10 @@ the 8-bit file was written instead.
 `Ctrl+Shift+Z` redoes it. The two toolbar buttons do the same and
 carry the tooltips `Undo (Ctrl+Z)` / `Redo (Ctrl+Shift+Z)`. Each open
 file has its own history of the last 100 settings states, and an undo
-restores a state exactly — the preview re-renders from it. The three
+restores a state exactly — the preview re-renders from it. Opening a
+file, switching files and `Save Edited Copy` are not settings changes:
+they never add an undo step, and saving an unchanged file keeps every
+setting exactly as it was opened. The three
 keys this pane adds to the `F1` shortcut list are
 `Ctrl+8 — Switch to the Edit pane`,
 `Ctrl+Z — Undo the last settings change in the Edit pane` and
@@ -1482,8 +1490,11 @@ folder that already holds an archive, before anything is copied, and
 the originals are never modified. When you re-edit an archive and
 save, the render goes **beside** the archive — a sibling
 `<archive>_renders/` folder — as `<name>_edited.tiff` (then
-`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus that
-render's own `.densilume.json` sidecar. The archived capture is never
+`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus a
+`.densilume.json` sidecar beside it that records the archived capture
+and the settings the render was made from. Those settings are already
+part of the render, so opening the render in Edit shows it as it is,
+with default settings. The archived capture is never
 touched: a re-edit never writes a byte inside the archive. A save
 reports like any Edit-pane save with
 `Saved {render_name} and its settings`, and anything that goes wrong

@@ -1245,9 +1245,11 @@ class PreviewWindowColourTests(_SidecarWindowCase):
         ops_now = [op["op"] for op in panel.get_recipe().ops]
         self.assertIn("color_balance", ops_now)
         self.assertIn("saturation", ops_now)
+        # Since #245 (issue #158) the exposure keeps them, so scans apply them.
         exposure = window._canvas.exposures[0]
-        self.assertNotIn("color_balance", exposure)
-        self.assertNotIn("saturation", exposure)
+        self.assertEqual(
+            [op["op"] for op in exposure["extra_ops"]], ["color_balance", "saturation"]
+        )
 
 
     def test_load_toast_names_the_colour_tools(self):
@@ -1267,12 +1269,13 @@ class PreviewWindowColourTests(_SidecarWindowCase):
         )
         window = self.make_window()
         toasts = self.apply(window, capture)
+        # Since #245 (issue #158) both load and scans apply them.
+        self.assertEqual(toasts, ["Settings loaded from colour.tiff"])
+        ops_now = [op["op"] for op in window._adjust_panel.get_recipe().ops]
+        self.assertEqual(ops_now, ["color_balance", "saturation"])
         self.assertEqual(
-            toasts,
-            [
-                "Settings loaded from colour.tiff — not applied in this window: "
-                "colour balance, saturation"
-            ],
+            [op["op"] for op in window._canvas.exposures[0]["extra_ops"]],
+            ["color_balance", "saturation"],
         )
         self.assertEqual(capture.read_bytes(), before)
 
