@@ -258,6 +258,7 @@ class RegistryTests(unittest.TestCase):
                 "geometry",
                 "defect_repair",
                 "retouch",
+                "descreen",
                 "invert",
                 "neutral",
                 "film_look",

@@ -27,7 +27,7 @@ custom ``validate`` (see ``studio/ops/retouch.py``).
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
-from . import curves, defect_repair, film_look, grain, levels, neutral, retouch, sharpen
+from . import curves, defect_repair, descreen, film_look, grain, levels, neutral, retouch, sharpen
 
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
@@ -41,6 +41,7 @@ CANONICAL_ORDER = (
     "geometry",
     "defect_repair",
     "retouch",
+    "descreen",
     "invert",
     "neutral",
     "film_look",
@@ -62,6 +63,7 @@ REGISTRY = {
     for module in (
         defect_repair,
         retouch,
+        descreen,
         neutral,
         film_look,
         levels,

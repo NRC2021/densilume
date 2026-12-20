@@ -1200,6 +1200,38 @@ keys this pane adds to the `F1` shortcut list are
 `Ctrl+Z — Undo the last settings change in the Edit pane` and
 `Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane`.
 
+### Descreening a printed original
+
+A photo scanned from a magazine or a book carries the dot pattern the
+page was printed with, and it can show as moiré. The `descreen` step
+(GitHub #99) removes it. It is a step in a settings file (a recipe), with
+three values, and it has no control in the window yet:
+
+- `lpi` — the print's screen frequency in lines per inch: `0` (off, the
+  default), or a whole number from 65 to 200. The usual presets are 65,
+  85, 100, 120, 133, 150, 175 and 200.
+- `dpi` — the resolution the picture was scanned at, 72 to 4800 (default
+  400, the Scan page's first choice).
+- `resharpen` — 0 to 1 (default 0): how much edge crispness to give back
+  after smoothing.
+
+The screen's period in pixels is `dpi ÷ lpi`; the step smooths the picture
+over that distance, which removes at least 80% of the screen pattern
+(measured on a test pattern). Smoothing softens fine detail a little, so
+`resharpen` adds back an unsharp mask as wide as the smoothing. At `lpi 0`
+nothing changes. The step name shown in lists such as `Copy Selected
+Settings…` is `descreen`. It runs on the scan's own pixels, right after
+Retouch and before everything else that changes tone or colour.
+
+It is a plain smoothing step, not a pattern-removal filter, and it has
+limits. A screen scanned at too low a resolution (fewer than about four scan
+pixels per screen line, `dpi ÷ lpi` below 4) is under-sampled: the
+scanner has already folded the pattern into moiré, and smoothing cannot
+fully take it out. `dpi` must be the resolution of
+the picture the step is given: the live preview shows a reduced copy, so
+judge the result at 100% or in the saved file. A 16-bit or 48-bit output
+cannot carry this step, so it is written as an 8-bit file and says why.
+
 ### The Retouch brush (clone and heal)
 
 The `Retouch` group on the canvas toolbar (beside `Before`/`After`)
