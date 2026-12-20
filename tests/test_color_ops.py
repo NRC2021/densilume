@@ -1214,9 +1214,11 @@ class GuideColourStepTests(unittest.TestCase):
         from studio.guide_steps import STEPS
 
         step = next(s for s in STEPS if s.id == "colour")
-        # Selective colour (issue #83) joins the step in canonical order.
+        # Selective colour (issue #83) and Convert to black and white
+        # (issue #84) join the step in canonical order.
         self.assertEqual(
-            step.op_ids, ("color_balance", "selective_color", "saturation")
+            step.op_ids,
+            ("color_balance", "selective_color", "to_grey", "saturation"),
         )
         for op_id in step.op_ids:
             self.assertIn(op_id, ops.REGISTRY)

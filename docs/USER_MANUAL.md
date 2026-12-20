@@ -500,11 +500,11 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the ten SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Selective colour`, `Film profile`, the three `Colour
-balance` cards, `Saturation` and `Vibrance`, `Sharpen`, `Grain
-reduction`, `Smart Heal` (with `Heal sensitivity`) and `White balance`
-— in the order listed below.
+`Adjustments` holds the eleven SOFTWARE adjustments — the `Levels`
+card, the `Curves` card, `Selective colour`, `Convert to black and
+white`, `Film profile`, the three `Colour balance` cards, `Saturation`
+and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` (with `Heal
+sensitivity`) and `White balance` — in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -515,9 +515,9 @@ adjustments, right half with them) — choose what the box shows, and
 the `\` key flips Before ↔ After (from Split it goes to Before).
 Adjustments still run at scan time in a fixed order — smart heal →
 white balance → film profile → levels → curves → colour balance →
-selective colour → saturation → grain reduction → sharpen — each on a
-NEW image; with none set, no adjusted file is produced, and with
-adjustments set the scan writes them to a NEW
+selective colour → colour to grey → saturation → grain reduction →
+sharpen — each on a NEW image; with none set, no adjusted file is
+produced, and with adjustments set the scan writes them to a NEW
 `<stem>_exposureNN_adjusted.tiff` — originals are never modified.
 Every tool the live preview shows is applied: `Test Scan`, `Scan
 Selected Exposures…` (also with `Scan once, split into exposures`) and
@@ -624,6 +624,58 @@ unaffected.
   tooltip reads `This file has one grey channel, so there is no colour
   to select`. The custom hue is set with `Custom hue`; this build has
   no pick-from-image for it.
+- `Convert to black and white` (`Colour to grey: choose how bright
+  each colour turns`) — a switch that turns the picture into black and
+  white, with control over how light or dark each colour comes out.
+  Off (the default), the picture keeps its colour. On, every pixel
+  becomes one grey value: its ordinary brightness (the same weighting
+  as a standard greyscale conversion, to within one level), made
+  lighter or darker by the rows below according to how much of each
+  colour the pixel holds. While the switch is off the other rows are
+  greyed out; the switch alone decides whether the picture turns grey,
+  so it is grey even with every row at 0.
+  - `Filter preset` (`Inspired by coloured filters on black-and-white
+    film, not manufacturer data`) sets all six colour rows at once.
+    A coloured filter on black-and-white film passes its own colour,
+    which prints lighter, and holds back the opposite colour, which
+    prints darker; the presets imitate that behaviour. They are not
+    measured from any manufacturer's filter:
+
+    | Preset          | Reds | Yellows | Greens | Cyans | Blues | Magentas |
+    |-----------------|-----:|--------:|-------:|------:|------:|---------:|
+    | `Neutral`       |    0 |       0 |      0 |     0 |     0 |        0 |
+    | `Red filter`    |   60 |      30 |    −30 |   −50 |   −60 |       20 |
+    | `Yellow filter` |   20 |      30 |     10 |   −10 |   −30 |      −10 |
+    | `Green filter`  |  −30 |      10 |     40 |    10 |   −20 |      −40 |
+    | `Orange filter` |   40 |      30 |    −10 |   −30 |   −50 |       10 |
+
+    `Neutral` is the ordinary greyscale conversion. `Yellow filter`,
+    `Orange filter` and `Red filter` darken a blue sky progressively
+    more; `Green filter` lightens foliage and darkens reds and skin
+    tones. Once you change a row the preset shows `Custom`; choosing
+    `Custom` changes nothing by itself.
+  - `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues` and `Magentas`
+    (`Percent; lighter or darker in grey`), −100 to 100: how much
+    lighter (positive) or darker (negative) that colour turns in the
+    grey picture. +100 lifts a fully saturated colour up to the
+    brightness of its own strongest channel: a pure, full-strength
+    colour goes all the way to white, while a darker shade of it stays
+    darker, so the shading inside a coloured area survives (with `Red
+    filter`, a dark red and a bright red still come out clearly
+    different greys). −100 takes a fully saturated colour to black.
+    The colours are the same six ranges as
+    `Selective colour` at its default `Range width` of 60 degrees, so
+    `Reds` reaches orange but not yellow, and neighbouring colours blend
+    without a seam. Neutral greys, whites and blacks never change, and
+    nearly grey pixels change only a little.
+  - `Grey output` picks how the grey picture is stored: `RGB (three
+    equal channels)` (the default) or `Greyscale (one channel)`, a
+    smaller single-channel file.
+
+  It runs after `Selective colour`, so a colour you change there feeds
+  the grey mix. In the Edit pane a greyscale file is already black and
+  white, so every row is greyed out and the switch's tooltip reads
+  `This file has one grey channel: it is already black and white`.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -693,15 +745,16 @@ unaffected.
 
 **Curves, per-channel levels and colour tools in scans.** A curve,
 per-channel levels (`Red levels`, `Green levels`, `Blue levels`),
-`Selective colour`, the three `Colour balance` cards, `Saturation` and
-`Vibrance` set in the Preview window belong to the selected exposure,
-like its other settings: `Test Scan`, `Scan Selected Exposures…` and
-`Add to Scan Jobs` apply them, and the scan's settings file beside the
-capture records them, so the `Edit` pane opens the scan with them. An
-exposure that uses none of these tools is scanned exactly as before.
-If you reset a curve or tick `Use master levels` again after scanning,
-`Save Settings to Capture` saves it reset: it never brings a tool back
-from the settings saved by the scan.
+`Selective colour`, `Convert to black and white`, the three `Colour
+balance` cards, `Saturation` and `Vibrance` set in the Preview window
+belong to the selected exposure, like its other settings: `Test Scan`,
+`Scan Selected Exposures…` and `Add to Scan Jobs` apply them, and the
+scan's settings file beside the capture records them, so the `Edit`
+pane opens the scan with them. An exposure that uses none of these
+tools is scanned exactly as before. If you reset a curve or tick `Use
+master levels` again after scanning, `Save Settings to Capture` saves
+it reset: it never brings a tool back from the settings saved by the
+scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -1255,11 +1308,11 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Selective colour`, `Film profile`, `Colour balance`,
-`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart
-Heal` and `White balance` — and every one of them, curves and colour
-included, is rendered into the saved copy and stored in its settings
-file. The
+`Curves`, `Selective colour`, `Convert to black and white`, `Film
+profile`, `Colour balance`, `Saturation` and `Vibrance`, `Sharpen`,
+`Grain reduction`, `Smart Heal` and `White balance` — and every one of
+them, curves and colour included, is rendered into the saved copy and
+stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the

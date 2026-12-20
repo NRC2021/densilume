@@ -134,8 +134,11 @@ class StepModelTests(unittest.TestCase):
                 "balance": ("neutral", "film_look"),
                 "tone": ("levels", "curves"),
                 # The real colour ops since issue #82 (was a placeholder),
-                # with Selective colour (issue #83) in canonical order.
-                "colour": ("color_balance", "selective_color", "saturation"),
+                # with Selective colour (issue #83) and Convert to black and
+                # white (issue #84) in canonical order.
+                "colour": (
+                    "color_balance", "selective_color", "to_grey", "saturation",
+                ),
                 "local_contrast": ("adaptive_contrast",),
                 "grain": ("grain",),
                 "sharpen": ("sharpen",),
