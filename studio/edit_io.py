@@ -31,11 +31,16 @@ from pathlib import Path
 from typing import Callable
 
 from .recipe import (
+    BATCH_KEPT_PARTS,
+    KEPT_NOTES,
     Recipe,
+    kept_note,
     load_sidecar,
     save_sidecar_with_backup,
     source_from_file,
+    unreadable_note,
 )
+from .recipe import batch_kept_part as recipe_batch_kept_part
 from .recipe_edit import merge_transferable_ops
 
 #: Between a source's stem and the output extension.
@@ -44,27 +49,30 @@ EDITED_SUFFIX = "_edited"
 #: Extensions accepted as an editable source.
 _TIFF_SUFFIXES = (".tif", ".tiff")
 
-#: Shown when a sidecar exists but cannot be read (§3 of the plan).
-_UNREADABLE_NOTE = (
-    "Saved settings for {file} could not be read — starting from defaults"
-)
-
 #: A save that replaced a sidecar this build could not read (issue
 #: #144): the old file was kept, never overwritten. ``{backup}`` is the
-#: kept copy's file name.
-UNREADABLE_KEPT_NOTE = (
-    "the settings file this version could not read was kept as {backup}"
-)
+#: kept copy's file name. This is the wording for a broken file; one
+#: saved by a newer version says so instead (:func:`studio.recipe.kept_note`,
+#: issue #159, which also words the Edit pane's open note).
+UNREADABLE_KEPT_NOTE = KEPT_NOTES["corrupt"]
 
 #: Appended to an Apply-preset batch summary (Edit pane and Queue) when
 #: its saves kept settings files this build could not read (issue #144).
-BATCH_KEPT_PART = "; {kept} settings file(s) this version could not read kept"
+#: Files saved by a newer version are counted in their own part (#159).
+BATCH_KEPT_PART = BATCH_KEPT_PARTS["corrupt"]
 
 
 def batch_kept_part(results) -> str:
-    """:data:`BATCH_KEPT_PART` for ``results`` with a ``backup``, else ``""``."""
-    kept = sum(1 for item in results if isinstance(item, dict) and item.get("backup"))
-    return BATCH_KEPT_PART.format(kept=kept) if kept else ""
+    """The summary part for ``results`` that kept a ``backup``, else ``""``.
+
+    Broken files read :data:`BATCH_KEPT_PART`; files saved by a newer
+    version are counted apart (:func:`studio.recipe.batch_kept_part`).
+    """
+    return recipe_batch_kept_part(
+        item["backup"]
+        for item in results
+        if isinstance(item, dict) and item.get("backup")
+    )
 
 
 @dataclass(frozen=True)
@@ -118,7 +126,10 @@ def open_for_edit(src) -> tuple:
     - sidecar missing: a default ``Recipe`` with a fresh source block;
     - sidecar corrupt: that default recipe plus the §3 note
       ``"Saved settings for {file} could not be read — starting from
-      defaults"`` (``{file}`` is the file's name).
+      defaults"`` (``{file}`` is the file's name);
+    - sidecar saved by a newer version (issue #159): the default recipe
+      plus ``"Saved settings for {file} were saved by a newer version of
+      Densilume — starting from defaults"``.
 
     Never modifies ``src`` or the sidecar; both are only read.
     """
@@ -126,8 +137,8 @@ def open_for_edit(src) -> tuple:
     if loaded["status"] == "loaded":
         return loaded["recipe"], None
     default = Recipe(ops=[], source=source_from_file(src))
-    if loaded["status"] == "corrupt":
-        return default, _UNREADABLE_NOTE.format(file=Path(src).name)
+    if loaded["status"] in ("corrupt", "newer"):
+        return default, unreadable_note(loaded["status"], Path(src).name)
     return default, None
 
 
@@ -213,7 +224,7 @@ def save_edit(src, recipe, render_file=None) -> dict:
         if note:
             notes.append(str(note))
         if backup is not None:
-            notes.append(UNREADABLE_KEPT_NOTE.format(backup=backup.name))
+            notes.append(kept_note(backup))
         return {
             "ok": True,
             "render": render_name,

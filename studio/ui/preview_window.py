@@ -202,19 +202,12 @@ SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
 #: apply them (the fused scan seam is PAR-30, #88).
 SAVED_UNAPPLIED_PART = "saved but not applied to scans from this window: {tools}"
 
-#: Save Settings to Capture over a sidecar this build cannot read (e.g.
-#: one written by a newer version, issue #144): the old file is kept
-#: under a new name, never overwritten, and the toast names that file.
-SAVED_UNREADABLE_PART = (
-    "the settings file this version could not read was kept as {backup}"
-)
-
 
 def _saved_message(name, kept, unapplied, backup=None):
     """The Save Settings to Capture toast: the base line plus any parts."""
     parts = [SETTINGS_SAVED.format(name=name)]
     if backup:
-        parts.append(SAVED_UNREADABLE_PART.format(backup=backup))
+        parts.append(recipe.kept_note(backup))
     if kept:
         parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
     if unapplied:
@@ -2019,7 +2012,7 @@ class PreviewWindow(Adw.Window):
                 kept = _kept_labels(rec, existing)
                 rec = _with_kept_ops(rec, existing)
             _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
-            backup = kept_as.name if kept_as is not None else None
+            backup = kept_as
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
@@ -2081,7 +2074,7 @@ class PreviewWindow(Adw.Window):
         elif loaded["status"] == "missing":
             self._toast(f"No saved settings for {name} — using defaults")
         else:
-            self._toast(f"Saved settings for {name} could not be read — using defaults")
+            self._toast(recipe.unreadable_note(loaded["status"], name, then="using"))
 
     # --- live preview (issue #73) ----------------------------------------
 
