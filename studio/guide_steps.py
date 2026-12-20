@@ -95,7 +95,7 @@ STEPS: tuple[Step, ...] = (
         "Adjust the saturation and the colour balance once the tone is "
         "set. Keep the changes small and check each one against the "
         "preview.",
-        ("color",),
+        ("color_balance", "selective_color", "saturation"),
     ),
     Step(
         "local_contrast",
@@ -107,10 +107,10 @@ STEPS: tuple[Step, ...] = (
     ),
     Step(
         "grain",
-        "Set the grain",
-        "Add grain if you want the image to read as film rather than as a "
-        "clean scan. Keep the strength low for images that will be viewed "
-        "large.",
+        "Reduce grain and noise",
+        "Smooth away film grain and scan noise if they distract from the "
+        "photo. Keep the strength low, because a strong setting also "
+        "softens fine detail.",
         ("grain",),
     ),
     Step(

@@ -32,11 +32,12 @@ from typing import Callable
 
 from .recipe import (
     Recipe,
-    load_sidecar,
+    load,
     save_sidecar_with_backup,
+    sidecar_path,
     source_from_file,
 )
-from .recipe_edit import merge_ops
+from .recipe_edit import merge_transferable_ops
 
 #: Between a source's stem and the output extension.
 EDITED_SUFFIX = "_edited"
@@ -114,21 +115,63 @@ def edited_output_path(src) -> Path:
 def open_for_edit(src) -> tuple:
     """``(recipe, note_or_None)`` for opening ``src`` in the Edit pane.
 
-    - sidecar valid: its recipe, no note;
-    - sidecar missing: a default ``Recipe`` with a fresh source block;
+    Only ``src``'s OWN sidecar (``recipe.sidecar_path(src)``) is read,
+    never :func:`studio.recipe.find_sidecar`'s fallbacks (issue #194):
+    an ``_adjusted`` or deep output already has its capture's settings
+    baked into its pixels, so loading them would apply them twice.
+
+    - sidecar valid and its ``source.path`` names ``src`` (file name
+      only, so a moved folder still matches; ``source.sha256`` is not
+      re-hashed, decision D9 of the #74 plan), or it has no source:
+      its recipe, no note;
+    - sidecar valid, its ``source.path`` names another file, but its
+      ``source.sha256`` equals ``src``'s (a capture renamed together
+      with its sidecar: the same pixels): its recipe, no note. The hash
+      is the one the default source block below computes anyway;
+    - sidecar valid but it names another file with other pixels (e.g. a
+      raw-archive render's sidecar records the archived capture): a
+      default ``Recipe`` with a fresh source block, no note;
+    - sidecar missing: that default recipe, no note;
     - sidecar corrupt: that default recipe plus the §3 note
       ``"Saved settings for {file} could not be read — starting from
       defaults"`` (``{file}`` is the file's name).
 
     Never modifies ``src`` or the sidecar; both are only read.
     """
-    loaded = load_sidecar(src)
-    if loaded["status"] == "loaded":
-        return loaded["recipe"], None
+    status, loaded = _own_sidecar(src)
+    if status == "loaded" and _names_file(loaded, src):
+        return loaded, None
     default = Recipe(ops=[], source=source_from_file(src))
-    if loaded["status"] == "corrupt":
+    if status == "loaded" and loaded.source["sha256"] == default.source["sha256"]:
+        # Renamed together with its capture: the same pixels, so these
+        # are still this file's own settings.
+        return loaded, None
+    if status == "corrupt":
         return default, _UNREADABLE_NOTE.format(file=Path(src).name)
     return default, None
+
+
+def _own_sidecar(src) -> tuple:
+    """``(status, recipe_or_None)`` for ``src``'s own sidecar. Never raises.
+
+    ``status`` is ``"loaded"``, ``"missing"`` or ``"corrupt"``, like
+    :func:`studio.recipe.load_sidecar` but with no fallback candidates.
+    """
+    try:
+        path = sidecar_path(src)
+        if not path.is_file():
+            return "missing", None
+        return "loaded", load(path)
+    except (OSError, ValueError, TypeError):
+        return "corrupt", None
+
+
+def _names_file(recipe, src) -> bool:
+    """True when ``recipe``'s source is ``src`` by file name, or it has none."""
+    source = recipe.source
+    if not source or not source.get("path"):
+        return True
+    return Path(source["path"]).name == Path(src).name
 
 
 def file_target(src) -> EditTarget:
@@ -259,16 +302,23 @@ def save_target(target, recipe, render_file=None) -> dict:
 
 def apply_preset_to_files(
     paths, ops, render_file=None, stop_check=None, progress=None,
-    replace_all=False,
+    replace_all=False, recipes=None,
 ) -> list:
     """Merge ``ops`` into each file's saved settings and save the results.
 
     For each path in order: check ``stop_check()`` (the honest stop —
     BETWEEN files only, so a file already running finishes), open the
-    file's saved settings, merge the preset's ops (decision E4: a
+    file's saved settings — or, when ``recipes`` (a mapping of
+    ``str(path)`` to :class:`Recipe`) holds the path, take that recipe
+    instead, so a caller such as the Edit pane merges into the settings
+    it shows, unsaved changes included (issue #197) — merge the preset's ops (decision E4: a
     partial merge adds or replaces, never removes; ``replace_all=True``
     instead REPLACES the whole op set, dropping the ops the preset does
-    not carry) and :func:`save_edit` the result. Each entry is that
+    not carry) and :func:`save_edit` the result. The merge is
+    :func:`studio.recipe_edit.merge_transferable_ops` (decision D4, issue
+    #165): an incoming op in ``NON_TRANSFERABLE_OPS`` (retouch strokes)
+    is never applied, and each file keeps its own, even with
+    ``replace_all``. Each entry is that
     result dict plus ``"path"``; ``progress(index, total, result)`` is
     called after each file with a 1-based ``index``.
 
@@ -284,8 +334,10 @@ def apply_preset_to_files(
         if stop_check is not None and _safe_stop(stop_check):
             break
         try:
-            recipe, _note = open_for_edit(path)
-            merged = merge_ops(recipe, ops, replace_all)
+            recipe = recipes.get(str(path)) if recipes is not None else None
+            if recipe is None:
+                recipe, _note = open_for_edit(path)
+            merged = merge_transferable_ops(recipe, ops, replace_all)
             result = save_edit(path, merged, render_file)
         except Exception as exc:
             result = {

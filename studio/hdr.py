@@ -250,8 +250,9 @@ def average_passes(input_paths, output_path, mode="mean"):
     (``noise_single_pass / sqrt(pass_count)``).
 
     Backend contract: the venv path handles mean and median for any N;
-    the pure-PIL fallback handles mean for ANY N (an exact running
-    mean) and median for exactly two passes (median of two == mean);
+    the pure-PIL fallback handles mean for ANY N (summed at full
+    precision and rounded once, matching the venv) and median for
+    exactly two passes (median of two == mean);
     median of more than two passes without the venv is an honest
     failure result whose ``error`` says so. Apart from the pure
     parameter contract — an unknown ``mode`` raises ``ValueError``
@@ -491,10 +492,12 @@ def _average_pil(paths, output_path, mode):
     Pure stdlib+PIL. The alignment reuses the existing
     :func:`align_passes` per pass (its aligned products go to a private
     temp directory that is removed again — no sidecar files survive).
-    The merge is an exact running mean, ``acc = Image.blend(acc,
-    pass_i, 1 / (i + 1))``, valid for ANY pass count; ``mode`` may only
-    reach here as ``"median"`` with exactly two passes, whose median IS
-    the mean, so one code path covers both honestly.
+    The merge is :func:`_mean_of_passes`: the passes are summed at
+    full precision and rounded ONCE, half to even, exactly as the venv's
+    ``np.rint(stack.mean(axis=0))`` (issue #209), valid for ANY pass
+    count; ``mode`` may only reach here as ``"median"`` with exactly two
+    passes, whose median IS the mean, so one code path covers both
+    honestly.
 
     ``alignments`` records come straight from :func:`align_passes`
     (``method`` is ``"pil-translation"`` on this path); pass 0 is the
@@ -531,9 +534,7 @@ def _average_pil(paths, output_path, mode):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
-    merged = aligned[0]
-    for count, image in enumerate(aligned[1:], start=2):
-        merged = Image.blend(merged, image, 1.0 / count)
+    merged = _mean_of_passes(aligned)
     _save_tiff(
         merged,
         output_path,
@@ -548,6 +549,43 @@ def _average_pil(paths, output_path, mode):
         "noise_expected_merged": noise_single / math.sqrt(len(paths)),
     }
     return {"success": True, "error": None, "method": "pil", "report": report}
+
+
+def _mean_of_passes(images):
+    """Per-pixel mean of same-size RGB images, rounded once (issue #209).
+
+    Each channel is summed over every pass in exact 32-bit integer
+    arithmetic (``ImageMath``), then divided with ONE rounding, half
+    to even, so the result equals the venv path's
+    ``np.rint(stack.mean(axis=0))``. A running ``Image.blend`` would
+    truncate at every step and drift dark (about 0.8 levels at four
+    passes). ``(2·S + N) / (2·N)`` rounds half up in integers (plain
+    ``/`` truncates; every operand is non-negative); an exact tie is
+    when ``2·S + N`` divides by ``2·N``, and an odd result there steps
+    down one level to the even neighbour. Operands stay far below 2³¹.
+    """
+    count = len(images)
+    names = [f"p{index}" for index in range(count)]
+
+    def mean_callable(env):
+        total = env[names[0]]
+        for name in names[1:]:
+            total = total + env[name]
+        rounded_up = (2 * total + count) / (2 * count)
+        tie = env["equal"]((2 * total + count) % (2 * count), 0)
+        return env["convert"](rounded_up - (tie & (rounded_up & 1)), "L")
+
+    channels = [
+        ImageMath.lambda_eval(
+            mean_callable,
+            **{
+                name: image.getchannel(index)
+                for name, image in zip(names, images)
+            },
+        )
+        for index in range(3)
+    ]
+    return Image.merge("RGB", channels)
 
 
 def _recover_translation(reference_rgb, moving_rgb):
