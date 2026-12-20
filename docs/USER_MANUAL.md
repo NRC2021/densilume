@@ -500,10 +500,11 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the seven SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Film profile`, `Sharpen`, `Grain reduction`,
-`Smart Heal` (with `Heal sensitivity`) and `White balance` — in the
-order listed below.
+`Adjustments` holds the nine SOFTWARE adjustments — the `Levels` card,
+the `Curves` card, `Film profile`, the three `Colour balance` cards,
+`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal`
+(with `Heal sensitivity`) and `White balance` — in the order listed
+below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -513,10 +514,11 @@ an overlay inside that exposure's box. The `View:` toolbar buttons —
 adjustments, right half with them) — choose what the box shows, and
 the `\` key flips Before ↔ After (from Split it goes to Before).
 Adjustments still run at scan time in a fixed order — smart heal →
-white balance → film profile → levels → curves → grain reduction →
-sharpen — each on a NEW image; with none set, no adjusted file is
-produced, and with adjustments set the scan writes them to a NEW
-`<stem>_exposureNN_adjusted.tiff` — originals are never modified.
+white balance → film profile → levels → curves → colour balance →
+saturation → grain reduction → sharpen — each on a NEW image; with
+none set, no adjusted file is produced, and with adjustments set the
+scan writes them to a NEW `<stem>_exposureNN_adjusted.tiff` —
+originals are never modified.
 Every tool the live preview shows is applied: `Test Scan`, `Scan
 Selected Exposures…` (also with `Scan once, split into exposures`) and
 the scan jobs queued with `Add to Scan Jobs` all apply the curve and
@@ -580,6 +582,40 @@ unaffected.
   another look is chosen, and a look chosen from `None` is at full
   strength. The Preview window applies a look at full strength only,
   so a partial-strength look pasted there is shown at full strength.
+- `Colour balance` — three cards, `Colour balance — Shadows (dark
+  areas)`, `Colour balance — Midtones (middle tones)` and `Colour
+  balance — Highlights (bright areas)`, each with three sliders from
+  −100 to 100: `Cyan–Red`, `Magenta–Green` and `Yellow–Blue` (each
+  slider's tooltip reads, for example, `Shadows Cyan–Red offset, -100
+  to 100 (0 = unchanged)`). A slider pushes its tonal range toward the
+  named colour; 0 leaves it alone. The ranges overlap smoothly by
+  brightness: a shadow shift is strongest in black and fades to nothing
+  at white, and a highlight shift the other way round, so correcting
+  the shadows never tints the brightest highlights. `Preserve
+  luminosity` (on by default; subtitle `Keep each range's brightness
+  while its colour shifts`, tooltip `Hold the picture's luminance while
+  the colour offsets apply`) keeps each pixel's brightness while its
+  colour moves, so pure black and pure white stay exactly as they are,
+  each slider keeps its own hue (a Cyan–Red push only reddens or cools,
+  it adds no magenta or green), and an equal push on all three sliders
+  of a range, which would only brighten or darken, changes nothing;
+  turn it off and a shift also lightens or darkens its range, and
+  tints black and white too.
+- `Saturation` (`-1 to 1 — negative mutes every colour, 0 is off`;
+  tooltip `Colour saturation, -1 to 1 (0 = unchanged)`) — scales every
+  colour's saturation: −1 makes the picture fully grey at the same
+  brightness (a deep blue sky becomes a dark grey, not white), +1
+  doubles the saturation where no channel would clip. `Vibrance` (`0 to 1 — boosts muted colours, saturated
+  ones stay`; tooltip `Vibrance boost, 0 to 1 (weight 1 − S per
+  pixel)`) boosts muted colours more than already-strong ones: a
+  pixel's boost is weighted by `1 − S`, where S is its saturation, so
+  a fully saturated colour gets none. Both keep each pixel's
+  brightness and hue, and neutral greys stay exactly grey.
+  On a greyscale file in the Edit pane, the colour-balance and
+  saturation controls are greyed out — a grey file has no colour for
+  them to change — and their tooltip reads `This file has one grey
+  channel, so colour balance has no effect` or `This file has one grey
+  channel, so saturation has no effect`.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -603,13 +639,14 @@ unaffected.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
 
-**Curves and per-channel levels in scans.** A curve and per-channel
-levels (`Red levels`, `Green levels`, `Blue levels`) drawn in the
+**Curves, per-channel levels and colour tools in scans.** A curve,
+per-channel levels (`Red levels`, `Green levels`, `Blue levels`), the
+three `Colour balance` cards, `Saturation` and `Vibrance` set in the
 Preview window belong to the selected exposure, like its other
 settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
 Jobs` apply them, and the scan's settings file beside the capture
 records them, so the `Edit` pane opens the scan with them. An exposure
-that uses only the other tools is scanned exactly as before. If you
+that uses none of these tools is scanned exactly as before. If you
 reset a curve or tick `Use master levels` again after scanning, `Save
 Settings to Capture` saves it reset: it never brings a tool back from
 the settings saved by the scan.
@@ -1166,8 +1203,9 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal`
-and `White balance` — and every one of them, curves included, is
+`Curves`, `Film profile`, `Colour balance`, `Saturation` and
+`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` and `White
+balance` — and every one of them, curves and colour included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
