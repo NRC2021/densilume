@@ -1,0 +1,711 @@
+"""The project, roll and frame store (issue #114, backlog ARCH-001/ARCH-002).
+
+An index of the scans on disk: which project and roll each frame belongs
+to, where the file is, its SHA-256, what is known about its capture, and
+what was decided about it (a star rating, a colour label, tags). The light
+table (#115) and duplicate detection (#117) read it.
+
+The store **points at files; it never owns, moves or writes them.** Every
+file is only ever opened for reading (to hash it and read its image
+header). The sidecar beside a capture stays the record of its settings
+(ADR-0011, decision D3); the store keeps only that recipe's hash.
+
+Stdlib ``sqlite3`` only: no GTK, no third-party package. PIL is used only
+to read an image's header for its capture details.
+
+Schema
+------
+The schema version is SQLite's ``PRAGMA user_version``; ``PRAGMA
+application_id`` marks the file as a Densilume archive, so a database
+some other program wrote is never touched. :func:`open_archive` runs every
+missing migration, each in ONE transaction that also sets the new version,
+so a migration either completes or leaves the file exactly as it was.
+Migrations only add tables, columns and indexes: no row is ever deleted or
+rewritten by one.
+
+Version 1, the index (ARCH-001):
+
+- ``projects``: ``id``, ``name`` (unique), ``created_at``.
+- ``rolls``: one per ingested folder. ``id``, ``project_id`` (a project,
+  or NULL when the roll is in none), ``name``, ``folder`` (the absolute
+  folder path, unique), ``created_at``.
+- ``frames``: one per image file. ``id``, ``roll_id``, ``path`` (absolute,
+  unique), ``size`` and ``mtime_ns`` (as last seen), ``sha256`` (the
+  checksum recorded when the frame was first indexed), ``capture_time``,
+  ``device``, ``scan_settings`` (JSON), ``recipe_hash`` (of the sidecar
+  beside it, NULL when there is none or it cannot be read), ``added_at``.
+
+Version 2, decisions and verification (ARCH-002):
+
+- ``frames`` gains ``status`` (``ok``, ``changed`` or ``missing``: what the
+  last check found on disk; existing rows become ``ok``) and
+  ``verified_at`` (when the checksum was last compared; NULL for existing
+  rows, which were never checked).
+- ``ratings``: at most one per frame. ``frame_id`` (the key), ``stars``
+  (0–5), ``label`` (a colour from :data:`LABELS`, or NULL), ``updated_at``.
+- ``tags``: ``id``, ``name`` (unique, case-insensitive). ``frame_tags``:
+  ``frame_id`` + ``tag_id`` (the key).
+- Indexes on ``frames.sha256`` (exact duplicates, #117) and
+  ``frame_tags.tag_id``.
+
+A frame's recorded ``sha256`` is never replaced on its own: a file whose
+bytes changed is marked ``changed`` and reported, and only
+:meth:`ArchiveDB.accept_current_checksum` (a deliberate decision) records
+the new checksum. A file that disappeared is marked ``missing``; its row,
+rating and tags stay.
+
+Every public method raises ``ValueError`` on bad parameters.
+:class:`ArchiveVersionError` (a ``ValueError``) means the database was
+written by a newer Densilume; it is opened for nothing and left as it is.
+
+Issue: https://github.com/NRC2021/densilume/issues/114
+
+Run its tests from the repo root:
+
+    python3 -m unittest tests.test_archive_db -v
+"""
+
+import hashlib
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+from PIL import Image
+
+#: ``PRAGMA application_id`` of a Densilume archive ("DSLM").
+APPLICATION_ID = 0x44534C4D
+
+#: Image files a folder ingest indexes (the Library's own list).
+IMAGE_EXTENSIONS = (".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png")
+
+#: Colour labels a frame can carry (or none).
+LABELS = ("red", "yellow", "green", "blue", "purple")
+
+#: A frame's ``status``: what the last look at the file found.
+STATUSES = ("ok", "changed", "missing")
+
+_HASH_CHUNK = 1 << 20
+
+
+class ArchiveVersionError(ValueError):
+    """The database was written by a newer Densilume (its schema version is
+    above :data:`SCHEMA_VERSION`). It is left untouched."""
+
+
+def default_path():
+    """``$XDG_DATA_HOME/densilume/archive.db`` (``~/.local/share`` by default)."""
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "densilume" / "archive.db"
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def file_sha256(path):
+    """SHA-256 hex digest of ``path``'s bytes, read in chunks. Raises OSError."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# --- schema ---------------------------------------------------------------
+
+#: Migration N takes the schema from version N-1 to N. Each is a list of
+#: statements run in one transaction. Never edit a released migration: add
+#: the next one. They may only add (tables, columns, indexes); a migration
+#: that would drop or rewrite rows does not belong here.
+MIGRATIONS = {
+    1: (
+        f"PRAGMA application_id = {APPLICATION_ID}",
+        """CREATE TABLE projects (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE rolls (
+            id INTEGER PRIMARY KEY,
+            project_id INTEGER REFERENCES projects(id) ON DELETE RESTRICT,
+            name TEXT NOT NULL,
+            folder TEXT NOT NULL UNIQUE,
+            created_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE frames (
+            id INTEGER PRIMARY KEY,
+            roll_id INTEGER NOT NULL REFERENCES rolls(id) ON DELETE RESTRICT,
+            path TEXT NOT NULL UNIQUE,
+            size INTEGER NOT NULL,
+            mtime_ns INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            capture_time TEXT,
+            device TEXT,
+            scan_settings TEXT,
+            recipe_hash TEXT,
+            added_at TEXT NOT NULL
+        )""",
+        "CREATE INDEX frames_roll ON frames(roll_id)",
+    ),
+    2: (
+        "ALTER TABLE frames ADD COLUMN status TEXT NOT NULL DEFAULT 'ok' "
+        "CHECK (status IN ('ok', 'changed', 'missing'))",
+        "ALTER TABLE frames ADD COLUMN verified_at TEXT",
+        """CREATE TABLE ratings (
+            frame_id INTEGER PRIMARY KEY REFERENCES frames(id) ON DELETE RESTRICT,
+            stars INTEGER NOT NULL DEFAULT 0 CHECK (stars BETWEEN 0 AND 5),
+            label TEXT,
+            updated_at TEXT NOT NULL
+        )""",
+        """CREATE TABLE tags (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE COLLATE NOCASE
+        )""",
+        """CREATE TABLE frame_tags (
+            frame_id INTEGER NOT NULL REFERENCES frames(id) ON DELETE RESTRICT,
+            tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
+            PRIMARY KEY (frame_id, tag_id)
+        )""",
+        "CREATE INDEX frames_sha256 ON frames(sha256)",
+        "CREATE INDEX frame_tags_tag ON frame_tags(tag_id)",
+    ),
+}
+
+#: The schema version this build writes.
+SCHEMA_VERSION = max(MIGRATIONS)
+
+
+def _schema_version(conn):
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def _check_ours(conn, path):
+    """Raise ValueError unless ``conn`` is empty or a Densilume archive."""
+    app_id = conn.execute("PRAGMA application_id").fetchone()[0]
+    version = _schema_version(conn)
+    if app_id == APPLICATION_ID:
+        if version > SCHEMA_VERSION:
+            raise ArchiveVersionError(
+                f"{path} was written by a newer version of Densilume "
+                f"(archive version {version}; this version reads up to "
+                f"{SCHEMA_VERSION})"
+            )
+        return
+    tables = conn.execute(
+        "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
+    ).fetchone()[0]
+    if app_id != 0 or version != 0 or tables:
+        raise ValueError(f"{path} is not a Densilume archive database")
+
+
+def migrate(conn, migrations=None):
+    """Bring ``conn`` up to the newest version in ``migrations``.
+
+    Each missing migration runs in its own transaction together with the
+    ``user_version`` bump, so a failure rolls that migration back
+    completely and re-raises: the file stays at the last version that
+    completed, with every row it had. Returns the version reached.
+    """
+    migrations = MIGRATIONS if migrations is None else migrations
+    target = max(migrations)
+    version = _schema_version(conn)
+    while version < target:
+        step = version + 1
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in migrations[step]:
+                conn.execute(statement)
+            conn.execute(f"PRAGMA user_version = {int(step)}")
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        version = step
+    return version
+
+
+def open_archive(path=None, migrations=None):
+    """Open (creating if needed) the archive at ``path`` and migrate it.
+
+    ``path`` defaults to :func:`default_path`. Raises
+    :class:`ArchiveVersionError` for an archive from a newer Densilume
+    and ``ValueError`` for a file that is not a Densilume archive; neither
+    is written to.
+    """
+    target = Path(default_path() if path is None else path)
+    if target.exists() and not target.is_file():
+        raise ValueError(f"archive path is not a file: {target}")
+    if path is None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        conn = sqlite3.connect(str(target), isolation_level=None)
+    except sqlite3.Error as exc:
+        raise ValueError(f"cannot open archive {target}: {exc}") from None
+    try:
+        try:
+            _check_ours(conn, target)
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(f"{target} is not a Densilume archive database ({exc})") from None
+        conn.execute("PRAGMA foreign_keys = ON")
+        migrate(conn, migrations)
+    except BaseException:
+        conn.close()
+        raise
+    conn.row_factory = sqlite3.Row
+    return ArchiveDB(conn, target)
+
+
+# --- reading a file -------------------------------------------------------
+
+def _image_details(path):
+    """``(capture_time, device, scan_settings)`` from the image header.
+
+    Only what the file itself says: the TIFF/EXIF DateTime, Make and Model,
+    and the pixel size, mode and resolution. Anything absent is None, and
+    an unreadable image gives all None. The file is only read.
+    """
+    try:
+        with Image.open(path) as image:
+            exif = image.getexif()
+            settings = {"size": list(image.size), "mode": image.mode}
+            dpi = image.info.get("dpi")
+            if dpi:
+                settings["dpi"] = [round(float(v), 3) for v in dpi[:2]]
+    except Exception:
+        return None, None, None
+    when = exif.get(306)
+    when = str(when).strip() if when is not None else ""
+    device = " ".join(str(exif.get(tag)).strip() for tag in (271, 272) if exif.get(tag))
+    return when or None, device or None, json.dumps(settings, sort_keys=True)
+
+
+def _recipe_hash(path):
+    """The hash of the recipe in ``path``'s sidecar, or None."""
+    from . import recipe
+
+    loaded = recipe.load_sidecar(str(path))
+    return loaded["hash"] if loaded["status"] == "loaded" else None
+
+
+def _resolve_folder(folder):
+    if not isinstance(folder, (str, os.PathLike)) or not str(folder):
+        raise ValueError(f"folder must be a path, got {folder!r}")
+    resolved = Path(folder).expanduser().resolve()
+    if not resolved.is_dir():
+        raise ValueError(f"not a folder: {resolved}")
+    return resolved
+
+
+def _check_name(kind, name):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"{kind} name must be a non-empty string, got {name!r}")
+    return name.strip()
+
+
+def _check_id(kind, value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{kind} id must be an int >= 1, got {value!r}")
+    return value
+
+
+# --- the store ------------------------------------------------------------
+
+class ArchiveDB:
+    """One open archive. Use :func:`open_archive`; close with :meth:`close`
+    (or a ``with`` block). One thread per instance, as for ``sqlite3``."""
+
+    def __init__(self, conn, path):
+        self._conn = conn
+        self.path = Path(path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        self._conn.close()
+
+    @property
+    def schema_version(self):
+        return _schema_version(self._conn)
+
+    @contextmanager
+    def _transaction(self):
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield self._conn
+            self._conn.execute("COMMIT")
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    # projects and rolls
+
+    def add_project(self, name):
+        """The id of the project called ``name``, creating it if needed."""
+        name = _check_name("project", name)
+        with self._transaction() as conn:
+            row = conn.execute("SELECT id FROM projects WHERE name = ?", (name,)).fetchone()
+            if row is not None:
+                return row["id"]
+            return conn.execute(
+                "INSERT INTO projects (name, created_at) VALUES (?, ?)", (name, _now())
+            ).lastrowid
+
+    def projects(self):
+        return [dict(row) for row in self._conn.execute("SELECT * FROM projects ORDER BY name")]
+
+    def rolls(self, project_id=None):
+        """Every roll, or only those in ``project_id``, by name."""
+        if project_id is None:
+            rows = self._conn.execute("SELECT * FROM rolls ORDER BY name, id")
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM rolls WHERE project_id = ? ORDER BY name, id",
+                (_check_id("project", project_id),),
+            )
+        return [dict(row) for row in rows]
+
+    def set_roll_project(self, roll_id, project_id):
+        """Put roll ``roll_id`` in project ``project_id`` (None: in no project)."""
+        _check_id("roll", roll_id)
+        if project_id is not None:
+            self._require("projects", _check_id("project", project_id))
+        with self._transaction() as conn:
+            self._require("rolls", roll_id)
+            conn.execute("UPDATE rolls SET project_id = ? WHERE id = ?", (project_id, roll_id))
+
+    # frames
+
+    def frames(self, roll_id=None):
+        """Every frame (or one roll's), by path, without touching the files."""
+        if roll_id is None:
+            rows = self._conn.execute("SELECT * FROM frames ORDER BY path")
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM frames WHERE roll_id = ? ORDER BY path",
+                (_check_id("roll", roll_id),),
+            )
+        return [dict(row) for row in rows]
+
+    def frames_with_sha256(self, sha256):
+        """Frames whose recorded checksum is ``sha256`` (exact copies)."""
+        if not isinstance(sha256, str):
+            raise ValueError(f"sha256 must be a string, got {sha256!r}")
+        rows = self._conn.execute(
+            "SELECT * FROM frames WHERE sha256 = ? ORDER BY path", (sha256.lower(),)
+        )
+        return [dict(row) for row in rows]
+
+    def frame(self, frame_id, verify=True):
+        """Frame ``frame_id`` as a dict, its checksum verified first.
+
+        With ``verify`` (the default) the file is hashed and compared with
+        the recorded checksum (ARCH-002): the dict's ``status`` is what was
+        found, and ``verification`` holds :meth:`verify_frame`'s report.
+        """
+        _check_id("frame", frame_id)
+        report = self.verify_frame(frame_id) if verify else None
+        row = self._conn.execute("SELECT * FROM frames WHERE id = ?", (frame_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"no frame with id {frame_id}")
+        result = dict(row)
+        if report is not None:
+            result["verification"] = report
+        return result
+
+    def verify_frame(self, frame_id):
+        """Hash frame ``frame_id``'s file and compare it with the record.
+
+        Returns ``{"frame_id", "path", "status", "expected", "actual"}``:
+        ``status`` is ``"ok"``, ``"changed"`` (the bytes differ from the
+        recorded checksum; ``actual`` is the new one) or ``"missing"``
+        (no file, or it cannot be read; ``actual`` is None). The frame's
+        ``status`` and ``verified_at`` record the result; its recorded
+        ``sha256`` is never replaced. The file is only read.
+        """
+        _check_id("frame", frame_id)
+        row = self._conn.execute(
+            "SELECT path, sha256 FROM frames WHERE id = ?", (frame_id,)
+        ).fetchone()
+        if row is None:
+            raise ValueError(f"no frame with id {frame_id}")
+        try:
+            actual = file_sha256(row["path"])
+        except OSError:
+            actual = None
+        if actual is None:
+            status = "missing"
+        else:
+            status = "ok" if actual == row["sha256"] else "changed"
+        with self._transaction() as conn:
+            conn.execute(
+                "UPDATE frames SET status = ?, verified_at = ? WHERE id = ?",
+                (status, _now(), frame_id),
+            )
+        return {
+            "frame_id": frame_id,
+            "path": row["path"],
+            "status": status,
+            "expected": row["sha256"],
+            "actual": actual,
+        }
+
+    def verify_roll(self, roll_id):
+        """:meth:`verify_frame` for every frame in ``roll_id``; the reports."""
+        return [self.verify_frame(frame["id"]) for frame in self.frames(roll_id)]
+
+    def accept_current_checksum(self, frame_id):
+        """Record the file's CURRENT checksum for ``frame_id``: a deliberate
+        decision that its changed bytes are the ones to keep. Returns the
+        new checksum. Raises ValueError when the file cannot be read."""
+        _check_id("frame", frame_id)
+        row = self._conn.execute("SELECT path FROM frames WHERE id = ?", (frame_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"no frame with id {frame_id}")
+        try:
+            stat = os.stat(row["path"])
+            actual = file_sha256(row["path"])
+        except OSError as exc:
+            raise ValueError(f"cannot read {row['path']}: {exc}") from None
+        with self._transaction() as conn:
+            conn.execute(
+                "UPDATE frames SET sha256 = ?, size = ?, mtime_ns = ?, status = 'ok', "
+                "verified_at = ? WHERE id = ?",
+                (actual, stat.st_size, stat.st_mtime_ns, _now(), frame_id),
+            )
+        return actual
+
+    def record_capture(self, frame_id, capture_time=None, device=None, scan_settings=None):
+        """Record capture details the file itself does not carry (for example
+        from the scan that made it). Only the arguments given are written;
+        ``scan_settings`` is a dict, stored as JSON."""
+        _check_id("frame", frame_id)
+        updates = {}
+        for column, value in (("capture_time", capture_time), ("device", device)):
+            if value is not None:
+                if not isinstance(value, str):
+                    raise ValueError(f"{column} must be a string, got {value!r}")
+                updates[column] = value
+        if scan_settings is not None:
+            if not isinstance(scan_settings, dict):
+                raise ValueError(f"scan_settings must be a dict, got {scan_settings!r}")
+            try:
+                updates["scan_settings"] = json.dumps(scan_settings, sort_keys=True)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"scan_settings must be JSON-ready: {exc}") from None
+        if not updates:
+            return
+        assignments = ", ".join(f"{column} = ?" for column in updates)
+        with self._transaction() as conn:
+            self._require("frames", frame_id)
+            conn.execute(
+                f"UPDATE frames SET {assignments} WHERE id = ?",
+                (*updates.values(), frame_id),
+            )
+
+    # ingest
+
+    def ingest_folder(self, folder, project=None, roll_name=None):
+        """Index the image files directly in ``folder`` as one roll.
+
+        Idempotent: ingesting the same folder again, with nothing changed
+        on disk, changes nothing in the store. A file already indexed is
+        re-hashed only when its size or modification time changed; if its
+        bytes differ from the recorded checksum it is marked ``changed``
+        and reported, never re-recorded. A file indexed before and now gone
+        is marked ``missing``; its row stays. A frame's ``recipe_hash``
+        follows its sidecar, which may have been saved since. Files are
+        only read.
+
+        ``project`` (a name) puts a NEW roll in that project, creating it
+        if needed; ``roll_name`` names a new roll (default: the folder's
+        name). An existing roll keeps its name and project.
+
+        Returns ``{"roll_id", "added", "unchanged", "changed", "missing",
+        "unreadable"}``: ``unchanged`` is a count, the others are lists of
+        paths. ``unreadable`` lists files that could not be read and were
+        not indexed.
+        """
+        resolved = _resolve_folder(folder)
+        if roll_name is not None:
+            roll_name = _check_name("roll", roll_name)
+        if project is not None:
+            project = _check_name("project", project)
+
+        try:
+            files = sorted(
+                entry for entry in resolved.iterdir()
+                if entry.suffix.lower() in IMAGE_EXTENSIONS and entry.is_file()
+            )
+        except OSError as exc:
+            raise ValueError(f"cannot read folder {resolved}: {exc}") from None
+        report = {
+            "roll_id": None, "added": [], "unchanged": 0,
+            "changed": [], "missing": [], "unreadable": [],
+        }
+        with self._transaction() as conn:
+            row = conn.execute("SELECT id FROM rolls WHERE folder = ?", (str(resolved),)).fetchone()
+            if row is None:
+                project_id = None
+                if project is not None:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO projects (name, created_at) VALUES (?, ?)",
+                        (project, _now()),
+                    )
+                    project_id = conn.execute(
+                        "SELECT id FROM projects WHERE name = ?", (project,)
+                    ).fetchone()["id"]
+                roll_id = conn.execute(
+                    "INSERT INTO rolls (project_id, name, folder, created_at) VALUES (?, ?, ?, ?)",
+                    (project_id, roll_name or resolved.name, str(resolved), _now()),
+                ).lastrowid
+            else:
+                roll_id = row["id"]
+            report["roll_id"] = roll_id
+            known = {
+                row["path"]: row
+                for row in conn.execute("SELECT * FROM frames WHERE roll_id = ?", (roll_id,))
+            }
+            seen = set()
+            for entry in files:
+                # The file's own path in this folder: a symlink is indexed
+                # where it is, so it can never collide with another roll.
+                path = str(entry)
+                seen.add(path)
+                self._ingest_file(conn, roll_id, path, known.get(path), report)
+            for path, frame in known.items():
+                if path not in seen and not os.path.isfile(path):
+                    report["missing"].append(path)
+                    if frame["status"] != "missing":
+                        conn.execute(
+                            "UPDATE frames SET status = 'missing' WHERE id = ?", (frame["id"],)
+                        )
+        return report
+
+    def _ingest_file(self, conn, roll_id, path, frame, report):
+        try:
+            stat = os.stat(path)
+            if (
+                frame is not None
+                and frame["size"] == stat.st_size
+                and frame["mtime_ns"] == stat.st_mtime_ns
+            ):
+                if frame["status"] == "ok":
+                    self._refresh_recipe_hash(conn, frame, path)
+                    report["unchanged"] += 1
+                    return
+                # Marked missing or changed before: look at the bytes again.
+            sha = file_sha256(path)
+        except OSError:
+            report["unreadable"].append(path)
+            return
+        if frame is None:
+            capture_time, device, settings = _image_details(path)
+            conn.execute(
+                "INSERT INTO frames (roll_id, path, size, mtime_ns, sha256, capture_time, "
+                "device, scan_settings, recipe_hash, added_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (roll_id, path, stat.st_size, stat.st_mtime_ns, sha, capture_time,
+                 device, settings, _recipe_hash(path), _now()),
+            )
+            report["added"].append(path)
+            return
+        if sha == frame["sha256"]:
+            # Same bytes (touched, or back after going missing).
+            conn.execute(
+                "UPDATE frames SET size = ?, mtime_ns = ?, status = 'ok' WHERE id = ?",
+                (stat.st_size, stat.st_mtime_ns, frame["id"]),
+            )
+            self._refresh_recipe_hash(conn, frame, path)
+            report["unchanged"] += 1
+            return
+        report["changed"].append(path)
+        if frame["status"] != "changed":
+            conn.execute("UPDATE frames SET status = 'changed' WHERE id = ?", (frame["id"],))
+
+    @staticmethod
+    def _refresh_recipe_hash(conn, frame, path):
+        """Follow the sidecar: it is the record of the settings (ADR-0011)."""
+        current = _recipe_hash(path)
+        if current != frame["recipe_hash"]:
+            conn.execute(
+                "UPDATE frames SET recipe_hash = ? WHERE id = ?", (current, frame["id"])
+            )
+
+    # decisions: ratings, labels, tags
+
+    def set_rating(self, frame_id, stars):
+        """Give frame ``frame_id`` 0–5 stars."""
+        _check_id("frame", frame_id)
+        if isinstance(stars, bool) or not isinstance(stars, int) or not 0 <= stars <= 5:
+            raise ValueError(f"stars must be an int 0-5, got {stars!r}")
+        self._upsert_rating(frame_id, "stars", stars)
+
+    def set_label(self, frame_id, label):
+        """Give frame ``frame_id`` a colour label from :data:`LABELS`, or None."""
+        _check_id("frame", frame_id)
+        if label is not None and label not in LABELS:
+            raise ValueError(f"label must be None or one of {', '.join(LABELS)}; got {label!r}")
+        self._upsert_rating(frame_id, "label", label)
+
+    def _upsert_rating(self, frame_id, column, value):
+        with self._transaction() as conn:
+            self._require("frames", frame_id)
+            conn.execute(
+                f"INSERT INTO ratings (frame_id, {column}, updated_at) VALUES (?, ?, ?) "
+                f"ON CONFLICT(frame_id) DO UPDATE SET {column} = excluded.{column}, "
+                "updated_at = excluded.updated_at",
+                (frame_id, value, _now()),
+            )
+
+    def rating(self, frame_id):
+        """``{"stars", "label"}`` for frame ``frame_id`` (0 stars, no label if unset)."""
+        _check_id("frame", frame_id)
+        row = self._conn.execute(
+            "SELECT stars, label FROM ratings WHERE frame_id = ?", (frame_id,)
+        ).fetchone()
+        return {"stars": row["stars"], "label": row["label"]} if row else {"stars": 0, "label": None}
+
+    def add_tag(self, frame_id, name):
+        """Tag frame ``frame_id`` with ``name`` (tags match case-insensitively)."""
+        _check_id("frame", frame_id)
+        name = _check_name("tag", name)
+        with self._transaction() as conn:
+            self._require("frames", frame_id)
+            conn.execute("INSERT OR IGNORE INTO tags (name) VALUES (?)", (name,))
+            tag_id = conn.execute("SELECT id FROM tags WHERE name = ?", (name,)).fetchone()["id"]
+            conn.execute(
+                "INSERT OR IGNORE INTO frame_tags (frame_id, tag_id) VALUES (?, ?)",
+                (frame_id, tag_id),
+            )
+
+    def remove_tag(self, frame_id, name):
+        """Take tag ``name`` off frame ``frame_id`` (the tag itself stays)."""
+        _check_id("frame", frame_id)
+        name = _check_name("tag", name)
+        with self._transaction() as conn:
+            conn.execute(
+                "DELETE FROM frame_tags WHERE frame_id = ? AND tag_id = "
+                "(SELECT id FROM tags WHERE name = ?)",
+                (frame_id, name),
+            )
+
+    def tags(self, frame_id):
+        """Frame ``frame_id``'s tag names, sorted."""
+        _check_id("frame", frame_id)
+        rows = self._conn.execute(
+            "SELECT tags.name FROM frame_tags JOIN tags ON tags.id = frame_tags.tag_id "
+            "WHERE frame_tags.frame_id = ? ORDER BY tags.name COLLATE NOCASE",
+            (frame_id,),
+        )
+        return [row["name"] for row in rows]
+
+    def _require(self, table, row_id):
+        if self._conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (row_id,)).fetchone() is None:
+            raise ValueError(f"no {table[:-1]} with id {row_id}")
