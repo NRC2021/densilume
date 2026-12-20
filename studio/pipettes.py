@@ -1,0 +1,169 @@
+"""Pure pipette helpers: neutral points and black/white points (issue #80).
+
+GTK-free and headless-testable (stdlib + PIL + :mod:`studio.render`).
+Every function raises ValueError on a bad parameter and never mutates
+its inputs.
+
+Sampling happens WHERE THE OP ACTS: a neutral point is read from the
+source rendered through the recipe ops that come before ``neutral`` in
+``ops.CANONICAL_ORDER`` (defect repair, retouch strokes, …), and a
+black/white point from the source rendered through the ops before
+``levels`` (which includes the white balance and the film look). The
+raw source is only used when no op precedes the target op.
+
+A sample is the mean of a ``(2 * SAMPLE_RADIUS + 1)`` square box
+(clipped to the image) around the picked pixel, so one noisy grain
+does not decide the colour.
+
+Coordinates are normalised (decision D2 of the ``retouch`` op): ``fx``
+and ``fy`` are fractions of the width and height in 0..1; the pixel is
+``min(width - 1, int(fx * width))``.
+
+Issue: https://github.com/NRC2021/densilume/issues/80
+"""
+
+from PIL import Image, ImageStat
+
+from . import adjust
+from . import ops as oplib
+from .ops import levels as levels_op
+from .ops import neutral as neutral_op
+from .recipe import Recipe
+from .render import render
+
+#: Box half-size for a sample, in pixels of the sampled image.
+SAMPLE_RADIUS = 2
+
+#: The pipette kinds a page can arm.
+KINDS = ("neutral", "black", "white")
+
+#: Which op each pipette kind samples in front of.
+TARGET_OP = {"neutral": neutral_op.ID, "black": levels_op.ID, "white": levels_op.ID}
+
+
+def ops_before(recipe, op_id):
+    """How many of ``recipe``'s ops run before ``op_id`` (canonical order)."""
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"ops_before needs a Recipe, got {recipe!r}")
+    if op_id not in oplib.CANONICAL_ORDER:
+        raise ValueError(f"unknown op {op_id!r}")
+    limit = oplib.CANONICAL_ORDER.index(op_id)
+    return sum(
+        1 for op in recipe.ops if oplib.CANONICAL_ORDER.index(op["op"]) < limit
+    )
+
+
+def op_input(image, recipe, op_id):
+    """``image`` as ``op_id`` sees it: rendered through the ops before it.
+
+    Returns ``image`` itself when no op precedes ``op_id`` (the render
+    engine's ``upto=0`` contract); otherwise a NEW image.
+    """
+    return render(image, recipe, upto=ops_before(recipe, op_id))[0]
+
+
+def _fraction(value, name):
+    return adjust._number(value, name, 0.0, 1.0)
+
+
+def pixel_at(size, fx, fy):
+    """The ``(x, y)`` pixel a normalised point lands on in a ``size`` image."""
+    width, height = size
+    fx = _fraction(fx, "fx")
+    fy = _fraction(fy, "fy")
+    return (min(width - 1, int(fx * width)), min(height - 1, int(fy * height)))
+
+
+def sample_mean(image, fx, fy, radius=SAMPLE_RADIUS):
+    """Mean ``[r, g, b]`` floats of the box around the normalised point.
+
+    The box is ``2 * radius + 1`` pixels square, clipped to the image.
+    A single-band image reports its grey value on all three channels.
+    """
+    if not isinstance(image, Image.Image):
+        raise ValueError(f"sample_mean needs a PIL image, got {image!r}")
+    radius = adjust._integer(radius, "radius", 0, 64)
+    width, height = image.size
+    if width < 1 or height < 1:
+        raise ValueError("sample_mean needs a non-empty image")
+    x, y = pixel_at(image.size, fx, fy)
+    box = (
+        max(0, x - radius),
+        max(0, y - radius),
+        min(width, x + radius + 1),
+        min(height, y + radius + 1),
+    )
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    return [float(value) for value in ImageStat.Stat(rgb.crop(box)).mean[:3]]
+
+
+def sample_for(image, recipe, kind, fx, fy, radius=SAMPLE_RADIUS):
+    """The ``kind`` pipette's sample: :func:`sample_mean` of :func:`op_input`."""
+    if kind not in KINDS:
+        raise ValueError(f"pipette kind must be one of {', '.join(KINDS)}, got {kind!r}")
+    return sample_mean(op_input(image, recipe, TARGET_OP[kind]), fx, fy, radius)
+
+
+def neutral_point(fx, fy, rgb):
+    """One validated ``neutral.points`` entry ``{"x", "y", "rgb"}``."""
+    return neutral_op.validate(
+        {"points": [{"x": fx, "y": fy, "rgb": list(rgb)}]}
+    )["points"][0]
+
+
+def points_gains(points):
+    """The ``neutral`` gains for 1–4 point dicts: ``adjust.neutral_point_gains``."""
+    return list(adjust.neutral_point_gains([point["rgb"] for point in points]))
+
+
+def _picked_triple(triple, kind, level):
+    """``triple`` with its black (or white) point at ``level``, black < white."""
+    black, mid, white = triple
+    if kind == "black":
+        black = min(level, white - 1)
+    else:
+        white = max(level, black + 1)
+    return [int(black), float(mid), int(white)]
+
+
+def levels_with_pick(params, kind, rgb, single_band=False):
+    """NEW ``levels`` params with per-channel black or white set from ``rgb``.
+
+    ``params`` are the current ``levels`` params (``None`` = identity).
+    ``kind`` ``"black"`` sets each channel's black point to the rounded
+    sample, ``"white"`` its white point, so the picked colour renders to
+    0 (or 255) on every channel. Every channel gets an explicit
+    ``r``/``g``/``b`` override whose other two values are the channel's
+    current effective ones. Each channel keeps ``black < white``: a
+    black pick at or above the channel's white point stops one level
+    below it, a white pick at or below the black point one level above.
+
+    ``single_band=True`` is a grey ("L") file, where only the master
+    levels apply (the Levels card locks the per-channel rows away): the
+    pick moves the MASTER black (or white) point to the sample's mean
+    level and leaves no ``r``/``g``/``b`` override, which would hide the
+    master values. Overrides that all agree — the only ones a grey file
+    can render — are folded into the master first, so the pick starts
+    from what the file shows.
+    """
+    if kind not in ("black", "white"):
+        raise ValueError(f"levels pipette kind must be 'black' or 'white', got {kind!r}")
+    if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
+        raise ValueError(f"rgb must be 3 numbers, got {rgb!r}")
+    values = [adjust._number(value, "rgb", 0.0, 255.0) for value in rgb]
+    p = levels_op.validate(dict(params or {}))
+    master = [p["black"], p["mid"], p["white"]]
+    effective = [
+        p.get(key) if p.get(key) is not None else master
+        for key in levels_op.CHANNEL_PARAMS
+    ]
+    if single_band:
+        current = effective[0] if effective[0] == effective[1] == effective[2] else master
+        level = int(round(sum(values) / 3.0))
+        black, mid, white = _picked_triple(current, kind, level)
+        return levels_op.validate({"black": black, "mid": mid, "white": white})
+    result = dict(p)
+    for channel, key in enumerate(levels_op.CHANNEL_PARAMS):
+        level = int(round(values[channel]))
+        result[key] = _picked_triple(effective[channel], kind, level)
+    return levels_op.validate(result)

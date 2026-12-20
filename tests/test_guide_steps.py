@@ -9,11 +9,14 @@ Pure, headless tests for :data:`STEPS` and :class:`GuideState`:
   listed twice;
 - navigation: ``skip()`` and ``back()`` at both ends, ``done`` after
   the last step, and the ValueError contract;
-- the user-visible strings contain no banned words.
+- the user-visible strings contain no banned words;
+- issue #201: the grain step describes what its tool does (reducing
+  grain), never "add grain".
 
 No scanner, no GTK, no recipe.
 
-Issue: https://github.com/NRC2021/densilume/issues/104
+Issues: https://github.com/NRC2021/densilume/issues/104
+        https://github.com/NRC2021/densilume/issues/201
 
 Run from the repo root:
 
@@ -130,7 +133,12 @@ class StepModelTests(unittest.TestCase):
                 "negative": ("invert",),
                 "balance": ("neutral", "film_look"),
                 "tone": ("levels", "curves"),
-                "colour": ("color",),
+                # The real colour ops since issue #82 (was a placeholder),
+                # with Selective colour (issue #83) and Convert to black and
+                # white (issue #84) in canonical order.
+                "colour": (
+                    "color_balance", "selective_color", "to_grey", "saturation",
+                ),
                 "local_contrast": ("adaptive_contrast",),
                 "grain": ("grain",),
                 "sharpen": ("sharpen",),
@@ -148,6 +156,14 @@ class StepModelTests(unittest.TestCase):
         for step in STEPS:
             for text in (step.id, step.title, step.body):
                 self.assertIsNone(BANNED.search(text), text)
+
+    def test_grain_step_describes_reducing_grain(self):
+        """#201: the step focuses Grain reduction, so it must not say "add grain"."""
+        step = next(s for s in STEPS if s.id == "grain")
+        text = f"{step.title} {step.body}".lower()
+        self.assertNotIn("add grain", text)
+        self.assertIn("reduce grain", text)
+        self.assertEqual(step.op_ids, ("grain",))
 
 
 class GuideStateTests(unittest.TestCase):

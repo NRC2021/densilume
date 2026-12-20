@@ -436,11 +436,12 @@ class DensitometerViewTests(unittest.TestCase):
         self.assertEqual(self.page.canvas.get_tool(), "pan")
 
     def test_turning_pick_off_returns_to_pan(self):
+        previous = self.page.canvas.on_pick  # #163's pipette handler
         pick = self._toggle("Pick")
         pick.set_active(True)
         pick.set_active(False)
         self.assertEqual(self.page.canvas.get_tool(), "pan")
-        self.assertIsNone(self.page.canvas.on_pick)
+        self.assertEqual(self.page.canvas.on_pick, previous)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "GTK 4 / libadwaita not available")

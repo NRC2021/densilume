@@ -14,8 +14,9 @@ re-derived whenever it is needed. The core is four entry points:
 The rule the whole module serves (decision D9): **an archive is never
 written to**. :func:`export_raw_archive` refuses an output directory
 that already holds an archive, and a later re-edit writes BESIDE the
-archive — ``<archive>_renders/<stem>_edited.tiff`` plus that render's
-own sidecar — never inside it. Nothing here goes through
+archive — ``<archive>_renders/<stem>_edited.tiff`` plus a sidecar
+beside it naming the archived capture it was made from — never inside
+it. Nothing here goes through
 :func:`studio.edit_io.save_edit`: that rewrites the recipe's source
 path (which feeds ``recipe_hash`` and the render metadata) and writes
 into the source's folder.
@@ -371,8 +372,9 @@ def attach_to_edit_page(page) -> None:
 
     The hook serves decision D9: **an archive is never written to**. It
     renders the archived capture to ``<archive>_renders/<stem>_edited.tiff``
-    (then ``-2``, ``-3``, … — never an overwrite) plus that render's
-    own sidecar, all BESIDE the archive. Nothing goes through
+    (then ``-2``, ``-3``, … — never an overwrite) plus a sidecar beside
+    it whose ``source`` is the archived capture (issue #194), all BESIDE
+    the archive. Nothing goes through
     :func:`studio.edit_io.save_edit`, which writes into the source's
     folder — the archive itself.
 
@@ -466,11 +468,14 @@ def attach_to_edit_page(page) -> None:
                         "message": message,
                     }
                 render_name = str(out)
-                # The render's own sidecar, beside the render — the
-                # capture inside the archive is only ever read.
+                # The render's sidecar, beside the render — the
+                # capture inside the archive is only ever read. Its
+                # source is the archived capture the render was made
+                # from (issue #194): the provenance is kept, and the
+                # render opens in Edit as itself, not edited twice.
                 saved = Recipe(
                     ops=list(recipe.ops),
-                    source=recipes.source_from_file(render_name),
+                    source=recipes.source_from_file(str(capture)),
                     output=recipe.output,
                     app=recipe.app,
                 )
