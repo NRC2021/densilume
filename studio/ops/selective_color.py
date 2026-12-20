@@ -455,15 +455,19 @@ def mask_preview(image, params, ranges=None):
 def apply_pil(image, params):
     """The selective colour change on a NEW image; the input is untouched.
 
-    Identity and ``"L"`` input come back as an equal copy; other
-    non-RGB modes convert to ``"RGB"`` first. Raises ValueError on bad
-    params, before any pixel work.
+    ``"L"`` input, and ``"RGB"`` input at identity, come back as an
+    equal copy; other modes convert to ``"RGB"`` first, at identity too,
+    so the output mode never depends on the settings. Raises ValueError
+    on bad params, before any pixel work.
     """
     p = validate(params)
     names = [name for name in RANGES if _range_is_active(p, name)]
-    if not names or image.mode == "L":
+    if image.mode == "L":
         return image.copy()
     rgb = _rgb(image)
+    if not names:
+        # Identity: the same mode as an active render (RGBA comes back RGB).
+        return rgb.copy() if rgb is image else rgb
     return _selective(rgb, p, names)
 
 
