@@ -26,8 +26,9 @@ Layers (the scanner and installed tools are never involved):
    move (one ``on_pin_moved`` per drag) and clear; the White balance
    tool emits "changed" ONCE per add/move/remove; the Edit pane's
    pipettes make one undo step per pick; the Preview window's
-   ``Use as white balance`` keeps its one-point result and its markers
-   follow the selected exposure.
+   ``Use as white balance`` keeps its one-point result, its markers
+   follow the selected exposure, and choosing another canvas tool or
+   emptying the selection cancels a waiting pipette.
 
 The v1 golden itself is pinned by ``tests/test_exposure_golden.py``,
 which this issue leaves unchanged.
@@ -921,6 +922,43 @@ class PreviewWindowPipetteTests(_DisplayTestCase):
         out, _steps = apply_exposure_adjustments(crop, self.exposure())
         for x in (10, 30):
             assert_neutral(self, out.getpixel((x, 10)))
+
+
+    def test_choosing_another_tool_cancels_a_waiting_pipette(self):
+        """An armed Add Point never takes a later Pick Color click.
+
+        Before the fix the pipette stayed armed after the user chose
+        Draw, so a later Pick Color click added a neutral point and
+        replaced the exposure's white balance.
+        """
+        window = self.window
+        tool = window._adjust_panel.tools["neutral"]
+        tool.add_point_button.set_active(True)
+        window._tool_buttons["draw"].set_active(True)
+        self.assertIsNone(window._pipettes.armed)
+        self.assertFalse(tool.add_point_button.get_active())
+
+        window._tool_buttons["pick"].set_active(True)
+        window._canvas.on_pick(15.0, 15.0)  # a plain Pick Color click
+        self.assertIsNone(self.exposure().get("wb_gains"))
+        self.assertIsNone(self.exposure().get("wb_points"))
+        self.assertIsNotNone(window._picked)  # it read the pixel instead
+
+    def test_deselecting_the_exposure_cancels_a_waiting_pipette(self):
+        """With no exposure the panel is insensitive: the pipette disarms.
+
+        Before the fix the toggle could not be turned off and every
+        Pick Color click only said the pipette was still waiting.
+        """
+        window = self.window
+        tool = window._adjust_panel.tools["neutral"]
+        tool.add_point_button.set_active(True)
+        window._canvas.set_selected(None)
+        self.assertIsNone(window._pipettes.armed)
+        self.assertFalse(tool.add_point_button.get_active())
+
+        window._canvas.on_pick(5.0, 5.0)
+        self.assertIsNotNone(window._picked)
 
 
 if __name__ == "__main__":

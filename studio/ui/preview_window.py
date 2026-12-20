@@ -1326,6 +1326,10 @@ class PreviewWindow(Adw.Window):
                 return
             if button.get_active():
                 self._canvas.set_tool(tool)
+                if tool != "pick" and getattr(self, "_pipettes", None) is not None:
+                    # Issue #80: choosing another tool cancels a waiting
+                    # pipette, so a later Pick Color click only reads.
+                    self._pipettes.disarm()
                 self._syncing_tools = True
                 try:
                     for name, other in self._tool_buttons.items():
@@ -1859,6 +1863,8 @@ class PreviewWindow(Adw.Window):
         self._settings_group.set_sensitive(exposure is not None)
         self._recipe_toolbar.set_sensitive(exposure is not None)  # issue #75
         if exposure is None:
+            if getattr(self, "_pipettes", None) is not None:
+                self._pipettes.disarm()  # issue #80: nothing left to pick in
             self._settings_group.set_description(
                 "Select an exposure (or add one) to adjust its settings."
             )
