@@ -780,5 +780,94 @@ class SaveAfterScanTests(_WindowCase):
         self.assertEqual(md5(self.capture), self.scan_calls[0]["md5"])
 
 
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SaveKeepsWhatTheWindowNeverShowedTests(_WindowCase):
+    """#245 assumption 5 (River, 2026-12-21): never delete what wasn't shown.
+
+    The exposure was scanned with Sharpen only. A curve or per-channel
+    levels added to its settings file afterwards in the Edit pane were
+    never shown by this window, so Save Settings to Capture keeps them
+    and names them in the toast. A tool the window did show and that was
+    then reset is still dropped (issue #158).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.window = self.make_window(boxes=((0, 0, 200, 150),))
+        self.paste(self.window, SHARPEN_OP)
+        self.run_session(self.window)
+        self.capture = self.tmp / "roll_exposure01.tiff"
+
+    def edit_pane_adds(self, *extra):
+        """Write ``extra`` into the capture's sidecar, as the Edit pane would."""
+        from studio.ops import CANONICAL_ORDER
+
+        edited = recipe_module.load_sidecar(self.capture)["recipe"]
+        ops = sorted(
+            list(edited.ops) + [dict(op) for op in extra],
+            key=lambda op: CANONICAL_ORDER.index(op["op"]),
+        )
+        recipe_module.save_sidecar(
+            recipe_module.Recipe(ops=ops, source=edited.source, output=edited.output),
+            self.capture,
+        )
+
+    def saved_ops(self):
+        loaded = recipe_module.load_sidecar(self.capture)
+        self.assertEqual(loaded["status"], "loaded")
+        return {op["op"]: op for op in loaded["recipe"].ops}
+
+    def save(self):
+        toasts = []
+        with mock.patch.object(self.window, "_toast", toasts.append):
+            self.window._on_save_recipe(None)
+        return toasts
+
+    def kept_toast(self, tools):
+        return preview_window_module.SETTINGS_SAVED_KEPT.format(
+            name="roll_exposure01.tiff", tools=tools
+        )
+
+    def test_an_edit_pane_curve_is_kept_and_named(self):
+        self.edit_pane_adds(CURVES_OP)
+        toasts = self.save()
+        saved = self.saved_ops()
+        self.assertEqual(saved["curves"]["master"], CURVES_OP["master"])
+        self.assertEqual(saved["sharpen"]["amount"], SHARPEN_OP["amount"])
+        label = preview_window_module._dropped_tool_labels(
+            recipe_module.Recipe(ops=[CURVES_OP])
+        )
+        self.assertEqual(toasts, [self.kept_toast(", ".join(label))])
+        self.assertEqual(md5(self.capture), self.scan_calls[0]["md5"])
+
+    def test_edit_pane_channel_levels_are_kept_and_named(self):
+        self.edit_pane_adds(
+            {"op": "levels", "v": 1, "black": 0, "mid": 1.0, "white": 255,
+             "g": [20, 1.0, 230]}
+        )
+        toasts = self.save()
+        self.assertEqual(self.saved_ops()["levels"]["g"], [20, 1.0, 230])
+        self.assertEqual(
+            toasts,
+            [self.kept_toast(preview_window_module.PER_CHANNEL_LEVELS_LABEL)],
+        )
+
+    def test_a_curve_loaded_then_reset_in_the_window_is_dropped(self):
+        """Guard: a curve the window showed (via Load Settings) and that
+        was reset there stays reset (issue #158)."""
+        self.edit_pane_adds(CURVES_OP)
+        with mock.patch.object(self.window, "_toast"), mock.patch.object(
+            self.window, "_request_live_preview"
+        ):
+            self.window.apply_saved_settings(str(self.capture))
+            self.assertIn("curves", self.panel_ops(self.window))
+            self.window._adjust_panel.tools["curves"].preset_dropdown.set_selected(1)
+        self.assertNotIn("curves", self.panel_ops(self.window))
+        toasts = self.save()
+        self.assertNotIn("curves", self.saved_ops())
+        self.assertEqual(toasts, ["Settings saved beside roll_exposure01.tiff"])
+
+
 if __name__ == "__main__":
     unittest.main()

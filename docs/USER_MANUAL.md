@@ -759,17 +759,17 @@ The `Saved settings` row in the settings group holds the two buttons:
   that exposure has been scanned in this session; its subtitle reads
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
-  `Settings saved beside <name>`. When the settings already saved
-  beside that capture hold tools this window has no control for (for
-  example Retouch strokes painted in the `Edit` pane), those tools are
-  kept rather than overwritten, and the confirmation names them:
+  `Settings saved beside <name>`. The file holds what the
+  `Adjustments` panel shows, curves and per-channel levels included,
+  and the panel's version wins when both hold a tool. A tool this
+  window never showed for the exposure is never deleted: when the
+  settings already saved beside that capture hold one (for example a
+  curve, per-channel levels or Retouch strokes added in the `Edit`
+  pane after the scan), it is kept, and the confirmation names it:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
-  The file holds what the `Adjustments` panel shows, curves and
-  per-channel levels included. Every tool the panel has is saved
-  exactly as the panel shows it: a tool you reset or removed there (for
+  A tool the window did show and that you reset or removed there (for
   example a curve, or a channel set back to `Use master levels`) is
-  left out of the file even when the saved settings held it, and the
-  panel's version wins when both hold it. A failure toasts
+  left out of the file, even when the saved settings held it. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).

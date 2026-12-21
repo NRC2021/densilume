@@ -158,19 +158,13 @@ if GTK_AVAILABLE:
     import studio.ui.scan_page as scan_module
     from studio.settings import Settings
     from studio.ui.preview_window import PreviewWindow
-    from studio.ui.tools import TOOL_CLASSES
 
-    #: The ops the Adjustments panel has a tool for — the registry the
-    #: panel builds its tools from, so it answers like
-    #: ``AdjustmentPanel.has_tool`` without building a widget.
-    PANEL_TOOL_OPS = frozenset(tool.OP_ID for tool in TOOL_CLASSES)
+    #: What a window that showed a curve and the R/G/B levels has
+    #: recorded in ``exposure["shown_ops"]`` (#245 assumption 5).
+    SHOWN_ALL = frozenset({"curves", "r", "g", "b"})
 
-    def panel_has_tool(op_id):
-        return op_id in PANEL_TOOL_OPS
-
-    def no_levels_tool(op_id):
-        """A window WITHOUT a Levels tool: the per-channel keep path."""
-        return op_id != "levels" and op_id in PANEL_TOOL_OPS
+    #: A window that never showed a curve or per-channel levels.
+    SHOWN_NOTHING = frozenset()
 
 
 def write_capture(path) -> Path:
@@ -270,7 +264,7 @@ class LegacyOpSetTests(unittest.TestCase):
         )
         existing = recipe_module.Recipe(ops=[RETOUCH_OP, LEVELS_OP])
 
-        merged = preview_window_module._with_kept_ops(new, existing, panel_has_tool)
+        merged = preview_window_module._with_kept_ops(new, existing, SHOWN_ALL)
 
         # retouch comes over; the existing levels does NOT override the
         # exposure (which has none) — legacy ops come from the new recipe.
@@ -286,15 +280,15 @@ class LegacyOpSetTests(unittest.TestCase):
         existing = recipe_module.Recipe(ops=[LEVELS_OP])
         self.assertEqual(
             preview_window_module._with_kept_ops(
-                new, existing, panel_has_tool
+                new, existing, SHOWN_ALL
             ).to_dict(),
             new.to_dict(),
         )
 
-    def test_with_kept_ops_never_brings_back_a_tool_the_panel_has(self):
-        """Issue #158: a curve or R/G/B levels missing from the window
-        were removed there on purpose, so the old file's are dropped;
-        retouch strokes (no panel tool) are still kept."""
+    def test_with_kept_ops_never_brings_back_a_tool_the_window_showed(self):
+        """Issue #158: a curve or R/G/B levels the window showed and that
+        are missing from it were removed there on purpose, so the old
+        file's are dropped; retouch strokes (never shown) are still kept."""
         new = recipe_module.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}])
         existing = recipe_module.Recipe(
             ops=[
@@ -303,11 +297,41 @@ class LegacyOpSetTests(unittest.TestCase):
                 {"op": "curves", "v": 1, "master": [[0, 0], [128, 100], [255, 255]]},
             ]
         )
-        merged = preview_window_module._with_kept_ops(new, existing, panel_has_tool)
+        merged = preview_window_module._with_kept_ops(new, existing, SHOWN_ALL)
         self.assertEqual([op["op"] for op in merged.ops], ["retouch", "sharpen"])
         self.assertEqual(
-            preview_window_module._kept_labels(new, existing, panel_has_tool),
+            preview_window_module._kept_labels(new, existing, SHOWN_ALL),
             ["retouch"],
+        )
+
+    def test_with_kept_ops_keeps_a_tool_the_window_never_showed(self):
+        """#245 assumption 5 (River, 2026-12-21): an Edit-pane curve and
+        R/G/B levels the window never showed are kept, never deleted."""
+        new = recipe_module.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}])
+        curve = {"op": "curves", "v": 1, "master": [[0, 0], [128, 100], [255, 255]]}
+        existing = recipe_module.Recipe(
+            ops=[RETOUCH_OP, dict(LEVELS_OP, r=[40, 1.0, 200]), curve]
+        )
+        merged = preview_window_module._with_kept_ops(new, existing, SHOWN_NOTHING)
+        by_id = {op["op"]: op for op in merged.ops}
+        self.assertEqual(sorted(by_id), ["curves", "levels", "retouch", "sharpen"])
+        self.assertEqual(by_id["curves"]["master"], curve["master"])
+        self.assertEqual(by_id["levels"]["r"], [40, 1.0, 200])
+        self.assertEqual(
+            sorted(preview_window_module._kept_labels(new, existing, SHOWN_NOTHING)),
+            sorted(["retouch", "curves", preview_window_module.PER_CHANNEL_LEVELS_LABEL]),
+        )
+
+    def test_shown_keys_name_other_tools_and_channel_overrides(self):
+        rec = recipe_module.Recipe(
+            ops=[
+                dict(LEVELS_OP, g=[10, 1.0, 240]),
+                {"op": "curves", "v": 1, "master": [[0, 0], [255, 255]]},
+                {"op": "sharpen", "v": 1, "amount": 1.0},
+            ]
+        )
+        self.assertEqual(
+            preview_window_module._shown_keys(rec), {"curves", "g"}
         )
 
 
@@ -854,25 +878,25 @@ class PerChannelLevelsSeamTests(unittest.TestCase):
             [],
         )
 
-    def test_with_kept_ops_drops_overrides_when_the_panel_has_levels(self):
-        """Issue #158: the Levels tool holds the R/G/B values, so none is kept."""
+    def test_with_kept_ops_drops_overrides_the_window_showed(self):
+        """Issue #158: R/G/B values the window showed are not kept back."""
         new = recipe_module.Recipe(
             ops=[{"op": "levels", "v": 1, "black": 5, "mid": 1.0, "white": 250}]
         )
         existing = recipe_module.Recipe(ops=[LEVELS_RED_OP])
-        merged = preview_window_module._with_kept_ops(new, existing, panel_has_tool)
+        merged = preview_window_module._with_kept_ops(new, existing, SHOWN_ALL)
         self.assertEqual(merged.ops, new.ops)
         self.assertEqual(
-            preview_window_module._kept_labels(new, existing, panel_has_tool), []
+            preview_window_module._kept_labels(new, existing, SHOWN_ALL), []
         )
 
     def test_with_kept_ops_moves_overrides_onto_the_new_master(self):
-        """Without a Levels tool the saved R/G/B values would be kept."""
+        """R/G/B values the window never showed are kept (#245 assumption 5)."""
         new = recipe_module.Recipe(
             ops=[{"op": "levels", "v": 1, "black": 5, "mid": 1.0, "white": 250}]
         )
         existing = recipe_module.Recipe(ops=[LEVELS_RED_OP])
-        merged = preview_window_module._with_kept_ops(new, existing, no_levels_tool)
+        merged = preview_window_module._with_kept_ops(new, existing, SHOWN_NOTHING)
         self.assertEqual(len(merged.ops), 1)
         self.assertEqual(merged.ops[0]["black"], 5)   # master from the exposure
         self.assertEqual(merged.ops[0]["white"], 250)
@@ -880,10 +904,10 @@ class PerChannelLevelsSeamTests(unittest.TestCase):
         self.assertNotIn("r", new.ops[0])  # inputs never mutated
 
     def test_with_kept_ops_adds_a_master_identity_levels_for_overrides(self):
-        """Without a Levels tool: onto a master-identity ``levels`` op."""
+        """Never-shown R/G/B values go onto a master-identity ``levels`` op."""
         new = recipe_module.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}])
         existing = recipe_module.Recipe(ops=[LEVELS_RED_OP])
-        merged = preview_window_module._with_kept_ops(new, existing, no_levels_tool)
+        merged = preview_window_module._with_kept_ops(new, existing, SHOWN_NOTHING)
         self.assertEqual([op["op"] for op in merged.ops], ["levels", "sharpen"])
         levels_op = merged.ops[0]
         self.assertEqual(
@@ -924,12 +948,12 @@ class PerChannelLevelsWindowTests(_SidecarWindowCase):
         self.assertEqual(toasts, ["Settings loaded from saved.tiff"])
         self.assertEqual(capture.read_bytes(), before)
 
-    def test_save_replaces_the_saved_overrides_with_the_window_levels(self):
-        """Issue #158: the window's Levels tool holds the R/G/B values.
+    def test_save_keeps_saved_overrides_the_window_never_showed(self):
+        """#245 assumption 5 (River, 2026-12-21): the saved red is kept.
 
-        It used to keep the saved red values (issue #77, when an
-        exposure could not hold them); a window that shows no red
-        override now saves none, and the toast names nothing kept.
+        The window never showed a red override for this exposure (it
+        was set in the Edit pane), so Save Settings to Capture keeps it
+        on the window's master levels and names it in the toast.
         """
         capture = write_capture(self.tmp / "saved.tiff")
         recipe_module.save_sidecar(recipe_module.Recipe(ops=[LEVELS_RED_OP]), capture)
@@ -940,8 +964,16 @@ class PerChannelLevelsWindowTests(_SidecarWindowCase):
         saved = recipe_module.load(recipe_module.sidecar_path(capture)).ops
         self.assertEqual(len(saved), 1)
         self.assertEqual((saved[0]["black"], saved[0]["white"]), (5, 250))
-        self.assertIsNone(saved[0].get("r"))
-        self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
+        self.assertEqual(saved[0]["r"], LEVELS_RED_OP["r"])
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_SAVED_KEPT.format(
+                    name="saved.tiff",
+                    tools=preview_window_module.PER_CHANNEL_LEVELS_LABEL,
+                )
+            ],
+        )
 
     def test_overrides_drawn_in_the_window_are_saved(self):
         """Review fix: per-channel values in the panel reach the sidecar.
@@ -960,12 +992,12 @@ class PerChannelLevelsWindowTests(_SidecarWindowCase):
         self.assertEqual(saved[0]["black"], 10)
         self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
 
-    def test_panel_channels_replace_every_saved_channel(self):
-        """Issue #158: the panel's red wins and the saved green is dropped.
+    def test_panel_channels_win_and_never_shown_channels_are_kept(self):
+        """The panel's red wins; the saved green, never shown, is kept.
 
-        It used to fill the channels the window left on the master from
-        the saved file; the window holds every channel now, so a channel
-        on the master was set so on purpose.
+        #245 assumption 5 (River, 2026-12-21): Save Settings to Capture
+        never deletes what the window didn't show, so the green set in
+        the Edit pane stays, and the toast names it.
         """
         capture = write_capture(self.tmp / "saved.tiff")
         recipe_module.save_sidecar(
@@ -984,8 +1016,16 @@ class PerChannelLevelsWindowTests(_SidecarWindowCase):
 
         saved = recipe_module.load(recipe_module.sidecar_path(capture)).ops[0]
         self.assertEqual(saved["r"], [60, 1.0, 220])   # the panel's red wins
-        self.assertIsNone(saved.get("g"))              # the saved green goes
-        self.assertEqual(toasts, ["Settings saved beside saved.tiff"])
+        self.assertEqual(saved["g"], [5, 1.0, 250])    # the saved green stays
+        self.assertEqual(
+            toasts,
+            [
+                preview_window_module.SETTINGS_SAVED_KEPT.format(
+                    name="saved.tiff",
+                    tools=preview_window_module.PER_CHANNEL_LEVELS_LABEL,
+                )
+            ],
+        )
 
     def test_panel_override_keeps_the_exposure_to_the_master(self):
         window = self.make_window()

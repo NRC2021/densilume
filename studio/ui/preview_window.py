@@ -397,87 +397,117 @@ def _with_panel_ops(new_recipe, panel_recipe):
     return recipe.with_extra_ops(new_recipe, recipe.exposure_extra_ops(panel_recipe))
 
 
-def _kept_from_existing(new_recipe, existing_recipe, has_tool):
-    """``existing_recipe``'s ops the window has no tool for, in order.
+def _shown_keys(shown_recipe):
+    """What ``shown_recipe`` holds beyond the six exposure settings.
 
-    ``has_tool(op_id)`` is the Adjustments panel's own answer
-    (``AdjustmentPanel.has_tool``). An op whose tool the panel has is
-    never kept: the window holds that tool's whole state since issue
-    #158, so a tool missing from ``new_recipe`` was removed on purpose
-    (e.g. a curve reset after the scan wrote it to the sidecar). An op
-    id ``new_recipe`` already holds (a passthrough op shown in the
-    panel) wins over the saved one, so it is not kept either.
+    The op ids of its other tools (a curve, say) plus the per-channel
+    levels keys (``"r"``, ``"g"``, ``"b"``) its ``levels`` op overrides.
+    The Preview window records these per exposure in
+    ``exposure["shown_ops"]`` (see :func:`_note_shown`), so Save
+    Settings to Capture can tell a tool the window removed from one it
+    never showed (issue #158, assumption 5).
+    """
+    keys = {
+        op["op"] for op in shown_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS
+    }
+    keys.update(_panel_overrides(shown_recipe))
+    return keys
+
+
+def _note_shown(exposure, shown_recipe):
+    """Add ``shown_recipe``'s tools to the exposure's ``shown_ops`` record.
+
+    A NEW sorted list each time, never changed in place, so a Test Scan
+    snapshot (a shallow copy of the exposure) never sees a later edit.
+    """
+    shown = set(exposure.get("shown_ops") or ()) | _shown_keys(shown_recipe)
+    exposure["shown_ops"] = sorted(shown)
+
+
+def _kept_from_existing(new_recipe, existing_recipe, shown):
+    """``existing_recipe``'s ops the window never showed, in order.
+
+    ``shown`` holds the op ids this window has shown for the exposure
+    (``exposure["shown_ops"]``). An op the window showed and that is
+    missing from ``new_recipe`` was removed there on purpose (e.g. a
+    curve reset after the scan wrote it to the sidecar), so it is not
+    kept (issue #158). An op the window never showed, such as a curve
+    drawn in the Edit pane or retouch strokes, is kept: Save Settings
+    to Capture never deletes what the window didn't show (River's
+    decision on #245's assumption 5, 2026-12-21). An op id
+    ``new_recipe`` already holds wins over the saved one, so it is not
+    kept either.
     """
     present = {op["op"] for op in new_recipe.ops}
     return [
         op
         for op in existing_recipe.ops
         if op["op"] not in LEGACY_EXPOSURE_OPS
-        and not has_tool(op["op"])
+        and op["op"] not in shown
         and op["op"] not in present
     ]
 
 
-def _overrides_to_keep(new_recipe, existing_recipe, has_tool):
-    """The saved per-channel overrides to keep: only without a Levels tool.
+def _overrides_to_keep(new_recipe, existing_recipe, shown):
+    """The saved per-channel overrides the window never showed.
 
-    The panel's Levels tool shows and edits the R/G/B values (issue #77)
-    and the window keeps them since issue #158, so with that tool none
-    is kept: a channel the window leaves on the master was set so on
-    purpose. Without it, the saved overrides are kept for the channels
-    ``new_recipe`` leaves unset.
+    A channel key (``"r"``, ``"g"``, ``"b"``) in ``shown`` was shown by
+    the window's Levels tool, so one ``new_recipe`` leaves on the master
+    was set so on purpose and is not kept (issue #158). A saved
+    override the window never showed (set in the Edit pane) is kept for
+    each channel ``new_recipe`` leaves unset.
     """
-    if has_tool(levels_op.ID):
-        return {}
     current = _panel_overrides(new_recipe)
     return {
         key: value
         for key, value in _panel_overrides(existing_recipe).items()
-        if key not in current
+        if key not in current and key not in shown
     }
 
 
-def _kept_labels(new_recipe, existing_recipe, has_tool):
+def _kept_labels(new_recipe, existing_recipe, shown):
     """How the save toast names what is kept from the existing sidecar."""
     labels = _dropped_tool_labels(
         recipe.Recipe(
-            ops=_kept_from_existing(new_recipe, existing_recipe, has_tool)
+            ops=_kept_from_existing(new_recipe, existing_recipe, shown)
         )
     )
-    if _overrides_to_keep(new_recipe, existing_recipe, has_tool):
+    if _overrides_to_keep(new_recipe, existing_recipe, shown):
         labels.append(PER_CHANNEL_LEVELS_LABEL)
     return labels
 
 
-def _with_kept_ops(new_recipe, existing_recipe, has_tool):
-    """A NEW Recipe: ``new_recipe`` plus the saved ops the window has no tool for.
+def _with_kept_ops(new_recipe, existing_recipe, shown):
+    """A NEW Recipe: ``new_recipe`` plus the saved ops the window never showed.
 
     ``new_recipe`` is what the window shows (the exposure's settings plus
     the panel's other tools); ``existing_recipe`` is the sidecar about to
-    be replaced. The ops whose tool the Adjustments panel lacks
-    (``has_tool``, e.g. Edit-pane retouch strokes) are carried over in
-    :data:`studio.ops.CANONICAL_ORDER`, so Save Settings to Capture never
-    drops them (issue #141). Every tool the panel has comes from
-    ``new_recipe`` alone, so one the window removed stays removed
-    (issue #158). Source and app come from ``new_recipe``; an op id
-    ``new_recipe`` already holds is not duplicated (the new one wins).
-    The ``output`` block (e.g. an Edit-pane depth choice) comes from
-    ``existing_recipe``: this window has no output controls, so it has
-    nothing to replace it with (issue #144).
+    be replaced; ``shown`` is what the window has shown for the exposure
+    (:func:`_shown_keys`, recorded in ``exposure["shown_ops"]``). The
+    ops the window never showed (e.g. an Edit-pane curve or retouch
+    strokes) are carried over in :data:`studio.ops.CANONICAL_ORDER`, so
+    Save Settings to Capture never drops them (issue #141; #245
+    assumption 5). A tool the window showed comes from ``new_recipe``
+    alone, so one the window removed stays removed (issue #158). Source
+    and app come from ``new_recipe``; an op id ``new_recipe`` already
+    holds is not duplicated (the new one wins). The ``output`` block
+    (e.g. an Edit-pane depth choice) comes from ``existing_recipe``:
+    this window has no output controls, so it has nothing to replace it
+    with (issue #144).
 
-    Per-channel levels overrides (issue #77) follow the same rule: with
-    a Levels tool none is kept. Without one they would go onto
+    Per-channel levels overrides (issue #77) follow the same rule: a
+    channel the window never showed keeps its saved values, on
     ``new_recipe``'s ``levels`` op (whose master values come from the
-    exposure), or onto a master-identity ``levels`` op when it has none,
+    exposure), or on a master-identity ``levels`` op when it has none,
     for each channel ``new_recipe`` leaves unset.
     """
     ops_list = _with_overrides(
         new_recipe.ops,
-        _overrides_to_keep(new_recipe, existing_recipe, has_tool),
+        _overrides_to_keep(new_recipe, existing_recipe, shown),
         fill_only=True,
     )
     merged = _sorted_recipe(
-        ops_list + _kept_from_existing(new_recipe, existing_recipe, has_tool),
+        ops_list + _kept_from_existing(new_recipe, existing_recipe, shown),
         new_recipe,
     )
     return recipe.Recipe(
@@ -1894,6 +1924,8 @@ class PreviewWindow(Adw.Window):
             # curve or per-channel levels survive a reselection, a box
             # nudge or the end of a scan (issue #158).
             self._adjust_panel.set_recipe(recipe.exposure_full_recipe(exposure))
+            # What the panel now shows counts as shown (#245 assumption 5).
+            _note_shown(exposure, recipe.Recipe(ops=list(exposure.get("extra_ops") or ())))
         except ValueError as exc:
             self.set_status(f"These adjustment settings are invalid: {exc}")
             self._adjust_panel.set_recipe(recipe.Recipe())
@@ -2007,12 +2039,13 @@ class PreviewWindow(Adw.Window):
 
         The file holds what the window shows: the exposure's settings and
         every other tool drawn in the Adjustments panel (e.g. a curve),
-        plus the ops in the capture's existing sidecar this window has no
-        control for (e.g. Edit-pane retouch strokes) unless the panel
-        holds the same tool. A tool the panel has is never brought back
-        from the old file, so a curve or per-channel levels reset after
-        the scan stay reset (issue #158). The toast names the kept tools
-        (issue #141).
+        plus the ops in the capture's existing sidecar this window never
+        showed for the exposure (e.g. an Edit-pane curve, per-channel
+        levels or retouch strokes). A tool the window showed is never
+        brought back from the old file, so a curve or per-channel levels
+        reset after the scan stay reset (issue #158), but nothing the
+        window didn't show is deleted (#245 assumption 5). The toast
+        names the kept tools (issue #141).
         """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
@@ -2028,9 +2061,9 @@ class PreviewWindow(Adw.Window):
             rec = _with_panel_ops(rec, self._adjust_panel.get_recipe())
             existing = _existing_sidecar_recipe(capture)
             if existing is not None:
-                has_tool = self._adjust_panel.has_tool
-                kept = _kept_labels(rec, existing, has_tool)
-                rec = _with_kept_ops(rec, existing, has_tool)
+                shown = set(exposure.get("shown_ops") or ()) | _shown_keys(rec)
+                kept = _kept_labels(rec, existing, shown)
+                rec = _with_kept_ops(rec, existing, shown)
             _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
             backup = kept_as.name if kept_as is not None else None
         except (OSError, ValueError) as exc:
@@ -2094,6 +2127,7 @@ class PreviewWindow(Adw.Window):
             extra_ops = []
         exposure.update(values)
         exposure["extra_ops"] = extra_ops
+        _note_shown(exposure, recipe.Recipe(ops=list(extra_ops)))
         self._update_exposure_settings()
         if loaded["status"] == "loaded":
             dropped = _dropped_tool_labels(
@@ -2135,6 +2169,7 @@ class PreviewWindow(Adw.Window):
             recipe.exposure_settings_from_recipe(_legacy_exposure_recipe(panel_recipe))
         )
         exposure["extra_ops"] = recipe.exposure_extra_ops(panel_recipe)
+        _note_shown(exposure, panel_recipe)
         self._request_live_preview()
 
     def _on_toolbar_set_recipe(self, new_recipe):
