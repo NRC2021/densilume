@@ -404,6 +404,8 @@ class PreviewCanvas(Gtk.Widget):
         self._zoom = 1.0
         self._pan = (0.0, 0.0)
         self._fit_pending = False
+        #: Called with the new zoom whenever it changes (issue #98).
+        self._zoom_listeners = []
         self._cursor = (FALLBACK_WIDTH / 2.0, FALLBACK_HEIGHT / 2.0)
 
         self.exposures = []
@@ -511,7 +513,12 @@ class PreviewCanvas(Gtk.Widget):
             # First draw after a new preview: fit now that the
             # allocation exists (queued draws arrive immediately).
             self._fit_pending = False
+            before = self._zoom
             self._fit_now(width, height)
+            if self._zoom == before:
+                # The fit landed on the same zoom: still tell listeners,
+                # since get_zoom() said None until now (issue #98).
+                self._zoom_changed(None)
 
         zoom = self._zoom
         pan = self._pan
@@ -894,6 +901,29 @@ class PreviewCanvas(Gtk.Widget):
 
     # --- zoom / pan ------------------------------------------------------
 
+    def get_zoom(self):
+        """Widget pixels per preview pixel (1.0 = pixel size).
+
+        None while a new preview waits for its first fit: the zoom it
+        will have is not known until the canvas is drawn.
+        """
+        if self._fit_pending:
+            return None
+        return self._zoom
+
+    def add_zoom_listener(self, fn):
+        """Call ``fn(zoom)`` after every zoom change (issue #98).
+
+        It may run while the canvas draws (a pending fit), so a listener
+        should only schedule work, never redraw synchronously.
+        """
+        self._zoom_listeners.append(fn)
+
+    def _zoom_changed(self, before):
+        if self._zoom != before:
+            for fn in list(self._zoom_listeners):
+                fn(self._zoom)
+
     def zoom_in(self):
         self._zoom_by(ZOOM_STEP)
 
@@ -901,16 +931,20 @@ class PreviewCanvas(Gtk.Widget):
         self._zoom_by(1.0 / ZOOM_STEP)
 
     def _zoom_by(self, factor):
+        before = self._zoom
         center = self._widget_center()
         self._zoom, self._pan = zoom_at_cursor(self._zoom, self._pan, center, factor)
+        self._zoom_changed(before)
         self.queue_draw()
 
     def zoom_100(self):
         """Reset to 1:1 pixels, keeping the widget center's image point."""
+        before = self._zoom
         center = self._widget_center()
         self._zoom, self._pan = zoom_at_cursor(
             self._zoom, self._pan, center, 1.0 / self._zoom
         )
+        self._zoom_changed(before)
         self.queue_draw()
 
     def zoom_fit(self):
@@ -928,6 +962,7 @@ class PreviewCanvas(Gtk.Widget):
         if px_w <= 0 or px_h <= 0:
             return
         zoom = min(width / float(px_w), height / float(px_h))
+        before = self._zoom
         # Fit is only capped at MAX_ZOOM: the whole preview must fit,
         # even a 3815-px-tall TPU scan in a small widget (issue #55).
         self._zoom = min(zoom, MAX_ZOOM)
@@ -935,6 +970,7 @@ class PreviewCanvas(Gtk.Widget):
             (width - px_w * self._zoom) / 2.0,
             (height - px_h * self._zoom) / 2.0,
         )
+        self._zoom_changed(before)
 
     def zoom_to_exposure(self, index):
         """Zoom/pan so exposure ``index`` fills the widget with margin."""
@@ -946,7 +982,9 @@ class PreviewCanvas(Gtk.Widget):
         width = self.get_width() or FALLBACK_WIDTH
         height = self.get_height() or FALLBACK_HEIGHT
         zoom = min(width / (box_w * 1.15), height / (box_h * 1.15))
+        before = self._zoom
         self._zoom = min(max(zoom, MIN_ZOOM), MAX_ZOOM)
+        self._zoom_changed(before)
         center_x, center_y = (x0 + x1) / 2.0, (y0 + y1) / 2.0
         self._pan = (
             width / 2.0 - center_x * self._zoom,
@@ -978,9 +1016,11 @@ class PreviewCanvas(Gtk.Widget):
         if not self._preview_px_size:
             return False
         factor = ZOOM_STEP ** (-float(dy))
+        before = self._zoom
         self._zoom, self._pan = zoom_at_cursor(
             self._zoom, self._pan, self._cursor, factor
         )
+        self._zoom_changed(before)
         self.queue_draw()
         return True
 

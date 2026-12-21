@@ -31,6 +31,7 @@ Run from the repo root:
 """
 
 import importlib
+import json
 import threading
 import traceback
 from pathlib import Path
@@ -89,6 +90,15 @@ ZOOM_OUT_TOOLTIP = "Zoom out"
 VIEW_AFTER_TOOLTIP = "Show the file with its adjustments"
 VIEW_BEFORE_TOOLTIP = "Show the file without adjustments"
 OPEN_FAILED_TEXT = "Could not open {file}: {message}"
+
+# --- the full-resolution view at pixel size (issue #98) -----------------
+
+#: At this zoom or closer, the After view is rendered from the whole
+#: file instead of the reduced live-preview copy (River, 2026-12-21).
+FULL_RES_MIN_ZOOM = 1.0
+FULL_RES_RENDERING_TEXT = "Rendering at full resolution…"
+FULL_RES_SHOWN_TEXT = "Full resolution"
+FULL_RES_FAILED_TEXT = "Full-resolution view failed: {message}"
 NO_PRESETS_TEXT = "No presets saved yet"
 NO_FILE_TEXT = "No file is open in the Edit pane"
 BATCH_DIALOG_HEADING = "Apply Preset to All Files…"
@@ -112,6 +122,17 @@ _DEFAULT_DPI = (300.0, 300.0)
 #: Delay after the last settings change before the history push and the
 #: live render (the issue #73 debounce).
 EDIT_DEBOUNCE_MS = 120
+
+
+def _render_full(image, recipe):
+    """The whole file through ``recipe`` at full resolution (issue #98).
+
+    Looked up at call time, like the live preview's ``render_proxy``, so
+    tests can patch ``studio.render.render``.
+    """
+    from .. import render
+
+    return render.render(image, recipe)[0]
 
 
 def _set_accessible_label(widget, label):
@@ -183,6 +204,25 @@ class EditPage(Gtk.Box):
         self._canvas.set_tool("pan")  # never add exposures (this pane edits files)
         self._live = LivePreviewController(
             self._on_live_result, self._on_live_error, debounce_ms=0
+        )
+        # Issue #98: at pixel size the After view is the whole file
+        # rendered at full resolution, on a worker thread.
+        self._full_live = LivePreviewController(
+            self._on_full_result,
+            self._on_full_error,
+            render_fn=_render_full,
+            debounce_ms=0,
+        )
+        #: (key, texture) of the last full-resolution render, and the key
+        #: of the one in flight. A key is (path, recipe JSON, Show
+        #: clipping), so a cached render is reused only for the same view.
+        self._full_shown = None
+        self._full_pending = None
+        #: The last live-preview (proxy) texture and its box, so zooming
+        #: back out can put it back without a new render.
+        self._proxy_overlay = None
+        self._canvas.add_zoom_listener(
+            lambda _zoom: GLib.idle_add(self._on_zoom_changed)
         )
         self._panel = AdjustmentPanel()
         self._panel.connect("changed", self._on_panel_changed)
@@ -275,6 +315,11 @@ class EditPage(Gtk.Box):
             toolbar.append(button)
             self._view_buttons[mode] = button
         self._view_buttons["after"].set_active(True)
+
+        self._full_res_label = Gtk.Label(label="")
+        self._full_res_label.add_css_class("dim-label")
+        self._full_res_label.set_visible(False)
+        toolbar.append(self._full_res_label)
 
         self._canvas_toolbar = toolbar
         column.append(toolbar)
@@ -482,6 +527,7 @@ class EditPage(Gtk.Box):
                 # previous file while this one loads (issue #203).
                 self._live.cancel()
                 self._canvas.clear_preview()
+                self._proxy_overlay = None
                 self._panel.set_source_image(None)
                 self._panel.set_single_band(False)
                 self._start_load(path)
@@ -705,20 +751,105 @@ class EditPage(Gtk.Box):
         doc = self._current_doc()
         if doc is None or doc["base"] is None:
             self._live.cancel()
+            self._proxy_overlay = None
             self._canvas.clear_overlay()
+            self._update_full_view()
             return
         self._live.request(doc["base"], self._get_panel_recipe())
+        self._update_full_view()
 
     def _on_live_result(self, image):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
+            self._proxy_overlay = None
             self._canvas.clear_overlay()
             return
         width, height = doc["base"].size
         shown = self._panel.decorate_live_result(image)
-        self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
+        self._proxy_overlay = (pil_to_texture(shown), (0, 0, width, height))
+        if not self._full_view_current():
+            self._canvas.set_overlay(*self._proxy_overlay)
+
+    # --- the full-resolution view at pixel size (issue #98) ---------------
+
+    def _full_view_key(self):
+        """``(path, recipe JSON, Show clipping)`` when the full view applies now, else None.
+
+        It applies at :data:`FULL_RES_MIN_ZOOM` or closer, for a file
+        larger than the live-preview copy, with at least one op set.
+        """
+        doc = self._current_doc()
+        if doc is None or doc["base"] is None:
+            return None
+        zoom = self._canvas.get_zoom()
+        if zoom is None or zoom < FULL_RES_MIN_ZOOM:
+            return None
+        from .. import render
+
+        if max(doc["base"].size) <= render.PROXY_MAX_EDGE:
+            return None
+        recipe = self._get_panel_recipe()
+        if not recipe.ops:
+            return None
+        return (
+            self._current,
+            json.dumps(recipe.to_dict(), sort_keys=True),
+            self._panel.show_clipping(),
+        )
+
+    def _full_view_current(self):
+        """True when the overlay shows a full render of what the pane shows now."""
+        key = self._full_view_key()
+        return key is not None and self._full_shown is not None and self._full_shown[0] == key
+
+    def _update_full_view(self):
+        """Start, reuse or drop the full-resolution render for the current view."""
+        key = self._full_view_key()
+        if key is None:
+            self._full_live.cancel()
+            self._full_pending = None
+            self._full_res_label.set_visible(False)
+            if self._proxy_overlay is not None:
+                self._canvas.set_overlay(*self._proxy_overlay)
+            return
+        if self._full_shown is not None and self._full_shown[0] == key:
+            width, height = self._current_doc()["base"].size
+            self._canvas.set_overlay(self._full_shown[1], (0, 0, width, height))
+            self._set_full_label(FULL_RES_SHOWN_TEXT)
+            return
+        if self._full_pending == key:
+            return
+        self._full_pending = key
+        self._set_full_label(FULL_RES_RENDERING_TEXT)
+        self._full_live.request(self._current_doc()["base"], self._get_panel_recipe())
+
+    def _set_full_label(self, text):
+        self._full_res_label.set_label(text)
+        self._full_res_label.set_visible(True)
+
+    def _on_zoom_changed(self):
+        self._update_full_view()
+        return False
+
+    def _on_full_result(self, image):
+        key, self._full_pending = self._full_pending, None
+        doc = self._current_doc()
+        if image is None or key is None or doc is None or doc["base"] is None:
+            return
+        shown = self._panel.decorate_live_result(image)
+        self._full_shown = (key, pil_to_texture(shown))
+        if self._full_view_key() == key:
+            width, height = doc["base"].size
+            self._canvas.set_overlay(self._full_shown[1], (0, 0, width, height))
+            self._set_full_label(FULL_RES_SHOWN_TEXT)
+
+    def _on_full_error(self, message):
+        self._full_pending = None
+        self._full_res_label.set_visible(False)
+        self._set_status(FULL_RES_FAILED_TEXT.format(message=message))
 
     def _on_live_error(self, message):
+        self._proxy_overlay = None
         self._canvas.clear_overlay()
         self._set_status(LIVE_PREVIEW_FAILED.format(message=message))
 
@@ -763,6 +894,7 @@ class EditPage(Gtk.Box):
             # never showing another file's picture (issue #203).
             self._live.cancel()
             self._canvas.clear_preview()
+            self._proxy_overlay = None
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
@@ -776,6 +908,9 @@ class EditPage(Gtk.Box):
         base = doc["base"]
         if base is None:
             return
+        # set_preview clears the overlay; never put the previous file's
+        # adjusted copy back over this one (issue #203).
+        self._proxy_overlay = None
         self._canvas.set_preview(pil_to_texture(base), base.size, doc["dpi"])
         self._canvas.set_compare_mode(self._active_view_mode())
         # The Levels/Curves histograms show this file; a grey file locks

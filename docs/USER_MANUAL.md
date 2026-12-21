@@ -570,8 +570,39 @@ unaffected.
   400). The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
   after stocks, not measured manufacturer curves.
-- `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
-  sharpening, 0–10. Over-sharpening creates halos.
+- `Sharpen` (`Unsharp-mask amount (0 = off)`; tooltip `Sharpening
+  amount, 0 to 10`) — classic unsharp-mask sharpening, 0–10.
+  Over-sharpening creates halos. Below it:
+  - `Sharpen preset` (`Sets the amount, radius, threshold and
+    brightness-only`) — `Custom`, `Scan default` (amount 0.8, radius
+    1.0, threshold 3: light sharpening for the scan itself), `Print`
+    (1.5, 2.0, 2: stronger, for printing) or `Web` (0.6, 0.5, 2:
+    fine, for a smaller copy), all brightness-only. Its tooltip reads
+    `Scan default: light sharpening for the scan itself. Print:
+    stronger, for printing. Web: fine, for a smaller copy`. Choosing
+    one sets the rows below; changing a row afterwards shows `Custom`.
+  - `Sharpen radius` (`Edge width in pixels of the full-resolution
+    file`, 0.1–100, default 2.0; tooltip `How wide the sharpened edges
+    are, 0.1 to 100 pixels`).
+  - `Sharpen threshold` (`Smallest contrast that gets sharpened (0 =
+    all)`, 0–255, default 3; tooltip `Edges with less contrast than
+    this, 0 to 255, are left alone`). A higher threshold leaves film
+    grain and fine noise alone.
+  - `Brightness only` (`Sharpens brightness and leaves colour alone,
+    so edges get no colour fringes`; tooltip `On: sharpen brightness
+    only. Off: sharpen red, green and blue separately`). It sharpens
+    the picture's brightness and adds the same change to red, green
+    and blue, so colours stay as they were. The one exception: where
+    a strong setting pushes a light, saturated colour (or a dark one)
+    past white (or black), the clipped pixels shift colour slightly.
+    In the Edit pane a new edit starts with it on; settings saved
+    before this version open with it off, so they look exactly as
+    they did.
+
+  The radius, threshold and brightness-only rows grey out while the
+  amount is 0. With sharpening on, a note reads `Judge sharpening at
+  pixel size: the fitted view shows a reduced copy, where the same
+  radius looks wider.`
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
   filter, 0–7. It softens fine detail along with the grain.
 - `Smart Heal` — software dust & scratch detection and repair, with
@@ -622,6 +653,22 @@ capture for any channel the window leaves on `Use master levels`
 (naming them in its `kept from the existing settings` list). Set
 per-channel levels in the Edit pane after scanning, or save them from
 the Preview window and finish in the Edit pane.
+
+**Sharpening detail and scanning — a limitation of this build.** An
+exposure stores the sharpening amount only. In the Preview window new
+sharpening starts with `Brightness only` off, as scans from this window
+sharpen every channel. A `Sharpen radius`, `Sharpen threshold` or
+`Brightness only` setting other than 2.0, 3 and off shows in the live
+preview, but `Test Scan` and `Scan Selected Exposures…` sharpen with
+the amount only, at radius 2.0 and threshold 3 on every channel, and
+the setting is cleared when you select another exposure. `Load
+Settings from Capture…` names it as `sharpen radius, threshold and
+brightness-only` in its `not applied in this window` list. `Save
+Settings to Capture` saves it (naming it in its `saved but not applied
+to scans from this window` list) and keeps one already saved beside
+the capture when the window sets none (naming it in its `kept from the
+existing settings` list). Set the sharpening detail in the Edit pane,
+where it is saved with the file and rendered into the saved copy.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -1167,6 +1214,16 @@ buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the
 zoom. Each open file keeps its own settings while the app runs —
 switching files never loses unsaved work.
+
+The fitted view shows a reduced copy (at most 1200 pixels on the long
+edge), which keeps the live preview quick. At pixel size or closer, a
+file larger than that copy is rendered whole at full resolution in the
+background: the toolbar shows `Rendering at full resolution…` and then
+`Full resolution`, and `Before`/`After` compare the real pixels — the
+place to judge sharpening, grain and noise. Going back to pixel size
+with the same settings reuses that render. If it cannot be made, the
+status line says `Full-resolution view failed: …` and the reduced copy
+stays on screen.
 
 `Save Edited Copy` writes **two new files** and leaves the original
 byte-for-byte untouched:

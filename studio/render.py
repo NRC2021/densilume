@@ -89,7 +89,12 @@ def render(image, recipe, upto=None):
     return current, steps
 
 
-def render_proxy(image, recipe, max_edge=1200):
+#: The long edge of a live-preview proxy (issue #73). The Edit pane renders
+#: the full file instead when it is shown at pixel size (issue #98).
+PROXY_MAX_EDGE = 1200
+
+
+def render_proxy(image, recipe, max_edge=PROXY_MAX_EDGE):
     """Render a live-preview image bounded to ``max_edge`` pixels.
 
     The image is only reduced, never enlarged. Reduction happens on a new

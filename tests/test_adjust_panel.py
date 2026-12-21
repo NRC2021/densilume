@@ -179,8 +179,10 @@ class AdjustmentPanelTests(_DisplayTestCase):
 
         tools["sharpen"].row.set_value(2.5)
         self.assertEqual(len(self.changes), 1)
+        # A new edit in this panel sharpens brightness only (issue #98).
         self.assertIn(
-            {"op": "sharpen", "v": 1, "amount": 2.5}, self.panel.get_recipe().ops
+            {"op": "sharpen", "v": 1, "amount": 2.5, "mode": "luminance"},
+            self.panel.get_recipe().ops,
         )
 
         tools["grain"].row.set_value(3)
