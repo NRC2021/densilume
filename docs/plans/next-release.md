@@ -60,7 +60,7 @@ Since 2026-12-16:
 - **22 issues were filed:**
   - three housekeeping issues, one per review run: #281, #282 and #303 (Step 1);
   - 19 follow-ups from the reviews: #283–#290, #295–#300, #304, #305 and #313–#315
-    (Step 2).
+    (Step 2, except #314, which follows the archive work in Step 4).
 - Luz now lands the approved pull requests in **runs**, each rehearsed together on its own
   branch first (Step 1).
 - On 2026-12-21 River grew Gate G from 26 to 35 issues, and decided that a new tool that
@@ -120,9 +120,9 @@ of truth.
 | 0 | Decisions, no code | 2 (#172, #250), plus #110's licence audit (PR #301, approved) |
 | 1 | Land the work already in flight, in three runs | 16 (6 done: #165, #173, #176, #183, #246 and #248), plus the 3 housekeeping issues, one per run |
 | 1b | Land the 2026-12-10 bug-hunt fixes | 26 bugs (19 done), plus 2 task-board issues (both closed) |
-| 2 | Follow-up bugs | 23 (4 from before, 19 from the reviews) |
+| 2 | Follow-up bugs | 22 (4 from before, 18 from the reviews) |
 | 3 | In-house negative conversion: the parts with no screen | 4 |
-| 4 | The remaining tools and engine work with no screen | 6 |
+| 4 | The remaining tools and engine work with no screen | 7 (6 features and the #314 follow-up) |
 | 5 | GUI redesign: four workspaces, a Jobs drawer and shareable themes | 27 |
 | 5b | Features built straight into their workspace | 11 |
 | 6 | Release wrap-up | 1 (#70), plus the release itself |
@@ -269,7 +269,7 @@ The housekeeping issues in Step 1 add them back, one batch at a time.
 **The task board.** PR #186 merged on 2026-12-19 and closed #185. #189 was closed on
 2026-12-15 as its duplicate.
 
-## Step 2: follow-up bugs (23 issues)
+## Step 2: follow-up bugs (22 issues)
 
 These are the bugs the Step 1 work and the reviews turned up. Two people can work them at
 once. The split follows the one agreed on #154: Luz takes shared infrastructure, threading
@@ -293,7 +293,8 @@ request opens.
 | 1 | #158 (bug) | A scan from the Preview window applies only the six original tools, so the file doesn't match the preview. A colour negative comes out unconverted | Nothing | **PR #245, approved; Run 1.** By River's decision (2026-12-21), saving settings to a capture keeps any tool the window never showed. When it lands, re-check the three reports in Luz's triage comment on #158. River then confirms on the V550 that a scan matches its preview |
 | 2 | #159 (cheap feature) | Settings saved by a newer version are called that, not "unreadable" | Nothing | **PR #291, approved; Run 3** |
 
-**The review follow-ups (19 issues).** Each starts once the issues on its `Blocked by` line
+**The review follow-ups (18 issues).** The 19th, #314, follows the archive work in Step 4, lane D.
+Each starts once the issues on its `Blocked by` line
 have closed, which for most means once the run holding its blocker has landed. None has an
 owner yet except the five with a pull request; the lane rule above decides who takes which.
 
@@ -317,7 +318,6 @@ owner yet except the five with a pull request; the lane rule above decides who t
 | #304 | bug | Presets and archives saved by a newer version are kept and named, never hidden or overwritten | #159 | After Run 3 | Not started |
 | #305 | docs | The op-version rule says how to add a parameter to an existing op | #159 | After Run 3 | Not started |
 | #313 | bug | Stop lets a multi-pass exposure finish all its passes | #216 | After Run 3 | Not started |
-| #314 | bug | The archive index shows the scan time of real scans | #114, #116 | After #292 and #293 | Not started |
 
 #284, #286, #287 and #288 touch `studio/ui/`, so they are in Gate G (Step 5).
 
@@ -348,7 +348,7 @@ It also has the other colour tools and every bug fix above. Shipping at this poi
 mean changing the "every open issue is closed" rule in `CLAUDE.md`. This page doesn't
 decide that. It only marks where the line would fall.
 
-## Step 4: the remaining tools and engine work with no screen (6 issues)
+## Step 4: the remaining tools and engine work with no screen (7 issues)
 
 These have no screen of their own, so they can run now, before the redesign. The lanes are
 drawn so that two lanes rarely edit the same file. Inside a lane, go top to bottom. The
@@ -378,6 +378,7 @@ panel. Say so on the issue before starting.
 |---|---|---|---|---|
 | 1 | #114 | A project, roll and frame store (sqlite3) with migrations | Nothing | PR #292, changes requested on 2026-12-21: `install.sh` must not delete the archive, and an ingest must not lock out readers. Blocks #115 and #314 |
 | 2 | #116 | Metadata embedding (EXIF / XMP) in exports | Nothing | PR #293, changes requested on 2026-12-21: a replacing scan records its own time, and multi-pass and split exposures get one. Coordinate its `export.py` edits with #108. Blocks #314 |
+| 3 | #314 (bug, a review follow-up) | The archive index shows the scan time of real scans | #114, #116 | Not started. After #292 and #293 |
 
 Lane B (canvas, geometry and output size) has no work without a screen: #95, #100 and #101
 are all in Step 5b.
@@ -450,7 +451,7 @@ here.
 |---|---|---|
 | #261 | Capture: preview, exposures and scanning in the main window | #258 |
 | #262 | Save to… beside Add to Scan Jobs, and no more scans in a temporary folder | #261 |
-| #263 | Measure the film base by dragging a box on the picture | #261, #265, #89 |
+| #263 | Measure the film base by dragging a box on the picture | #261, #265, #89 (so it comes after #89 in Step 5b) |
 | #264 | Library: browse and compare in one workspace, by mouse or keyboard | #258 |
 | #265 | Develop: filmstrip, picture and tool panel in one workspace | #258 |
 | #266 | Convert with the outside converters from a Develop panel | #265, #267 |
@@ -678,5 +679,5 @@ workspaces (Step 5b). #70 isn't drawn either: it closes once its child issues ha
 | #304 | Presets and archives saved by a newer version are kept and named, never hidden or overwritten | — | bug | Not started | 2 |
 | #305 | The op-version rule says how to add a parameter to an existing op | — | docs | Not started | 2 |
 | #313 | Stop lets a multi-pass exposure finish all its passes | — | bug | Not started | 2 |
-| #314 | The archive index shows the scan time of real scans | — | bug | Not started | 2 |
+| #314 | The archive index shows the scan time of real scans | — | bug | Not started | 4, lane D 3 |
 | #315 | Adaptive contrast at full size uses far less memory | — | performance | Not started | 2 |
