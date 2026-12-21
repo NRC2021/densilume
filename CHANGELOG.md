@@ -11,29 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Auto tone: automatic levels, curves and colour-cast removal**
-  (GitHub #79, PAR-12). New pure module `studio/auto.py` (stdlib + PIL):
-  per-channel percentile black and white points with a clip % (default
-  0.1 % at each end, 0–5 % accepted), a midtone gamma aimed at mid-grey
-  (the shared estimate held to 0.5–2.0), and cast removal by `grey_world`
-  (each channel's own gamma so the average colour is neutral) or
-  `white_patch` (the per-channel end points, one shared gamma). Presets
-  `neutral` (levels only), `punchy` (a gentle S curve) and `soft` (a
-  gentle contrast-reducing curve). The result is ordinary `levels` and
-  `curves` op params, never a hidden op: master-only levels where the
-  channels agree, `r`/`g`/`b` overrides where they differ. Auto measures
-  the image `levels` actually receives — the source rendered through
-  the recipe's ops before `levels` (`measurement_image`,
-  `auto_tone_for_recipe`) — so a white balance or film look is taken
-  into account. The `AdjustmentPanel` gains `Auto tone` rows: an `Auto`
-  button (greyed out with an explanation when there is no image),
-  `Auto style` (`Neutral` / `Punchy` / `Soft`) and `Auto cast removal`
-  (`Grey world` / `White patch`). One click writes the values into the
-  Levels and Curves cards and emits one change (one undo step). On a
-  synthetic cast image the residual cast on neutral patches is under 2
-  levels, and the clip % holds within ±0.05 % (`tests/test_auto.py`).
-  Shared helper `sync_source_button` in `studio/ui/tools/_common.py`.
-  Documented in `docs/USER_MANUAL.md`. (#79)
+- **Loading screen while the app starts** (GitHub #176). The window
+  now opens at once under a dark overlay with a spinner and a list of
+  what the app is checking: the scanner, the converters and 48/64-bit
+  output support. Each check adds a line when it starts and one when
+  it finishes (or fails), and the overlay closes when the last one has
+  answered. The checks used to run on the UI thread, where the
+  scanner's `scanimage -L` (run twice, up to 30 s each) froze the
+  window until GNOME offered to force-quit it. They now run in
+  parallel on worker threads (`studio/startup.py`, GTK-free, 45 s
+  deadline per check), and the overlay is `studio/ui/loading_overlay.py`
+  (`Adw.Spinner`, or `Gtk.Spinner` before libadwaita 1.6; no GIF
+  asset). The scanner check runs `scanimage -L` once
+  (`acquire.find_ready_scanner`); `Refresh` also runs off the UI
+  thread, holds `jobs.SCANNER_LOCK` and keeps `Start Scan` and `Preview`
+  off until it answers, and it is refused with a toast while anything
+  is scanning, so a scan never starts alongside `scanimage -L`; the Convert and Queue panes share one converter check, so
+  `minilab --version` runs once per startup instead of twice; and a
+  saved 48/64-bit output depth is restored once the venv check has
+  found it. While the overlay is up the panes are insensitive and the
+  window shortcuts are disabled; the header bar stays live. Tests:
+  `tests/test_startup.py` (15), `tests/test_loading_overlay.py` (20).
 
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
@@ -474,19 +472,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Auto tone measures what it promises** (GitHub #79 probe fixes). A
-  channel with no tone range of its own (a flat colour) is left alone
-  at full range with gamma 1.0 instead of getting a two-level window —
-  a blank crop can no longer posterise the scan its settings later
-  grade — and a single-colour or pure black-and-white image reports
-  `Auto tone found nothing to change in this image` and writes
-  nothing, leaving existing settings alone. The measurement now runs
-  at full resolution (the 1200 px copy clipped 0.7–0.9 % per end of
-  the saved file against the promised 0.1 %) on a worker thread, so
-  the interface never pauses while it measures; a run whose image or
-  settings changed meanwhile is dropped with an honest note instead of
-  overwriting them. The manual's mid-gamma wording now says which
-  estimate is clamped to which range. (`tests/test_auto.py`) (#79)
+- **Densilume opens when the Library folder holds a scan** (GitHub #191).
+  The Library built each file's thumbnail placeholder with a GTK 3
+  call that GTK 4 does not have, so a single image or scan in its
+  folder (`~/Pictures` unless another was chosen) stopped the main
+  window from being built: the app kept running with nothing on
+  screen. `Choose Folder` on such a folder failed the same way. The
+  placeholder now uses the GTK 4 call. CI never saw it because its
+  `~/Pictures` is empty, and the `timeout 5 python3 -m studio` smoke
+  check still exited 124. Two tests in `tests/test_library_page.py`.
+
+- **Retouch strokes stay with the file they were painted on** (GitHub
+  #165). The Queue's `Settings File…` copied the chosen file's strokes
+  onto every file in the list and dropped each file's own; `Apply
+  Preset` (Queue), `Apply Preset to All Files…` and the `Presets` menu
+  (Edit pane and Preview window) did the same with a hand-written
+  preset that held strokes. Every merge of settings from another file
+  now goes through one helper, `recipe_edit.merge_transferable_ops()`,
+  which `Paste Settings` already followed (decision D4): incoming
+  `NON_TRANSFERABLE_OPS` are never applied, and each file keeps its
+  own, for whole and partial applies alike. The rule keys on
+  `NON_TRANSFERABLE_OPS`, so densitometer points (#81, PR #164) are
+  covered as soon as that op lands; their tests are written and skip
+  until it does. Documented in `docs/USER_MANUAL.md`.
+
+- **Saving over an unreadable settings file no longer hangs on a broken
+  link** (GitHub #173). The name search for the kept copy
+  (`recipe.unreadable_backup_path`) used `Path.exists()`, which follows
+  symlinks. A broken link at `<capture>.densilume.unreadable-1.json`
+  therefore looked free, the exclusive create refused it, and the search
+  returned the same name forever. `Save Settings to Capture`, `Save
+  Edited Copy` and `Apply Preset to All Files…` never finished. It now
+  uses `os.path.lexists`, so a broken link counts as taken and the kept
+  file goes to the next free number; the link is left untouched. Found
+  in the review of PR #152. `studio/recipe.py`; one regression test in
+  `tests/test_sidecar_keep.py`.
+
 - **A settings file this version cannot read is kept, never overwritten**
   (GitHub #144). `recipe.load` rejects an op id or an op version this
   build does not have, so a sidecar written by a newer build (or edited

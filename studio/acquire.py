@@ -91,13 +91,23 @@ def list_scanners(timeout: int = 30) -> List[ScannerInfo]:
     return scanners
 
 
+def find_ready_scanner(scanners) -> Optional[ScannerInfo]:
+    """Return the first healthy V550 in an already-fetched list, or None.
+
+    Healthy means a V550 reported with a proper model name (not
+    "unknown model"). Pure: it never runs ``scanimage``, so a caller
+    that already holds the ``list_scanners()`` result does not have to
+    ask the scanner a second time (issue #176).
+    """
+    for scanner in scanners:
+        if "V550" in scanner.model and "unknown" not in scanner.model.lower():
+            return scanner
+    return None
+
+
 def is_scanner_healthy(timeout: int = 30) -> bool:
     """Check if a V550 is detected with a proper model name (not 'unknown model')."""
-    scanners = list_scanners(timeout)
-    for s in scanners:
-        if "V550" in s.model and "unknown" not in s.model.lower():
-            return True
-    return False
+    return find_ready_scanner(list_scanners(timeout)) is not None
 
 
 # Platen bounds in millimetres, as accepted by the epkowa geometry
