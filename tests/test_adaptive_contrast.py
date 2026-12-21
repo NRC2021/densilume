@@ -228,6 +228,21 @@ class OpContractTests(unittest.TestCase):
                 self.assertEqual(out.tobytes(), before)
                 self.assertEqual(image.tobytes(), before)
 
+    def test_identity_on_rgba_returns_rgb_like_an_active_setting(self):
+        """Issue #239's op contract: at identity a mode other than L or RGB
+        comes back as RGB, the same mode an active setting returns."""
+        for mode in ("RGBA", "P", "CMYK"):
+            image = tone_fixture().convert(mode)
+            before = image.tobytes()
+            with self.subTest(mode=mode):
+                idle = ac.apply_pil(image, {})
+                active = ac.apply_pil(image, ACTIVE)
+                self.assertEqual(idle.mode, "RGB")
+                self.assertEqual(idle.mode, active.mode)
+                self.assertIsNot(idle, image)
+                self.assertEqual(idle.tobytes(), image.convert("RGB").tobytes())
+                self.assertEqual(image.tobytes(), before)
+
     def test_bad_params_raise_value_error(self):
         image = tone_fixture()
         cases = [
