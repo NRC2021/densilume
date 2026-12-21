@@ -48,6 +48,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageMath
 
+from .. import adjust
 from ._engines import record_engine
 from ._schema import Param, check_params
 
@@ -356,7 +357,8 @@ def _venv_apply(image, p):
 def apply_pil(image, params):
     """Apply the op to a NEW image; the input is never touched.
 
-    Identity returns a plain copy (same mode, same bytes). With
+    Identity returns a plain copy in the work mode ("L" or "RGB";
+    any other mode comes back as RGB, as when active, issue #239). With
     ``local_contrast > 0`` the whole op first tries the filmscan venv
     (CLAHE); any failure falls back to the in-process path, which the
     panel labels. Either way the engine that ran is recorded
@@ -369,7 +371,7 @@ def apply_pil(image, params):
         and p["highlight_comp"] == 0.0
         and p["local_contrast"] == 0.0
     ):
-        return image.copy()
+        return adjust._work_copy(image)
     work = image if image.mode in ("L", "RGB") else image.convert("RGB")
     if p["local_contrast"] > 0.0:
         remote = _venv_apply(work, p)

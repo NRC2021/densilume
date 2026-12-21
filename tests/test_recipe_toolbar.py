@@ -8,7 +8,12 @@ list as the ``notify`` sink — no scanner, no real converter tool, no
 real ``~/.config``. Dialog flows are driven through their ``response``
 signal directly.
 
-Issue: https://github.com/NRC2021/densilume/issues/75
+Issue #204: the Presets menu re-reads the shared presets folder each
+time it opens, so a preset saved or deleted through the other toolbar
+(Edit pane vs Preview window) shows up, or is gone, the next time.
+
+Issues: https://github.com/NRC2021/densilume/issues/75
+        https://github.com/NRC2021/densilume/issues/204
 
 Run from the repo root:
 
@@ -63,7 +68,6 @@ class RecipeToolbarTests(unittest.TestCase):
     def setUp(self):
         from studio.recipe import Recipe
         from studio.recipe_edit import RecipeClipboard
-        from studio.ui.recipe_toolbar import RecipeToolbar
 
         self.Recipe = Recipe
         self.tmp = make_scratch_dir()
@@ -71,7 +75,13 @@ class RecipeToolbarTests(unittest.TestCase):
         self.holder = {"recipe": Recipe(ops=[LEVELS])}
         self.messages = []
         self.clipboard = RecipeClipboard()
-        self.toolbar = RecipeToolbar(
+        self.toolbar = self._build_toolbar()
+
+    def _build_toolbar(self):
+        """A toolbar on this test's recipe holder and presets folder."""
+        from studio.ui.recipe_toolbar import RecipeToolbar
+
+        return RecipeToolbar(
             get_recipe=lambda: self.holder["recipe"],
             set_recipe=self._set_recipe,
             notify=self.messages.append,
@@ -157,6 +167,33 @@ class RecipeToolbarTests(unittest.TestCase):
         self.assertEqual(self.holder["recipe"].ops[0], LEVELS_B)
         self.assertEqual(self.messages[-1], 'Applied preset "Warm"')
 
+    def test_apply_hand_written_preset_keeps_the_recipes_own_strokes(self):
+        """Issue #165: a preset's strokes are never applied (decision D4)."""
+        from studio import presets
+
+        own = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.05, "hardness": 1.0}
+            ],
+        }
+        other = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
+            ],
+        }
+        # save_preset validates but does not filter: like a hand-written file.
+        presets.save_preset(self.presets_dir, "Hand", [other, LEVELS_B])
+        self.holder["recipe"] = self._recipe(own, GRAIN)
+        self.assertTrue(self.toolbar.apply_preset("Hand"))
+        self.assertEqual(self.holder["recipe"].ops, [own, LEVELS_B, GRAIN])
+        self.holder["recipe"] = self._recipe(GRAIN)
+        self.assertTrue(self.toolbar.apply_preset("Hand"))
+        self.assertEqual(self.holder["recipe"].ops, [LEVELS_B, GRAIN])
+
     def test_apply_unknown_preset_notifies(self):
         """A missing preset: False and the ValueError message, no crash."""
         self.assertFalse(self.toolbar.apply_preset("Gone"))
@@ -224,6 +261,45 @@ class RecipeToolbarTests(unittest.TestCase):
         """No presets: no dialog, just a clear message."""
         self.toolbar._on_delete_preset_clicked(None)
         self.assertEqual(self.messages[-1], "There are no presets to delete")
+
+    # --- two toolbars on one presets folder (issue #204) -------------------
+
+    def _menu_names_after_opening(self, toolbar):
+        """Open ``toolbar``'s Presets menu in a window; the names it lists."""
+        from gi.repository import GLib
+
+        window = self.Gtk.Window()
+        window.set_child(toolbar)
+        window.present()
+        try:
+            toolbar.presets_button.popup()
+            context = GLib.MainContext.default()
+            while context.iteration(False):
+                pass
+            return [button.get_label() for button in toolbar._preset_buttons]
+        finally:
+            toolbar.presets_button.popdown()
+            window.set_child(None)
+            window.destroy()
+
+    def test_preset_saved_in_the_other_toolbar_shows_when_the_menu_opens(self):
+        """#204: the Edit pane's menu lists a preset the Preview window saved."""
+        edit_toolbar = self._build_toolbar()  # built before the save
+        self.assertEqual(self._menu_names_after_opening(edit_toolbar), [])
+
+        self.assertIsNotNone(self.toolbar.save_preset("Warm"))
+
+        self.assertEqual(self._menu_names_after_opening(edit_toolbar), ["Warm"])
+
+    def test_preset_deleted_in_the_other_toolbar_is_gone_when_the_menu_opens(self):
+        """#204: a preset deleted through one toolbar leaves the other's menu."""
+        self.assertIsNotNone(self.toolbar.save_preset("Warm"))
+        edit_toolbar = self._build_toolbar()
+        self.assertEqual(self._menu_names_after_opening(edit_toolbar), ["Warm"])
+
+        self.assertTrue(self.toolbar.delete_preset("Warm"))
+
+        self.assertEqual(self._menu_names_after_opening(edit_toolbar), [])
 
 
 if __name__ == "__main__":

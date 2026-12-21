@@ -15,7 +15,7 @@
 - Owns the archive crate and archive schema documentation.
 - Does not modify acquisition or image-processing modules.
 - Original acquired data is immutable; checksums verified on read.
-- SQLite schema changes require versioned migration and Dmax approval.
+- SQLite schema changes require versioned migration and co-owner approval.
 
 ## Definition of done
 
