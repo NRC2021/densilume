@@ -1,4 +1,4 @@
-"""Densitometer measurements: point samples and colour readouts (issue #81, PAR-14).
+"""Densitometer measurements: point samples and colour readouts (issue #81).
 
 Pure stdlib + PIL (``PIL.ImageStat``, ``PIL.ImageCms``): no GTK, no
 numpy. Every function raises ValueError on a bad parameter and never

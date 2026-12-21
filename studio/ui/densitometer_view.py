@@ -1,4 +1,4 @@
-"""The densitometer on the Edit pane: pinned points + readouts (issue #81, PAR-14).
+"""The densitometer on the Edit pane: pinned points + readouts (issue #81).
 
 An Edit-pane extension (issue #75's ``attach_to_edit_page`` seam):
 
@@ -24,8 +24,10 @@ paste and presets never carry them.
 Both are read at preview size — ``render.proxy_image``, the reduction
 ``render_proxy`` renders the live preview from (long edge at most
 1200 px) — so a point's two
-readings always cover the same part of the photo. All maths is in
-:mod:`studio.measure`.
+readings always cover the same part of the photo. The Edit pane works
+on an 8-bit image, so a 16-bit file is read at its 8-bit preview
+values (0–255), never its own 16-bit ones; the section's note says so
+(River, 2026-12-21). All maths is in :mod:`studio.measure`.
 
 Only :func:`attach_to_edit_page` is public (the page's extension entry
 point); everything else is private to this module.
@@ -74,9 +76,14 @@ POINT_TEXT = "{number}: {before} → {after}"
 REMOVE_TOOLTIP = "Remove point {number}"
 NO_POINTS_TEXT = "No pinned points. Turn on Pick and Shift+click the image to pin up to 8."
 FULL_TEXT = "Up to 8 points can be pinned — remove one first"
+#: Always shown: it is true of every file (an 8-bit file's preview values
+#: are its own), and the page has no bit-depth probe to show it only for
+#: 16-bit files (River, 2026-12-21: say a 16-bit file is read at its
+#: 8-bit preview values).
 NOTE_TEXT = (
     "Before is the file as opened, after is the current render, both read "
-    "at preview size. LAB is relative to D50."
+    "at preview size. A 16-bit file is read at its 8-bit preview values "
+    "(0–255), not at its own 16-bit values. LAB is relative to D50."
 )
 #: Shown where a reading cannot be made (off the image, or no render).
 NO_READING = "—"

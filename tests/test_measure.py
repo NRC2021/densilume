@@ -1,4 +1,4 @@
-"""Densitometer measurements and the ``densitometer`` op (issue #81, PAR-14).
+"""Densitometer measurements and the ``densitometer`` op (issue #81).
 
 Covers ``studio/measure.py`` (sampling, radius averaging, edge clamping,
 RGB / % / HSL / LAB / density against hand-computed and published

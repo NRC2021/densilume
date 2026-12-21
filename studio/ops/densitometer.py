@@ -1,4 +1,4 @@
-"""Edit op ``densitometer``: pinned measurement points (issue #81, PAR-14).
+"""Edit op ``densitometer``: pinned measurement points (issue #81).
 
 A measurement-only op. It stores up to :data:`MAX_POINTS` pinned
 points in the recipe, so they survive a save and a reload with the

@@ -1232,10 +1232,15 @@ What the units mean:
 
 The section's note says how the readings are taken: `Before is the
 file as opened, after is the current render, both read at preview
-size. LAB is relative to D50.` Preview size is the image the live
-preview renders (its long edge is at most 1200 px), so on a large file
-each preview pixel already averages several file pixels — and a
-point's before and after always cover the same part of the photo.
+size. A 16-bit file is read at its 8-bit preview values (0–255), not
+at its own 16-bit values. LAB is relative to D50.` Preview size is the
+image the live preview renders (its long edge is at most 1200 px), so
+on a large file each preview pixel already averages several file
+pixels — and a point's before and after always cover the same part of
+the photo. Every edit works in the 8-bit range, so a 16-bit file is
+measured at the 8-bit values its preview shows: its readings are on
+the 0–255 scale, not the file's own 0–65535 values, and that is also
+why `Density` stops at `≥2.41`.
 
 Pinning or removing a point is one undo step. Points are part of the
 file's settings, so `Save Edited Copy` keeps them in the sidecar and

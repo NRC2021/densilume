@@ -45,6 +45,16 @@ GTK_AVAILABLE = _gtk_available()
 
 LEVELS = {"op": "levels", "v": 1, "black": 20, "mid": 1.0, "white": 200}
 
+# The section's note, pinned here so the wording cannot drift away from
+# docs/USER_MANUAL.md without failing. It says a 16-bit file is read at
+# its 8-bit preview values (River, 2026-12-21; Luz, PR #164 review).
+NOTE_TEXT = (
+    "Before is the file as opened, after is the current render, both read "
+    "at preview size. A 16-bit file is read at its 8-bit preview values "
+    "(0–255), not at its own 16-bit values. LAB is relative to D50."
+)
+MANUAL = REPO_ROOT / "docs" / "USER_MANUAL.md"
+
 
 def make_scratch_dir() -> Path:
     return Path(tempfile.mkdtemp(prefix="pn-densitometer-", dir=_SCRATCH_BASE)).resolve()
@@ -338,6 +348,12 @@ class DensitometerViewTests(unittest.TestCase):
         self.page.canvas.on_motion(500.0, 10.0)  # off the image
         self.assertIn("Cursor: — → —", self._labels())
 
+    def test_the_note_says_a_16_bit_file_is_read_at_its_8_bit_preview_values(self):
+        # River, 2026-12-21 (Luz's question on PR #164): "Before is the
+        # file as opened" must not read as the file's own 16-bit values.
+        self.assertEqual(self.view.NOTE_TEXT, NOTE_TEXT)
+        self.assertIn(NOTE_TEXT, self._labels())
+
     def test_canvas_shows_numbered_squares(self):
         self._toggle("Pick").set_active(True)
         self._pin(16.0, 12.0)
@@ -441,6 +457,14 @@ class DensitometerViewTests(unittest.TestCase):
         pick.set_active(False)
         self.assertEqual(self.page.canvas.get_tool(), "pan")
         self.assertIsNone(self.page.canvas.on_pick)
+
+
+class DocumentedNoteTests(unittest.TestCase):
+    """docs/USER_MANUAL.md quotes the section's note verbatim (no GTK needed)."""
+
+    def test_the_manual_quotes_the_note(self):
+        manual = " ".join(MANUAL.read_text(encoding="utf-8").split())
+        self.assertIn(f"`{NOTE_TEXT}`", manual)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "GTK 4 / libadwaita not available")
