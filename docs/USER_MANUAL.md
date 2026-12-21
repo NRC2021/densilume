@@ -565,8 +565,14 @@ unaffected.
   become each channel's black point` and `Click the brightest spot that
   should be white: its red, green and blue become each channel's white
   point`. Either way the spot renders as pure black or
-  pure white, and the values appear in the `Red levels`, `Green levels`
-  and `Blue levels` rows, where you can change them. The pipette reads
+  pure white, unless a channel can't get there: each channel's black
+  point has to stay below its white point, so a white pick can't lift
+  a channel that is at or below its black point (a white pick on a spot
+  with a channel at 0 can't make that spot white), and a black pick
+  can't darken a channel at or above its white point (a spot with a
+  channel at 255 can't be made black). The values appear in the `Red
+  levels`, `Green levels` and `Blue levels` rows, where you can change
+  them. The pipette reads
   a 5 × 5 pixel average of the image as the levels step sees it, after
   white balance and the film profile. The status line says `Click the
   spot that should be black.` (or `… white.`) while it waits, then
@@ -627,7 +633,10 @@ unaffected.
   on and click something that should be grey: a numbered marker appears
   on the image and a `Neutral point N` row (`RGB r · g · b at x% ·
   y%`) appears under `White balance`. Each row has a remove button
-  (`Remove neutral point N`). Drag a marker to move its point. Every
+  (`Remove neutral point N`). Drag a marker to move its point. A press
+  on a marker that moves the pointer 4 screen pixels or less is a
+  click, not a drag: the marker stays where it is, and with a pipette
+  waiting the click picks that spot. Every
   add, move or removal recomputes the gains at once, as a single change
   (one undo step in the Edit pane). With one point the gains are
   exactly what `Use as white balance` gives for that colour. With two

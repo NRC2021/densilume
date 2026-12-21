@@ -127,9 +127,13 @@ MARK_LINE_PX = 2.0
 #: everything else, in WIDGET px so they stay the same size at any
 #: zoom. A press within ``PIN_HIT_PX`` of a pin grabs it (every tool
 #: except "custom"); dragging moves it and ``on_pin_moved`` fires once,
-#: at the end of the drag.
+#: at the end of the drag. The pointer must first travel more than
+#: ``PIN_DRAG_THRESHOLD_PX`` widget px from the press: a smaller wobble
+#: leaves the pin where it was and the press stays a click (Luz, #163
+#: review: a 1 px wobble used to move the marker instead of picking).
 PIN_RADIUS_PX = 7.0
 PIN_HIT_PX = 10.0
+PIN_DRAG_THRESHOLD_PX = 4.0
 PIN_BORDER = (1.0, 1.0, 1.0, 1.0)
 PIN_SHADOW = (0.0, 0.0, 0.0, 0.85)
 PIN_DOT_PX = 3.0
@@ -385,7 +389,8 @@ class PreviewCanvas(Gtk.Widget):
       "custom" a press on a pin grabs it, a drag moves it and
       ``on_pin_moved(index, x, y)`` fires ONCE at the end of the drag;
       a click on a pin without moving is a plain click (in the pick
-      tool it still fires ``on_pick``).
+      tool it still fires ``on_pick``), and so is a press that never
+      travels more than ``PIN_DRAG_THRESHOLD_PX`` widget px.
     - box edits (issue #80): a move or resize drag fires
       ``on_box_edited(index, old_px, new_px)`` ONCE when it ends, with
       the box it started from and the box it ended with, preview px
@@ -1280,23 +1285,29 @@ class PreviewCanvas(Gtk.Widget):
         elif self._grab == "custom":
             self._call_custom("drag", px, py)
         elif self._grab == "pin" and self._pin_grab is not None:
-            # Issue #80: the pin follows the pointer (clamped to the
-            # image); the page hears about it once, at drag-end.
-            index = self._pin_grab[0]
-            if 0 <= index < len(self._pins):
+            # Issue #80: past the drag threshold the pin follows the
+            # pointer (clamped to the image); the page hears about it
+            # once, at drag-end. A smaller wobble leaves it in place,
+            # so the press is still a click.
+            index, moved = self._pin_grab
+            beyond = dx * dx + dy * dy > PIN_DRAG_THRESHOLD_PX * PIN_DRAG_THRESHOLD_PX
+            if (moved or beyond) and 0 <= index < len(self._pins):
                 if self._preview_px_size:
                     width, height = self._preview_px_size
                     px = min(max(px, 0.0), float(width))
                     py = min(max(py, 0.0), float(height))
                 self._pins[index]["x"] = px
                 self._pins[index]["y"] = py
-                if dx or dy:
-                    self._pin_grab[1] = True
+                self._pin_grab[1] = True
         self.queue_draw()
 
     def _on_drag_end(self, gesture, dx, dy):
         if self._grab == "pin" and self._press is not None:
-            self._finish_pin(self._press[0] + dx, self._press[1] + dy)
+            if self._pin_grab is not None and not self._pin_grab[1]:
+                # Never past the threshold: a click where it was pressed.
+                self._finish_pin(*self._press)
+            else:
+                self._finish_pin(self._press[0] + dx, self._press[1] + dy)
             return
         if self._grab == "custom" and self._press is not None:
             # Custom tool (issue #75): a drag ends here, so deliver the

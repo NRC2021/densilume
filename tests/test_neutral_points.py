@@ -27,7 +27,8 @@ Layers (the scanner and installed tools are never involved):
 
 4. ``PinCanvasTests`` / ``NeutralToolTests`` / ``EditPanePipetteTests`` /
    ``PreviewWindowPipetteTests`` (display canary) — canvas pins add,
-   move (one ``on_pin_moved`` per drag) and clear; the White balance
+   move (one ``on_pin_moved`` per drag) and clear, and a wobble within
+   ``PIN_DRAG_THRESHOLD_PX`` is a click, not a move; the White balance
    tool emits "changed" ONCE per add/move/remove; the Edit pane's
    pipettes make one undo step per pick; the Preview window's
    ``Use as white balance`` keeps its one-point result, its markers
@@ -37,7 +38,8 @@ Layers (the scanner and installed tools are never involved):
    2026-12-21: moving or resizing an exposure box (by drag or in one
    call) keeps each marker on the same mm of the scanner bed, drops the
    markers the box no longer covers, never changes the gains, and
-   remaps once per drag from the drag-start box.
+   remaps once per drag from the drag-start box; a small wobble on a
+   marker does not move it.
 
 The v1 golden itself is pinned by ``tests/test_exposure_golden.py``,
 which this issue leaves unchanged.
@@ -594,6 +596,46 @@ class PinCanvasTests(_DisplayTestCase):
         canvas._on_pressed(None, 1, wx, wy)
         canvas._on_released(None, 1, wx, wy)
         self.assertEqual(moves, [])
+        self.assertEqual(len(picks), 1)
+
+    def test_a_small_wobble_on_a_pin_is_a_click_not_a_move(self):
+        """Luz's #163 review: a press near a marker with a tiny wobble picks.
+
+        Before the fix any 1 px movement counted as a drag, so a pick
+        next to a marker moved (and re-sampled) the marker instead.
+        """
+        from studio.ui.preview_canvas import PIN_DRAG_THRESHOLD_PX
+
+        canvas = self.make_canvas()
+        canvas.set_tool("pick")
+        canvas.set_pins([{"x": 40, "y": 40, "label": "1"}])
+        moves, picks = [], []
+        canvas.on_pin_moved = lambda i, x, y: moves.append((i, x, y))
+        canvas.on_pick = lambda x, y: picks.append((x, y))
+        wx, wy = self.widget(canvas, 40, 40)
+        wobble = (3.0, -2.0)  # widget px, inside the threshold
+        self.assertLess((wobble[0] ** 2 + wobble[1] ** 2) ** 0.5, PIN_DRAG_THRESHOLD_PX)
+        canvas._on_pressed(None, 1, wx, wy)
+        canvas._on_drag_update(None, 1.0, 1.0)
+        canvas._on_drag_update(None, *wobble)
+        self.assertEqual((canvas.get_pins()[0]["x"], canvas.get_pins()[0]["y"]), (40.0, 40.0))
+        canvas._on_drag_end(None, *wobble)
+        canvas._on_released(None, 1, wx + wobble[0], wy + wobble[1])
+        self.assertEqual(moves, [])
+        self.assertEqual((canvas.get_pins()[0]["x"], canvas.get_pins()[0]["y"]), (40.0, 40.0))
+        self.assertEqual(len(picks), 1)
+        self.assertAlmostEqual(picks[0][0], 40.0)  # picked where it was pressed
+        self.assertAlmostEqual(picks[0][1], 40.0)
+
+        # Past the threshold it is a move, once, even if the pointer
+        # comes back within the threshold before the release.
+        canvas._on_pressed(None, 1, wx, wy)
+        canvas._on_drag_update(None, 12.0, 0.0)
+        canvas._on_drag_update(None, 2.0, 0.0)
+        canvas._on_drag_end(None, 2.0, 0.0)
+        canvas._on_released(None, 1, wx + 2.0, wy)
+        self.assertEqual(len(moves), 1)
+        self.assertAlmostEqual(moves[0][1], 40.0 + 2.0 / canvas._zoom)
         self.assertEqual(len(picks), 1)
 
     def test_custom_tool_ignores_pins(self):
@@ -1202,6 +1244,39 @@ class PreviewWindowBoxEditTests(_DisplayTestCase):
         self.assertEqual(self.exposure()["px"], (30.0, 25.0, 130.0, 75.0))
         self.assert_spots(self.marker_mm(), self.spots)
         self.assert_spots(self.pin_xy(), self.pins)
+
+    def test_a_small_wobble_on_a_marker_does_not_move_it(self):
+        """Luz's #163 review: a wobble under the drag threshold is a click.
+
+        In the Draw tool it leaves the marker and the gains alone; with
+        Add Point armed it adds a new point at the press, as a click
+        on the marker always did.
+        """
+        from studio.ui.preview_canvas import preview_to_widget
+
+        canvas = self.canvas
+        tool = self.window._adjust_panel.tools["neutral"]
+        original_points = [dict(p) for p in self.exposure()["wb_points"]]
+        wx, wy = preview_to_widget(self.PICKS[0], canvas._zoom, canvas._pan)
+
+        canvas._on_pressed(None, 1, wx, wy)
+        canvas._on_drag_update(None, 2.0, 1.0)
+        canvas._on_drag_end(None, 2.0, 1.0)
+        canvas._on_released(None, 1, wx + 2.0, wy + 1.0)
+        self.assertEqual(self.exposure()["wb_points"], original_points)
+        self.assertEqual(list(self.exposure()["wb_gains"]), self.gains)
+        self.assert_spots(self.pin_xy(), self.pins)
+
+        tool.add_point_button.set_active(True)
+        canvas._on_pressed(None, 1, wx, wy)
+        canvas._on_drag_update(None, 3.0, 0.0)
+        canvas._on_drag_end(None, 3.0, 0.0)
+        canvas._on_released(None, 1, wx + 3.0, wy)
+        points = self.exposure()["wb_points"]
+        self.assertEqual(len(points), 3)
+        self.assertEqual(points[:2], original_points)
+        self.assertAlmostEqual(points[2]["x"], original_points[0]["x"])
+        self.assertIsNone(self.window._pipettes.armed)
 
 
 if __name__ == "__main__":
