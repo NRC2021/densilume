@@ -571,9 +571,10 @@ unaffected.
   characteristics — not manufacturer data` — creative looks named
   after stocks, not measured manufacturer curves. The row has no
   strength control: a look saved at partial strength (in a settings
-  file or a preset) keeps that strength in the Edit pane, also when
-  another look is chosen, and a look chosen from `None` is at full
-  strength. The Preview window applies a look at full strength only,
+  file or a preset) keeps that strength in the Edit pane when you open
+  and save the file, but any look you pick from the list, including a
+  different one, starts at full strength. `Undo` brings the saved look
+  back at its own strength. The Preview window applies a look at full strength only,
   so a partial-strength look pasted there is shown at full strength.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.

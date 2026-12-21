@@ -456,6 +456,20 @@ class EditPageTests(unittest.TestCase):
         self.assertIn(look, ops)
         self.assertIn({"op": "sharpen", "v": 1, "amount": 2.5}, ops)
 
+    def test_picking_another_look_is_full_strength_and_undo_restores(self):
+        """#202 option B: a picked look is at 1.0; Undo brings back 0.5."""
+        look = self._open_with_partial_look()
+        tool = self.page._panel.tools["film_look"]
+        tool.dropdown.set_selected(3)
+        self.page._on_edit_timer()
+        picked = [op for op in self.page.get_current_recipe().ops
+                  if op["op"] == "film_look"]
+        self.assertEqual(picked[0]["strength"], 1.0)
+        self.assertEqual(picked[0]["profile"], tool.profile_ids[3])
+        self.assertTrue(self.page.undo())
+        self.assertIn(look, self.page.get_current_recipe().ops)
+        self.assertEqual(tool.get_op(), look)
+
     def test_open_switch_and_save_leave_nothing_to_undo(self):
         """#202: opening, switching files and saving are not undoable edits."""
         self._open_with_partial_look()

@@ -3,10 +3,11 @@
 The tool has no strength control. A look loaded at partial strength
 (from a settings file or a preset) keeps that strength: ``_params``
 hands back the strength ``set_params`` was given, so opening and
-saving never turns the look up to full strength (issue #202), and
-switching from one look to another keeps it. Off, or a recipe without a
-look, means full strength for the next look chosen: a look picked while
-the dropdown shows ``None`` starts at full strength.
+saving never turns the look up to full strength (issue #202). Any look
+the user picks starts at full strength, also when it replaces a
+partial-strength look (River's option B, 2026-12-21), because nothing
+on screen could show a strength carried over from another look. Undo
+brings the loaded look back at its own strength.
 """
 
 import gi
@@ -29,8 +30,6 @@ class FilmLookTool(Tool):
         super().__init__(on_changed)
         #: The strength set_params loaded, kept unchanged (issue #202).
         self._strength = self.DEFAULT_STRENGTH
-        #: The dropdown index before the latest change (0 is "None").
-        self._previous_selected = 0
         self.row = Adw.ActionRow(
             title="Film profile",
             subtitle="Inspired by stock characteristics — not manufacturer data",
@@ -66,11 +65,9 @@ class FilmLookTool(Tool):
             self._loading = False
 
     def _on_selected(self, _dropdown, _param):
-        """A look picked while the film look was off gets full strength."""
-        selected = self.dropdown.get_selected()
-        if not self._loading and self._previous_selected <= 0:
+        """Every look the user picks starts at full strength (#202, option B)."""
+        if not self._loading:
             self._strength = self.DEFAULT_STRENGTH
-        self._previous_selected = selected
         self._emit()
 
     def _params(self):

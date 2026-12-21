@@ -137,9 +137,9 @@ class AdjustmentPanelTests(_DisplayTestCase):
     def test_partial_film_look_strength_round_trips(self):
         """#202: a look loaded at strength 0.5 comes back at 0.5.
 
-        The tool has no strength control: it keeps what it was given,
-        even when another control moves or the look itself changes. With
-        no look loaded, a newly chosen look is at full strength.
+        The tool has no strength control: it keeps what it was given
+        when another control moves. A look the user picks is at full
+        strength (option B, River 2026-12-21).
         """
         tool = self.panel.tools["film_look"]
         look = {
@@ -153,7 +153,7 @@ class AdjustmentPanelTests(_DisplayTestCase):
         self.panel.tools["sharpen"].row.set_value(2.5)
         self.assertIn(look, self.panel.get_recipe().ops)
         tool.dropdown.set_selected(2)
-        self.assertEqual(tool.get_op()["strength"], 0.5)
+        self.assertEqual(tool.get_op()["strength"], 1.0)
 
         self.panel.set_recipe(recipe_module.Recipe())
         tool.dropdown.set_selected(1)
@@ -162,9 +162,8 @@ class AdjustmentPanelTests(_DisplayTestCase):
     def test_look_chosen_after_none_is_at_full_strength(self):
         """#202: None, then a look, in one session gives full strength.
 
-        Switching straight from one look to another keeps the loaded
-        strength (assumption 1 of the PR); a look picked while the
-        dropdown shows None starts at full strength, as the manual says.
+        A look picked while the dropdown shows None starts at full
+        strength, and so does every other look the user picks (option B).
         """
         tool = self.panel.tools["film_look"]
         look = {
@@ -180,10 +179,38 @@ class AdjustmentPanelTests(_DisplayTestCase):
         self.assertEqual(tool.get_op()["strength"], 1.0)
         tool.dropdown.set_selected(3)
         self.assertEqual(tool.get_op()["strength"], 1.0)
-        # Loading a partial look again restores its strength.
+        # Loading a partial look again restores its strength ...
         self.panel.set_recipe(recipe_module.Recipe(ops=[look]))
-        tool.dropdown.set_selected(3)
         self.assertEqual(tool.get_op()["strength"], 0.5)
+        # ... and picking another look from it starts at full strength.
+        tool.dropdown.set_selected(3)
+        self.assertEqual(tool.get_op()["strength"], 1.0)
+
+    def test_switching_from_a_partial_look_gives_full_strength(self):
+        """#202 option B (River, 2026-12-21): no hidden carried-over strength.
+
+        Portra at 0.5, then UltraMax picked straight from it: UltraMax is
+        at full strength, and picking Portra again is at full strength
+        too. Only loading a recipe sets a partial strength.
+        """
+        tool = self.panel.tools["film_look"]
+        look = {
+            "op": "film_look",
+            "v": 1,
+            "profile": filmprofiles.PROFILES[0]["id"],
+            "strength": 0.5,
+        }
+        self.panel.set_recipe(recipe_module.Recipe(ops=[look]))
+        self.changes.clear()
+        tool.dropdown.set_selected(4)
+        self.assertEqual(
+            tool.get_op(),
+            {"op": "film_look", "v": 1,
+             "profile": tool.profile_ids[4], "strength": 1.0},
+        )
+        tool.dropdown.set_selected(1)
+        self.assertEqual(tool.get_op()["strength"], 1.0)
+        self.assertTrue(self.changes)
 
     def test_identity_controls_leave_no_ops(self):
         self.assertEqual(self.panel.get_recipe().ops, [])
