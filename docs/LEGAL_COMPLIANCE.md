@@ -124,7 +124,8 @@ backend.
 
 **Date:** 2026-12-20
 **Prepared by:** Claude, for River (NRC2021)
-**Review:** pending — Luz and River both decide (see *Options for the co-owners*)
+**Review:** audit text approved by Luz on 2026-12-21. The decision is still open, and either
+co-owner may make it (see *Options for the co-owners*)
 **Status:** audit written. ArgyllCMS is **not adopted** and nothing about it is installed.
 
 This section is a reading of the upstream licence texts, not legal advice. It was written
@@ -173,6 +174,11 @@ The target's reference file is supplied by the user.
 | `icc/`, `cgats/`, `jcnf/`, `ucmm/`, `spectro/xdg_bds.*`, `spectro/aglob.*` | MIT (`License4.txt`) | ArgyllDoc |
 | `yajl/` (L. Hilaiel) | ISC | ArgyllDoc |
 | Bundled TIFF library | MIT/BSD-like (`tiff/COPYRIGHT`) | ArgyllDoc |
+| Bundled IJG JPEG library (`jpg/`) | An "MIT"/"BSD"-like permissive licence (`jpg/README`) | ArgyllDoc |
+| `xicc/iccjpeg.[ch]` (from lcms, M. Maria Saguer) | An "MIT"/"BSD"-like permissive licence (Debian: Expat) | ArgyllDoc; Debian |
+| mongoose web server (S. Lyubka; Debian: `spectro/mongoose.*`) | MIT (Debian: Expat) | ArgyllDoc; Debian |
+| axTLS (C. Rich; `ccast/axTLS/`) | An "MIT"/"BSD"-like permissive licence (`ccast/axTLS/LICENSE`; Debian: BSD-3) | ArgyllDoc; Debian |
+| x3dom (`plot/x3dom.*`) | Dual MIT and GPL (`plot/X3DOM_LICENSE.txt`; Debian: MIT and GPL-3+) | ArgyllDoc; Debian |
 | libusb-win32 and the Windows USB installer (libwdi) | GPL-2.0+ and LGPL-3.0+ | ArgyllDoc. Windows distribution only; irrelevant on Ubuntu |
 | Documentation | GFDL-1.3 | ArgyllDoc |
 | Standalone `icclib` / `cgatslib` releases | A free-use, BSD-like licence (upstream's words) | `icclibsrc.html`. We would not use them |
@@ -183,8 +189,8 @@ Cross-check (secondary): Debian's `argyll` copyright file says AGPL-3 for `Files
 lists Expat, BSD-2/3, MIT, GPL-2+, GPL-3+, LGPL-2+, Apache-2.0 and public-domain files for
 the rest. All of those can sit inside an AGPL-3.0 whole, so nothing in either list
 is incompatible with GPL-3.0 or AGPL-3.0. Debian's list names a few more GPL-2+ files
-(`numlib/numsup.*`, `rspl/rspl1.*`) than upstream does. That makes no difference to the
-conclusion.
+(`numlib/numsup.*`, `rspl/rspl1.*`, `h/sort.h`, `xicc/xspect.c`) than upstream does. That
+makes no difference to the conclusion.
 
 **What this audit did not check.** It did not read the source tree or the Linux binary
 archive, because nothing was downloaded. Which libraries `scanin` and `colprof` are built
@@ -214,7 +220,9 @@ upstream, who publishes the source archive beside the binaries.
 
 1. **Separate processes only.** Call `scanin` and `colprof` with `subprocess`, passing
    argv and files, as the five converter adapters already do. No linking, no import, no
-   copied ArgyllCMS source, headers, chart or reference files.
+   copied ArgyllCMS source, headers, chart or reference files. `scanin` needs the
+   chart-recognition file `it8.cht` from ArgyllCMS's `ref/` folder: the wrapper reads it from
+   the user's install, and never copies or ships it.
 2. **No bundling or redistribution.** Never commit, package or attach the ArgyllCMS
    archive or binaries (repository, release, AppImage, installer). The user installs it
    from upstream. If a later packaging step (PAR-06) wants to bundle it, that needs a new
@@ -224,17 +232,24 @@ upstream, who publishes the source archive beside the binaries.
    to anyone must be published under AGPL-3.0, and §13 applies if its users reach it over
    a network.
 4. **Record the tool.** Add ArgyllCMS to `tools_manifest.json` (name, version, upstream
-   URL, SHA-256 of the archive as downloaded, licence AGPL-3.0), as for the other tools.
+   URL, SHA-256, licence AGPL-3.0), as for the other tools. A hand install has no installer
+   to write that entry, so Densilume writes it itself the first time it finds the tools:
+   the version they report, their install path, and the SHA-256 of the `scanin` and
+   `colprof` it found. Step 2 confirms this.
 5. **Write a manifest for every run.** The wrapper follows the adapter pattern
    (ADR-0005): `<tool>_manifest.json` with tool version, command, exit code and output
    hashes, plus the licence and a link to the upstream source page.
 6. **Source link and notice.** Credit "ArgyllCMS, © Graeme W. Gill, AGPL-3.0, run as a
    separate program", with a link to `https://www.argyllcms.com/downloadsrc.html`, in the
-   calibration page's text and `docs/USER_MANUAL.md`. AGPL does not require this for
+   IT8 profiling UI's text and `docs/USER_MANUAL.md`. AGPL does not require this for
    separate use. It is the courtesy upstream asks for, and it makes the dependency visible.
 7. **Honest, plain labelling.** Say "profile built with ArgyllCMS". Use the name only as
-   fact, and do not imply endorsement. The only naming restriction upstream states
-   concerns modified versions, which must be renamed.
+   fact, and do not imply endorsement. Upstream treats "ArgyllCMS" as a trade mark
+   (its section is headed "Copyright, Licensing & Trade Mark"). Copies that are materially
+   unchanged may be referred to as ArgyllCMS. Versions that are "materially changed or have
+   missing functionality must be clearly marked as such", and separately, in its
+   moral-rights paragraph, "should be renamed". Densilume runs the unchanged upstream
+   build, so it may use the name.
 8. **Optional by design.** Detect the tools at runtime and hide the feature when they are
    missing, as unavailable converter adapters are hidden. Densilume must keep working
    with no ArgyllCMS present.
@@ -314,6 +329,12 @@ version 3), `doc/ArgyllDoc.html` ("Copyright, Licensing & Trade Mark"),
 Also this repository's `LICENSE` (GPL-3.0 §13) and Debian's `argyll` copyright file
 (`metadata.ftp-master.debian.org/changelogs/main/a/argyll/unstable_copyright`), the secondary
 source.
+
+Re-read on 2026-12-21, after Luz's review: `doc/ArgyllDoc.html` (V3.5.0, for the trade-mark
+wording and the IJG JPEG, iccjpeg, mongoose, axTLS and x3dom rows) and Debian's copyright
+file for `argyll` 3.3.0+repack-1 (`sources.debian.org`), which gives `h/sort.h` and
+`xicc/xspect.c` as GPL-2+. Debian strips the bundled `jpeg/`, `tiff/`, `zlib/` and `png/`
+folders, so its file gives no licence for them.
 
 ---
 
