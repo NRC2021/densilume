@@ -187,7 +187,7 @@ class ExportPageTests(_Scratch, unittest.TestCase):
     def test_a_16_bit_positive_names_the_skipped_profile_and_why(self):
         status = self.export("16-bit")
         label = icc.get_profile("srgb")["label"]
-        self.assertIn(f"No ICC profile embedded: {label} was left out. ", status)
+        self.assertIn(f"{label} was not embedded. ", status)
         self.assertIn("16 bits per channel", status)
         self.assertEqual(self.toasts, ["Export complete — no ICC profile embedded"])
 

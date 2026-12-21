@@ -43,7 +43,7 @@ PROFILE_ROW_TOOLTIP = (
 )
 #: The completion status line when the profile was left out; ``reason``
 #: is the plain-language reason from ``studio.icc`` (issue #284).
-PROFILE_SKIPPED_TEXT = "No ICC profile embedded: {label} was left out. {reason}"
+PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
 EXPORT_COMPLETE_TOAST = "Export complete"
 EXPORT_COMPLETE_NO_PROFILE_TOAST = "Export complete — no ICC profile embedded"
 
@@ -561,7 +561,7 @@ class ExportPage(Gtk.Box):
                 status += f"\n{'; '.join(result['errors'])}"
             if skipped:
                 status += "\n" + PROFILE_SKIPPED_TEXT.format(
-                    label=self._profile_label or "the profile", reason=skipped
+                    label=self._profile_label or "The profile", reason=skipped
                 )
             self._status_label.set_text(status)
             _notify(

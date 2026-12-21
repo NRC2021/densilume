@@ -1360,7 +1360,7 @@ The "Ready for Export" row confirms it: `Selected: <file>
    with an RGB profile (all three built-in profiles are RGB) — is
    archived byte-identical **without** the profile, and the manifest
    says why (see below). The export says so too: the completion status
-   adds `No ICC profile embedded: <profile> was left out. <reason>` —
+   adds `<profile> was not embedded. <reason>` —
    for example `The positive has 16 bits per channel: adding a profile
    would mean re-encoding it, which can lose bit depth and metadata, so
    the positive was archived unchanged, without the profile.` — and the
