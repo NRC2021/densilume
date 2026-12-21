@@ -1332,7 +1332,12 @@ The "Ready for Export" row confirms it: `Selected: <file>
    `densilume_<YYYYMMDD_HHMMSS>` inside the destination you
    pick (remembered), so repeated exports never overwrite each other.
 2. **`Embedded profile`** — the ICC profile assigned to the archived
-   positive:
+   positive. The `Color Profile` group says: `The ICC profile to embed
+   in the archived positive. Only an 8-bit TIFF can take one without
+   changing; a JPEG, a 16-bit file or a profile that does not match the
+   picture is archived without it, and the export says so.` The row's
+   tooltip reads `ICC profile to embed in the exported positive, when it
+   can be added without changing the file`.
    - **sRGB** — always available; if no sRGB file exists on the
      system, the app synthesizes a built-in sRGB profile.
    - **Adobe RGB (1998)** / **ProPhoto (ROMM RGB)** — listed only when
@@ -1354,7 +1359,13 @@ The "Ready for Export" row confirms it: `Selected: <file>
    a 16-bit TIFF (NegPy's default), a JPEG, or a greyscale positive
    with an RGB profile (all three built-in profiles are RGB) — is
    archived byte-identical **without** the profile, and the manifest
-   says why (see below).
+   says why (see below). The export says so too: the completion status
+   adds `No ICC profile embedded: <profile> was left out. <reason>` —
+   for example `The positive has 16 bits per channel: adding a profile
+   would mean re-encoding it, which can lose bit depth and metadata, so
+   the positive was archived unchanged, without the profile.` — and the
+   notification reads `Export complete — no ICC profile embedded`
+   instead of `Export complete`.
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
