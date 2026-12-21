@@ -1,4 +1,4 @@
-"""Issue #79 (PAR-12): automatic tone and colour-cast removal (Auto tone).
+"""Issue #79: automatic tone and colour-cast removal (Auto tone).
 
 Headless and scanner-free, except the display-canary GUI class:
 

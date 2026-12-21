@@ -1,4 +1,4 @@
-"""Automatic tone and colour-cast removal (issue #79, PAR-12).
+"""Automatic tone and colour-cast removal (issue #79).
 
 Auto measures an image and returns ORDINARY op params — a ``levels``
 dict and a ``curves`` dict, exactly the shapes ``studio/ops/levels.py``
