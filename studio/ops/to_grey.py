@@ -18,7 +18,8 @@ For every range ``<r>`` in :data:`RANGES` (``red``, ``yellow``,
     turns in the grey image, −1..1, default 0. +1 lifts a fully
     saturated pixel of the range to its brightest channel's value, so
     a pure full-strength colour reaches white and a dark one stays
-    dark; −1 takes it to black.
+    dark; −1 takes it down to its darkest channel's value, so a pure
+    full-strength colour reaches black and a pale one stays light.
 
 ``output``
     ``"rgb"`` (default): a neutral RGB image, R = G = B.
@@ -46,8 +47,8 @@ For a pixel with 8-bit channels ``r, g, b``:
    to 1 around the wheel, so ``A`` stays in −1..1 (it is clamped there
    anyway);
 3. ``grey = Y + A × (max(r, g, b) − Y)`` when ``A > 0`` (toward the
-   pixel's own brightest channel), or ``Y × (1 + A)`` when ``A < 0``
-   (toward black);
+   pixel's own brightest channel), or ``Y + A × (Y − min(r, g, b))``
+   when ``A < 0`` (toward the pixel's own darkest channel);
 4. rounded half up once, clamped to 0..255.
 
 Lightening toward the pixel's brightest channel rather than toward
@@ -57,10 +58,22 @@ white keeps the shading inside a coloured area: with the red filter
 bright in one light band (161 to 177). ``max(r, g, b) ≥ Y`` always, so
 the lift never passes the brightest channel.
 
-So a neutral pixel (chroma 0, where ``max = Y``) is always exactly its
-own ``Y``, whatever the weights; raising ``red`` brightens only pixels
-whose hue lies within 60° of red (a pure yellow, at 60°, is outside);
-and with every weight 0 (the ``neutral`` preset) the result is
+Darkening is the mirror: toward the pixel's darkest channel rather
+than toward black. Toward black, the darkening reached full strength
+once a colour was only moderately saturated, so a pale sky
+(180, 200, 244), brightness 199, dropped to 148 with the yellow filter
+and to 84 with the red. Toward its darkest channel (180) it becomes 194
+with the yellow filter, 190 with the orange and 188 with the red: a
+pale sky stays light, and a deep blue sky still darkens. A fully
+saturated colour has ``min(r, g, b) = 0``, so it comes out exactly as
+it did toward black. ``min(r, g, b) ≤ Y`` always, so the darkening
+never passes the darkest channel: the grey stays between the pixel's
+own darkest and brightest channels.
+
+So a neutral pixel (chroma 0, where ``max = min = Y``) is always
+exactly its own ``Y``, whatever the weights; raising ``red`` brightens
+only pixels whose hue lies within 60° of red (a pure yellow, at 60°, is
+outside); and with every weight 0 (the ``neutral`` preset) the result is
 ``round(Y)``, within one level of Pillow's own ``convert("L")`` (which
 rounds in fixed point).
 
@@ -241,13 +254,18 @@ def _grey(rgb, p):
                 amount = ImageMath.lambda_eval(
                     lambda a: a["t"] + a["w"] * weight, t=amount, w=plane
                 )
-        # Lighten toward the pixel's own max (``planes.high``), not white.
+        # Lighten toward the pixel's own max (``planes.high``), not
+        # white; darken toward its own min (max - chroma, exact in
+        # float), not black.
         luma = ImageMath.lambda_eval(
             lambda a: a["y"]
             + a["max"](a["k"], 0.0) * (a["v"] - a["y"])
-            - a["max"](-a["k"], 0.0) * a["y"],
+            - a["max"](-a["k"], 0.0) * (a["y"] - a["lo"]),
             y=luma,
             v=planes.high,
+            lo=ImageMath.lambda_eval(
+                lambda a: a["v"] - a["c"], v=planes.high, c=planes.chroma
+            ),
             k=ImageMath.lambda_eval(
                 lambda a: a["min"](a["max"](a["t"], -1.0), 1.0), t=amount
             ),

@@ -11,7 +11,13 @@ Layers (scanner never involved; GUI classes use the display canary):
    Pillow's ``convert("L")``, the formula against a pure-Python oracle
    built on selective colour's public weighting, the lift toward each
    pixel's own brightest channel (shading inside reds survives the red
-   filter; three pinned values), neutral pixels never changing under
+   filter; three pinned values), the darkening toward each pixel's own
+   darkest channel (a pale sky stays light, pinned under the yellow,
+   orange and red filters; fully saturated colours pinned at the
+   values darkening toward black gave; every grey stays between its
+   pixel's darkest and brightest channels), dark-to-bright ramps of
+   every primary and secondary colour, pure and pale, staying
+   monotonic under every preset, neutral pixels never changing under
    every preset and output, ``"L"`` output and ``"L"`` input, and
    inputs (pixels in memory and a TIFF on disk) untouched.
 
@@ -159,7 +165,7 @@ def oracle(rgb, params):
     if amount > 0:
         y = y + amount * (max(rgb) - y)
     else:
-        y = y * (1.0 + amount)
+        y = y + amount * (y - min(rgb))
     return min(255, max(0, int(y + 0.5)))
 
 
@@ -385,6 +391,110 @@ class ToGreyOpTests(unittest.TestCase):
         self.assertEqual(self.grey_of((200, 0, 0), red_filter), 144)  # was 177
         # A pure full-strength red at weight +1 still reaches white.
         self.assertEqual(self.grey_of((255, 0, 0), {"red": 1.0}), 255)
+
+    def test_darkening_keeps_a_pale_sky_light(self):
+        """Darkening goes toward each pixel's darkest channel, not black.
+
+        A pale sky (180, 200, 244) has brightness 199 and darkest
+        channel 180. Toward black it dropped to 148 with the yellow
+        filter, 108 with the orange and 84 with the red (Luz's review
+        of #162); toward its darkest channel it stays light, and the
+        filters still darken it in their usual order.
+        """
+        sky = (180, 200, 244)
+        self.assertEqual(self.grey_of(sky, to_grey.preset("neutral")), 199)
+        self.assertEqual(self.grey_of(sky, to_grey.preset("yellow_filter")), 194)
+        self.assertEqual(self.grey_of(sky, to_grey.preset("orange_filter")), 190)
+        self.assertEqual(self.grey_of(sky, to_grey.preset("red_filter")), 188)
+        # Every weight at -1 (full strength: its chroma is 64) takes it
+        # to its darkest channel, never past it.
+        self.assertEqual(
+            self.grey_of(sky, {name: -1.0 for name in to_grey.RANGES}), 180
+        )
+
+    #: Fully saturated colours (darkest channel 0) under every preset,
+    #: in ``to_grey.PRESETS`` order: exactly the values darkening toward
+    #: black gave, because ``Y + A × (Y − 0)`` is ``Y × (1 + A)``.
+    SATURATED = {
+        (255, 0, 0): (76, 183, 112, 53, 148),
+        (255, 255, 0): (226, 235, 235, 229, 235),
+        (0, 255, 0): (150, 105, 160, 192, 135),
+        (0, 255, 255): (179, 89, 161, 186, 125),
+        (0, 0, 255): (29, 12, 20, 23, 15),
+        (255, 0, 255): (105, 135, 95, 63, 120),
+    }
+
+    def test_fully_saturated_colours_come_out_as_before(self):
+        self.assertEqual(
+            list(to_grey.PRESETS),
+            ["neutral", "red_filter", "yellow_filter", "green_filter", "orange_filter"],
+        )
+        for rgb, expected in self.SATURATED.items():
+            for name, value in zip(to_grey.PRESETS, expected):
+                with self.subTest(rgb=rgb, preset=name):
+                    self.assertEqual(self.grey_of(rgb, to_grey.preset(name)), value)
+        # Darker saturated colours too: still the toward-black value.
+        for full in ((1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 1, 1), (0, 0, 1), (1, 0, 1)):
+            for strength in (200, 128, 64, 32):
+                rgb = tuple(c * strength for c in full)
+                y = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]
+                for name in to_grey.PRESETS:
+                    params = to_grey.preset(name)
+                    amount = sum(
+                        params[r] * sc.pixel_weight(rgb, center, sc.DEFAULT_WIDTH)
+                        for r, center in to_grey.CENTERS
+                    )
+                    if amount >= 0:
+                        continue
+                    with self.subTest(rgb=rgb, preset=name):
+                        self.assertEqual(
+                            self.grey_of(rgb, params), int(y * (1.0 + amount) + 0.5)
+                        )
+
+    def test_grey_stays_between_the_darkest_and_brightest_channel(self):
+        image = random_rgb()
+        settings = [to_grey.preset(name) for name in to_grey.PRESETS]
+        settings += [random_weights(seed) for seed in range(4)]
+        settings.append({name: -1.0 for name in to_grey.RANGES})
+        settings.append({name: 1.0 for name in to_grey.RANGES})
+        source = pixels(image)
+        for params in settings:
+            with self.subTest(params=params):
+                out = to_grey.apply_pil(image, {**params, "output": "l"})
+                for rgb, grey in zip(source, out.tobytes()):
+                    self.assertGreaterEqual(grey, min(rgb), rgb)
+                    self.assertLessEqual(grey, max(rgb), rgb)
+
+    def test_ramps_of_every_colour_stay_monotonic_under_every_preset(self):
+        """Black to the colour, pure and pale: a brighter pixel is never darker.
+
+        Toward black, a pale colour's darkening grew with its chroma
+        faster than its brightness rose, so a brighter pale blue could
+        turn a darker grey than a dimmer one (17 of these ramps stepped
+        back, all on the darkening side). Pure colours check the
+        lightening side as well.
+        """
+        colours = {
+            "red": (255, 0, 0), "yellow": (255, 255, 0), "green": (0, 255, 0),
+            "cyan": (0, 255, 255), "blue": (0, 0, 255), "magenta": (255, 0, 255),
+        }
+        for colour, full in colours.items():
+            for saturation in (1.0, 0.5, 0.25):
+                # Mixed toward white: the darkest channel is 255 × (1 − s).
+                top = tuple(round(c * saturation + 255 * (1 - saturation)) for c in full)
+                ramp = Image.new("RGB", (256, 1))
+                ramp.putdata([tuple((c * v + 127) // 255 for c in top) for v in range(256)])
+                for name in to_grey.PRESETS:
+                    greys = list(
+                        to_grey.apply_pil(
+                            ramp, {**to_grey.preset(name), "output": "l"}
+                        ).tobytes()
+                    )
+                    with self.subTest(colour=colour, saturation=saturation, preset=name):
+                        steps_back = [
+                            v for v in range(1, 256) if greys[v] < greys[v - 1]
+                        ]
+                        self.assertEqual(steps_back, [])
 
     def test_neutral_pixels_are_round_y_under_every_preset_and_output(self):
         ramp = grey_ramp()

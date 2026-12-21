@@ -610,7 +610,12 @@ unaffected.
     colour goes all the way to white, while a darker shade of it stays
     darker, so the shading inside a coloured area survives (with `Red
     filter`, a dark red and a bright red still come out clearly
-    different greys). −100 takes a fully saturated colour to black.
+    different greys). −100 darkens a colour toward the brightness of
+    its own weakest channel, never past it: a pure, full-strength
+    colour goes all the way to black, while a pale colour, which holds
+    plenty of every channel, stays fairly light (with `Red filter`, a
+    pale hazy sky comes out only slightly darker than with `Neutral`,
+    while a deep blue sky still turns clearly darker).
     The colours are the same six ranges as
     `Selective colour` at its default `Range width` of 60 degrees, so
     `Reds` reaches orange but not yellow, and neighbouring colours blend
