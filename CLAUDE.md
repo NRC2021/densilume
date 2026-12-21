@@ -171,7 +171,7 @@ conversion (the `invert` op, #88) exist as recipe ops, but only the Edit
 pane renders them: the exposure dict holds the six legacy settings, so a
 scan from the Preview window applies only those (the Preview window
 previews and saves the rest). Still missing:
-- a scan path that renders the full recipe (no issue owns it yet);
+- a scan path that renders the full recipe (#158, PR #245);
 - 16-bit processing.
 
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from
