@@ -406,7 +406,7 @@ def cmd_align(reference_path, moving_path, output_path):
     warp, converged = align_to_reference(reference, moving)
     aligned = apply_warp(moving, warp, width, height)
     _ensure_parent(output_path)
-    tifffile.imwrite(str(output_path), aligned)
+    tifffile.imwrite(str(output_path), aligned, **_resolution_of(reference_path))
     dx, dy, alpha = warp_report(warp)
     print(json.dumps({
         "dx": round(dx, 4),
@@ -455,6 +455,7 @@ def cmd_merge(output_path, ref_index, input_paths):
             f"(Densilume Studio)"
         ),
         metadata=None,
+        **_resolution_of(input_paths[ref_index]),
     )
     print(json.dumps({
         "passes": pass_reports,
@@ -526,6 +527,7 @@ def cmd_average(output_path, ref_index, input_paths, mode):
             f"({mode}, Densilume Studio)"
         ),
         metadata=None,
+        **_resolution_of(input_paths[ref_index]),
     )
     print(json.dumps({
         "mode": mode,
@@ -534,6 +536,28 @@ def cmd_average(output_path, ref_index, input_paths, mode):
         "noise_single_pass": round(noise, 4),
         "noise_expected_merged": round(noise / math.sqrt(len(passes)), 4),
     }))
+
+
+def _resolution_of(input_path):
+    """``imwrite`` keywords carrying INPUT's resolution (issue #283).
+
+    The same copy ``depth_venv_script.py`` makes for #208: the X/Y
+    resolution rationals and the unit, as they are, so a merged,
+    averaged or aligned file keeps the reference pass's dpi. Empty when
+    the pass records no resolution (tifffile then writes its default,
+    as before).
+    """
+    with tifffile.TiffFile(str(input_path)) as tif:
+        tags = tif.pages[0].tags
+        x = tags.get("XResolution")
+        y = tags.get("YResolution")
+        if x is None or y is None:
+            return {}
+        unit = tags.get("ResolutionUnit")
+        return {
+            "resolution": (tuple(x.value), tuple(y.value)),
+            "resolutionunit": int(unit.value) if unit is not None else 2,
+        }
 
 
 def _ensure_parent(output_path):
