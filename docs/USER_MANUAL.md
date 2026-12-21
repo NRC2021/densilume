@@ -1196,7 +1196,9 @@ adjust it: up to 8 pinned points, each showing its value **before**
   `Pick` and the `Retouch` brush share the canvas: turning one on turns
   the other off. Turning `Pick` off returns the canvas to panning.
 - `Densitometer` — the section above the settings toolbar. It opens by
-  itself when you turn `Pick` on or a file has pinned points.
+  itself when you turn `Pick` on, when you pin a point and when you
+  open a file that has pinned points; if you close it, adjusting the
+  image leaves it closed.
 - `Units` — how every reading is shown: `RGB 0–255`, `RGB %`, `HSL`,
   `LAB (D50)` or `Density`.
 - `Sample` — how many pixels a reading averages: `1 × 1 preview px`
@@ -1207,7 +1209,7 @@ adjust it: up to 8 pinned points, each showing its value **before**
   the image. The choice applies to the cursor readout and to the points
   you pin next; each pinned point keeps the size it was pinned with.
 - The cursor line, `Cursor: {before} → {after}`, follows the pointer
-  (`—` off the image).
+  (`—` off the image, and again once the pointer leaves the canvas).
 - Each pinned point is a row `{n}: {before} → {after}` with a remove
   button (tooltip `Remove point {n}`). On the image a numbered magenta
   square marks the point and the area it averages. With no points the

@@ -379,7 +379,9 @@ class PreviewCanvas(Gtk.Widget):
     ``on_selection_changed`` — plain Python callables called with no
     arguments whenever the respective state changes. ``on_pick`` is
     called with the picked preview-px point and ``on_motion`` with the
-    cursor's preview-px point on every move (or None).
+    cursor's preview-px point on every move (or None). ``on_leave`` is
+    called with no arguments when the pointer leaves the canvas
+    (issue #81).
 
     Rendering is GTK4-native ``do_snapshot`` (no cairo — see the
     module docstring): image, the live overlay, the tool marks
@@ -429,6 +431,7 @@ class PreviewCanvas(Gtk.Widget):
         self.on_selection_changed = None
         self.on_pick = None
         self.on_motion = None
+        self.on_leave = None  # issue #81
 
         click = Gtk.GestureClick()
         click.set_button(Gdk.BUTTON_PRIMARY)
@@ -457,6 +460,7 @@ class PreviewCanvas(Gtk.Widget):
         motion = Gtk.EventControllerMotion()
         motion.connect("enter", self._on_motion)
         motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
         self.add_controller(motion)
 
         keys = Gtk.EventControllerKey()
@@ -957,6 +961,11 @@ class PreviewCanvas(Gtk.Widget):
         if self.on_motion is not None:
             self.on_motion(*self._to_preview(x, y))
 
+    def _on_leave(self, controller):
+        """The pointer left the canvas: tell ``on_leave`` (issue #81)."""
+        if self.on_leave is not None:
+            self.on_leave()
+
     def _on_scroll(self, controller, dx, dy):
         if not self._preview_px_size:
             return False
@@ -1220,9 +1229,13 @@ class PreviewCanvas(Gtk.Widget):
                     Gdk.RGBA(*self.MEASURE_LABEL_BACKDROP),
                     Graphene.Rect().init(x - 1.0, y, width + 2.0, height),
                 )
+                # Restored in a finally, so a failed label can never leave
+                # the translation applied to everything drawn after it.
                 snapshot.save()
-                snapshot.translate(Graphene.Point().init(x, y))
-                snapshot.append_layout(layout, Gdk.RGBA(1.0, 1.0, 1.0, 1.0))
-                snapshot.restore()
+                try:
+                    snapshot.translate(Graphene.Point().init(x, y))
+                    snapshot.append_layout(layout, Gdk.RGBA(1.0, 1.0, 1.0, 1.0))
+                finally:
+                    snapshot.restore()
             except Exception:
                 pass  # a label must never break the canvas drawing

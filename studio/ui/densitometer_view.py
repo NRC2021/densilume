@@ -3,7 +3,8 @@
 An Edit-pane extension (issue #75's ``attach_to_edit_page`` seam):
 
 - the canvas toolbar gains a ``Pick`` toggle. With it on, the cursor
-  line reads under the pointer and **Shift+click pins** the point (up to
+  line reads under the pointer (and goes back to ``—`` when the pointer
+  leaves the canvas) and **Shift+click pins** the point (up to
   :data:`studio.ops.densitometer.MAX_POINTS`, 8). Pick shares the canvas
   with the Retouch brush through ``tools._common.claim_canvas``, so
   turning one on turns the other off;
@@ -28,6 +29,10 @@ readings always cover the same part of the photo. The Edit pane works
 on an 8-bit image, so a 16-bit file is read at its 8-bit preview
 values (0–255), never its own 16-bit ones; the section's note says so
 (River, 2026-12-21). All maths is in :mod:`studio.measure`.
+
+The point rows are rebuilt only when the pinned points change (or on a
+file switch); a live render or a ``Units`` change rewrites their
+readings in place (Luz, PR #164 review).
 
 Only :func:`attach_to_edit_page` is public (the page's extension entry
 point); everything else is private to this module.
@@ -137,10 +142,16 @@ class _Densitometer:
         self._after = None          # the latest live render, or None
         self._previous_pick = None
         self._expander = None       # the section, built on the first file open
+        #: The points the current rows were built for (None: rebuild), and
+        #: each row's reading label, updated in place between rebuilds.
+        self._row_points = None
+        self._row_labels = []
         self._build_toolbar()
         canvas = page.canvas
         self._previous_motion = canvas.on_motion
         canvas.on_motion = self._on_motion
+        self._previous_leave = canvas.on_leave
+        canvas.on_leave = self._on_leave
         page.add_current_changed_callback(self._on_current_changed)
         page.add_render_callback(self._on_render)
 
@@ -338,35 +349,55 @@ class _Densitometer:
     # --- refresh ------------------------------------------------------------
 
     def _refresh(self):
-        """Rebuild the point rows and canvas squares; update the cursor line."""
+        """Show the point rows and canvas squares; update the cursor line.
+
+        The rows are rebuilt only when the pinned points differ from the
+        ones they were built for (pin, remove, undo, redo, file switch).
+        Otherwise — a live render, a ``Units`` change — each row keeps its
+        widgets and only its reading text is rewritten.
+        """
         if self._expander is None:
             return
-        while (child := self._points_box.get_first_child()) is not None:
-            self._points_box.remove(child)
         points = self._points()
         base = self._page.get_current_base()
         before = self._before_image()
-        if not points:
-            empty = self._wrapping_label(NO_POINTS_TEXT)
-            empty.add_css_class("dim-label")
-            self._points_box.append(empty)
+        texts = []
         for index, (u, v, radius) in enumerate(points):
             before_text, after_text = self._readings(u, v, radius)
-            self._points_box.append(
-                self._point_row(index, before_text, after_text)
+            texts.append(
+                POINT_TEXT.format(number=index + 1, before=before_text, after=after_text)
             )
-        if points:
-            self._expander.set_expanded(True)
+        key = tuple(tuple(point) for point in points)
+        if key != self._row_points:
+            self._rebuild_rows(texts)
+            self._row_points = key
+            if points:
+                self._expander.set_expanded(True)
+        else:
+            for label, text in zip(self._row_labels, texts):
+                if label.get_text() != text:
+                    label.set_text(text)
         self._update_marks(points, base, before)
         self._update_cursor()
 
-    def _point_row(self, index, before_text, after_text):
+    def _rebuild_rows(self, texts):
+        """Replace every point row: one per text, or the no-points line."""
+        while (child := self._points_box.get_first_child()) is not None:
+            self._points_box.remove(child)
+        self._row_labels = []
+        if not texts:
+            empty = self._wrapping_label(NO_POINTS_TEXT)
+            empty.add_css_class("dim-label")
+            self._points_box.append(empty)
+        for index, text in enumerate(texts):
+            self._points_box.append(self._point_row(index, text))
+
+    def _point_row(self, index, text):
         number = index + 1
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        label = self._wrapping_label(
-            POINT_TEXT.format(number=number, before=before_text, after=after_text)
-        )
+        label = self._wrapping_label(text)
         label.set_hexpand(True)
+        self._row_labels.append(label)
         row.append(label)
         button = Gtk.Button(icon_name="list-remove-symbolic")
         tooltip = REMOVE_TOOLTIP.format(number=number)
@@ -430,6 +461,13 @@ class _Densitometer:
         self._pointer = (float(x), float(y))
         self._update_cursor()
 
+    def _on_leave(self):
+        """The pointer left the canvas: the cursor line goes back to ``—``."""
+        if self._previous_leave is not None:
+            self._previous_leave()
+        self._pointer = None
+        self._update_cursor()
+
     def _on_render(self, image):
         self._after = image
         self._refresh()
@@ -440,6 +478,7 @@ class _Densitometer:
         self._pointer = None
         self._before = None
         self._before_source = None
+        self._row_points = None  # a new file: its rows are built afresh
         if path is not None:
             self._ensure_section()
         self._refresh()

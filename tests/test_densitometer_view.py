@@ -83,10 +83,12 @@ class DensitometerViewTests(unittest.TestCase):
         from PIL import Image
 
         from studio import measure, render
+        from studio import ops as oplib
         from studio.ui import densitometer_view, retouch_brush
         from studio.ui.edit_page import EditPage
 
         self.measure = measure
+        self.oplib = oplib
         self.render = render
         self.view = densitometer_view
         self.EditPage = EditPage
@@ -244,6 +246,21 @@ class DensitometerViewTests(unittest.TestCase):
         dropdown.set_selected(self.measure.UNITS.index(units))
         self._pump(0.05)
 
+    def _point_label(self, number, page=None):
+        """The reading label of pinned point ``number`` (1-based)."""
+        page = page or self.page
+        prefix = f"{number}: "
+        widget = self._find(
+            page._header_slot,
+            lambda w: isinstance(w, self.Gtk.Label) and w.get_text().startswith(prefix),
+        )
+        self.assertIsNotNone(widget, f"no row for point {number}")
+        return widget
+
+    def _expander(self, page=None):
+        page = page or self.page
+        return self._find(page._header_slot, lambda w: isinstance(w, self.Gtk.Expander))
+
     # --- pin / remove -------------------------------------------------------
 
     def test_shift_click_pins_one_point_as_one_undo_step(self):
@@ -347,6 +364,77 @@ class DensitometerViewTests(unittest.TestCase):
         self.assertIn(f"Cursor: {lab} → {lab}", self._labels())
         self.page.canvas.on_motion(500.0, 10.0)  # off the image
         self.assertIn("Cursor: — → —", self._labels())
+
+    def test_the_cursor_line_clears_when_the_pointer_leaves_the_canvas(self):
+        # Luz, PR #164 review: the line kept its last reading after the
+        # pointer left. The canvas's own motion controller reports the leave.
+        reading = "Cursor: R 120 G 90 B 60 → R 120 G 90 B 60"
+        self.page.canvas.on_motion(10.0, 10.0)
+        self.assertIn(reading, self._labels())
+        controllers = self.page.canvas.observe_controllers()
+        motion = [
+            controllers.get_item(index)
+            for index in range(controllers.get_n_items())
+            if isinstance(controllers.get_item(index), self.Gtk.EventControllerMotion)
+        ]
+        self.assertEqual(len(motion), 1)
+        motion[0].emit("leave")
+        self.assertNotIn(reading, self._labels())
+        self.assertIn("Cursor: — → —", self._labels())
+        # A later render keeps it idle: no pointer is remembered.
+        self.page.commit_recipe(self.render.Recipe(ops=[LEVELS]))
+        self._pump()
+        self.assertIn("Cursor: — → —", self._labels())
+
+    def test_a_live_render_with_the_same_points_keeps_the_rows(self):
+        # Luz, PR #164 review: every live render rebuilt the point rows.
+        # Now a render (or a Units change) rewrites the readings in place.
+        self._toggle("Pick").set_active(True)
+        self._pin(16.0, 12.0)
+        button = self._remove_button(1)
+        label = self._point_label(1)
+        text_before_levels = label.get_text()
+
+        ops = list(self.page.get_current_recipe().ops) + [LEVELS]
+        ops.sort(key=lambda op: self.oplib.CANONICAL_ORDER.index(op["op"]))
+        self.page.commit_recipe(self.render.Recipe(ops=ops))
+        self._pump()
+
+        self.assertIs(self._remove_button(1), button)
+        self.assertIs(self._point_label(1), label)
+        base = self.page.get_current_base()
+        after_image = self.render.render(base, self.render.Recipe(ops=[LEVELS]))[0]
+        expected = self.view.POINT_TEXT.format(
+            number=1,
+            before=self.measure.format_reading(self.measure.sample(base, 16, 12, 3), "rgb"),
+            after=self.measure.format_reading(self.measure.sample(after_image, 16, 12, 3), "rgb"),
+        )
+        self.assertNotEqual(expected, text_before_levels)
+        self.assertEqual(label.get_text(), expected)
+
+        self._units("density")
+        self.assertIs(self._remove_button(1), button)
+        self.assertTrue(label.get_text().startswith("1: D"), label.get_text())
+        # A changed point list still rebuilds: the second point gets a row.
+        self._pin(40.0, 30.0)
+        self.assertIsNot(self._remove_button(1), button)
+        self.assertIsNotNone(self._remove_button(2))
+
+    def test_a_collapsed_section_stays_collapsed_through_a_live_render(self):
+        # With the rows kept, a render no longer re-opens the section the
+        # user closed; pinning a point still opens it.
+        self._toggle("Pick").set_active(True)
+        self._pin(16.0, 12.0)
+        expander = self._expander()
+        self.assertTrue(expander.get_expanded())
+        expander.set_expanded(False)
+        ops = list(self.page.get_current_recipe().ops) + [LEVELS]
+        ops.sort(key=lambda op: self.oplib.CANONICAL_ORDER.index(op["op"]))
+        self.page.commit_recipe(self.render.Recipe(ops=ops))
+        self._pump()
+        self.assertFalse(expander.get_expanded())
+        self._pin(40.0, 30.0)
+        self.assertTrue(expander.get_expanded())
 
     def test_the_note_says_a_16_bit_file_is_read_at_its_8_bit_preview_values(self):
         # River, 2026-12-21 (Luz's question on PR #164): "Before is the
@@ -465,6 +553,61 @@ class DocumentedNoteTests(unittest.TestCase):
     def test_the_manual_quotes_the_note(self):
         manual = " ".join(MANUAL.read_text(encoding="utf-8").split())
         self.assertIn(f"`{NOTE_TEXT}`", manual)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "GTK 4 / libadwaita not available")
+class MeasureLabelDrawingTests(unittest.TestCase):
+    """``PreviewCanvas._draw_measure_points`` keeps the snapshot balanced."""
+
+    @classmethod
+    def setUpClass(cls):
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gtk
+
+        if not Gtk.init_check():
+            raise unittest.SkipTest("no display available for GUI wiring tests")
+
+    class _Snapshot:
+        """Counts save/restore; drawing the label text fails."""
+
+        def __init__(self):
+            self.saves = 0
+            self.restores = 0
+
+        def append_border(self, *_args):
+            pass
+
+        def append_color(self, *_args):
+            pass
+
+        def save(self):
+            self.saves += 1
+
+        def restore(self):
+            self.restores += 1
+
+        def translate(self, *_args):
+            pass
+
+        def append_layout(self, *_args):
+            raise RuntimeError("label drawing failed")
+
+    def test_a_failed_label_still_restores_the_snapshot(self):
+        # Luz, PR #164 review: the restore must sit in a finally, so a
+        # failed label never leaves its translation on what is drawn next.
+        from studio.ui.preview_canvas import PreviewCanvas
+
+        canvas = PreviewCanvas()
+        canvas.set_measure_points([
+            {"x": 10.0, "y": 10.0, "size": 3.0, "label": "1"},
+            {"x": 20.0, "y": 20.0, "size": 3.0, "label": "2"},
+        ])
+        snapshot = self._Snapshot()
+        canvas._draw_measure_points(snapshot, 1.0, (0.0, 0.0))  # never raises
+        self.assertEqual(snapshot.saves, 2)
+        self.assertEqual(snapshot.restores, 2)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "GTK 4 / libadwaita not available")
