@@ -295,8 +295,8 @@ def export_scan(
         dict with keys: success, manifest_path, original_path,
         positive_path, recipe_path: archived sidecar path or None,
         icc_skip_reason: the plain-language reason the profile was left
-        out of the positive, or None (issue #284), errors. Never raises on missing files — problems are reported
-        in ``errors``.
+        out of the positive, or None (issue #284), and errors. Never
+        raises on missing files — problems are reported in ``errors``.
 
     When the original has a recipe sidecar (``<capture>.densilume.json``,
     issue #74), it is copied into the archive and the manifest's
