@@ -23,7 +23,11 @@ Edit pane).
 
 The neutral points are drawn as numbered canvas pins
 (:meth:`refresh_markers`) whenever the White balance tool's points
-change, and dragging a pin re-samples it at its new spot.
+change, and dragging a pin re-samples it at its new spot. Pins are
+placed in ``get_marker_box()`` when the page supplies one (the Preview
+window holds the drag-start box there while an exposure box is moved
+or resized, so the markers stay on their spot of film), else in
+``get_box()``.
 
 Issue: https://github.com/NRC2021/densilume/issues/80
 """
@@ -54,11 +58,15 @@ PICK_FAILED_TEXT = "Could not use that pick: {message}"
 class PipetteController:
     """Arms canvas picks for the panel's pipettes and keeps the pins in sync."""
 
-    def __init__(self, canvas, panel, get_image, get_box, set_status, set_tool=None):
+    def __init__(
+        self, canvas, panel, get_image, get_box, set_status, set_tool=None,
+        get_marker_box=None,
+    ):
         self._canvas = canvas
         self._panel = panel
         self._get_image = get_image
         self._get_box = get_box
+        self._get_marker_box = get_marker_box if get_marker_box is not None else get_box
         self._set_status = set_status
         self._set_tool = set_tool if set_tool is not None else canvas.set_tool
         self._armed = None
@@ -225,7 +233,7 @@ class PipetteController:
     def refresh_markers(self):
         """Draw one numbered pin per neutral point (none without an image)."""
         points = self._neutral.points()
-        box = self._get_box()
+        box = self._get_marker_box()
         if not points or box is None:
             self._canvas.clear_pins()
             return

@@ -20,6 +20,10 @@ Layers (the scanner and installed tools are never involved):
    point after the ops before ``levels`` (the white balance is seen),
    the 4-patch fixture end to end, black/white picks rendering to 0/255
    per channel, and the original file's bytes unchanged.
+   ``RemapPointsTests`` (headless) — ``pipettes.remap_points``: a moved
+   or resized box keeps each point on its spot, a point the new box no
+   longer covers is dropped (edges stay), samples are kept, inputs never
+   change, and the ValueError contract.
 
 4. ``PinCanvasTests`` / ``NeutralToolTests`` / ``EditPanePipetteTests`` /
    ``PreviewWindowPipetteTests`` (display canary) — canvas pins add,
@@ -29,6 +33,11 @@ Layers (the scanner and installed tools are never involved):
    ``Use as white balance`` keeps its one-point result, its markers
    follow the selected exposure, and choosing another canvas tool or
    emptying the selection cancels a waiting pipette.
+   ``PreviewWindowBoxEditTests`` (display canary) — River's decision of
+   2026-12-21: moving or resizing an exposure box (by drag or in one
+   call) keeps each marker on the same mm of the scanner bed, drops the
+   markers the box no longer covers, never changes the gains, and
+   remaps once per drag from the drag-start box.
 
 The v1 golden itself is pinned by ``tests/test_exposure_golden.py``,
 which this issue leaves unchanged.
@@ -426,6 +435,78 @@ class SamplingTests(unittest.TestCase):
             ]
             render(image, neutral_recipe(points))
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before)
+
+
+class RemapPointsTests(unittest.TestCase):
+    """``pipettes.remap_points``: markers keep their spot when the box changes.
+
+    River's decision of 2026-12-21: a point keeps the spot it was
+    picked from, a point the new box no longer covers is dropped, and
+    nothing is re-sampled.
+    """
+
+    OLD = (10.0, 20.0, 40.0, 30.0)  # left, top, width, height (mm)
+    POINTS = [
+        {"x": 0.25, "y": 0.5, "rgb": [120.0, 100.0, 80.0]},
+        {"x": 0.75, "y": 0.1, "rgb": [60.0, 50.0, 40.0]},
+    ]
+
+    @staticmethod
+    def spots(points, box):
+        left, top, width, height = box
+        return [(left + p["x"] * width, top + p["y"] * height) for p in points]
+
+    def assert_same_spots(self, points, new_box):
+        for (ax, ay), (bx, by) in zip(
+            self.spots(points, new_box), self.spots(self.POINTS, self.OLD)
+        ):
+            self.assertAlmostEqual(ax, bx, places=9)
+            self.assertAlmostEqual(ay, by, places=9)
+
+    def test_a_moved_box_keeps_each_point_on_the_same_spot(self):
+        new = (14.0, 18.0, 40.0, 30.0)
+        moved = pipettes.remap_points(self.POINTS, self.OLD, new)
+        self.assertEqual(len(moved), 2)
+        self.assert_same_spots(moved, new)
+        self.assertAlmostEqual(moved[0]["x"], (20.0 - 14.0) / 40.0)
+
+    def test_a_resized_box_keeps_each_point_on_the_same_spot(self):
+        new = (12.0, 21.0, 60.0, 20.0)
+        resized = pipettes.remap_points(self.POINTS, self.OLD, new)
+        self.assertEqual(len(resized), 2)
+        self.assert_same_spots(resized, new)
+
+    def test_points_outside_the_new_box_are_dropped_and_edges_stay(self):
+        # Point 1 sits at x = 20 mm, point 2 at x = 40 mm. A box whose
+        # left edge is exactly at 20 mm keeps point 1 on its edge; one
+        # starting at 21 mm drops it.
+        on_edge = pipettes.remap_points(self.POINTS, self.OLD, (20.0, 20.0, 30.0, 30.0))
+        self.assertEqual(len(on_edge), 2)
+        self.assertEqual(on_edge[0]["x"], 0.0)
+        dropped = pipettes.remap_points(self.POINTS, self.OLD, (21.0, 20.0, 30.0, 30.0))
+        self.assertEqual(len(dropped), 1)
+        self.assertEqual(dropped[0]["rgb"], self.POINTS[1]["rgb"])
+        self.assertEqual(
+            pipettes.remap_points(self.POINTS, self.OLD, (100.0, 100.0, 5.0, 5.0)), []
+        )
+
+    def test_samples_are_kept_and_the_inputs_never_change(self):
+        before = [dict(p, rgb=list(p["rgb"])) for p in self.POINTS]
+        moved = pipettes.remap_points(self.POINTS, self.OLD, (11.0, 19.0, 45.0, 33.0))
+        self.assertEqual([p["rgb"] for p in moved], [p["rgb"] for p in self.POINTS])
+        self.assertEqual(self.POINTS, before)
+        self.assertEqual(pipettes.remap_points([], self.OLD, self.OLD), [])
+        self.assertEqual(pipettes.remap_points(None, self.OLD, self.OLD), [])
+
+    def test_value_error_contract(self):
+        for bad in ((0, 0, 0, 10), (0, 0, 10, -1), (0, 0, 10), "box", (0, 0, True, 10)):
+            with self.subTest(box=bad):
+                with self.assertRaises(ValueError):
+                    pipettes.remap_points(self.POINTS, bad, self.OLD)
+                with self.assertRaises(ValueError):
+                    pipettes.remap_points(self.POINTS, self.OLD, bad)
+        with self.assertRaises(ValueError):
+            pipettes.remap_points([{"x": 2.0, "y": 0.5, "rgb": [1, 1, 1]}], self.OLD, self.OLD)
 
 
 # --- 4. GUI -------------------------------------------------------------------
@@ -959,6 +1040,168 @@ class PreviewWindowPipetteTests(_DisplayTestCase):
 
         window._canvas.on_pick(5.0, 5.0)
         self.assertIsNotNone(window._picked)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class PreviewWindowBoxEditTests(_DisplayTestCase):
+    """Markers stay on the film when the exposure box moves or is resized.
+
+    River's decision of 2026-12-21: each neutral point keeps the spot
+    of film it was picked from; points the box no longer covers are
+    dropped; the white balance is unchanged (no re-fit); the remap runs
+    once, at the end of a drag. Before the fix the points stayed the
+    same fractions of the box, so the markers rode along onto other
+    content. The dpi differs per axis so the mm check is not the px one.
+    """
+
+    DPI = (50.8, 63.5)  # 0.5 mm per px across, 0.4 mm per px down
+    BOX = (20, 20, 120, 70)
+    PICKS = ((40.0, 45.0), (100.0, 45.0))  # patches 0 and 3
+
+    def setUp(self):
+        from studio.settings import Settings
+        from studio.ui.preview_window import PreviewWindow
+
+        self.tmp = make_scratch_dir()
+        self.window = PreviewWindow(settings=Settings(path=self.tmp / "settings.json"))
+        image = Image.new("RGB", (200, 100), (90, 90, 90))
+        image.paste(cast_patches(), (30, 35))
+        self.window._preview_image = image
+        self.canvas = self.window._canvas
+        self.canvas.set_preview(None, image.size, self.DPI)
+        self.index = self.canvas.add_exposure_px(self.BOX)
+        tool = self.window._adjust_panel.tools["neutral"]
+        for x, y in self.PICKS:
+            tool.add_point_button.set_active(True)
+            self.canvas.on_pick(x, y)
+        self.assertEqual(len(self.exposure()["wb_points"]), 2)
+        self.gains = list(self.exposure()["wb_gains"])
+        self.assertNotEqual(self.gains, [1.0, 1.0, 1.0])  # a real cast
+        self.spots = self.marker_mm()
+        self.pins = self.pin_xy()
+
+    def tearDown(self):
+        self.window._live.cancel()  # never let a timer outlive the test
+        self.window.destroy()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def exposure(self):
+        return self.canvas.exposures[self.index]
+
+    def marker_mm(self):
+        """Each stored point's spot on the scanner bed, in mm."""
+        exposure = self.exposure()
+        x0, y0, x1, y1 = (int(v) for v in exposure["px"])
+        mm_x, mm_y = 25.4 / self.DPI[0], 25.4 / self.DPI[1]
+        return [
+            ((x0 + p["x"] * (x1 - x0)) * mm_x, (y0 + p["y"] * (y1 - y0)) * mm_y)
+            for p in exposure["wb_points"] or []
+        ]
+
+    def pin_xy(self):
+        return [(pin["x"], pin["y"]) for pin in self.canvas.get_pins()]
+
+    def assert_spots(self, actual, expected):
+        self.assertEqual(len(actual), len(expected))
+        for (ax, ay), (bx, by) in zip(actual, expected):
+            self.assertAlmostEqual(ax, bx, places=6)
+            self.assertAlmostEqual(ay, by, places=6)
+
+    def drag(self, start, *offsets):
+        """A primary-button drag from preview px ``start`` through cumulative offsets."""
+        from studio.ui.preview_canvas import preview_to_widget
+
+        canvas = self.canvas
+        zoom = canvas._zoom
+        wx, wy = preview_to_widget(start, zoom, canvas._pan)
+        canvas._on_pressed(None, 1, wx, wy)
+        for dx, dy in offsets:
+            canvas._on_drag_update(None, dx * zoom, dy * zoom)
+        dx, dy = offsets[-1]
+        canvas._on_drag_end(None, dx * zoom, dy * zoom)
+        canvas._on_released(None, 1, wx + dx * zoom, wy + dy * zoom)
+
+    def test_a_moved_box_keeps_each_marker_on_the_same_mm(self):
+        self.drag((70, 30), (5, 2), (10, 5))
+        self.assertEqual(self.exposure()["px"], (30.0, 25.0, 130.0, 75.0))
+        self.assert_spots(self.marker_mm(), self.spots)
+        self.assert_spots(self.pin_xy(), self.pins)
+        self.assertEqual(list(self.exposure()["wb_gains"]), self.gains)
+
+    def test_a_resized_box_keeps_each_marker_on_the_same_mm(self):
+        self.drag((20, 20), (5, 5), (10, 10))  # the nw corner handle
+        self.assertEqual(self.exposure()["px"], (30.0, 30.0, 120.0, 70.0))
+        self.assert_spots(self.marker_mm(), self.spots)
+        self.assert_spots(self.pin_xy(), self.pins)
+        self.assertEqual(list(self.exposure()["wb_gains"]), self.gains)
+        tool = self.window._adjust_panel.tools["neutral"]
+        self.assertEqual(tool.points(), self.exposure()["wb_points"])
+
+    def test_a_marker_left_outside_the_box_is_dropped_and_gains_stay(self):
+        self.drag((70, 30), (25, 0))  # left edge 45 px: point 1 (x 40) is out
+        exposure = self.exposure()
+        self.assertEqual(exposure["px"], (45.0, 20.0, 145.0, 70.0))
+        self.assertEqual(len(exposure["wb_points"]), 1)
+        self.assert_spots(self.marker_mm(), self.spots[1:])
+        self.assert_spots(self.pin_xy(), self.pins[1:])
+        self.assertEqual(list(exposure["wb_gains"]), self.gains)  # no re-fit
+        tool = self.window._adjust_panel.tools["neutral"]
+        self.assertEqual(len(tool.points()), 1)
+        self.assertEqual(tool.get_op()["gains"], self.gains)
+        self.assertIn("Removed 1 neutral point(s)", self.window._status_label.get_text())
+
+    def test_every_marker_dropped_keeps_the_gains_without_points(self):
+        self.drag((20, 20), (85, 42))  # nw corner to (105, 62): both points out
+        exposure = self.exposure()
+        self.assertEqual(exposure["px"], (105.0, 62.0, 120.0, 70.0))
+        self.assertIsNone(exposure["wb_points"])
+        self.assertEqual(list(exposure["wb_gains"]), self.gains)
+        self.assertEqual(self.canvas.get_pins(), [])
+        op = recipe_module.exposure_to_recipe(exposure).ops[0]
+        self.assertEqual(op, {"op": "neutral", "v": 1, "gains": self.gains})
+        tool = self.window._adjust_panel.tools["neutral"]
+        self.assertEqual(tool.points(), [])
+        self.assertEqual(tool.get_op()["gains"], self.gains)
+
+    def test_one_remap_per_drag_from_the_drag_start_box(self):
+        """Motion steps never rewrite the points; the end remaps once.
+
+        The drag passes a spot where point 1 is outside the box, then
+        comes back. A per-step remap would have dropped it there.
+        """
+        canvas = self.canvas
+        original_points = [dict(p) for p in self.exposure()["wb_points"]]
+        hook = getattr(canvas, "on_box_edited", None)
+        edits = []
+
+        def counting(*args):
+            edits.append(args)
+            if hook is not None:
+                hook(*args)
+
+        canvas.on_box_edited = counting
+        from studio.ui.preview_canvas import preview_to_widget
+
+        zoom = canvas._zoom
+        wx, wy = preview_to_widget((70, 30), zoom, canvas._pan)
+        canvas._on_pressed(None, 1, wx, wy)
+        for dx in (10, 25, 15):
+            canvas._on_drag_update(None, dx * zoom, 0)
+            self.assertEqual(self.exposure()["wb_points"], original_points)
+            self.assert_spots(self.pin_xy(), self.pins)  # markers stay on the film
+        canvas._on_drag_update(None, 5 * zoom, 0)
+        canvas._on_drag_end(None, 5 * zoom, 0)
+        canvas._on_released(None, 1, wx + 5 * zoom, wy)
+        self.assertEqual(edits, [(self.index, (20.0, 20.0, 120.0, 70.0), (25.0, 20.0, 125.0, 70.0))])
+        self.assertEqual(len(self.exposure()["wb_points"]), 2)
+        self.assert_spots(self.marker_mm(), self.spots)
+        self.assertEqual(list(self.exposure()["wb_gains"]), self.gains)
+
+    def test_a_one_shot_box_move_keeps_the_markers_too(self):
+        self.canvas.move_exposure(self.index, 10, 5)
+        self.assertEqual(self.exposure()["px"], (30.0, 25.0, 130.0, 75.0))
+        self.assert_spots(self.marker_mm(), self.spots)
+        self.assert_spots(self.pin_xy(), self.pins)
 
 
 if __name__ == "__main__":

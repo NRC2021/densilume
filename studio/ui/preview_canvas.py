@@ -386,6 +386,13 @@ class PreviewCanvas(Gtk.Widget):
       ``on_pin_moved(index, x, y)`` fires ONCE at the end of the drag;
       a click on a pin without moving is a plain click (in the pick
       tool it still fires ``on_pick``).
+    - box edits (issue #80): a move or resize drag fires
+      ``on_box_edited(index, old_px, new_px)`` ONCE when it ends, with
+      the box it started from and the box it ended with, preview px
+      ``(x0, y0, x1, y1)``, and only when the box changed. A
+      ``move_exposure``/``resize_exposure`` call outside a drag fires
+      it once per call. ``box_drag_start()`` gives the held start box
+      while such a drag runs.
     - in every tool the scroll wheel zooms centered on the cursor
       (clamped ``MIN_ZOOM``..``MAX_ZOOM``).
 
@@ -434,6 +441,7 @@ class PreviewCanvas(Gtk.Widget):
         self._marks = []             # issue #75 tool marks, preview px
         self._pins = []              # issue #80 neutral-point pins, preview px
         self._pin_grab = None        # [index, moved] while a pin is held
+        self._box_drag = None        # issue #80: (index, start px) while a box is dragged
 
         #: default multipass offset for NEW exposures (set by the page)
         self.default_multipass = None
@@ -448,6 +456,9 @@ class PreviewCanvas(Gtk.Widget):
         #: issue #80: called as ``on_pin_moved(index, x, y)`` (preview
         #: px) once at the end of a pin drag.
         self.on_pin_moved = None
+        #: issue #80: called as ``on_box_edited(index, old_px, new_px)``
+        #: once per move/resize drag that changed exposure ``index``'s box.
+        self.on_box_edited = None
 
         click = Gtk.GestureClick()
         click.set_button(Gdk.BUTTON_PRIMARY)
@@ -689,6 +700,7 @@ class PreviewCanvas(Gtk.Widget):
         self._grab = None
         self._pins = []          # issue #80: pins belong to the old image
         self._pin_grab = None
+        self._box_drag = None
         self._fire_exposures_changed()
         self._fire_selection_changed()
         self.queue_draw()
@@ -745,6 +757,7 @@ class PreviewCanvas(Gtk.Widget):
         self._selected = None
         self._band = None
         self._grab = None
+        self._box_drag = None
         self._fire_exposures_changed()
         self._fire_selection_changed()
         self.queue_draw()
@@ -900,6 +913,7 @@ class PreviewCanvas(Gtk.Widget):
         self.exposures = list(exposures)
         self._selected = None
         self._band = None
+        self._box_drag = None
         self._fire_exposures_changed()
         self._fire_selection_changed()
         self.queue_draw()
@@ -975,6 +989,7 @@ class PreviewCanvas(Gtk.Widget):
         if 0 <= index < len(self.exposures):
             del self.exposures[index]
             self._selected = None
+            self._box_drag = None
             self._fire_exposures_changed()
             self._fire_selection_changed()
             self.queue_draw()
@@ -1001,14 +1016,49 @@ class PreviewCanvas(Gtk.Widget):
         return None
 
     def _commit_box(self, index, px):
-        """Store a new px box for one exposure and refresh its mm."""
+        """Store a new px box for one exposure and refresh its mm.
+
+        Outside a drag this is a one-shot edit and fires
+        ``on_box_edited`` (issue #80); during a move or resize drag the
+        start box is held and ``_finish_box_drag`` fires it once, at
+        the end, never on a motion step.
+        """
         exposure = self.exposures[index]
+        old_px = exposure["px"]
         exposure["px"] = self._clamp_box(px)
         exposure["mm"] = px_to_mm_v2(
             exposure["px"], self._dpi[0], self._dpi[1]
         )
         self._fire_exposures_changed()
+        if self._box_drag is None:
+            self._fire_box_edited(index, old_px, exposure["px"])
         self.queue_draw()
+
+    # --- box edits (issue #80) --------------------------------------------
+
+    def box_drag_start(self):
+        """``(index, px)`` of the box a running move/resize drag started from, or None."""
+        if self._box_drag is None:
+            return None
+        index, px = self._box_drag
+        return (index, tuple(px))
+
+    def _finish_box_drag(self):
+        """End a move/resize drag: ``on_box_edited`` exactly once per drag.
+
+        Both end signals route here (``_on_released`` for a drag short
+        enough to still count as a click, ``_on_drag_end`` otherwise);
+        whichever runs first clears the held box, so the other is a
+        no-op. The held box is cleared BEFORE the hook runs, so the
+        page already sees the drag as over.
+        """
+        held = self._box_drag
+        self._box_drag = None
+        if held is None:
+            return
+        index, old_px = held
+        if 0 <= index < len(self.exposures):
+            self._fire_box_edited(index, old_px, self.exposures[index]["px"])
 
     def _clamp_box(self, box):
         bx0, by0, bx1, by1 = _unpack_box(box)
@@ -1172,12 +1222,14 @@ class PreviewCanvas(Gtk.Widget):
             if corner is not None:
                 self._grab = corner
                 self._grab_box = self.exposures[selected]["px"]
+                self._box_drag = (selected, self._grab_box)
                 return
         index = hit_test_exposures(self.exposures, px, py)
         if index is not None:
             self.set_selected(index)
             self._grab = "move"
             self._grab_box = self.exposures[index]["px"]
+            self._box_drag = (index, self._grab_box)
         else:
             self.set_selected(None)
             self._grab = "band"
@@ -1203,6 +1255,7 @@ class PreviewCanvas(Gtk.Widget):
         elif self._grab == "band":
             self._band = None
             self.queue_draw()
+        self._finish_box_drag()
         self._grab = None
 
     def _on_drag_update(self, gesture, dx, dy):
@@ -1259,6 +1312,7 @@ class PreviewCanvas(Gtk.Widget):
             widget_dy = abs(by - ay) * self._zoom
             if widget_dx >= BAND_MIN_PX and widget_dy >= BAND_MIN_PX:
                 self.add_exposure_px(rubber_band((ax, ay), (bx, by)))
+        self._finish_box_drag()
         self._band = None
         self._grab = None
         self._press = None
@@ -1328,3 +1382,10 @@ class PreviewCanvas(Gtk.Widget):
         callback = self.on_selection_changed
         if callback is not None:
             callback()
+
+    def _fire_box_edited(self, index, old_px, new_px):
+        """``on_box_edited(index, old_px, new_px)`` when the box changed (issue #80)."""
+        callback = self.on_box_edited
+        if callback is None or tuple(old_px) == tuple(new_px):
+            return
+        callback(index, tuple(old_px), tuple(new_px))

@@ -116,6 +116,61 @@ def points_gains(points):
     return list(adjust.neutral_point_gains([point["rgb"] for point in points]))
 
 
+#: Float slack for :func:`remap_points`: a point on an edge the box
+#: change kept in place stays (clamped onto the edge), not dropped for a
+#: rounding error.
+REMAP_EPSILON = 1e-9
+
+
+def _box(value, name):
+    """``(left, top, width, height)`` floats with a positive size."""
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        raise ValueError(f"{name} must be (left, top, width, height), got {value!r}")
+    inf = float("inf")
+    left, top = (adjust._number(v, name, -inf, inf) for v in value[:2])
+    width, height = (adjust._number(v, name, 0.0, inf) for v in value[2:])
+    if width <= 0.0 or height <= 0.0:
+        raise ValueError(f"{name} must have a positive width and height, got {value!r}")
+    return left, top, width, height
+
+
+def remap_points(points, old_box, new_box):
+    """Neutral points re-expressed in a moved or resized box (issue #80).
+
+    ``points`` are ``neutral.points`` dicts whose ``x``/``y`` are
+    fractions of ``old_box``. Both boxes are ``(left, top, width,
+    height)`` in one absolute unit; the Preview window passes mm on the
+    scanner bed. Each point keeps its absolute position, the spot of
+    film it was picked from, and becomes a fraction of ``new_box``. A
+    point that lands outside ``new_box`` (beyond 0..1; the edges count
+    as inside) is dropped. ``rgb`` stays as it was sampled: nothing is
+    re-sampled and the gains are never re-fitted here (River's decision
+    of 2026-12-21).
+
+    Returns a NEW list, possibly empty, in the original order. Raises
+    ValueError on a bad point or box.
+    """
+    old_left, old_top, old_width, old_height = _box(old_box, "old_box")
+    new_left, new_top, new_width, new_height = _box(new_box, "new_box")
+    if not points:
+        return []
+    kept = []
+    for point in neutral_op.validate({"points": list(points)})["points"]:
+        fx = (old_left + point["x"] * old_width - new_left) / new_width
+        fy = (old_top + point["y"] * old_height - new_top) / new_height
+        if not (
+            -REMAP_EPSILON <= fx <= 1.0 + REMAP_EPSILON
+            and -REMAP_EPSILON <= fy <= 1.0 + REMAP_EPSILON
+        ):
+            continue
+        kept.append({
+            "x": min(max(fx, 0.0), 1.0),
+            "y": min(max(fy, 0.0), 1.0),
+            "rgb": list(point["rgb"]),
+        })
+    return kept
+
+
 def _picked_triple(triple, kind, level):
     """``triple`` with its black (or white) point at ``level``, black < white."""
     black, mid, white = triple

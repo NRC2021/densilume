@@ -343,7 +343,18 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
 - `Draw` (default) — drag empty space to draw an exposure box; drag
   inside a box to move it; drag its corner handles to resize;
   double-click a box to zoom to it. Escape cancels a half-drawn box
-  and Delete removes the selected exposure.
+  and Delete removes the selected exposure. Moving or resizing a box
+  leaves its neutral-point markers (see `White balance` under the
+  adjustment cards) on the spot of film they were picked from: they
+  stay put while you drag, and when you let go each one is stored
+  against the box's new position. A marker the box no longer covers
+  is removed, and the status line says `Removed N neutral point(s) now
+  outside the exposure box — white-balance gains unchanged: R … · G …
+  · B ….` The white balance itself never changes when a box moves,
+  even if every marker is removed: the gains stay, shown without
+  points, until you add, move or remove a point (each of which
+  recomputes them from the points the exposure then has) or press
+  `Reset`.
 - `Pan` — drag to move the view; no Ctrl key or middle button is
   needed (Ctrl+drag and middle-drag still pan in every tool).
 - `Pick Color` — click to read the pixel under the cursor: the status

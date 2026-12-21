@@ -72,7 +72,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
+from .. import acquire, adjust, depth, framedetect, jobs, layouts, pipettes, presets, recipe
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
@@ -96,6 +96,7 @@ from .preview_canvas import (
     format_exposure_label,
     mm_to_scan_area_v2,
     pil_to_texture,
+    px_to_mm_v2,
 )
 from .tools.neutral_tool import format_gains
 
@@ -181,6 +182,14 @@ LIVE_PREVIEW_DESCRIPTION = (
     "them to a NEW file. Originals are never modified."
 )
 LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
+
+#: Issue #80 (River, 2026-12-21): neutral-point markers stay on their
+#: spot of film when an exposure box is moved or resized; the ones the
+#: box no longer covers are removed and the gains stay as they were.
+MARKERS_DROPPED_TEXT = (
+    "Removed {count} neutral point(s) now outside the exposure box — "
+    "white-balance gains unchanged: {gains}."
+)
 
 #: Load Settings from Capture (issue #141): a sidecar whose tools the
 #: exposure dict cannot hold (e.g. retouch strokes) still loads, and
@@ -641,6 +650,7 @@ class PreviewWindow(Adw.Window):
         self._canvas.on_selection_changed = self._on_canvas_selection_changed
         self._canvas.on_pick = self._on_pick
         self._canvas.on_motion = self._on_canvas_motion
+        self._canvas.on_box_edited = self._on_canvas_box_edited  # issue #80
         self._canvas.default_multipass = self._default_multipass()
         self._scrolled.set_child(self._canvas)
         main.append(self._scrolled)
@@ -985,6 +995,7 @@ class PreviewWindow(Adw.Window):
             get_box=self._pipette_box,
             set_status=self.set_status,
             set_tool=self._select_canvas_tool,
+            get_marker_box=self._marker_box,
         )
 
         # --- copy/paste/presets of exposure settings (issue #75) --------
@@ -1942,18 +1953,86 @@ class PreviewWindow(Adw.Window):
         exposure = self._selected_exposure()
         return self._selected_crop(exposure) if exposure is not None else None
 
-    def _pipette_box(self):
-        """The selected crop's place on the canvas, ``(x0, y0, w, h)`` preview px."""
-        exposure = self._selected_exposure()
-        if exposure is None or self._preview_image is None:
-            return None
-        px = exposure.get("px")
+    @staticmethod
+    def _crop_box(px):
+        """``(x0, y0, w, h)`` of the crop a px box gives (whole px, as ``_selected_crop``)."""
         if px is None:
             return None
         x0, y0, x1, y1 = (int(v) for v in px)
         if x1 <= x0 or y1 <= y0:
             return None
         return (x0, y0, x1 - x0, y1 - y0)
+
+    def _crop_mm(self, px):
+        """``(left, top, width, height)`` in mm of the crop a px box gives, or None."""
+        box = self._crop_box(px)
+        if box is None:
+            return None
+        x0, y0, width, height = box
+        dpi_x, dpi_y = self._canvas.get_dpi()
+        return px_to_mm_v2((x0, y0, x0 + width, y0 + height), dpi_x, dpi_y)
+
+    def _pipette_box(self):
+        """The selected crop's place on the canvas, ``(x0, y0, w, h)`` preview px."""
+        exposure = self._selected_exposure()
+        if exposure is None or self._preview_image is None:
+            return None
+        return self._crop_box(exposure.get("px"))
+
+    def _marker_box(self):
+        """Where the selected exposure's markers are drawn (issue #80).
+
+        Its crop box, except while that box is being moved or resized:
+        then the box the drag started from. The stored points stay
+        fractions of that box until the drag ends and
+        ``_on_canvas_box_edited`` remaps them once, so meanwhile the
+        markers stay on their spot of film instead of riding along.
+        """
+        box = self._pipette_box()
+        held = self._canvas.box_drag_start()
+        if box is not None and held is not None and held[0] == self._canvas.get_selected_index():
+            return self._crop_box(held[1])
+        return box
+
+    def _on_canvas_box_edited(self, index, old_px, new_px):
+        """An exposure box was moved or resized: markers stay on the film (issue #80).
+
+        River's decision (2026-12-21): each neutral point keeps the
+        spot of film it was picked from. Its fraction of the old box
+        becomes a position in mm on the scanner bed, then a fraction of
+        the new box (:func:`studio.pipettes.remap_points`); a point the
+        new box no longer covers is removed. Nothing is re-sampled and
+        the gains are NOT changed, not even when every point is removed:
+        the exposure then keeps plain gains, as after ``Use as white
+        balance`` outside a box. The next add, move or removal of a
+        point re-fits the gains from the points left. The canvas calls
+        this once per move or resize drag, at its end, never on a
+        motion step.
+        """
+        exposures = self._canvas.exposures
+        if not 0 <= index < len(exposures):
+            return
+        exposure = exposures[index]
+        points = exposure.get("wb_points")
+        if not points:
+            return
+        old_mm = self._crop_mm(old_px)
+        new_mm = self._crop_mm(new_px)
+        try:
+            if old_mm is None or new_mm is None:
+                raise ValueError("the box has no area")
+            kept = pipettes.remap_points(points, old_mm, new_mm)
+        except ValueError:
+            kept = []  # a marker that cannot be placed is removed
+        exposure["wb_points"] = kept or None
+        if index == self._canvas.get_selected_index():
+            self._update_exposure_settings()  # the point rows and markers follow
+        dropped = len(points) - len(kept)
+        gains = exposure.get("wb_gains")
+        if dropped and gains:
+            self.set_status(
+                MARKERS_DROPPED_TEXT.format(count=dropped, gains=format_gains(gains))
+            )
 
     def _select_canvas_tool(self, tool):
         """Switch the canvas tool through its toggle, so the buttons follow."""
