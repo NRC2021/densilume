@@ -539,7 +539,8 @@ unaffected.
     mid-grey. The shared estimate is held between 0.5 and 2.0 so a
     deliberately dark or light picture is only nudged; with `Grey
     world` each channel's own mid gamma runs wider (0.1 to 10), because
-    it is what removes the cast;
+    it is what removes the cast, and the master `Mid gamma` then shows
+    the middle one of the three, so it can read outside 0.5 to 2.0;
   - it removes a colour cast with the method chosen under `Auto cast
     removal`: `Grey world` (the default — the picture's average colour
     becomes neutral, so each channel gets its own mid gamma) or `White
