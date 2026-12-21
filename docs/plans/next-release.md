@@ -386,10 +386,10 @@ are all in Step 5b.
 ## Step 5: GUI redesign (27 issues)
 
 On 2026-12-16 River approved a total GUI/UI redesign: everything, including the workflow,
-is in scope. The app opens straight onto the scanner preview in one main window; the screens
-become four workspaces (Capture, Library, Develop and Export), a Jobs drawer and
-Preferences, with shareable themes and live layout options. Preferences is the one separate
-window (ADR-0012). River put the redesign in this release on 2026-12-16, so the release waits
+is in scope. The app opens straight onto the scanner preview in one main window (never a
+pop-up window; on 2026-12-21 River decided that Preferences opens inside it too); the
+screens become four workspaces (Capture, Library, Develop and Export), a Jobs drawer and
+Preferences, with shareable themes and live layout options. River put the redesign in this release on 2026-12-16, so the release waits
 for it.
 
 The 27 issues were filed on 2026-12-16 with the label `gui-redesign`, one `type:` label
