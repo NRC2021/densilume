@@ -94,8 +94,8 @@ The code inventory of `studio/ui/` backs this up:
     the last session it is restored, with a `Preview again` action to replace it;
     otherwise the canvas shows its empty state. There is no separate preview window and
     no pop-out for the preview or a test scan: the old borderless Preview window is
-    removed, not replaced. Preferences is the one separate window (opened from the main
-    menu or Ctrl+,). D-boot and D1 together supersede ADR-0009 decision 1 and give the
+    removed, not replaced. Preferences also opens inside the main window (from the main
+    menu or Ctrl+,), so the app has no separate windows at all (River, 2026-12-21). D-boot and D1 together supersede ADR-0009 decision 1 and give the
     app its first screen.
 13. **D-openwith — Opening files from the file manager ("Open With").** One TIFF opens
     in Develop; several TIFFs go to Jobs; anything that is not a TIFF still shows the

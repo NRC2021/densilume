@@ -32,7 +32,7 @@ The new structure (D1):
 | Keyboard shortcuts help text | Shortcuts dialog (F1 or Ctrl+?) | Lists every key, no duplicate binding. |
 | Toast overlay | Toast overlay | Unchanged; one shared feedback style (R1-2). |
 | Open With: one TIFF opens Convert; several go to Queue; non-TIFF shows a skip toast | One TIFF opens Develop; several go to Jobs; non-TIFF keeps the skip toast | D-openwith; routed by the shell in R2-1. |
-| Preferences (opened from the main menu; no separate window today) | Preferences window (main menu or Ctrl+,) | The one separate window; Appearance page (R2-3). |
+| Preferences (opened from the main menu; no separate window today) | Preferences, inside the main window (main menu or Ctrl+,) | No separate window (River, 2026-12-21); Appearance page (R2-3). |
 
 ### 2. Scan pane (today) → Capture workspace
 
@@ -259,7 +259,7 @@ Two rules from D11 cover what this list can't name:
 | Develop | Workspace switcher |
 | Export | Workspace switcher |
 | Jobs | Header button and drawer |
-| Preferences | Main menu and Preferences window title |
+| Preferences | Main menu and the Preferences page title |
 | Appearance | Preferences page |
 | Preview again | Capture action bar |
 | Plug in a scanner to start scanning | Capture canvas empty state |
