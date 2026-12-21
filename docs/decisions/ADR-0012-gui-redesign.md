@@ -78,6 +78,13 @@ The code inventory of `studio/ui/` backs this up:
       (flips Before/After; from Split it goes to Before).
 11. **D11 — Labels and assets.**
     - Labels stay the same unless the label map in the redesign plan says otherwise.
+      The map is a snapshot of the user manual at `main` commit `c358f68`
+      (2026-12-21). Labels added after it stay unchanged, unless the next rule applies.
+    - Any string that names a removed pane or window is reworded to name its new home,
+      whether or not the label map lists it ("see the Scan pane" → "see Capture").
+    - "Capture" names only the workspace. The two buttons that used it for the scanned
+      file become `Save Settings to Scan File` and `Load Settings from Scan File…`
+      (River, 2026-12-21).
     - Built-in assets are original work, licensed GPL-3.0-or-later, and no fonts are
       bundled.
     - User themes declare an SPDX licence.
@@ -116,11 +123,11 @@ A `.densilume-theme` file is a zip; its extension follows the #172 name decision
 `theme.json` fields:
 
 - `format`: `densilume.theme/1`
-- `id`: lowercase, 2–48 characters, must match `[a-z0-9][a-z0-9-]{1,47}` (no path
-  separators, dots or spaces); the built-in ids `native`, `film-gate`,
-  `stop-bath`, `fair-weather`, `wet-floor`, `dial-up` (and the other built-in
-  aliases) are reserved, along with `amber-lamp`, the name of the planned later look,
-  and an import can never replace Native, the fallback
+- `id`: lowercase, 2–48 characters; the whole id must match `[a-z0-9][a-z0-9-]{1,47}`,
+  with nothing before or after it (no path separators, dots, spaces or a trailing
+  newline); the built-in ids `native`, `film-gate`, `stop-bath`, `fair-weather`,
+  `wet-floor` and `dial-up` are reserved, along with `amber-lamp`, the name of the planned
+  later look, and an import can never replace Native, the fallback
 - `name`, `version`, `author`, `description`, `licence`
 - `scheme`: light, dark or follow-system
 - `tokens`
@@ -232,8 +239,9 @@ Scanner, also exists).
 | Light Table | A Linux RAW editor, LightTable, ships as a snap; Photographers Light Table is an iOS app | Not usable |
 
 **The later darkroom-inspired look** is called **Amber Lamp** (2026-12-19 choice): 9
-unrelated GitHub repos and nothing on PyPI, Flathub or the web. "Red Lamp" was also
-clean, and River picked Amber Lamp. It is not built this round (see below).
+unrelated GitHub repos and nothing on PyPI, Flathub or the web. Luz's re-check on
+2026-12-21 found one near-miss, a 2019 Thunderbird theme called "Amber Lamps" with no
+users; it is not a conflict. "Red Lamp" was also clean, and River picked Amber Lamp. It is not built this round (see below).
 
 | Look | Name | Layout |
 |---|---|---|
@@ -288,6 +296,6 @@ This record is proposed. It is accepted when both approvals are recorded here, a
 - **River (product and look):** ____________________  Date: __________
 - **Luz (architecture):** ____________________  Date: __________
 
-The next-release guide on PR #182 already lists this redesign as **Step 5** (commit
-`a556f31`); it merges with #182. Issue #252 stays open until both sign-off lines above
+The next-release guide (PR #182, not yet merged) lists this redesign as **Step 5**, and
+the features that wait for a workspace as **Step 5b**. Issue #252 stays open until both sign-off lines above
 are filled by the co-owners.

@@ -2,13 +2,13 @@
 
 - Issue: #252 (R0-1) · tracker #251
 - Decision record: [`docs/decisions/ADR-0012-gui-redesign.md`](../decisions/ADR-0012-gui-redesign.md)
-- Date: 2026-12-16
+- Date: 2026-12-16 (label map re-run against `main` at `c358f68` on 2026-12-21)
 - Status: Proposed — awaiting River (product and look) and Luz (architecture)
 
 This plan maps every control in today's eight panes and two windows (the main window
 and the Preview window) to its new home in the redesign, and keeps the user-facing
-labels stable unless the label map says otherwise. Source: `studio/ui/` and
-`docs/USER_MANUAL.md` as of `main` on 2026-12-16.
+labels stable unless the label map says otherwise. Source: `studio/ui/` as of `main` on
+2026-12-16, and `docs/USER_MANUAL.md` as of `main` at commit `c358f68` (2026-12-21).
 
 The new structure (D1):
 
@@ -79,9 +79,11 @@ The new structure (D1):
 | Multi-pass capture (auto-align and merge) | Capture › Exposure Settings | Unchanged. |
 | Extra-pass brightness offset | Capture › Exposure Settings | Unchanged. |
 | Noise reduction by averaging | Capture › Exposure Settings | Unchanged. |
+| Copy/paste/presets toolbar: Copy Settings, Copy Selected Settings…, Paste Settings, Presets (Save as Preset…, Delete Preset…) | Capture › tools panel › Adjustments, at the top | Unchanged labels. The same toolbar as Develop's, acting on the selected exposure's settings. No undo in Capture, as today. |
+| Adjustments panel (every adjustment tool, for the selected exposure) | Capture › tools panel › Adjustments | Shown as accordion or tabs, like Develop's (R2-2); tool API unchanged. Since #245 every scan applies these tools, so they sit beside the exposure they apply to. Its status messages are unchanged. |
 | Saved settings row | Capture › Exposure Settings | Unchanged. |
-| Save Settings to Capture | Capture › Exposure Settings | Unchanged. |
-| Load Settings from Capture… | Capture › Exposure Settings | Unchanged. |
+| Save Settings to Capture | Capture › Exposure Settings | Renamed `Save Settings to Scan File` (label map). |
+| Load Settings from Capture… | Capture › Exposure Settings | Renamed `Load Settings from Scan File…` (label map). |
 | Scan once, split into exposures | Capture › tools panel | Unchanged. |
 | Test Scan | Capture › action bar | Result shows inside Capture (R3-1). |
 | Scan Selected Exposures… | Capture › action bar | Unchanged. |
@@ -206,8 +208,21 @@ The new structure (D1):
 ## Label map
 
 Labels stay the same unless listed under **Changed** or **New** (D11). The unchanged
-list includes every UI label, option, message and tooltip quoted in the user manual
-(paths, file names, manifest keys, code keys and shell commands are not labels).
+list includes every UI label, option, message and tooltip quoted in the user manual at
+`main` commit `c358f68` (2026-12-21). Paths, file names, manifest keys, code keys, shell
+commands and example names the user types are not labels.
+
+Two rules from D11 cover what this list can't name:
+
+- **Strings that name a removed pane or window** are reworded to name its new home, in
+  the R2/R3 issue that moves the control, whether or not they are listed here. For
+  example "check the Scan pane" becomes "check Capture", and "No file is open in the
+  Edit pane" becomes "No file is open in Develop". This covers code strings the manual
+  doesn't quote: the Ctrl+O and Ctrl+1–7 help lines, and the "…in the Edit pane"
+  tooltips in Library, Compare and Convert.
+- **Labels added after `c358f68`** (the tool pull requests #153, #161–#164 and later
+  ones) stay unchanged, unless they name a removed pane or window, when the first rule
+  applies.
 
 ### Changed labels
 
@@ -225,7 +240,9 @@ list includes every UI label, option, message and tooltip quoted in the user man
 | The preview window is scanning — stop it first. | Capture is scanning — stop it first. | Capture stop/refusal message |
 | Add ticked exposures from the Preview window to queue them here. | Add ticked exposures from Capture to queue them here. | Jobs › Scan Jobs empty state |
 | Settings loaded from {name} — not applied in this window: {tools} | Settings loaded from {name} — not applied in Capture: {tools} | Capture status message (was the Preview window) |
-| saved but not applied to scans from this window: {tools} | saved but not applied to scans from Capture: {tools} | Capture toast (was the Preview window) |
+| Preview — Densilume Studio | Removed | The Preview window's title; the window is removed (D-boot) |
+| Save Settings to Capture | Save Settings to Scan File | Capture › Exposure Settings. River's choice, 2026-12-21: "Capture" now names only the workspace |
+| Load Settings from Capture… | Load Settings from Scan File… | Capture › Exposure Settings. Same choice |
 | Ctrl+8 — Switch to the Edit pane | Removed (Ctrl+3 switches to Develop) | Shortcut help text (D10) |
 | Ctrl+8 | Removed (Ctrl+1–4 select the workspaces) | Shortcut key (D10) |
 | Ctrl+Z — Undo the last settings change in the Edit pane | Ctrl+Z — Undo the last settings change in Develop | Shortcut help text (D10) |
@@ -272,6 +289,7 @@ Each label keeps its exact current text (old label = new label). Dynamic message
 are listed with their template text. Shortcut keys and help lines are covered above
 and in D10.
 
+- `(built-in)`
 - `(unavailable)`
 - `+ Add Exposure`
 - `1 exposure scanned to …`
@@ -282,10 +300,11 @@ and in D10.
 - `48-bit RGB (16-bit per channel)`
 - `48/64-bit output: available`
 - `48/64-bit output: not available`
+- `64-bit RGBA (16-bit per channel)`
 - `8 passes`
 - `8-bit RGB (no conversion)`
+- `A preset with a similar name already exists: "{name}"`
 - `Add Files…`
-- `Add grain if you want the image to read as film rather than as a clean scan. Keep the strength low for images that will be viewed large.`
 - `Add scan files to apply the preset to.`
 - `Add scan files to the preset list`
 - `Add to Scan Jobs`
@@ -304,6 +323,7 @@ and in D10.
 - `Apply Preset to All Files…`
 - `Apply the selected preset to every TIFF in the list`
 - `Approximate preview; the final render runs at full resolution.`
+- `archive save needs a Recipe, got {recipe!r}`
 - `B`
 - `Back`
 - `Balance the colours`
@@ -312,7 +332,11 @@ and in D10.
 - `Before`
 - `Black point`
 - `Blue`
+- `Blue levels`
 - `Brightness`
+- `brightness and contrast are scanner capture settings, and one capture covers every ticked exposure`
+- `Built-in layouts can't be renamed or deleted — load it and use Save… to keep your own copy.`
+- `Capture is 8-bit (verified V550/epkowa limit); output files are upconverted after the scan.`
 - `Channel`
 - `Channel:`
 - `Checking 48/64-bit output support…`
@@ -324,8 +348,12 @@ and in D10.
 - `Clear Queue`
 - `Clone`
 - `Contrast`
+- `Conversion not started — can't create <folder>: <reason>`
 - `Convert`
+- `Convert Selected Frames`
+- `Convert with:`
 - `Converters: <n> of <total> available`
+- `Converting with <adapter> (<n>/<total>)…`
 - `Copy`
 - `Copy Selected Settings…`
 - `Copy Settings`
@@ -339,6 +367,7 @@ and in D10.
 - `Curves — click the curve to add, drag to move, right-click to delete`
 - `Delete`
 - `Delete preset "{name}"?`
+- `Delete Preset…`
 - `Detailed (400 dpi)`
 - `Detect Frames`
 - `Dimensions unknown`
@@ -361,15 +390,18 @@ and in D10.
 - `Exposure 1 — 36.5 × 24.0 mm`
 - `Exposure Settings`
 - `Extra-pass brightness offset`
+- `— failed: darktable`
 - `Fast (preview mode)`
 - `Film profile`
 - `Film Type`
 - `Fit`
 - `Flatbed`
 - `Frame the photo`
+- `Frames not converted — can't create <folder>: <reason>`
 - `G`
 - `Generate contact sheet`
 - `Grain reduction`
+- `grain reduction`
 - `Green`
 - `Green levels`
 - `Guide`
@@ -385,16 +417,17 @@ and in D10.
 - `kept from the existing settings`
 - `Last capture: <name>`
 - `Layout "NAME" deleted.`
+- `Layout "NAME" loaded — N exposure boxes (per-exposure settings reset).`
 - `Layout "NAME" saved (N exposure boxes).`
 - `Layouts:`
-- `levels`
 - `Levels`
+- `levels`
 - `Levels — drag the black / mid / white markers`
 - `Light S`
 - `Linear`
 - `Live preview failed: …`
 - `Load`
-- `Load Settings from Capture…`
+- `Load a preview first — layouts are placed in preview millimetres.`
 - `Loading preview…`
 - `Lomo 35mm — clean frames`
 - `Lomo 35mm — sprockets (full-bleed)`
@@ -408,24 +441,39 @@ and in D10.
 - `Mid gamma`
 - `Multi-pass capture`
 - `Multi-pass capture (auto-align and merge)`
+- `multi-pass exposures were brightness-shifted, auto-aligned and merged in software (pass files kept)`
+- `multi-pass needs several captures of the same exposure`
+- `multi-sampling needs several captures, and one capture cannot be multi-sampled`
+- `Multi-sampling supersedes multi-pass here: N identical passes are aligned and averaged instead of brightness-shifted passes.`
+- `N exposures detected — refine the boxes or draw your own`
 - `N exposures scanned to …`
+- `N files skipped — only .tif/.tiff scans can be opened`
 - `Negative Film`
 - `Next`
+- `No exposures detected (…) — adjust the strip placement so gaps between frames are visible, raise the sensitivity, or draw boxes by hand`
+- `No exposures selected — tick at least one exposure (or draw boxes by hand) before scanning.`
+- `No exposures were scanned; 3 of 3 exposure(s) failed — exposure 1: The scanner is busy with another scan`
 - `No file selected`
 - `No saved settings for <name> — using defaults`
+- `No scan jobs queued`
 - `No scanner detected`
 - `Noise reduction by averaging`
+- `Noise reduction by averaging N passes: identical passes are aligned and averaged, the noise falls by about √N (about half at 4 passes), and it costs N scanner passes of scan time. Capture stays 8-bit; the align and average are software.`
 - `noise reduction: averaged 4 passes`
 - `None`
 - `None saved — defaults`
 - `Not a TIFF scan — only .tif/.tiff files can be opened`
 - `Not a TIFF — skipped`
+- `Not available in "Scan once, split into exposures" mode — multi-sampling needs several captures, and one capture cannot be multi-sampled.`
 - `Nothing to paste — copy settings first`
 - `Nothing to save — draw or detect exposure boxes first.`
 - `Off`
+- `One capture over the area covering all ticked exposures, then cropped per exposure. Scanner brightness/contrast and multi-pass are not applied in this mode.`
+- `one capture was split into N files — scanner brightness/contrast and multi-pass were not applied`
 - `Open a TIFF to edit it. The original file is never changed.`
 - `Open Files…`
 - `Original scan unknown`
+- `Originals are never modified — this test file is a disposable copy in ~/.cache/densilume/.`
 - `Out`
 - `Output Bit Depth`
 - `Pan`
@@ -441,6 +489,8 @@ and in D10.
 - `Presets`
 - `Preview`
 - `Preview Quality`
+- `Queue complete: X/Y conversions succeeded`
+- `Queue every ticked exposure as one scan job for the job manager — nothing is scanned now`
 - `Queue failed — …`
 - `Queue is empty`
 - `R`
@@ -449,10 +499,12 @@ and in D10.
 - `Raise the contrast in the midtones so texture and detail stand out. Too much of it draws dark halos around strong edges, so ease it back if the edges look ringed.`
 - `Raw archive`
 - `Raw archives`
+- `Ready to export`
 - `Recipe files`
 - `Red`
 - `Red levels`
 - `Redo (Ctrl+Shift+Z)`
+- `Reduce grain and noise`
 - `Refresh`
 - `Remove all files from the preset list`
 - `Remove dust, scratches and small blemishes from the scan. Work zoomed in so you can see what each repair changes. Repair a large damaged area in small pieces rather than all at once.`
@@ -467,21 +519,23 @@ and in D10.
 - `RGB`
 - `RGB(r, g, b) at (x mm, y mm)`
 - `Run Queue`
-- `Run scan jobs`
 - `Run Scan Jobs`
+- `Run scan jobs`
 - `Run the queued scan jobs`
 - `Save`
 - `Save as Preset…`
 - `Save darktable XMP preset`
 - `Save Edited Copy`
-- `Save Settings to Capture`
+- `Save failed: ...`
 - `Save to…`
 - `Saved settings`
+- `Saved settings for <name> could not be read — using defaults`
 - `Saved settings for {file} could not be read — starting from defaults`
 - `Saved {render_name} and its settings`
 - `Saved {render_name} and its settings — {message}`
 - `Save…`
 - `Scan & Archive`
+- `Scan complete: <path> (16 × 16 × 16-bit, upconverted) — 8-bit capture preserved at <capture path> (<size> MiB in <seconds>s)`
 - `Scan complete: <path> (<size> MiB in <seconds>s)`
 - `Scan failed:`
 - `Scan Jobs`
@@ -499,12 +553,13 @@ and in D10.
 - `Scanning exposure 2 of 4…`
 - `Scanning…`
 - `Select an exposure (or add one) to adjust its settings.`
+- `Selected for export: <file> (<adapter>)`
 - `Selected for export: …`
+- `Selected: <file> (<size> MiB) from <original>`
 - `Sensitivity`
 - `Sensitivity: 50`
 - `Set the black point, the white point and the midtones so the photo has a full range. Use the curves when the levels alone cannot give the contrast you want.`
 - `Set the crop and rotation so the photo fills the frame. Drag the frame handles to trim away the borders and the film edge. Every later step works inside this crop.`
-- `Set the grain`
 - `Set the white balance so the film base reads as neutral. Then pick a film look if you want one, or leave it off to keep the colours as scanned.`
 - `Settings could not be saved: <reason>`
 - `Settings File…`
@@ -519,6 +574,7 @@ and in D10.
 - `Show clipping`
 - `Skip`
 - `Smart Heal`
+- `Smooth away film grain and scan noise if they distract from the photo. Keep the strength low, because a strong setting also softens fine detail.`
 - `Source`
 - `Split`
 - `Stacked`
@@ -533,16 +589,21 @@ and in D10.
 - `stopped early — the scan in progress was allowed to finish`
 - `Stopped — {ok} of {total} files saved; the file already running finished`
 - `Stopped — {ran}/{total} adapters ran`
+- `Stopping — the scan in progress will finish, then the session ends.`
 - `Strong S`
+- `Switch to Apply Preset`
 - `Switch to Convert`
+- `Switch to Scan Jobs`
 - `Test Scan`
 - `the capture completed and was split into N files`
 - `The preset to apply`
 - `The scanner is busy with another scan`
 - `The scanner is busy — click Refresh when the scan has finished`
+- `the settings file this version could not read was kept as <file>`
 - `This file has one grey channel, so only the Master curve applies`
 - `This file has one grey channel, so only the master levels apply`
 - `This step's tools aren't available yet — press Skip`
+- `Tick the exposures to scan — each scans to its own file. Click a row to select it for per-exposure settings.`
 - `TIFF · RGB`
 - `Timeout per adapter`
 - `Timeout per adapter (seconds)`
@@ -564,3 +625,8 @@ and in D10.
 - `X position`
 - `Y position`
 - `{done} of {total} exposures scanned`
+- `, {failed} failed`
+- `{folder} (raw archive)`
+- `; {kept} settings file(s) this version could not read kept`
+- `{n} exposure`
+- `{n} exposures`
