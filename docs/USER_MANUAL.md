@@ -278,6 +278,20 @@ scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
 
+**A second scan never replaces the first.** Without a batch name, the
+first `Start Scan` after you choose a file under `Save to…` writes
+that file (the save dialog has already asked before replacing one
+that exists). Every later `Start Scan`, and any scan to a file that
+already exists without a fresh choice in the dialog, is saved under the
+next free name beside it: `densilume_scan_002.tiff`, then
+`densilume_scan_003.tiff`, and so on. At a deeper bit depth its 8-bit
+capture takes the same number (`densilume_scan_002_capture8.tiff`), so
+a deep file and its capture always come from the same scan. The
+completion status names the file actually written, and that file is
+the one handed to Convert. Nothing already on disk is overwritten.
+With a batch name, scans are numbered inside the batch folder instead
+(see [Named batches](#named-batches)).
+
 Inside Densilume, too, only one scan runs at a time. While another
 scan is running, `Start Scan` and `Preview` (and Ctrl+S / Ctrl+P)
 start nothing. While the Queue pane's `Scan Jobs` is scanning, the
