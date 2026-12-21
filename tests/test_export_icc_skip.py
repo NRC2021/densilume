@@ -196,7 +196,7 @@ class ExportPageTests(_Scratch, unittest.TestCase):
             with self.subTest(kind=kind):
                 self.toasts.clear()
                 status = self.export(kind)
-                self.assertIn("No ICC profile embedded:", status)
+                self.assertIn("sRGB was not embedded. ", status)
                 self.assertIn(word, status)
                 self.assertEqual(self.toasts, ["Export complete — no ICC profile embedded"])
 
