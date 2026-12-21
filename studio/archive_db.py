@@ -39,8 +39,9 @@ Version 2, decisions and verification (ARCH-002):
 
 - ``frames`` gains ``status`` (``ok``, ``changed`` or ``missing``: what the
   last check found on disk; existing rows become ``ok``) and
-  ``verified_at`` (when the checksum was last compared; NULL for existing
-  rows, which were never checked).
+  ``verified_at`` (when a check last recorded the status: an ingest that
+  hashed the file, every whole-roll check, and a single-frame check whose
+  status changed; NULL for existing rows, which were never checked).
 - ``ratings``: at most one per frame. ``frame_id`` (the key), ``stars``
   (0–5), ``label`` (a colour from :data:`LABELS`, or NULL), ``updated_at``.
 - ``tags``: ``id``, ``name`` (unique, case-insensitive). ``frame_tags``:
@@ -57,6 +58,17 @@ rating and tags stay.
 Every public method raises ``ValueError`` on bad parameters.
 :class:`ArchiveVersionError` (a ``ValueError``) means the database was
 written by a newer Densilume; it is opened for nothing and left as it is.
+:class:`ArchiveDatabaseError` (a ``ValueError`` too) means SQLite itself
+failed: a damaged, read-only or locked archive, or a full disk. A write
+that fails is rolled back completely.
+
+Locking
+-------
+A write takes SQLite's write lock only for its inserts and updates. Files
+are hashed and read before it is taken, so while one connection ingests a
+large roll, others can read, rate, tag and verify. Checking a single frame
+writes only when its status changed; :meth:`ArchiveDB.verify_roll` writes
+the whole roll's results in one transaction.
 
 Issue: https://github.com/NRC2021/densilume/issues/114
 
@@ -65,6 +77,7 @@ Run its tests from the repo root:
     python3 -m unittest tests.test_archive_db -v
 """
 
+import functools
 import hashlib
 import json
 import os
@@ -93,6 +106,32 @@ _HASH_CHUNK = 1 << 20
 class ArchiveVersionError(ValueError):
     """The database was written by a newer Densilume (its schema version is
     above :data:`SCHEMA_VERSION`). It is left untouched."""
+
+
+class ArchiveDatabaseError(ValueError):
+    """SQLite itself failed: the archive is damaged, read-only, locked by
+    another writer for longer than the wait, or the disk is full. The
+    ``sqlite3`` error is chained as ``__cause__``. A write that failed was
+    rolled back completely."""
+
+
+def _database_errors(method):
+    """Re-raise any ``sqlite3.Error`` from ``method`` as ArchiveDatabaseError."""
+    @functools.wraps(method)
+    def wrapper(*args, **kwargs):
+        try:
+            return method(*args, **kwargs)
+        except sqlite3.Error as exc:
+            raise ArchiveDatabaseError(f"archive database error: {exc}") from exc
+    return wrapper
+
+
+def _rollback(conn):
+    """ROLLBACK if a transaction is still open. SQLite ends a transaction
+    on its own after some errors (a full disk, for one); a second ROLLBACK
+    then would replace the real error with "no transaction is active"."""
+    if conn.in_transaction:
+        conn.execute("ROLLBACK")
 
 
 def default_path():
@@ -207,24 +246,30 @@ def migrate(conn, migrations=None):
     Each missing migration runs in its own transaction together with the
     ``user_version`` bump, so a failure rolls that migration back
     completely and re-raises: the file stays at the last version that
-    completed, with every row it had. Returns the version reached.
+    completed, with every row it had. The version is read inside that
+    transaction, so connections migrating at once take turns. Returns the
+    version reached.
     """
     migrations = MIGRATIONS if migrations is None else migrations
     target = max(migrations)
-    version = _schema_version(conn)
-    while version < target:
-        step = version + 1
+    while True:
+        # The version is read only once the write lock is held, so two
+        # connections opening a new archive at once never both run the
+        # same migration: the second waits, then finds it done.
         conn.execute("BEGIN IMMEDIATE")
         try:
+            version = _schema_version(conn)
+            if version >= target:
+                conn.execute("COMMIT")
+                return version
+            step = version + 1
             for statement in migrations[step]:
                 conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {int(step)}")
             conn.execute("COMMIT")
         except BaseException:
-            conn.execute("ROLLBACK")
+            _rollback(conn)
             raise
-        version = step
-    return version
 
 
 def open_archive(path=None, migrations=None):
@@ -233,7 +278,8 @@ def open_archive(path=None, migrations=None):
     ``path`` defaults to :func:`default_path`. Raises
     :class:`ArchiveVersionError` for an archive from a newer Densilume
     and ``ValueError`` for a file that is not a Densilume archive; neither
-    is written to.
+    is written to. :class:`ArchiveDatabaseError` means SQLite failed (a
+    failed migration is rolled back first).
     """
     target = Path(default_path() if path is None else path)
     if target.exists() and not target.is_file():
@@ -251,6 +297,9 @@ def open_archive(path=None, migrations=None):
             raise ValueError(f"{target} is not a Densilume archive database ({exc})") from None
         conn.execute("PRAGMA foreign_keys = ON")
         migrate(conn, migrations)
+    except sqlite3.Error as exc:
+        conn.close()
+        raise ArchiveDatabaseError(f"cannot open archive {target}: {exc}") from exc
     except BaseException:
         conn.close()
         raise
@@ -259,6 +308,53 @@ def open_archive(path=None, migrations=None):
 
 
 # --- reading a file -------------------------------------------------------
+
+def _unchanged(frame, stat):
+    """True when ``frame`` is recorded as ``ok`` with ``stat``'s size and
+    modification time: its file need not be hashed again."""
+    return (
+        frame is not None
+        and frame["status"] == "ok"
+        and frame["size"] == stat.st_size
+        and frame["mtime_ns"] == stat.st_mtime_ns
+    )
+
+
+def _look_at(path, frame):
+    """What an ingest needs from ``path`` on disk, read with no lock held:
+    ``{"stat", "sha", "details", "recipe_hash"}``, or None when the file
+    cannot be read. ``sha`` is None when ``frame`` (its record, or None)
+    shows the file unchanged; ``details`` is None unless there is no
+    record yet. The file is only read."""
+    try:
+        stat = os.stat(path)
+        sha = None if _unchanged(frame, stat) else file_sha256(path)
+    except OSError:
+        return None
+    details = _image_details(path) if frame is None else None
+    return {"stat": stat, "sha": sha, "details": details, "recipe_hash": _recipe_hash(path)}
+
+
+def _check_file(frame):
+    """Hash ``frame``'s file (a row or dict with ``id``, ``path`` and
+    ``sha256``) and say what was found: :meth:`ArchiveDB.verify_frame`'s
+    report. Reads only; touches no database."""
+    try:
+        actual = file_sha256(frame["path"])
+    except OSError:
+        actual = None
+    if actual is None:
+        status = "missing"
+    else:
+        status = "ok" if actual == frame["sha256"] else "changed"
+    return {
+        "frame_id": frame["id"],
+        "path": frame["path"],
+        "status": status,
+        "expected": frame["sha256"],
+        "actual": actual,
+    }
+
 
 def _image_details(path):
     """``(capture_time, device, scan_settings)`` from the image header.
@@ -341,7 +437,7 @@ class ArchiveDB:
             yield self._conn
             self._conn.execute("COMMIT")
         except BaseException:
-            self._conn.execute("ROLLBACK")
+            _rollback(self._conn)
             raise
 
     # projects and rolls
@@ -425,40 +521,43 @@ class ArchiveDB:
         Returns ``{"frame_id", "path", "status", "expected", "actual"}``:
         ``status`` is ``"ok"``, ``"changed"`` (the bytes differ from the
         recorded checksum; ``actual`` is the new one) or ``"missing"``
-        (no file, or it cannot be read; ``actual`` is None). The frame's
-        ``status`` and ``verified_at`` record the result; its recorded
-        ``sha256`` is never replaced. The file is only read.
+        (no file, or it cannot be read; ``actual`` is None). The file is
+        hashed with no lock held, and the frame is written only when its
+        ``status`` changes (with ``verified_at``); its recorded ``sha256``
+        is never replaced. The file is only read.
         """
         _check_id("frame", frame_id)
         row = self._conn.execute(
-            "SELECT path, sha256 FROM frames WHERE id = ?", (frame_id,)
+            "SELECT id, path, sha256, status FROM frames WHERE id = ?", (frame_id,)
         ).fetchone()
         if row is None:
             raise ValueError(f"no frame with id {frame_id}")
-        try:
-            actual = file_sha256(row["path"])
-        except OSError:
-            actual = None
-        if actual is None:
-            status = "missing"
-        else:
-            status = "ok" if actual == row["sha256"] else "changed"
-        with self._transaction() as conn:
-            conn.execute(
-                "UPDATE frames SET status = ?, verified_at = ? WHERE id = ?",
-                (status, _now(), frame_id),
-            )
-        return {
-            "frame_id": frame_id,
-            "path": row["path"],
-            "status": status,
-            "expected": row["sha256"],
-            "actual": actual,
-        }
+        report = _check_file(row)
+        if report["status"] != row["status"]:
+            with self._transaction() as conn:
+                conn.execute(
+                    "UPDATE frames SET status = ?, verified_at = ? WHERE id = ?",
+                    (report["status"], _now(), frame_id),
+                )
+        return report
 
     def verify_roll(self, roll_id):
-        """:meth:`verify_frame` for every frame in ``roll_id``; the reports."""
-        return [self.verify_frame(frame["id"]) for frame in self.frames(roll_id)]
+        """Check every frame in ``roll_id``, as :meth:`verify_frame` does;
+        the reports, in path order.
+
+        A deliberate whole-roll check: every file is hashed first, with no
+        lock held, then ONE transaction records each frame's ``status`` and
+        sets ``verified_at`` on all of them.
+        """
+        reports = [_check_file(frame) for frame in self.frames(roll_id)]
+        if reports:
+            when = _now()
+            with self._transaction() as conn:
+                conn.executemany(
+                    "UPDATE frames SET status = ?, verified_at = ? WHERE id = ?",
+                    [(report["status"], when, report["frame_id"]) for report in reports],
+                )
+        return reports
 
     def accept_current_checksum(self, frame_id):
         """Record the file's CURRENT checksum for ``frame_id``: a deliberate
@@ -527,6 +626,12 @@ class ArchiveDB:
         if needed; ``roll_name`` names a new roll (default: the folder's
         name). An existing roll keeps its name and project.
 
+        A roll IS its folder (one roll per folder). A folder that was
+        renamed or moved is ingested as a NEW roll, without the old roll's
+        ratings, labels and tags; the old roll's frames read ``missing``
+        once they are verified. Re-linking a roll to its new folder is
+        issue #316.
+
         Returns ``{"roll_id", "added", "unchanged", "changed", "missing",
         "unreadable"}``: ``unchanged`` is a count, the others are lists of
         paths. ``unreadable`` lists files that could not be read and were
@@ -549,6 +654,16 @@ class ArchiveDB:
             "roll_id": None, "added": [], "unchanged": 0,
             "changed": [], "missing": [], "unreadable": [],
         }
+        # First every file is read (hashed, its header and sidecar read)
+        # with NO lock held, so other connections can read, rate and
+        # verify while a large roll is hashed. Only the writes below take
+        # the lock, for as long as the inserts and updates take.
+        row = self._conn.execute(
+            "SELECT id FROM rolls WHERE folder = ?", (str(resolved),)
+        ).fetchone()
+        known = self._known_frames(row["id"]) if row is not None else {}
+        looks = {str(entry): _look_at(str(entry), known.get(str(entry))) for entry in files}
+
         with self._transaction() as conn:
             row = conn.execute("SELECT id FROM rolls WHERE folder = ?", (str(resolved),)).fetchone()
             if row is None:
@@ -568,19 +683,16 @@ class ArchiveDB:
             else:
                 roll_id = row["id"]
             report["roll_id"] = roll_id
-            known = {
-                row["path"]: row
-                for row in conn.execute("SELECT * FROM frames WHERE roll_id = ?", (roll_id,))
-            }
-            seen = set()
+            # Read again under the lock: another connection may have
+            # ingested this folder since the files were looked at.
+            known = self._known_frames(roll_id)
             for entry in files:
                 # The file's own path in this folder: a symlink is indexed
                 # where it is, so it can never collide with another roll.
                 path = str(entry)
-                seen.add(path)
-                self._ingest_file(conn, roll_id, path, known.get(path), report)
+                self._ingest_file(conn, roll_id, path, known.get(path), looks[path], report)
             for path, frame in known.items():
-                if path not in seen and not os.path.isfile(path):
+                if path not in looks and not os.path.isfile(path):
                     report["missing"].append(path)
                     if frame["status"] != "missing":
                         conn.execute(
@@ -588,51 +700,64 @@ class ArchiveDB:
                         )
         return report
 
-    def _ingest_file(self, conn, roll_id, path, frame, report):
-        try:
-            stat = os.stat(path)
-            if (
-                frame is not None
-                and frame["size"] == stat.st_size
-                and frame["mtime_ns"] == stat.st_mtime_ns
-            ):
-                if frame["status"] == "ok":
-                    self._refresh_recipe_hash(conn, frame, path)
-                    report["unchanged"] += 1
-                    return
-                # Marked missing or changed before: look at the bytes again.
-            sha = file_sha256(path)
-        except OSError:
+    def _known_frames(self, roll_id):
+        return {
+            row["path"]: row
+            for row in self._conn.execute("SELECT * FROM frames WHERE roll_id = ?", (roll_id,))
+        }
+
+    def _ingest_file(self, conn, roll_id, path, frame, look, report):
+        """Record what :func:`_look_at` found for ``path``. Runs under the
+        write lock; it reads a file only if the record changed since the
+        look (another connection ingested the folder meanwhile)."""
+        if look is None:
             report["unreadable"].append(path)
             return
+        stat = look["stat"]
+        if _unchanged(frame, stat):
+            self._refresh_recipe_hash(conn, frame, look["recipe_hash"])
+            report["unchanged"] += 1
+            return
+        sha = look["sha"]
+        if sha is None:
+            try:
+                sha = file_sha256(path)
+            except OSError:
+                report["unreadable"].append(path)
+                return
         if frame is None:
-            capture_time, device, settings = _image_details(path)
+            details = look["details"] or _image_details(path)
+            capture_time, device, settings = details
+            now = _now()
             conn.execute(
                 "INSERT INTO frames (roll_id, path, size, mtime_ns, sha256, capture_time, "
-                "device, scan_settings, recipe_hash, added_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "device, scan_settings, recipe_hash, added_at, verified_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (roll_id, path, stat.st_size, stat.st_mtime_ns, sha, capture_time,
-                 device, settings, _recipe_hash(path), _now()),
+                 device, settings, look["recipe_hash"], now, now),
             )
             report["added"].append(path)
             return
         if sha == frame["sha256"]:
             # Same bytes (touched, or back after going missing).
             conn.execute(
-                "UPDATE frames SET size = ?, mtime_ns = ?, status = 'ok' WHERE id = ?",
-                (stat.st_size, stat.st_mtime_ns, frame["id"]),
+                "UPDATE frames SET size = ?, mtime_ns = ?, status = 'ok', verified_at = ? "
+                "WHERE id = ?",
+                (stat.st_size, stat.st_mtime_ns, _now(), frame["id"]),
             )
-            self._refresh_recipe_hash(conn, frame, path)
+            self._refresh_recipe_hash(conn, frame, look["recipe_hash"])
             report["unchanged"] += 1
             return
         report["changed"].append(path)
         if frame["status"] != "changed":
-            conn.execute("UPDATE frames SET status = 'changed' WHERE id = ?", (frame["id"],))
+            conn.execute(
+                "UPDATE frames SET status = 'changed', verified_at = ? WHERE id = ?",
+                (_now(), frame["id"]),
+            )
 
     @staticmethod
-    def _refresh_recipe_hash(conn, frame, path):
+    def _refresh_recipe_hash(conn, frame, current):
         """Follow the sidecar: it is the record of the settings (ADR-0011)."""
-        current = _recipe_hash(path)
         if current != frame["recipe_hash"]:
             conn.execute(
                 "UPDATE frames SET recipe_hash = ? WHERE id = ?", (current, frame["id"])
@@ -709,3 +834,15 @@ class ArchiveDB:
     def _require(self, table, row_id):
         if self._conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (row_id,)).fetchone() is None:
             raise ValueError(f"no {table[:-1]} with id {row_id}")
+
+
+# Every public ArchiveDB method keeps the ValueError contract for SQLite
+# failures too (a damaged, read-only or locked archive, a full disk).
+for _name, _value in list(vars(ArchiveDB).items()):
+    if _name.startswith("_"):
+        continue
+    if isinstance(_value, property):
+        setattr(ArchiveDB, _name, property(_database_errors(_value.fget)))
+    elif callable(_value):
+        setattr(ArchiveDB, _name, _database_errors(_value))
+del _name, _value

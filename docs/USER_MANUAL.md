@@ -107,8 +107,14 @@ entirely user-local — **no sudo** — installing to
 `~/.local/share/densilume`, with a launcher at
 `~/.local/bin/densilume` and a `.desktop` entry so the
 app appears in your applications menu. Make sure `~/.local/bin` is on
-your `PATH` to use the launcher from a terminal. `./uninstall.sh`
-removes everything.
+your `PATH` to use the launcher from a terminal. Running `./install.sh`
+again updates the app: it replaces only the installed program files.
+`./uninstall.sh` removes the program files, the launcher, the menu entry
+and the icon. Both keep your settings (`~/.config/densilume`) and your
+archive of projects, rolls, ratings and tags (`archive.db` in
+`~/.local/share/densilume`); the uninstaller ends with "Note: your
+archive (projects, rolls, ratings and tags) was left in place at" and
+the folder. Delete those folders yourself for a full reset.
 
 ### Running from a repo checkout
 

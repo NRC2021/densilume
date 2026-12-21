@@ -10,6 +10,11 @@ The acceptance list of #114, one class each:
 - ``IngestTwiceTests``: ingesting the same folder twice changes nothing.
 - ``ChecksumTests``: a checksum mismatch is detected and reported, on read
   and on ingest, and the recorded checksum is never silently replaced.
+- ``LockingTests`` (Luz's review on PR #292): reads and ratings on another
+  connection are not blocked while a roll is hashed, reading an unchanged
+  frame writes nothing, a whole-roll check commits once, connections
+  creating an archive at once take turns, and SQLite's failures are
+  ``ValueError``s that keep the real error.
 
 Plus: files are never modified (bytes and modification times compared),
 ratings/labels/tags, capture details, and the ValueError contract.
@@ -213,8 +218,10 @@ class MigrationTests(_ArchiveCase):
         broken = dict(archive_db.MIGRATIONS)
         broken[2] = archive_db.MIGRATIONS[2][:3] + ("THIS IS NOT SQL",)
 
-        with self.assertRaises(sqlite3.Error):
+        with self.assertRaises(archive_db.ArchiveDatabaseError) as caught:
             archive_db.open_archive(self.db_path, migrations=broken)
+        self.assertIsInstance(caught.exception, ValueError)
+        self.assertIsInstance(caught.exception.__cause__, sqlite3.Error)
 
         self.assertEqual(dump(self.db_path), before)  # still v1, nothing added
         db = self.open()  # and the real migration still works afterwards
@@ -613,6 +620,142 @@ class ValueErrorContractTests(_ArchiveCase):
                 archive_db.default_path(),
                 Path.home() / ".local" / "share" / "densilume" / "archive.db",
             )
+
+
+class LockingTests(_ArchiveCase):
+    """Luz's #292 review: the write lock is held only for the writes, so
+    another connection is never told "database is locked" while a roll is
+    hashed; reading a frame writes only when its status changed; a
+    whole-roll check commits once; migrations take turns; and SQLite's own
+    failures keep the ValueError contract."""
+
+    def setUp(self):
+        super().setUp()
+        make_image(self.roll / "a.tiff", (10, 20, 30))
+        self.db = self.open()
+        self.db.ingest_folder(self.roll)
+        self.frame_id = self.db.frames()[0]["id"]
+
+    def other_connection(self, wait_ms=100):
+        """A second connection to the same archive that gives up quickly."""
+        other = self.open()
+        other._conn.execute(f"PRAGMA busy_timeout = {int(wait_ms)}")
+        return other
+
+    def hold_write_lock(self):
+        holder = sqlite3.connect(str(self.db_path), isolation_level=None)
+        self.addCleanup(holder.close)
+        holder.execute("BEGIN IMMEDIATE")
+        self.addCleanup(lambda: holder.in_transaction and holder.execute("ROLLBACK"))
+        return holder
+
+    def test_frames_can_be_read_and_rated_while_a_roll_is_hashed(self):
+        roll2 = self.tmp / "roll2"
+        roll2.mkdir()
+        for index in range(3):
+            make_image(roll2 / f"b{index}.tiff", (index * 40, 90, 160))
+        other = self.other_connection()
+        real_sha256 = archive_db.file_sha256
+        seen = []
+
+        def hashing(path):
+            # In the middle of hashing roll 2, another connection reads
+            # (and so verifies) a frame, rates it and tags it.
+            if Path(path).parent == roll2 and not seen:
+                seen.append(path)
+                self.assertEqual(other.frame(self.frame_id)["status"], "ok")
+                other.set_rating(self.frame_id, 4)
+                other.add_tag(self.frame_id, "picked")
+            return real_sha256(path)
+
+        with mock.patch.object(archive_db, "file_sha256", side_effect=hashing):
+            report = self.db.ingest_folder(roll2)
+
+        self.assertTrue(seen)
+        self.assertEqual(len(report["added"]), 3)
+        self.assertEqual(self.db.rating(self.frame_id)["stars"], 4)
+        self.assertEqual(self.db.tags(self.frame_id), ["picked"])
+
+    def test_reading_an_unchanged_frame_writes_nothing(self):
+        self.db.verify_roll(self.db.frames()[0]["roll_id"])
+        before = dump(self.db_path)
+        self.hold_write_lock()  # a write would now fail with "locked"
+        self.db._conn.execute("PRAGMA busy_timeout = 100")
+
+        frame = self.db.frame(self.frame_id)
+
+        self.assertEqual(frame["verification"]["status"], "ok")
+        self.assertEqual(dump(self.db_path), before)
+
+    def test_a_status_change_is_still_recorded(self):
+        (self.roll / "a.tiff").unlink()
+        report = self.db.verify_frame(self.frame_id)
+        self.assertEqual(report["status"], "missing")
+        self.assertEqual(self.db.frame(self.frame_id, verify=False)["status"], "missing")
+
+    def test_a_whole_roll_check_commits_once(self):
+        for index in range(4):
+            make_image(self.roll / f"c{index}.tiff", (index * 50, 10, 10))
+        self.db.ingest_folder(self.roll)
+        (self.roll / "c0.tiff").unlink()
+        roll_id = self.db.frames()[0]["roll_id"]
+        statements = []
+        self.db._conn.set_trace_callback(statements.append)
+        self.addCleanup(self.db._conn.set_trace_callback, None)
+
+        reports = self.db.verify_roll(roll_id)
+
+        self.assertEqual(len(reports), 5)
+        self.assertEqual(sum(1 for sql in statements if sql.strip().upper() == "COMMIT"), 1)
+        frames = {f["path"]: f for f in self.db.frames(roll_id)}
+        self.assertEqual(frames[str(self.roll / "c0.tiff")]["status"], "missing")
+        self.assertTrue(all(f["verified_at"] for f in frames.values()))
+
+    def test_two_connections_creating_an_archive_at_once_take_turns(self):
+        path = self.tmp / "new.db"
+        first = sqlite3.connect(str(path), isolation_level=None)
+        second = sqlite3.connect(str(path), isolation_level=None)
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        real_version = archive_db._schema_version
+        raced = []
+
+        def version(conn):
+            result = real_version(conn)
+            # The second connection reads the version outside a
+            # transaction: let the first create the whole archive then.
+            if conn is second and not conn.in_transaction and not raced:
+                raced.append(True)
+                archive_db.migrate(first)
+            return result
+
+        with mock.patch.object(archive_db, "_schema_version", side_effect=version):
+            reached = archive_db.migrate(second)
+
+        self.assertEqual(reached, archive_db.SCHEMA_VERSION)
+        self.assertEqual(archive_db.migrate(first), archive_db.SCHEMA_VERSION)
+
+    def test_a_locked_archive_raises_a_value_error(self):
+        self.hold_write_lock()
+        self.db._conn.execute("PRAGMA busy_timeout = 100")
+        with self.assertRaises(archive_db.ArchiveDatabaseError) as caught:
+            self.db.set_rating(self.frame_id, 3)
+        self.assertIsInstance(caught.exception, ValueError)
+        self.assertIsInstance(caught.exception.__cause__, sqlite3.OperationalError)
+        self.assertFalse(self.db._conn.in_transaction)
+
+    def test_the_real_error_survives_when_sqlite_already_ended_the_transaction(self):
+        # A full disk makes SQLite roll back on its own; a second ROLLBACK
+        # used to replace the real error with "no transaction is active".
+        class DiskFull(Exception):
+            pass
+
+        with self.assertRaises(DiskFull):
+            with self.db._transaction() as conn:
+                conn.execute("ROLLBACK")
+                raise DiskFull()
+        self.db.set_rating(self.frame_id, 2)  # the connection still works
+        self.assertEqual(self.db.rating(self.frame_id)["stars"], 2)
 
 
 if __name__ == "__main__":
