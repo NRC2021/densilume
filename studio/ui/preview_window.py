@@ -72,7 +72,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
+from .. import acquire, adjust, depth, framedetect, jobs, layouts, metadata, presets, recipe
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
@@ -2703,7 +2703,9 @@ class PreviewWindow(Adw.Window):
                         f"Scanning once over the {total} ticked "
                         "exposure(s)…",
                     )
-                    # Exactly ONE capture for the whole session.
+                    # Exactly ONE capture for the whole session; its
+                    # start time is each crop's scan time (issue #116).
+                    captured_at = metadata.now_utc()
                     acquire.scan_frame(
                         split_path,
                         union_mm,
@@ -2717,6 +2719,9 @@ class PreviewWindow(Adw.Window):
                         self._stop_requested
                     )
 
+                    # The kept capture is an intermediate: each crop
+                    # carries the scan time, so it keeps no record.
+                    metadata.discard_record(split_path)
                     with Image.open(split_path) as capture:
                         capture_width, capture_height = capture.size
 
@@ -2762,6 +2767,7 @@ class PreviewWindow(Adw.Window):
                                 )
                                 continue
                             split_info["crops"] += 1
+                            metadata.record_capture_time(target_path, captured_at)
 
                             # Software adjustments (issue #55) — NEW
                             # file, the crop is never modified.

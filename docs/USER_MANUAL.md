@@ -1416,16 +1416,23 @@ Densilume can record, for each picture: `title`, `description`,
 `film_stock`, `camera`, `lens`, `roll_frame`, `photographer`,
 `copyright` and `notes`. They live in a small file beside the capture,
 `<capture>.densilume.meta.json`. Dates like `2026-12-01` or
-`2026-12-01 09:30` is accepted. There is no form for it in the window
+`2026-12-01 09:30` are accepted. There is no form for it in the window
 yet; the file can be written by other parts of the app.
 
 **The scan time is recorded when the scan happens.** Each scan from
 `Start Scan` or the Preview window writes `captured_at` (UTC) into that
-file as the scan finishes. It is a new small file beside the scan; the
-scan itself is exactly what the scanner wrote, and a scan that worked
-never fails because this file could not be written. The first time
-stands: nothing changes it later. Scans made before this existed have
-no scan time, and the manifest says so instead of guessing.
+file; the time is taken when the scan starts. A multi-pass or
+multi-sample exposure gets it on the merged file, and each exposure of
+`Scan once, split into exposures` gets it on its own crop; the pass
+files and the kept single capture get no record of their own. It is a
+new small file beside the scan; the scan itself is exactly what the
+scanner wrote, and a scan that worked never fails because this file
+could not be written. A new scan saved over an earlier file is a new
+picture: its record starts fresh, with the new scan time and none of
+the earlier fields. The manifest's `captured_at_note` reads `recorded
+when the scan started`, or `not recorded for this file` for a file
+with no scan time (such as a scan made before this existed): the
+manifest says so instead of guessing.
 
 When you export, the archive gets the metadata in three places, and the
 manifest's `metadata` block lists them:
@@ -1439,7 +1446,8 @@ manifest's `metadata` block lists them:
 - **EXIF inside the archived positive**: ImageDescription (the
   description, or the title when there is none), Artist (the
   photographer), Copyright, DateTimeOriginal (the date taken) and
-  DateTimeDigitized (the scan time, in UTC). A date with no time reads as
+  DateTimeDigitized (the scan time, in UTC, with OffsetTimeDigitized
+  `+00:00` saying so). A date with no time reads as
   midnight in EXIF; the XMP keeps the date as written.
 - **Your original scan copy is never rewritten.** Only the positive in
   the archive, which the archive owns, can receive EXIF, and only when
@@ -1447,8 +1455,11 @@ manifest's `metadata` block lists them:
   an 8-bit TIFF is rewritten with the same pixels, resolution,
   compression and colour profile. A compressed TIFF takes the text tags
   but not the dates (`a compressed TIFF cannot take EXIF dates; kept in
-  the XMP sidecar`). A 16-bit TIFF, a PNG or any other file is left
-  untouched (`The positive was not rewritten: …`, with the reason). Text
+  the XMP sidecar`). A TIFF that cannot be rewritten without
+  changing a pixel, such as a 16-bit one, is left untouched (`The
+  positive was not rewritten: …`, with the reason); a PNG or any other
+  file is left untouched too (`The positive is a PNG file: metadata is
+  only embedded in a TIFF or a JPEG.`). Text
   with characters EXIF cannot hold, such as an accented name, is not
   written to EXIF (`has characters EXIF text cannot hold; kept in the XMP
   sidecar`): the XMP has it exactly.

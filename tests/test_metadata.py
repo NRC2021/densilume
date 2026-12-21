@@ -9,7 +9,8 @@ The acceptance list of #116:
   after; the archived copy of the original is byte-identical too.
 
 Also: the capture time is recorded at scan time (the scanner is STUBBED,
-never touched), pixels never change when metadata is embedded, text EXIF
+never touched), a new scan starts a fresh record, multi-pass and
+multi-sample exposures carry it on the merged file (#293 review), pixels never change when metadata is embedded, text EXIF
 cannot hold stays in XMP, files that cannot be rewritten losslessly are
 left alone, and the ValueError contract.
 
@@ -245,7 +246,7 @@ class ReadBackTests(_Case):
         block = manifest["metadata"]
         self.assertEqual(block["fields"], FIELDS)
         self.assertEqual(block["captured_at"], SCANNED_AT)
-        self.assertEqual(block["captured_at_note"], "recorded when the scan finished")
+        self.assertEqual(block["captured_at_note"], "recorded when the scan started")
         self.assertNotEqual(block["captured_at"], manifest["timestamp"])
         # The scan time is in EXIF as DateTimeDigitized, in UTC.
         with Image.open(result["positive_path"]) as im:
@@ -557,30 +558,51 @@ class ScanTimeTests(unittest.TestCase):
             "-l 0 -t 0 -x 215.9 -y 297.18",
         )
 
-    def test_the_first_scan_time_stands(self):
+    def test_each_new_scan_time_replaces_the_one_before(self):
         image = self.tmp / "e.tiff"
         image.write_bytes(b"x")
         first = metadata.record_capture_time(image, "2026-12-20T10:00:00+00:00")
         self.assertEqual(metadata.record_capture_time(image, "2027-01-01T00:00:00+00:00"), first)
-        self.assertEqual(metadata.load(first).captured_at, "2026-12-20T10:00:00+00:00")
+        self.assertEqual(metadata.load(first).captured_at, "2027-01-01T00:00:00+00:00")
         self.assertEqual(image.read_bytes(), b"x")
 
-    def test_an_existing_record_keeps_its_fields_and_gains_the_time(self):
+    def test_a_new_scan_starts_a_fresh_record(self):
+        # River, 2026-12-21: a scan saved over a file is a new picture, so
+        # nothing from the earlier record carries over.
         image = self.tmp / "f.tiff"
         image.write_bytes(b"x")
         record = metadata.meta_path(image)
-        metadata.save(metadata.Record({"title": "Mine"}), record)
+        metadata.save(metadata.Record({"title": "Mine"}, "2026-01-01T00:00:00+00:00"), record)
         metadata.record_capture_time(image, SCANNED_AT)
         loaded = metadata.load(record)
-        self.assertEqual((loaded.filled(), loaded.captured_at), ({"title": "Mine"}, SCANNED_AT))
+        self.assertEqual((loaded.filled(), loaded.captured_at), ({}, SCANNED_AT))
 
-    def test_an_unreadable_record_is_left_exactly_as_it_is(self):
+    def test_an_unreadable_record_is_replaced_by_the_new_scan(self):
         image = self.tmp / "g.tiff"
         image.write_bytes(b"x")
         record = metadata.meta_path(image)
         record.write_text("{bad", encoding="utf-8")
-        self.assertIsNone(metadata.record_capture_time(image, SCANNED_AT))
-        self.assertEqual(record.read_text(), "{bad")
+        self.assertEqual(metadata.record_capture_time(image, SCANNED_AT), record)
+        self.assertEqual(metadata.load(record).captured_at, SCANNED_AT)
+
+    def test_scanning_twice_to_one_file_exports_the_second_scan_time(self):
+        # Luz's #293 review: the second scan's time must win, in the record
+        # and in the archive, and none of the first record's fields stay.
+        out = self.tmp / "same.tiff"
+        with mock.patch.object(metadata, "now_utc", return_value="2026-12-20T09:00:00+00:00"):
+            acquire.scan_8bit(str(out), device=V550_DEVICE)
+        first = metadata.load(metadata.meta_path(out))
+        first.fields["title"] = "The first picture"
+        metadata.save(first, metadata.meta_path(out))
+        with mock.patch.object(metadata, "now_utc", return_value="2026-12-21T15:30:00+00:00"):
+            result = acquire.scan_8bit(str(out), device=V550_DEVICE)
+        self.assertEqual(result["captured_at"], "2026-12-21T15:30:00+00:00")
+        loaded = metadata.load(metadata.meta_path(out))
+        self.assertEqual((loaded.captured_at, loaded.filled()), ("2026-12-21T15:30:00+00:00", {}))
+        exported = export_scan(original_path=str(out), output_dir=str(self.tmp / "archive"))
+        manifest = json.loads(Path(exported["manifest_path"]).read_text())
+        self.assertEqual(manifest["metadata"]["captured_at"], "2026-12-21T15:30:00+00:00")
+        self.assertEqual(manifest["metadata"]["fields"], {})
 
     def test_record_capture_time_never_raises(self):
         self.assertIsNone(metadata.record_capture_time(None))
@@ -596,6 +618,125 @@ class ScanTimeTests(unittest.TestCase):
         self.assertEqual(manifest["metadata"]["captured_at"], "2026-01-05T08:00:00+00:00")
         self.assertNotEqual(manifest["timestamp"][:10], "2026-01-05")
         self.assertEqual(manifest["metadata"]["fields"], {})
+
+    def test_a_file_with_no_scan_time_says_so_plainly(self):
+        image = self.tmp / "old.tiff"
+        noise_image().save(image, format="TIFF")
+        metadata.save(metadata.Record({"title": "Old"}), metadata.meta_path(image))
+        result = export_scan(original_path=str(image), output_dir=str(self.tmp / "archive"))
+        manifest = json.loads(Path(result["manifest_path"]).read_text())
+        self.assertIsNone(manifest["metadata"]["captured_at"])
+        self.assertEqual(manifest["metadata"]["captured_at_note"], "not recorded for this file")
+
+
+class MergedExposureScanTimeTests(unittest.TestCase):
+    """Luz's #293 review: multi-pass and multi-sample exposures get the scan
+    time on their own merged file, and the pass files keep no records."""
+
+    def setUp(self):
+        from studio import hdr
+
+        self.tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.backend = FakeScannerBackend()
+        for target, new in (
+            ("studio.acquire.subprocess.run", self.backend.run),
+            ("studio.acquire.time.sleep", lambda _s: None),
+        ):
+            patcher = mock.patch(target, new=new)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def fake_merge(inputs, output, **_kw):
+            shutil.copyfile(inputs[0], output)
+            return {"success": True, "error": None, "report": {}}
+
+        for name in ("merge_passes", "average_passes"):
+            patcher = mock.patch.object(hdr, name, fake_merge)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_exposure(self, **settings):
+        from studio import jobs
+
+        exposure = {"mm": (10.0, 10.0, 30.0, 20.0), "brightness": 0, "contrast": 0, **settings}
+        stamps = iter(["2026-12-21T08:00:00+00:00"] + ["2026-12-21T08:05:00+00:00"] * 20)
+        with mock.patch.object(metadata, "now_utc", lambda: next(stamps)):
+            result = jobs.run_exposure(exposure, str(self.tmp), "roll_exposure01", {"resolution": 100})
+        self.assertTrue(result["ok"], result)
+        return Path(result["capture"])
+
+    def check(self, capture, pass_names):
+        self.assertEqual(capture.name, "roll_exposure01.tiff")
+        loaded = metadata.load(metadata.meta_path(capture))
+        self.assertEqual(loaded.captured_at, "2026-12-21T08:00:00+00:00")
+        for name in pass_names:
+            self.assertTrue((self.tmp / name).is_file(), name)  # the pass file is kept
+            self.assertFalse(metadata.meta_path(self.tmp / name).exists(), name)
+        records = sorted(p.name for p in self.tmp.glob("*.densilume.meta.json"))
+        self.assertEqual(records, ["roll_exposure01.tiff.densilume.meta.json"])
+        exported = export_scan(original_path=str(capture), output_dir=str(self.tmp / "archive"))
+        manifest = json.loads(Path(exported["manifest_path"]).read_text())
+        self.assertEqual(manifest["metadata"]["captured_at"], "2026-12-21T08:00:00+00:00")
+
+    def test_a_multi_pass_exposure_records_the_time_on_the_merged_file(self):
+        capture = self.run_exposure(multipass=20)
+        self.check(capture, ["roll_exposure01_p1.tiff", "roll_exposure01_p2.tiff"])
+
+    def test_a_multi_sample_exposure_records_the_time_on_the_averaged_file(self):
+        capture = self.run_exposure(multisample=4)
+        self.check(capture, [f"roll_exposure01_p{n}.tiff" for n in range(1, 5)])
+
+    def test_a_single_pass_exposure_still_records_it(self):
+        capture = self.run_exposure()
+        self.check(capture, [])
+
+    def test_discard_record_never_raises_and_never_touches_the_image(self):
+        image = self.tmp / "p.tiff"
+        image.write_bytes(b"x")
+        metadata.record_capture_time(image, SCANNED_AT)
+        self.assertTrue(metadata.discard_record(image))
+        self.assertFalse(metadata.discard_record(image))
+        self.assertFalse(metadata.discard_record(None))
+        self.assertEqual(image.read_bytes(), b"x")
+
+
+class ExifDirectoryTests(_Case):
+    """Luz's #293 review: the scan time's zone, and stale directory pointers."""
+
+    def test_the_scan_time_says_it_is_utc(self):
+        positive = self.make_positive()
+        metadata.embed_metadata(positive, metadata.Record({}, "2026-12-20T17:45:10+01:00"))
+        with Image.open(positive) as im:
+            sub = im.getexif().get_ifd(0x8769)
+        self.assertEqual((sub[36868], sub[36882]), ("2026:12:20 16:45:10", "+00:00"))
+        result = metadata.embed_metadata(positive, metadata.Record({}, SCANNED_AT))
+        self.assertIn("OffsetTimeDigitized", result["tags"])
+
+    def test_no_offset_without_a_scan_time(self):
+        positive = self.make_positive()
+        metadata.embed_metadata(positive, metadata.Record({"date_taken": "2026-01-02"}))
+        with Image.open(positive) as im:
+            self.assertNotIn(36882, im.getexif().get_ifd(0x8769))
+
+    def test_gps_and_interop_pointers_are_dropped_not_copied(self):
+        positive = self.src / "gps.jpg"
+        exif = Image.Exif()
+        exif[271] = "SomeMaker"
+        exif[0x8825] = {1: "N", 2: (51.0, 30.0, 0.0)}
+        exif[0x8769] = {0xA005: {1: "R98"}, 0x9003: "2020:01:01 00:00:00"}
+        noise_image().save(positive, format="JPEG", quality=90, exif=exif)
+        with Image.open(positive) as im:
+            self.assertIn(0x8825, im.getexif())  # the fixture really has one
+        result = metadata.embed_metadata(positive, metadata.Record({"photographer": "A"}, SCANNED_AT))
+        self.assertTrue(result["success"], result)
+        with Image.open(positive) as im:
+            kept = im.getexif()
+            sub = kept.get_ifd(0x8769)
+        self.assertEqual((kept[271], kept[315]), ("SomeMaker", "A"))
+        self.assertNotIn(0x8825, kept)
+        self.assertNotIn(0xA005, sub)
+        self.assertEqual(sub[0x9003], "2020:01:01 00:00:00")  # other Exif tags stay
 
 
 class XmpReaderTests(unittest.TestCase):

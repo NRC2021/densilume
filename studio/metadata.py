@@ -7,11 +7,12 @@ record beside the capture, and on export writes them into the archive:
 
 - a **metadata record**, ``<capture>.densilume.meta.json`` (schema
   ``densilume.metadata/1``): the fields above plus ``captured_at``, the
-  moment the SCAN happened, recorded by the scanner code when the scan
-  finishes and never changed afterwards;
+  moment the SCAN happened, taken by the scanner code when the scan
+  starts. A new scan written over a file starts a fresh record;
 - **EXIF** inside the archived positive (a file the archive owns), for the
   tags EXIF has a place for: ImageDescription, Artist, Copyright,
-  DateTimeOriginal (the date taken) and DateTimeDigitized (the scan time);
+  DateTimeOriginal (the date taken), and DateTimeDigitized with
+  OffsetTimeDigitized ``+00:00`` (the scan time, in UTC);
 - an **XMP sidecar** ``<file>.xmp`` beside each archived image, carrying
   every field. XMP is UTF-8, so it is also where text EXIF cannot hold goes.
 
@@ -26,8 +27,8 @@ EXIF text is 7-bit ASCII. Pillow would turn anything else into ``?``, so a
 value with other characters is NOT written to EXIF; it stays in the XMP
 sidecar and the manifest says so.
 
-Pure module: no GTK, no scanner. :func:`record_capture_time` and
-:func:`archive_metadata` never raise; everything else raises ``ValueError``
+Pure module: no GTK, no scanner. :func:`record_capture_time`,
+:func:`discard_record` and :func:`archive_metadata` never raise; everything else raises ``ValueError``
 on bad parameters.
 
 Issue: https://github.com/NRC2021/densilume/issues/116
@@ -96,6 +97,13 @@ _EXIF_DATE = re.compile(r"^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$")
 _EXIF_IFD = 0x8769
 _TAG_DESCRIPTION, _TAG_ARTIST, _TAG_COPYRIGHT = 270, 315, 33432
 _TAG_DATE_ORIGINAL, _TAG_DATE_DIGITIZED = 36867, 36868
+_TAG_OFFSET_DIGITIZED = 36882  # OffsetTimeDigitized (EXIF 2.31)
+#: Tags whose value is an offset to another directory. Copying one into a
+#: rebuilt EXIF block would point at the wrong bytes, so they are dropped.
+_GPS_IFD, _INTEROP_IFD = 0x8825, 0xA005
+_POINTER_TAGS = (_EXIF_IFD, _GPS_IFD, _INTEROP_IFD)
+#: The tags that live in the Exif directory rather than the main one.
+_SUB_TAGS = (_TAG_DATE_ORIGINAL, _TAG_DATE_DIGITIZED, _TAG_OFFSET_DIGITIZED)
 
 
 # --- values ---------------------------------------------------------------
@@ -295,26 +303,39 @@ def now_utc():
 def record_capture_time(image_path, when=None):
     """Record when the scan that made ``image_path`` happened. NEVER raises.
 
-    Called by the scanner code as a scan finishes. It writes
+    Called by the scanner code once a scan (or the merge or crop that
+    makes an exposure's file) has written ``image_path``. It writes
     ``<image>.densilume.meta.json`` with ``captured_at`` (``when``, ISO 8601
-    with a time zone; default: now, UTC). An existing record keeps every
-    field it has, and a ``captured_at`` already recorded is never changed
-    (the first scan time stands). A record that cannot be read is left
-    exactly as it is. The image is never opened. Returns the record's path,
-    or None when nothing was written.
+    with a time zone, taken when the scan started; default: now, UTC).
+
+    A new scan is a new picture, so the record always starts fresh: a
+    record left by an earlier scan of the same file name is replaced, and
+    none of its fields or its scan time carry over. The image is never
+    opened. Returns the record's path, or None when nothing was written.
     """
     try:
         stamp = _check_captured_at(when) if when is not None else now_utc()
-        path = meta_path(image_path)
-        if path.exists():
-            existing = load(path)
-            if existing.captured_at is not None:
-                return path
-            existing.captured_at = stamp
-            return save(existing, path)
-        return save(Record(captured_at=stamp), path)
+        return save(Record(captured_at=stamp), meta_path(image_path))
     except Exception:
         return None
+
+
+def discard_record(image_path):
+    """Remove the metadata record beside ``image_path``. NEVER raises.
+
+    Used for intermediate scans (multi-pass and multi-sample passes, the
+    single capture a split crops from): the exposure's own file carries the
+    scan time, so their records would be orphans. The image itself is
+    never touched. Returns True when a record was removed.
+    """
+    try:
+        path = meta_path(image_path)
+        if path.is_file():
+            path.unlink()
+            return True
+    except Exception:
+        pass
+    return False
 
 
 # --- EXIF -----------------------------------------------------------------
@@ -337,8 +358,9 @@ def exif_values(record):
     """``(values, left_out)`` for a record: the EXIF tags to write.
 
     ``values`` maps tag id to ASCII text (ImageDescription, Artist,
-    Copyright in the main directory; DateTimeOriginal and
-    DateTimeDigitized for the Exif directory). ``left_out`` maps a field
+    Copyright in the main directory; DateTimeOriginal, DateTimeDigitized
+    and OffsetTimeDigitized for the Exif directory). DateTimeDigitized is
+    written in UTC, so OffsetTimeDigitized is always ``+00:00``. ``left_out`` maps a field
     name to why it was not written: EXIF text is ASCII, so a value with
     other characters stays in the XMP sidecar.
 
@@ -364,6 +386,7 @@ def exif_values(record):
         values[_TAG_DATE_ORIGINAL] = _exif_date(fields["date_taken"])
     if record.captured_at:
         values[_TAG_DATE_DIGITIZED] = _exif_date(_utc_text(record.captured_at))
+        values[_TAG_OFFSET_DIGITIZED] = "+00:00"
     return values, left_out
 
 
@@ -374,16 +397,25 @@ def _utc_text(iso):
 
 
 def _build_exif(existing, values):
-    """``existing`` (an Exif or None) plus ``values``, as a new Exif."""
+    """``existing`` (an Exif or None) plus ``values``, as a new Exif.
+
+    Directory pointers (GPS, Interoperability) are dropped, not copied:
+    their values are byte offsets into the OLD block, which would point at
+    the wrong data in the new one.
+    """
     exif = Image.Exif()
     sub = {}
     if existing is not None:
         for tag, value in existing.items():
-            if tag != _EXIF_IFD:
+            if tag not in _POINTER_TAGS:
                 exif[tag] = value
-        sub = dict(existing.get_ifd(_EXIF_IFD))
+        sub = {
+            tag: value
+            for tag, value in existing.get_ifd(_EXIF_IFD).items()
+            if tag not in _POINTER_TAGS
+        }
     for tag, text in values.items():
-        if tag in (_TAG_DATE_ORIGINAL, _TAG_DATE_DIGITIZED):
+        if tag in _SUB_TAGS:
             sub[tag] = text
         else:
             exif[tag] = text
@@ -496,6 +528,7 @@ def embed_metadata(image_path, record):
                             "already has an EXIF date block, which a rewrite would lose."
                         )
                         return result
+                    values.pop(_TAG_OFFSET_DIGITIZED, None)
                     for tag in (_TAG_DATE_ORIGINAL, _TAG_DATE_DIGITIZED):
                         if values.pop(tag, None) is not None:
                             name = "date_taken" if tag == _TAG_DATE_ORIGINAL else "captured_at"
@@ -547,6 +580,7 @@ _TAG_NAMES = {
     _TAG_COPYRIGHT: "Copyright",
     _TAG_DATE_ORIGINAL: "DateTimeOriginal",
     _TAG_DATE_DIGITIZED: "DateTimeDigitized",
+    _TAG_OFFSET_DIGITIZED: "OffsetTimeDigitized",
 }
 
 
@@ -758,9 +792,9 @@ def archive_metadata(original_src, original_dest, positive_dest, out_dir, metada
             "fields": record.filled(),
             "captured_at": record.captured_at,
             "captured_at_note": (
-                "recorded when the scan finished"
+                "recorded when the scan started"
                 if record.captured_at
-                else "not recorded: this scan was made before Densilume recorded it"
+                else "not recorded for this file"
             ),
             "record": None,
             "xmp": [],
