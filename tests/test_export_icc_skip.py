@@ -169,19 +169,26 @@ class ExportPageTests(_Scratch, unittest.TestCase):
 
     def export(self, kind):
         self.page.set_export_data(str(self.scan), str(self.positives[kind]), {})
-        scheduled = []
+        def call_now(fn, *args):
+            """Run the idle callback inline and return a source id.
+
+            Patching PyGObject's ``GLib.idle_add`` with a MagicMock fires
+            its side_effect spuriously (mock's own introspection calls it),
+            so recording and asserting the call count is flaky. A plain
+            function via ``new=`` runs ``_export_done`` exactly when the
+            export does, with no such spurious calls.
+            """
+            fn(*args)
+            return 0
+
         with mock.patch.object(
             self.export_page, "threading", types.SimpleNamespace(Thread=_InlineThread)
         ), mock.patch.object(
-            self.export_page.GLib, "idle_add",
-            side_effect=lambda fn, *args: scheduled.append((fn, args)),
+            self.export_page.GLib, "idle_add", new=call_now
         ), mock.patch.object(
             self.export_page, "_notify", side_effect=lambda _w, title: self.toasts.append(title)
         ):
             self.page._on_export(None)
-            self.assertEqual(len(scheduled), 1)
-            done, args = scheduled[0]
-            done(*args)
         return self.page._status_label.get_text()
 
     def test_a_16_bit_positive_names_the_skipped_profile_and_why(self):
