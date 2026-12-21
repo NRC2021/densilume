@@ -103,7 +103,30 @@ def render_proxy(image, recipe, max_edge=1200):
     if max(image.size) > max_edge:
         preview = image.copy()
         preview.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
+        _scale_dpi(preview, image)
     return render(preview, recipe)[0]
+
+
+def _scale_dpi(reduced, original):
+    """Give ``reduced`` the resolution it has as a copy of ``original``.
+
+    A thumbnail keeps the original's ``dpi`` tag, but a 4800 px scan at
+    1200 dpi reduced to 1200 px is 300 dpi. An op that works in physical
+    units (``descreen``) reads the tag, so the preview must carry the
+    scaled value to match the saved file (#99). No tag, no change.
+    """
+    dpi = original.info.get("dpi")
+    if not dpi or not original.size[0] or not original.size[1]:
+        return
+    sx = reduced.size[0] / original.size[0]
+    sy = reduced.size[1] / original.size[1]
+    try:
+        if isinstance(dpi, (tuple, list)) and len(dpi) == 2:
+            reduced.info["dpi"] = (float(dpi[0]) * sx, float(dpi[1]) * sy)
+        else:
+            reduced.info["dpi"] = (float(dpi) * sx, float(dpi) * sy)
+    except (TypeError, ValueError):
+        reduced.info.pop("dpi", None)
 
 
 def _fused_luts(recipe):

@@ -1205,31 +1205,37 @@ keys this pane adds to the `F1` shortcut list are
 A photo scanned from a magazine or a book carries the dot pattern the
 page was printed with, and it can show as moiré. The `descreen` step
 (GitHub #99) removes it. It is a step in a settings file (a recipe), with
-three values, and it has no control in the window yet:
+two values, and it has no control in the window yet:
 
 - `lpi` — the print's screen frequency in lines per inch: `0` (off, the
   default), or a whole number from 65 to 200. The usual presets are 65,
   85, 100, 120, 133, 150, 175 and 200.
-- `dpi` — the resolution the picture was scanned at, 72 to 4800 (default
-  400, the Scan page's first choice).
 - `resharpen` — 0 to 1 (default 0): how much edge crispness to give back
   after smoothing.
 
-The screen's period in pixels is `dpi ÷ lpi`; the step smooths the picture
-over that distance, which removes at least 80% of the screen pattern
-(measured on a test pattern). Smoothing softens fine detail a little, so
-`resharpen` adds back an unsharp mask as wide as the smoothing. At `lpi 0`
-nothing changes. The step name shown in lists such as `Copy Selected
-Settings…` is `descreen`. It runs on the scan's own pixels, right after
-Retouch and before everything else that changes tone or colour.
+The step reads the picture's own resolution, so only the print's `lpi` is
+stored. The same step works on a scan of the page at any resolution, and it
+travels with Copy and Paste, presets and Load Settings without needing a
+change. The screen's period in pixels is the picture's dpi ÷ `lpi`; the
+step smooths the picture over that distance, which removes at least 80% of
+the screen at its own frequency (measured on a test pattern). Where a
+colour print's inks overlap, the rosette pattern between them can keep
+about half its strength, and a high `resharpen` brings some of it back.
+Smoothing softens fine detail a little, so `resharpen` adds back an
+unsharp mask as wide as the smoothing. At `lpi 0` nothing changes. The
+step name shown in lists such as `Copy Selected Settings…` is `descreen`.
+It runs on the scan's own pixels first, before `Smart Heal` (which would
+otherwise take the printed dots for dust), Retouch and everything that
+changes tone or colour.
 
 It is a plain smoothing step, not a pattern-removal filter, and it has
 limits. A screen scanned at too low a resolution (fewer than about four scan
-pixels per screen line, `dpi ÷ lpi` below 4) is under-sampled: the
+pixels per screen line, dpi ÷ `lpi` below 4) is under-sampled: the
 scanner has already folded the pattern into moiré, and smoothing cannot
-fully take it out. `dpi` must be the resolution of
-the picture the step is given: the live preview shows a reduced copy, so
-judge the result at 100% or in the saved file. A 16-bit or 48-bit output
+fully take it out. A picture that records no resolution is left unchanged,
+because the step cannot tell how large the screen is. The live preview
+works on a reduced copy and smooths it by the same distance on the page,
+so it shows what the saved file will look like. A 16-bit or 48-bit output
 cannot carry this step, so it is written as an 8-bit file and says why.
 
 ### The Retouch brush (clone and heal)
