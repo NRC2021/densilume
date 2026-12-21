@@ -41,8 +41,12 @@ code is written from this issue.
   prominent `Preview`; a saved last preview is restored with `Preview again`; no
   scanner shows `Plug in a scanner to start scanning` in the canvas while the
   status-bar LED gives detail and the other workspaces stay usable.
-- **No pop-up windows:** the preview, test scan result and all dialogs render
-  inside the main window.
+- **No pop-up windows:** the preview, test scan result, Preferences and all
+  dialogs render inside the main window (River, 2026-12-21).
+- **One scanner user at a time:** while a scan job runs, every action that
+  would use the scanner (`Preview again`, `Test Scan`, `Scan Selected
+  Exposures…`, `Start Scan`, `Scan & Archive`) is disabled and `Stop` is
+  enabled, as the last-preview drawings show.
 - **Film base tool:** Capture and Develop show the `Film base` canvas tool on
   the canvas, with a live `Mean RGB` / `Dmin` / pixel-count readout, `Edit box…`
   and `Save darktable XMP preset`; it replaces the Calibration pane.
