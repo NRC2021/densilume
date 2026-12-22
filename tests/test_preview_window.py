@@ -2240,6 +2240,48 @@ class StubAdapter:
         )
 
 
+class FixedNameAdapter:
+    """A converter stub that names its output like minilab (issue #287).
+
+    minilab always writes ``minilab.tif`` and Negative Vibes always
+    ``negative_vibes.<ext>``, and the real adapters report only the
+    files that are NEW in their output folder (``_common.new_files``).
+    This stub does the same, so a shared folder reproduces the bug: the
+    second scan overwrites the first one's positive and reports no
+    output. It writes the scan's own pixels, so each positive can be
+    traced back to its scan. No installed tool is touched.
+    """
+
+    def __init__(self, name="minilab", filename="minilab.tif"):
+        self.name = name
+        self.filename = filename
+        self.description = "stub converter with a fixed output name"
+        self.tool_path = f"/stub/bin/{name}"
+        self.calls = []
+
+    def is_available(self):
+        return True
+
+    def convert(self, input_path, output_dir, options=None):
+        from studio.adapters._common import new_files, snapshot_files
+
+        self.calls.append((str(input_path), str(output_dir)))
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        before = snapshot_files(out)
+        shutil.copyfile(input_path, out / self.filename)
+        outputs = [str(path) for path in new_files(out, before)]
+        return ConversionResult(
+            adapter_name=self.name,
+            tool_version="0",
+            command=f"{self.name} (stubbed)",
+            exit_code=0,
+            duration_seconds=0.01,
+            outputs=outputs,
+            warnings=[] if outputs else ["exited successfully but produced no output files"],
+        )
+
+
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class BatchSessionTests(_DisplayTestCase):
     """Named batches (issue #105): folder, numbering, aux suffixes."""
@@ -2687,9 +2729,11 @@ class ScanAndArchiveTests(_DisplayTestCase):
 
         folder = self.tmp / "Gig-2026"
         scan = folder / "Gig-2026_001.tiff"
-        positive = folder / "converted" / "Gig-2026_001_positive.tiff"
+        positive = folder / "converted" / "stubconv" / "Gig-2026_001_positive.tiff"
         self.assertTrue(scan.is_file())
-        self.assertTrue(positive.is_file(), "conversion lands in converted/")
+        self.assertTrue(
+            positive.is_file(), "conversion lands in converted/<engine>/ (issue #287)"
+        )
 
         manifest = self.read_manifest(folder, "Gig-2026_001")
         self.assertEqual(
@@ -2702,6 +2746,71 @@ class ScanAndArchiveTests(_DisplayTestCase):
         status = window._status_label.get_text()
         self.assertIn("converted with stubconv", status)
         self.assertIn("archived 1 scan(s)", status)
+
+    def test_each_scan_keeps_its_own_fixed_name_positive(self):
+        """Issue #287: two scans, one engine that always writes minilab.tif.
+
+        Each scan converts into its own numbered folder, as Convert does
+        since #212 (converted/minilab/, converted/minilab-2/), so both
+        positives survive and each archive holds its own scan's positive.
+        """
+        self.engine = FixedNameAdapter()
+        window = self.make_window(batch_name="Gig 2026")
+        self.install_scan_stub()
+        window._engine_dropdown.set_selected(1)
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        converted = folder / "converted"
+        self.assertEqual(
+            sorted(p.name for p in converted.iterdir()), ["minilab", "minilab-2"]
+        )
+        status = window._status_label.get_text()
+        self.assertNotIn("failed", status)
+        self.assertIn("archived 2 scan(s)", status)
+        for index, (base, run) in enumerate(
+            (("Gig-2026_001", "minilab"), ("Gig-2026_002", "minilab-2"))
+        ):
+            scan = folder / f"{base}.tiff"
+            positive = converted / run / "minilab.tif"
+            # Each positive is its own scan's conversion, and the scans
+            # themselves are untouched.
+            self.assertEqual(positive.read_bytes(), scan.read_bytes())
+            self.assertEqual(
+                hashlib.md5(scan.read_bytes()).hexdigest(), self.scan_calls[index]["md5"]
+            )
+            manifest = self.read_manifest(folder, base)
+            self.assertEqual(manifest["selected_positive"]["path"], str(positive))
+            self.assertEqual(
+                manifest["selected_positive"]["sha256"],
+                hashlib.sha256(scan.read_bytes()).hexdigest(),
+            )
+            archived = folder / "archive" / base / "minilab.tif"
+            self.assertEqual(archived.read_bytes(), scan.read_bytes())
+
+    def test_a_second_session_never_reuses_a_converter_folder(self):
+        """Issue #287: a later Scan & Archive into the same batch folder."""
+        self.engine = FixedNameAdapter(name="negative_vibes", filename="negative_vibes.tif")
+        window = self.make_window(batch_name="Gig 2026")
+        self.install_scan_stub()
+        window._engine_dropdown.set_selected(1)
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.run_archive(window)
+        self.run_archive(window)
+
+        converted = self.tmp / "Gig-2026" / "converted"
+        self.assertEqual(
+            sorted(p.name for p in converted.iterdir()),
+            ["negative_vibes", "negative_vibes-2"],
+        )
+        first, second = (converted / run / "negative_vibes.tif"
+                         for run in ("negative_vibes", "negative_vibes-2"))
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+        self.assertNotIn("failed", window._status_label.get_text())
 
     def test_convert_failure_keeps_the_scans_and_reports(self):
         self.install_scan_stub()

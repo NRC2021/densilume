@@ -763,11 +763,21 @@ in order: it scans every ticked exposure exactly like `Scan Selected
 Exposures…`; if `Convert with:` names a converter (anything but
 `None` — the list is the converter adapters the app knows) it then
 runs that converter on each finished scan, results into a
-`converted/` folder inside the batch folder; and it archives each
-scan — together with its converted positive when one exists — into
-its own `archive/<name>/` folder, with the usual checksum-verified
-copy and `export_manifest.json` (one folder per scan, so repeated
-runs never overwrite each other). Without a chosen engine the archive
+`converted/` folder inside the batch folder, where each scan gets its
+own converter folder named the way `Convert` names them:
+`converted/minilab/` for the first scan, then `converted/minilab-2/`,
+`converted/minilab-3/` and so on (later sessions into the same batch
+folder carry on numbering), so a converter that always writes the same
+file name — minilab's `minilab.tif`, Negative Vibes'
+`negative_vibes.<ext>` — never overwrites an earlier scan's positive;
+and it archives each scan — together with its own converted positive
+when one exists — into its own `archive/<name>/` folder, with the
+usual checksum-verified copy and `export_manifest.json` (one folder
+per scan, so repeated runs never overwrite each other). The `Convert
+with:` tooltip reads `Engine for Scan & Archive: "None" archives the
+scans as captured; a chosen converter runs on each finished scan
+(results in converted/, one folder per scan) and its positive is
+archived alongside the scan`. Without a chosen engine the archive
 holds the original scan only, and the manifest honestly records no
 positive (`"positive_path": null`) — no positive copy is fabricated.
 A converter or archive failure never loses the scans: they stay on

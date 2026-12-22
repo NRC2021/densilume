@@ -76,7 +76,7 @@ from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, reci
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
-from ..adapters import get_all_adapters
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..export import (
     batch_base_name,
@@ -1084,8 +1084,8 @@ class PreviewWindow(Adw.Window):
         self._engine_dropdown.set_tooltip_text(
             "Engine for Scan & Archive: \"None\" archives the scans as "
             "captured; a chosen converter runs on each finished scan "
-            "(results in converted/) and its positive is archived "
-            "alongside the scan"
+            "(results in converted/, one folder per scan) and its positive "
+            "is archived alongside the scan"
         )
         _set_accessible_label(
             self._engine_dropdown, "Convert engine for Scan and Archive"
@@ -2928,8 +2928,11 @@ class PreviewWindow(Adw.Window):
         """Scan & Archive post-step (issue #105) — worker thread only.
 
         Per finished scan: optionally convert with the engine chosen
-        in "Convert with:" (``run_with_recovery``; results into
-        ``converted/``), then ``export_scan`` into a fresh
+        in "Convert with:" (``run_with_recovery``; results into a fresh
+        ``converted/<engine>/`` folder per scan — ``<engine>``, then
+        ``<engine>-2``, … as Convert names them, issues #212 and #287 —
+        because some engines always write the same file name), then
+        ``export_scan`` into a fresh
         ``archive/<scan base>/`` folder — one archive folder per scan
         so repeated runs never overwrite each other (the Export pane's
         promise). With no engine (or a failed conversion) only the
@@ -2947,9 +2950,14 @@ class PreviewWindow(Adw.Window):
             adapter_results = {}
             if adapter is not None:
                 try:
-                    result = run_with_recovery(
-                        adapter, scan_path, converted_dir
-                    )
+                    # A fresh folder per scan (<engine>, <engine>-2, …):
+                    # minilab and Negative Vibes always write the same
+                    # file name, so a shared folder let the next scan
+                    # overwrite this one's positive (issue #287). Made
+                    # inside the try, so a folder that can't be created
+                    # is this scan's error and the session goes on.
+                    run_dir = new_output_dir(converted_dir, adapter.name)
+                    result = run_with_recovery(adapter, scan_path, run_dir)
                     adapter_results[adapter.name] = result
                     if result.exit_code == 0 and result.outputs:
                         positive = result.outputs[0]
