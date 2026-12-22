@@ -540,7 +540,15 @@ unaffected.
     the subtitle reads `Edited by hand — values below are not from
     Auto` instead, and reloading those settings keeps that text.
     Nothing is measured when the file is rendered: the numbers you see
-    are what is saved. `Auto` ignores only the brightest 0.5% of the
+    are what is saved. `Auto` skips a dark border along the frame's
+    edges, such as the film holder's edge or the scanner lid's shadow,
+    so that it is not counted as the densest film and does not darken
+    the picture. From each edge it skips the rows and columns that are
+    mostly far denser than anything in the middle of the picture, plus
+    a margin of 2% of the frame's short side. A frame without such a
+    border is measured whole. A border wider than about a tenth of the
+    frame's side is not recognised: draw the box closer to the picture,
+    or set the densities by hand. `Auto` ignores only the brightest 0.5% of the
     frame, so if more of it than that is sprocket holes or bare scanner
     bed, it takes that light for the film base: the orange mask is not
     removed and the picture keeps a strong blue-cyan cast. Scan with the

@@ -14,6 +14,9 @@ Headless and scanner-free; widget tests skip without a display. Covers:
 - the ValueError contract, the L-mode rule, ``default_params`` by source
   kind, ``Auto``'s percentiles (including clip 0, which once returned
   255), inputs and files never modified;
+- ``Auto`` measures inside the frame's dark border (``picture_box``):
+  the film holder's edge turned River's real V550 negatives nearly black
+  (PR #155); a frame without a border is measured whole, as before;
 - the panel tool, the Edit pane save, the Preview window seam (#141) and
   the Guide's negative step.
 
@@ -103,6 +106,40 @@ def mean_abs_error(a, b):
         for x, y in zip(pa, pb)
     )
     return total / (a.width * a.height * 3)
+
+
+#: A thin negative's range, like River's V550 frames: the densest film
+#: is 0.35–0.45 above the base.
+THIN_DMAX = (0.35, 0.4, 0.45)
+
+#: The film holder in the scan: opaque, about 1.25 above the base in every
+#: channel (the scanner's flare keeps it off zero), as measured on River's
+#: frames.
+HOLDER = tuple(int(round(b * 10 ** -1.25)) for b in BASE)
+
+
+def tiled_negative(dmax=THIN_DMAX):
+    """The fixture's negative tiled 2 × 2, so every extreme also lies well
+    inside the picture, not only on its outer edge."""
+    tile = forward_negative(positive_fixture(), dmax=dmax)
+    width, height = tile.size
+    out = Image.new("RGB", (width * 2, height * 2))
+    for column in range(2):
+        for row in range(2):
+            out.paste(tile, (column * width, row * height))
+    return out
+
+
+def in_holder(picture, left=0, top=0, right=0, bottom=0):
+    """``picture`` with a holder border of these widths, in pixels."""
+    fill = HOLDER if picture.mode == "RGB" else HOLDER[0]
+    frame = Image.new(
+        picture.mode,
+        (picture.width + left + right, picture.height + top + bottom),
+        fill,
+    )
+    frame.paste(picture, (left, top))
+    return frame
 
 
 class RegistryTests(unittest.TestCase):
@@ -233,6 +270,88 @@ class AutoTests(unittest.TestCase):
                     invert.suggest_params(*args)
 
 
+class BorderTests(unittest.TestCase):
+    """``Auto`` measures inside the frame's dark border (River's real V550
+    negatives, PR #155): the film holder's edge took 5.5–6.7% of each
+    frame, counted as the densest film, and turned the picture nearly
+    black."""
+
+    #: Holder widths (left, top, right, bottom): one side, all four, and
+    #: borders wider than the safety margin, up to about a tenth.
+    LAYOUTS = ((14, 10, 22, 0), (24, 0, 4, 18), (0, 6, 0, 0), (5, 5, 5, 5))
+
+    def expected_box(self, frame, layout):
+        """The holder plus the safety margin on each side that has one."""
+        width, height = frame.size
+        margin = round(min(width, height) * invert.BORDER_MARGIN_PCT / 100)
+        left, top, right, bottom = (side + margin if side else 0 for side in layout)
+        return (left, top, width - right, height - bottom)
+
+    def test_auto_measures_the_picture_not_the_holder(self):
+        picture = tiled_negative()
+        for layout in self.LAYOUTS:
+            frame = in_holder(picture, *layout)
+            before = frame.tobytes()
+            with self.subTest(layout=layout):
+                # Every extreme also lies inside, so with clip 0 the
+                # numbers are exactly the borderless picture's.
+                self.assertEqual(
+                    invert.suggest_params(frame, clip_pct=0.0),
+                    invert.suggest_params(picture, clip_pct=0.0),
+                )
+                measured = invert.suggest_params(frame)
+                expected = invert.suggest_params(picture)
+                for key in ("base_rgb", "density_max"):
+                    for got, want in zip(measured[key], expected[key]):
+                        self.assertAlmostEqual(got, want, delta=1.0 if key == "base_rgb" else 0.01)
+                self.assertEqual(
+                    invert.picture_box(frame), self.expected_box(frame, layout)
+                )
+                self.assertEqual(frame.tobytes(), before)
+
+    def test_measured_whole_the_holder_would_turn_the_picture_dark(self):
+        # The scenario is the real one: measuring the whole frame takes
+        # the holder for the densest film, far above the picture's 0.45.
+        frame = in_holder(tiled_negative(), 14, 10, 22, 0)
+        with mock.patch.object(invert, "picture_box", lambda image: (0, 0) + image.size):
+            whole = invert.suggest_params(frame)
+        self.assertTrue(all(value > 1.2 for value in whole["density_max"]), whole)
+        self.assertTrue(
+            all(value < 0.5 for value in invert.suggest_params(frame)["density_max"])
+        )
+
+    def test_a_frame_without_a_border_is_measured_whole(self):
+        for image in (
+            forward_negative(positive_fixture()),
+            forward_negative(positive_fixture(64, 48)),
+            tiled_negative(),
+            tiled_negative().convert("L"),
+            Image.new("RGB", (40, 30), HOLDER),
+            Image.new("RGB", (4, 4), (120, 90, 60)),
+        ):
+            with self.subTest(mode=image.mode, size=image.size):
+                self.assertEqual(invert.picture_box(image), (0, 0) + image.size)
+
+    def test_dense_film_along_an_edge_is_kept(self):
+        # A sky as dense as the picture's densest film, along the whole top
+        # edge, is picture, not border: it is not far denser than the middle.
+        picture = tiled_negative()
+        sky = tuple(int(round(b * 10 ** -d)) for b, d in zip(BASE, THIN_DMAX))
+        picture.paste(sky, (0, 0, picture.width, 20))
+        self.assertEqual(invert.picture_box(picture), (0, 0) + picture.size)
+
+    def test_a_grey_frame_has_its_border_skipped_too(self):
+        picture = tiled_negative().convert("L")
+        frame = in_holder(picture, 14, 10, 22, 0)
+        self.assertEqual(
+            invert.picture_box(frame), self.expected_box(frame, (14, 10, 22, 0))
+        )
+        self.assertEqual(
+            invert.suggest_params(frame, clip_pct=0.0),
+            invert.suggest_params(picture, clip_pct=0.0),
+        )
+
+
 class FusionTests(unittest.TestCase):
     """Acceptance 2: fused-LUT equality, as for PAR-02."""
 
@@ -337,6 +456,21 @@ class PanelTests(_DisplayTestCase):
         self.assertEqual(op["base_rgb"], expected["base_rgb"])
         self.assertEqual(op["density_max"], expected["density_max"])
         self.assertEqual(op["auto_clip_pct"], invert.DEFAULT_CLIP_PCT)
+
+    def test_auto_and_switch_on_measure_inside_the_holder(self):
+        # River's real V550 frames came out nearly black: the panel
+        # measured the holder's edge as the densest film.
+        picture = tiled_negative()
+        frame = in_holder(picture, 14, 10, 22, 0)
+        self.panel.set_source_image(frame)
+        self.tool.switch_row.set_active(True)
+        expected = invert.suggest_params(picture, clip_pct=0.0)["density_max"]
+        for got, want in zip(self.tool.get_op()["density_max"], expected):
+            self.assertAlmostEqual(got, want, delta=0.01)
+        self.tool.white_spins[0].set_value(1.5)
+        self.tool.auto_button.emit("clicked")
+        for got, want in zip(self.tool.get_op()["density_max"], expected):
+            self.assertAlmostEqual(got, want, delta=0.01)
 
     def test_switching_off_and_on_again_keeps_edited_values(self):
         # PR #155 review, item 4: every switch-on re-ran Auto, so a

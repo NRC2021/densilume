@@ -52,9 +52,11 @@ Parameters
     ``number``, 0..10, informational: the clip percentage the ``Auto``
     measurement used (decision P3). It never changes a pixel.
 
-``Auto`` (:func:`suggest_params`) measures the frame and writes those
-explicit numbers into the recipe; nothing is analysed at render time
-(RES-03 §4.3, "no hidden per-image auto-correction").
+``Auto`` (:func:`suggest_params`) measures the frame inside its dark
+border (:func:`picture_box`: the film holder's edge or the scanner lid's
+shadow along the frame's edges) and writes those explicit numbers into
+the recipe; nothing is analysed at render time (RES-03 §4.3, "no hidden
+per-image auto-correction").
 
 The recipe's source kind selects the starting values when no frame has
 been measured: :func:`default_params` (``negative-color`` only).
@@ -66,7 +68,7 @@ Issue: https://github.com/NRC2021/densilume/issues/88
 
 import math
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from ._schema import Param, check_params
 
@@ -96,6 +98,37 @@ _T_FLOOR = 1e-6
 
 #: The clip percentage :func:`suggest_params` uses when none is given.
 DEFAULT_CLIP_PCT = 0.5
+
+# How ``Auto`` finds the dark border a frame box takes in along its edges:
+# the film holder's edge or the scanner lid's shadow (:func:`picture_box`).
+# The holder is opaque, so without this it counts as the densest film: on
+# River's real V550 negatives it was 5.5–6.7% of each frame, against the
+# 0.5% clip, and turned the picture nearly black (PR #155).
+
+#: The picture's own densest film, the reference a border is compared
+#: with: this percentile of the least dense channel in the frame's middle.
+BORDER_REFERENCE_PCT = 0.5
+
+#: The frame's middle used for that reference: this share of each side.
+#: A border wider than about half the rest (a tenth of the side) reaches
+#: into it and is not recognised.
+BORDER_MIDDLE_FRACTION = 0.8
+
+#: A pixel is border-dark when even its least dense channel is at least
+#: this much denser than the reference.
+BORDER_EXTRA_DENSITY = 0.3
+
+#: An edge row or column is border when at least this share of its
+#: pixels is border-dark.
+BORDER_LINE_FRACTION = 0.5
+
+#: Past a border, a further share of the frame's short side, in percent:
+#: the holder's edge is soft, and the film's own edge carries dense marks
+#: just inside it.
+BORDER_MARGIN_PCT = 2.0
+
+#: Frames with a side shorter than this, in pixels, are measured whole.
+_BORDER_MIN_SIDE = 16
 
 #: Starting values by recipe source kind, used before a frame has been
 #: measured. A generic starting point, NOT film data: ``Auto`` measures
@@ -206,11 +239,87 @@ def _percentile(histogram, fraction):
     return 255
 
 
+def _least_dense_view(rgb):
+    """An ``L`` view of ``rgb``: 255 × each pixel's largest transmittance.
+
+    Each channel is divided by its own clearest film (the
+    ``100 − BORDER_REFERENCE_PCT`` percentile), so the orange mask's
+    channels compare fairly, and each pixel keeps its least dense
+    channel: it is dense in this view only when every channel is, as the
+    opaque holder is. Values are clamped at 255.
+    """
+    bands = [rgb] if rgb.mode == "L" else list(rgb.split())
+    view = None
+    for band in bands:
+        clearest = max(
+            1, _percentile(band.histogram(), 1.0 - BORDER_REFERENCE_PCT / 100.0)
+        )
+        scale = 255.0 / clearest
+        scaled = band.point([min(255, int(round(value * scale))) for value in range(256)])
+        view = scaled if view is None else ImageChops.lighter(view, scaled)
+    return view
+
+
+def picture_box(image):
+    """The part of ``image`` that ``Auto`` measures: ``(left, top, right, bottom)``.
+
+    A frame box usually takes in a dark border along its edges: the film
+    holder's edge or the scanner lid's shadow. It is opaque, so it would
+    count as the densest film and turn the picture nearly black (River's
+    real V550 negatives, PR #155). From each edge inward, rows and columns
+    are skipped while at least :data:`BORDER_LINE_FRACTION` of their
+    pixels are border-dark: every channel at least
+    :data:`BORDER_EXTRA_DENSITY` denser than the picture's own densest
+    film (the :data:`BORDER_REFERENCE_PCT` percentile of the frame's
+    middle :data:`BORDER_MIDDLE_FRACTION`). Past a border, a further
+    :data:`BORDER_MARGIN_PCT` of the short side is skipped.
+
+    A frame without such a border comes back whole, so ``Auto`` measures
+    it exactly as before. Content along an edge counts as border only when
+    it is far denser than anything in the picture's middle, so highlights
+    the middle also has are kept. ``image`` (any mode) is not modified.
+    """
+    rgb = image if image.mode in ("L", "RGB") else image.convert("RGB")
+    width, height = rgb.size
+    whole = (0, 0, width, height)
+    if min(width, height) < _BORDER_MIN_SIDE:
+        return whole
+    view = _least_dense_view(rgb)
+    inset_x = int(width * (1.0 - BORDER_MIDDLE_FRACTION) / 2.0)
+    inset_y = int(height * (1.0 - BORDER_MIDDLE_FRACTION) / 2.0)
+    middle = view.crop((inset_x, inset_y, width - inset_x, height - inset_y))
+    reference = _percentile(middle.histogram(), BORDER_REFERENCE_PCT / 100.0)
+    dark_level = reference * 10.0 ** (-BORDER_EXTRA_DENSITY)
+    if dark_level < 1.0:
+        return whole  # an 8-bit frame holds nothing that much denser
+    mask = view.point([255 if value <= dark_level else 0 for value in range(256)])
+    # Each row's and each column's share of border-dark pixels, 0..255.
+    rows = list(mask.resize((1, height), Image.BOX).tobytes())
+    columns = list(mask.resize((width, 1), Image.BOX).tobytes())
+    needed = BORDER_LINE_FRACTION * 255.0
+    margin = int(round(min(width, height) * BORDER_MARGIN_PCT / 100.0))
+
+    def skipped(shares):
+        count = 0
+        for share in shares:
+            if share < needed:
+                break
+            count += 1
+        return count + margin if count else 0
+
+    left, right = skipped(columns), skipped(columns[::-1])
+    top, bottom = skipped(rows), skipped(rows[::-1])
+    if left + right >= width or top + bottom >= height:
+        return whole
+    return (left, top, width - right, height - bottom)
+
+
 def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
     """Explicit params measured from ``image`` (the ``Auto`` button, P3).
 
+    The frame is measured inside its dark border (:func:`picture_box`).
     Per channel: the film base is the ``100 − clip_pct`` percentile (the
-    clearest film in the frame); ``density_min`` is 0, so the clearest
+    clearest film in the picture); ``density_min`` is 0, so the clearest
     film shows as black; ``density_max`` is the density of the
     ``clip_pct`` percentile (the densest film), so it shows as white.
     Measuring each channel separately removes the orange mask's cast.
@@ -232,7 +341,10 @@ def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
     if image.width == 0 or image.height == 0:
         raise ValueError("suggest_params needs a non-empty image")
     rgb = image if image.mode in ("L", "RGB") else image.convert("RGB")
-    # One histogram() call for the whole image: 768 bins for RGB
+    box = picture_box(rgb)
+    if box != (0, 0, rgb.width, rgb.height):
+        rgb = rgb.crop(box)
+    # One histogram() call for the picture: 768 bins for RGB
     # (R, G, B concatenated), 256 for L; sliced per channel below
     # (PR #155 review) instead of one call per band.
     counts = rgb.histogram()
