@@ -637,6 +637,39 @@ def _first_free_exposure_index(out_dir, job_name, start):
     return nn
 
 
+def free_scan_paths(chosen, depth_id, reuse_chosen=False):
+    """``(scan_path, final_path)`` for one Start Scan without a batch name (#286).
+
+    ``chosen`` is the file picked in the Scan pane's save dialog. At
+    depth ``"8"`` the scan writes ``chosen`` itself; at a deeper depth
+    the 8-bit capture goes to ``<stem>_capture8.tiff`` beside it and the
+    deep file takes ``chosen``. With ``reuse_chosen`` (the first scan
+    after the dialog, which already asked before replacing) or while
+    neither file exists, those are the paths. Otherwise the scan takes
+    the first free ``<stem>_NNN`` base (``batch_base_name``, from 002),
+    with its ``_capture8`` companion on the same base, so a repeat scan
+    never overwrites an earlier one and a pair never mixes two scans.
+    A base counts as taken when any of its products exists
+    (:func:`_base_taken`, the issue #103 rule).
+    """
+    chosen = Path(chosen)
+    folder = chosen.parent
+    suffix = chosen.suffix or ".tiff"
+
+    def paths(base):
+        final = folder / f"{base}{suffix}"
+        scan = final if depth_id == "8" else folder / f"{base}_capture8.tiff"
+        return str(scan), str(final)
+
+    scan, final = paths(chosen.stem)
+    if reuse_chosen or not (Path(scan).exists() or Path(final).exists()):
+        return scan, final
+    index = 2
+    while _base_taken(folder, batch_base_name(chosen.stem, index)):
+        index += 1
+    return paths(batch_base_name(chosen.stem, index))
+
+
 def _prepare_output_dir(out_dir):
     """Create ``out_dir`` and prove it can take new files (issue #216).
 
