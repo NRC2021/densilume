@@ -163,7 +163,9 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
     or when a sidecar from an earlier capture of the same name exists
     (rewritten so it never describes a previous capture). With steps,
     ``adjusted_path`` is written with an ImageDescription naming the
-    recipe hash. Returns ``(sidecar_path_or_None, error_or_None)``; a
+    recipe hash and the capture's dpi (issue #283: the 16/48/64-bit file
+    made from it then carries that dpi too; a capture with none gives a
+    file with none). Returns ``(sidecar_path_or_None, error_or_None)``; a
     sidecar failure never stops the adjusted file.
     """
     existing = recipe.sidecar_path(capture_path)
@@ -181,8 +183,15 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
         rec = recipe.exposure_to_recipe(exposure)
         error = f"settings not saved: {exc}"
     if steps:
+        extra = {}
+        dpi = depth.recorded_dpi(capture_path)
+        if dpi:
+            extra["dpi"] = dpi
         adjusted_image.save(
-            adjusted_path, format="TIFF", description=recipe.image_description(rec)
+            adjusted_path,
+            format="TIFF",
+            description=recipe.image_description(rec),
+            **extra,
         )
     return sidecar, error
 

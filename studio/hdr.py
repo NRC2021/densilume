@@ -92,6 +92,8 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageStat
 
+from .depth import recorded_dpi
+
 #: The sanctioned filmscan venv interpreter (hard constraint #4).
 VENV_PYTHON = Path.home() / ".venvs" / "filmscan" / "bin" / "python"
 
@@ -444,7 +446,7 @@ def _align_pil(reference_path, moving_path, output_path):
     aligned = moving.transform(
         reference.size, Image.AFFINE, (1, 0, dx, 0, 1, dy)
     )
-    _save_tiff(aligned, output_path)
+    _save_tiff(aligned, output_path, dpi=recorded_dpi(reference_path))
     return {
         "success": True,
         "error": None,
@@ -472,7 +474,12 @@ def _merge_pil(reference_path, moving_path, output_path):
         reference.size, Image.AFFINE, (1, 0, dx, 0, 1, dy)
     )
     merged = _blend_two(reference, aligned)
-    _save_tiff(merged, output_path, description=MERGE_DESCRIPTION.format(count=2))
+    _save_tiff(
+        merged,
+        output_path,
+        description=MERGE_DESCRIPTION.format(count=2),
+        dpi=recorded_dpi(reference_path),
+    )
     report = {
         "passes": [
             {"index": 0, "dx": 0.0, "dy": 0.0, "alpha": 0.0, "converged": True},
@@ -539,6 +546,7 @@ def _average_pil(paths, output_path, mode):
         merged,
         output_path,
         description=AVERAGED_DESCRIPTION.format(count=len(paths), mode=mode),
+        dpi=recorded_dpi(paths[0]),
     )
     noise_single = _noise_single_pass(aligned)
     report = {
@@ -852,15 +860,21 @@ def _ensure_parent(output_path):
         os.makedirs(parent, exist_ok=True)
 
 
-def _save_tiff(image, output_path, description=None):
-    """Write a TIFF; never fail the save over the description nicety."""
+def _save_tiff(image, output_path, description=None, dpi=None):
+    """Write a TIFF; never fail the save over the description nicety.
+
+    ``dpi`` (issue #283) is the reference pass's resolution
+    (:func:`studio.depth.recorded_dpi`), so a merged, averaged or
+    aligned file keeps it; None writes none, as before.
+    """
+    extra = {"dpi": dpi} if dpi else {}
     if description:
         try:
-            image.save(str(output_path), format="TIFF", description=description)
+            image.save(str(output_path), format="TIFF", description=description, **extra)
             return
         except TypeError:
             pass  # a PIL build without the description kwarg
-    image.save(str(output_path), format="TIFF")
+    image.save(str(output_path), format="TIFF", **extra)
 
 
 def _last_line(stdout):
