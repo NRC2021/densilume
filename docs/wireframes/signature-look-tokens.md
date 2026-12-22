@@ -1,17 +1,18 @@
-# Signature look board — proposed token values and contrast table
+# Signature look board — token values and contrast table
 
 Issue #253 (R0-2). The board itself is
-[`signature-look-board.svg`](signature-look-board.svg). These are proposals for
-River's approval; the final token format lands with the theme engine in #256.
+[`signature-look-board.svg`](signature-look-board.svg). River approved these
+values on 2026-12-21 ([#253](https://github.com/NRC2021/densilume/issues/253#issuecomment-7935386398)); the final token format lands with the
+theme engine in #256.
 
 ## Look
 
-The signature retro-scanner look is the **Film Gate** proposal (formerly proposed
+The signature retro-scanner look is **Film Gate** (formerly proposed
 as "Lamphouse", dropped after a collision check on 2026-12-16): warm black and
 charcoal surfaces, cream text, amber accent, glowing LED status lights and
 bevelled sections, in the spirit of old scanner software brought into the 2020s.
 
-## Proposed tokens
+## Tokens
 
 ### Surfaces and text
 

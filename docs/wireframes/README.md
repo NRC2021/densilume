@@ -24,7 +24,7 @@ code is written from this issue.
 | Export — summary, destination, colour profile, options, `Export Archive` | [export-wide.svg](export-wide.svg) | [export-narrow.svg](export-narrow.svg) |
 | Jobs drawer — Convert, Apply Preset and Scan Jobs modes | [jobs-drawer-wide.svg](jobs-drawer-wide.svg) | [jobs-drawer-narrow.svg](jobs-drawer-narrow.svg) |
 | Preferences — Appearance theme cards, layout options, theme actions | [preferences-wide.svg](preferences-wide.svg) | [preferences-narrow.svg](preferences-narrow.svg) |
-| Signature look board — Film Gate (River's name, 2026-12-18; tokens still proposed): header, switcher, bevelled sections, LEDs, readouts, buttons, focus, contrast table | [signature-look-board.svg](signature-look-board.svg) | — |
+| Signature look board — Film Gate (River's name, 2026-12-18; look approved by River, 2026-12-21): header, switcher, bevelled sections, LEDs, readouts, buttons, focus, contrast table | [signature-look-board.svg](signature-look-board.svg) | — |
 
 ## Layout notes shown in the drawings
 
@@ -59,10 +59,10 @@ code is written from this issue.
 - **Labels:** every primary action uses the label map in
   [`docs/plans/gui-redesign.md`](../plans/gui-redesign.md).
 
-## Before approval (issue #253 tests)
+## Issue #253 tests
 
 - [ ] every primary action in the workspace map appears in a wireframe
-- [ ] the proposed tokens pass the contrast rules (see
+- [ ] the tokens pass the contrast rules (see
       [`signature-look-tokens.md`](signature-look-tokens.md))
 - [ ] the boot wireframes cover the three Capture states: first run, last
       preview restored and no scanner
