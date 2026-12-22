@@ -10,7 +10,12 @@ Every edit is an *op*: a module in this package that declares
 - ``apply_pil(image, params)``, which returns a NEW image and never
   touches its input;
 - optionally ``lut(params)``, per-channel float LUTs for later fusion
-  (PAR-02).
+  (PAR-02);
+- optionally ``LEAVES_GREY_UNCHANGED = True``, a promise that the op
+  returns a single-band ``"L"`` image unchanged at every setting. A
+  16/48-bit render of a one-channel file skips such an op instead of
+  falling back to 8 bits for want of a ``lut`` (issue #290). The recipe
+  keeps the op either way.
 
 Ops run in :data:`CANONICAL_ORDER` (plan ``docs/plans/silverfast-parity.md``
 §3.1, ADR-0011). Slots without a module yet are reserved for later
