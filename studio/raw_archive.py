@@ -14,8 +14,9 @@ re-derived whenever it is needed. The core is four entry points:
 The rule the whole module serves (decision D9): **an archive is never
 written to**. :func:`export_raw_archive` refuses an output directory
 that already holds an archive, and a later re-edit writes BESIDE the
-archive — ``<archive>_renders/<stem>_edited.tiff`` plus that render's
-own sidecar — never inside it. Nothing here goes through
+archive — ``<archive>_renders/<stem>_edited.tiff`` plus a sidecar
+beside it naming the archived capture it was made from — never inside
+it. Nothing here goes through
 :func:`studio.edit_io.save_edit`: that rewrites the recipe's source
 path (which feeds ``recipe_hash`` and the render metadata) and writes
 into the source's folder.
@@ -133,6 +134,12 @@ def export_raw_archive(original_path, output_dir) -> dict:
     rendered with its settings. The manifest's own checksum is not
     stored: a file cannot hash itself.
 
+    Given a scan's ``_adjusted`` copy or deep output, it archives the
+    capture whose settings sit beside it instead (:func:`_capture_for`,
+    issue #195), so the settings are applied once, to the capture. The
+    copy, the archived settings and the fingerprint all use the one
+    capture and sidecar that lookup chose.
+
     Never raises. Returns ``{"ok", "archive_dir", "manifest_path",
     "capture_path", "recipe_path", "render_fingerprint", "errors",
     "message"}``: ``ok`` is False with the reasons in ``errors`` (the
@@ -166,12 +173,23 @@ def export_raw_archive(original_path, output_dir) -> dict:
         result["message"] = errors[0]
         return result
 
+    # Issue #195: a Preview-window scan passes on its ``_adjusted`` copy
+    # or its deep ``<name>.tiff``, not the capture. Archive the capture
+    # those settings belong to, so they are never paired with a file
+    # they were already applied to.
+    capture, sidecar, capture_error = _capture_for(original_path)
+    if capture_error:
+        errors.append(capture_error)
+        result["message"] = errors[0]
+        return result
+
     try:
         scan = export_scan(
-            original_path=str(original_path),
+            original_path=str(capture),
             selected_output_path=None,
             output_dir=str(out_dir),
             options={"mode": "raw-archive"},
+            recipe_sidecar=sidecar,
         )
     except Exception as exc:  # export_scan reports failures; this is the belt
         errors.append(f"Raw archive export failed: {exc}")
@@ -189,7 +207,7 @@ def export_raw_archive(original_path, output_dir) -> dict:
 
     # The fingerprint is the archived copy rendered with the settings
     # that were archived beside it — the two files the manifest names.
-    loaded = recipes.load_sidecar(str(original_path))
+    loaded = recipes.load_sidecar_at(sidecar)
     try:
         fingerprint = render_fingerprint(scan["original_path"], loaded["recipe"])
     except ValueError as exc:
@@ -217,6 +235,93 @@ def export_raw_archive(original_path, output_dir) -> dict:
     result["ok"] = True
     result["message"] = "; ".join(errors) if errors else ""
     return result
+
+
+#: Name endings the Preview window gives a scan's products (issue #195).
+ADJUSTED_SUFFIX = "_adjusted"
+CAPTURE8_SUFFIX = "_capture8"
+
+
+def _capture_for(original_path):
+    """The capture ``original_path``'s settings belong to (issue #195).
+
+    Returns ``(capture, sidecar, error)``. A Preview-window scan passes
+    on ``<name>_adjusted.tiff`` (settings already applied) or, after a
+    deep scan, the upconverted ``<name>.tiff``; the untouched capture is
+    ``<name>.tiff`` or ``<name>_capture8.tiff``, with its settings
+    beside it. The candidates, best first:
+
+    - for ``<name>_adjusted.tiff``: the capture ``<name>.tiff`` (see
+      the next point), then the file's own settings, which Edit writes
+      when it is saved there and which must not win over the capture's;
+    - for a plain ``<name>.tiff``: ``<name>_capture8.tiff`` and then
+      the file itself when ``<name>.tiff`` really is deep (its TIFF
+      BitsPerSample, :func:`_is_deep`) or missing; the file alone when
+      it is 8-bit. An 8-bit ``<name>.tiff`` is a capture, never a deep
+      output, so a ``_capture8`` left by an earlier deep scan of the
+      same name is neither archived nor paired with it.
+
+    The first candidate with settings is the capture, and ``sidecar`` is
+    its settings file. With none, the file is its own capture and
+    ``sidecar`` is None: it is archived as it is, with no settings,
+    whatever :func:`studio.recipe.find_sidecar` would fall back to.
+    When the settings found belong to another file that is not there,
+    ``error`` says so: they must never be archived with a file they were
+    already applied to. A path that is not a file comes back unchanged
+    for :func:`studio.export.export_scan` to report. Never raises.
+    """
+    try:
+        path = Path(original_path)
+        if not path.is_file():
+            return original_path, None, None
+        stem, suffix = path.stem, path.suffix
+        if stem.endswith(ADJUSTED_SUFFIX):
+            base = path.with_name(stem[: -len(ADJUSTED_SUFFIX)] + suffix)
+            candidates = _plain_capture_candidates(base) + [path]
+        else:
+            candidates = _plain_capture_candidates(path)
+        for capture in candidates:
+            sidecar = recipes.sidecar_path(capture)
+            if not sidecar.is_file():
+                continue
+            if capture == path or capture.is_file():
+                return capture, sidecar, None
+            return None, None, (
+                f"Cannot archive {path.name}: its settings belong to "
+                f"the capture {capture.name}, which is missing."
+            )
+    except (OSError, TypeError, ValueError):
+        pass  # an unusable path: export_scan reports it
+    return original_path, None, None
+
+
+def _plain_capture_candidates(plain):
+    """Captures a plain ``<name>.tiff`` may stand for, best first (issue #195)."""
+    if plain.is_file() and not _is_deep(plain):
+        return [plain]
+    return [plain.with_name(f"{plain.stem}{CAPTURE8_SUFFIX}{plain.suffix}"), plain]
+
+
+def _is_deep(path):
+    """True when ``path`` is a TIFF with more than 8 bits per sample.
+
+    Reads the BitsPerSample tag (258) from the header only; no pixels
+    are loaded. The mode cannot tell: PIL opens 48/64-bit RGB(A) TIFFs
+    as plain ``RGB``/``RGBA``. Anything unreadable counts as not deep.
+    Never raises.
+    """
+    try:
+        with Image.open(path) as image:
+            tags = getattr(image, "tag_v2", None)
+            bits = tags.get(258) if tags is not None else None
+    except Exception:  # never raises: any unreadable file is "not deep"
+        return False
+    if isinstance(bits, int):
+        bits = (bits,)
+    try:
+        return any(int(b) > 8 for b in bits or ())
+    except (TypeError, ValueError):
+        return False
 
 
 def _write_json_atomic(path: Path, data: dict) -> Path:
@@ -371,8 +476,9 @@ def attach_to_edit_page(page) -> None:
 
     The hook serves decision D9: **an archive is never written to**. It
     renders the archived capture to ``<archive>_renders/<stem>_edited.tiff``
-    (then ``-2``, ``-3``, … — never an overwrite) plus that render's
-    own sidecar, all BESIDE the archive. Nothing goes through
+    (then ``-2``, ``-3``, … — never an overwrite) plus a sidecar beside
+    it whose ``source`` is the archived capture (issue #194), all BESIDE
+    the archive. Nothing goes through
     :func:`studio.edit_io.save_edit`, which writes into the source's
     folder — the archive itself.
 
@@ -466,11 +572,14 @@ def attach_to_edit_page(page) -> None:
                         "message": message,
                     }
                 render_name = str(out)
-                # The render's own sidecar, beside the render — the
-                # capture inside the archive is only ever read.
+                # The render's sidecar, beside the render — the
+                # capture inside the archive is only ever read. Its
+                # source is the archived capture the render was made
+                # from (issue #194): the provenance is kept, and the
+                # render opens in Edit as itself, not edited twice.
                 saved = Recipe(
                     ops=list(recipe.ops),
-                    source=recipes.source_from_file(render_name),
+                    source=recipes.source_from_file(str(capture)),
                     output=recipe.output,
                     app=recipe.app,
                 )

@@ -105,8 +105,8 @@ def make_scratch_dir():
 def scene_rgb(size=(48, 32)):
     """Gradient plus seeded noise plus a few specks, values in 16..239.
 
-    Staying inside 16..239 keeps a full 0<->255 jump out of the image,
-    so smart heal at sensitivity 0 really finds nothing.
+    Staying inside 16..239 keeps a full 0<->255 jump out of the image;
+    ``scene_speck`` covers that jump (issue #209).
     """
     rng = random.Random(71)
     w, h = size
@@ -133,6 +133,27 @@ def scene_rgb(size=(48, 32)):
 
 def scene_l():
     return scene_rgb().convert("L")
+
+
+def scene_speck(mode="RGB", size=(48, 32)):
+    """A 2x2 pure-white speck on pure black (issue #209).
+
+    The full 0<->255 jump that ``scene_rgb`` keeps out: the one input
+    where smart heal at sensitivity 0 used to still repair a speck.
+    """
+    image = Image.new("RGB", size, (0, 0, 0))
+    image.paste((255, 255, 255), (20, 12, 22, 14))
+    return image.convert(mode)
+
+
+def scene_rgba():
+    """``scene_rgb`` with a varying alpha channel (issue #209)."""
+    image = scene_rgb().convert("RGBA")
+    w, h = image.size
+    alpha = Image.new("L", image.size)
+    alpha.putdata([(x * 7 + y * 3) % 256 for y in range(h) for x in range(w)])
+    image.putalpha(alpha)
+    return image
 
 
 def rgb_ramp():
@@ -397,18 +418,39 @@ class OpContractTests(_InpaintOffMixin, unittest.TestCase):
         The converse is deliberately not asserted: the densitometer
         (PAR-14) reports ``is_identity`` False while leaving the pixels
         alone, and an inversion op (PAR-30) is never identity.
+
+        Issue #209 adds the pure-white speck on pure black (smart heal
+        at sensitivity 0 used to repair it) and RGBA scenes. "L" and
+        "RGB" come back as they are; any other mode comes back as the
+        input converted to RGB, the same mode as at a non-zero setting
+        (grain reduction and film looks at 0 used to keep RGBA).
         """
         for op_id, module in ops.REGISTRY.items():
             params = module.validate({})
             if not module.is_identity(params):
                 continue
-            for image in (scene_rgb(), scene_l()):
-                with self.subTest(op=op_id, mode=image.mode):
+            scenes = (
+                ("gradient", scene_rgb()),
+                ("gradient", scene_l()),
+                ("gradient", scene_rgba()),
+                ("white speck on black", scene_speck("RGB")),
+                ("white speck on black", scene_speck("L")),
+                ("white speck on black", scene_speck("RGBA")),
+            )
+            for scene, image in scenes:
+                if image.mode in ("L", "RGB"):
+                    expected = image
+                else:
+                    expected = image.convert("RGB")
+                with self.subTest(op=op_id, scene=scene, mode=image.mode):
                     out = module.apply_pil(image, params)
                     self.assertIsNot(out, image)
-                    self.assertEqual(out.mode, image.mode)
+                    self.assertEqual(out.mode, expected.mode)
                     self.assertEqual(out.size, image.size)
-                    self.assertEqual(out.tobytes(), image.tobytes())
+                    self.assertEqual(out.tobytes(), expected.tobytes())
+                    if op_id in ACTIVE:
+                        active = module.apply_pil(image, ACTIVE[op_id])
+                        self.assertEqual(out.mode, active.mode)
 
     def test_apply_pil_returns_a_new_image_in_the_same_shape(self):
         for op_id, module in ops.REGISTRY.items():
