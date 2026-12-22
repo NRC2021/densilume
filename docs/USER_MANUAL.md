@@ -575,12 +575,14 @@ unaffected.
   Over-sharpening creates halos. Below it:
   - `Sharpen preset` (`Sets the amount, radius, threshold and
     brightness-only`) — `Custom`, `Scan default` (amount 0.8, radius
-    1.0, threshold 3: light sharpening for the scan itself), `Print`
-    (1.5, 2.0, 2: stronger, for printing) or `Web` (0.6, 0.5, 2:
-    fine, for a smaller copy), all brightness-only. Its tooltip reads
-    `Scan default: light sharpening for the scan itself. Print:
-    stronger, for printing. Web: fine, for a smaller copy`. Choosing
-    one sets the rows below; changing a row afterwards shows `Custom`.
+    1.0, threshold 3: light sharpening for the scan itself) or `Print`
+    (1.5, 2.0, 2: stronger, for printing), both brightness-only. Its
+    tooltip reads `Scan default: light sharpening for the scan itself.
+    Print: stronger, for printing`. Choosing one sets the rows below;
+    changing a row afterwards shows `Custom`. There is no preset for
+    a smaller copy for the web yet: that sharpening only shows once
+    the picture has been made smaller, and Densilume sharpens the
+    full-size scan.
   - `Sharpen radius` (`Edge width in pixels of the full-resolution
     file`, 0.1–100, default 2.0; tooltip `How wide the sharpened edges
     are, 0.1 to 100 pixels`).

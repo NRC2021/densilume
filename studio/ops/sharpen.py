@@ -24,7 +24,10 @@ output bytes and the same ``adjust.unsharp_mask(image, amount=...)``
 call — and ``tests/test_exposure_golden.py`` stays untouched.
 
 :data:`PRESETS` are the Sharpen tool's starting points (River,
-2026-12-21), all brightness-only.
+2026-12-21), all brightness-only. A ``Web`` preset (0.6, 0.5, 2) was
+dropped on 2026-12-22 (River): its 0.5-pixel radius shows only on a
+picture already shrunk for the web, and Densilume sharpens the
+full-size scan. It comes back with output size (issue #101).
 
 Issue: https://github.com/NRC2021/densilume/issues/71
 Issue: https://github.com/NRC2021/densilume/issues/98
@@ -53,11 +56,11 @@ DETAIL_KEYS = tuple(param.name for param in DETAIL_PARAMS)
 DETAIL_DEFAULTS = {param.name: param.default for param in DETAIL_PARAMS}
 
 #: Named starting points (River, 2026-12-21), in the order the tool
-#: lists them: full params for each, brightness-only.
+#: lists them: full params for each, brightness-only. No ``Web`` preset
+#: until output size (issue #101); see the module docstring.
 PRESETS = (
     ("Scan default", {"amount": 0.8, "radius": 1.0, "threshold": 3, "mode": MODE_LUMINANCE}),
     ("Print", {"amount": 1.5, "radius": 2.0, "threshold": 2, "mode": MODE_LUMINANCE}),
-    ("Web", {"amount": 0.6, "radius": 0.5, "threshold": 2, "mode": MODE_LUMINANCE}),
 )
 
 

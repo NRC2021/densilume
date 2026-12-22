@@ -72,7 +72,7 @@ class SharpenTool(Tool):
         self.preset_row.set_subtitle("Sets the amount, radius, threshold and brightness-only")
         self.preset_row.set_tooltip_text(
             "Scan default: light sharpening for the scan itself. Print: stronger, "
-            "for printing. Web: fine, for a smaller copy"
+            "for printing"
         )
         set_accessible_label(self.preset_row, "Sharpen preset")
 

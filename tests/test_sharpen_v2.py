@@ -317,15 +317,17 @@ class OpParamTests(unittest.TestCase):
 
 
 class PresetTests(unittest.TestCase):
-    """River's presets (2026-12-21)."""
+    """River's presets (2026-12-21), without Web since 2026-12-22."""
 
     def test_names_and_values(self):
+        """No Web preset until output size (#101): on River's real scans its
+        0.5-pixel radius moved edges by only 0.1-0.3 of 255 at full size
+        (River, 2026-12-22)."""
         self.assertEqual(
             sharpen.PRESETS,
             (
                 ("Scan default", {"amount": 0.8, "radius": 1.0, "threshold": 3, "mode": "luminance"}),
                 ("Print", {"amount": 1.5, "radius": 2.0, "threshold": 2, "mode": "luminance"}),
-                ("Web", {"amount": 0.6, "radius": 0.5, "threshold": 2, "mode": "luminance"}),
             ),
         )
 
@@ -368,12 +370,13 @@ class SharpenToolTests(unittest.TestCase):
         self.assertEqual(self.tool.get_op(), {"op": "sharpen", "v": 1, "amount": 1.5})
 
     def test_choosing_a_preset_sets_every_row_in_one_change(self):
-        self.tool.preset_row.set_selected(3)  # Web
+        self.tool.preset_row.set_selected(2)  # Print
         self.assertEqual(self.changes, [1])
+        self.assertEqual(self.tool.radius_row.get_value(), 2.0)
+        # Print's radius is v1's 2.0, so the op leaves it out (absent = default).
         self.assertEqual(
             self.tool.get_op(),
-            {"op": "sharpen", "v": 1, "amount": 0.6, "radius": 0.5, "threshold": 2,
-             "mode": "luminance"},
+            {"op": "sharpen", "v": 1, "amount": 1.5, "threshold": 2, "mode": "luminance"},
         )
 
     def test_editing_a_row_after_a_preset_shows_custom(self):
