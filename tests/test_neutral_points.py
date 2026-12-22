@@ -33,7 +33,11 @@ Layers (the scanner and installed tools are never involved):
    pipettes make one undo step per pick; the Preview window's
    ``Use as white balance`` keeps its one-point result, its markers
    follow the selected exposure, and choosing another canvas tool or
-   emptying the selection cancels a waiting pipette.
+   emptying the selection cancels a waiting pipette. Clicks sent in the
+   order GTK delivers them (``gtk_click``: drag-end before ``released``)
+   reach ``Add Point``, the black/white pipettes and the Preview
+   window's ``Pick Color`` tool (River, 2026-12-21: before the fix no
+   such click ever reached them in the running app).
    ``PreviewWindowBoxEditTests`` (display canary) — River's decision of
    2026-12-21: moving or resizing an exposure box (by drag or in one
    call) keeps each marker on the same mm of the scanner bed, drops the
@@ -529,6 +533,23 @@ class _DisplayTestCase(unittest.TestCase):
             raise unittest.SkipTest(f"display unusable: {exc}")
 
 
+def gtk_click(canvas, x, y):
+    """A primary click at preview px ``(x, y)``, in the order GTK delivers it.
+
+    GTK emits drag-end for a click too, and before ``released``: the
+    canvas adds its click gesture first and GTK runs a widget's
+    controllers newest first. Calling ``canvas.on_pick`` directly skips
+    this path, which is how pipette clicks that never reached
+    ``on_pick`` in the running app went unnoticed (River, 2026-12-21).
+    """
+    from studio.ui.preview_canvas import preview_to_widget
+
+    wx, wy = preview_to_widget((x, y), canvas._zoom, canvas._pan)
+    canvas._on_pressed(None, 1, wx, wy)
+    canvas._on_drag_end(None, 0.0, 0.0)
+    canvas._on_released(None, 1, wx, wy)
+
+
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class PinCanvasTests(_DisplayTestCase):
     def make_canvas(self):
@@ -796,6 +817,28 @@ class EditPanePipetteTests(_DisplayTestCase):
         self.assertTrue(self.page.redo())
         self.assertEqual(len(self.canvas.get_pins()), 1)
 
+    def test_a_real_click_reaches_every_pipette(self):
+        """Clicks in the order GTK delivers them (drag-end first) pick.
+
+        Before the fix drag-end cleared the pick, so in the running app
+        ``Add Point`` and the black/white pipettes waited forever.
+        """
+        # Black and white first: they sample after the white balance, so
+        # a neutral point added before them would change what they read.
+        levels = self.panel.tools["levels"]
+        levels.black_pipette.set_active(True)
+        gtk_click(self.canvas, 1.0, 1.0)
+        levels.white_pipette.set_active(True)
+        gtk_click(self.canvas, *self.centre_px(3))
+        op = next(op for op in self.page.get_current_recipe().ops if op["op"] == "levels")
+        white = [round(k * GREYS[3]) for k in CAST]
+        self.assertEqual(op["r"][::2], [20, white[0]])  # the dark corner, patch 3
+        self.panel.tools["neutral"].add_point_button.set_active(True)
+        gtk_click(self.canvas, *self.centre_px(1))
+        self.assertEqual(len(self.canvas.get_pins()), 1)
+        self.assertEqual(len(self.changes), 3)  # one per pick
+        self.assertIsNone(self.page._pipettes.armed)
+
     def test_outside_click_keeps_waiting(self):
         self.panel.tools["neutral"].add_point_button.set_active(True)
         self.canvas.on_pick(500.0, 500.0)
@@ -977,6 +1020,32 @@ class PreviewWindowPipetteTests(_DisplayTestCase):
         )
         self.assertIsNone(self.exposure().get("wb_points"))
         self.assertEqual(window._canvas.get_pins(), [])
+
+    def test_a_real_click_adds_a_point_and_reads_a_pick_color(self):
+        """River's report (2026-12-21): ``Add Point`` switched to the
+        picker but no click added a point, and a ``Pick Color`` click
+        read nothing. With clicks in the order GTK delivers them
+        (drag-end first) both now work.
+        """
+        window = self.window
+        canvas = window._canvas
+        window._adjust_panel.tools["neutral"].add_point_button.set_active(True)
+        self.assertEqual(canvas.get_tool(), "pick")
+        gtk_click(canvas, 15.0, 15.0)  # patch 0, inside the box
+        self.assertEqual(len(self.exposure()["wb_points"]), 1)
+        self.assertEqual(len(canvas.get_pins()), 1)
+        self.assertTrue(
+            window._status_label.get_text().startswith("Neutral point 1 added"),
+            window._status_label.get_text(),
+        )
+        self.assertEqual(canvas.get_tool(), "draw")  # one-shot: tool restored
+
+        canvas.set_tool("pick")  # the Pick Color tool, no pipette waiting
+        gtk_click(canvas, 75.0, 20.0)
+        sample = tuple(round(k * GREYS[3]) for k in CAST)
+        self.assertEqual(window._picked, sample)
+        self.assertTrue(window._use_wb_button.get_sensitive())
+        self.assertTrue(window._status_label.get_text().startswith("Picked RGB("))
 
     def test_settings_loaded_from_another_capture_bring_gains_not_points(self):
         """Load Settings from Capture… onto another frame: gains only.

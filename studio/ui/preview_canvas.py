@@ -134,6 +134,11 @@ MARK_LINE_PX = 2.0
 PIN_RADIUS_PX = 7.0
 PIN_HIT_PX = 10.0
 PIN_DRAG_THRESHOLD_PX = 4.0
+
+#: A pick-tool press that travels more than this many widget px is a
+#: drag and picks nothing; within it the press is a click and picks the
+#: spot where it was pressed (the same rule as ``PIN_DRAG_THRESHOLD_PX``).
+PICK_CLICK_SLOP_PX = PIN_DRAG_THRESHOLD_PX
 PIN_BORDER = (1.0, 1.0, 1.0, 1.0)
 PIN_SHADOW = (0.0, 0.0, 0.0, 0.85)
 PIN_DOT_PX = 3.0
@@ -377,8 +382,14 @@ class PreviewCanvas(Gtk.Widget):
     - pan tool: left-drag pans (no Ctrl or middle button required;
       Ctrl+left-drag pans in the draw and pick tools, and middle-drag
       pans in every tool).
-    - pick tool: left-click fires ``on_pick(x, y)`` with PREVIEW-px
-      coordinates; no box is drawn and no selection changes.
+    - pick tool: left-click fires ``on_pick(x, y)`` ONCE with the
+      PREVIEW-px point where it was pressed; no box is drawn and no
+      selection changes. A press that travels more than
+      ``PICK_CLICK_SLOP_PX`` widget px is a drag and picks nothing.
+      GTK emits drag-end for every press, a click with no movement
+      included, and runs the drag gesture before the click gesture, so
+      drag-end normally comes before ``released``: both deliver the
+      pick through ``_finish_pick``, and the first one wins.
     - custom tool (issue #75): the primary button drives the handler
       installed with ``set_custom_handler`` — ``press(x, y, state)``,
       ``drag(x, y)`` and ``release(x, y)``, all PREVIEW-px — and
@@ -1192,9 +1203,11 @@ class PreviewCanvas(Gtk.Widget):
                 self._pin_grab = [index, False]
                 return
         if self._tool == "pick":
-            # Pick tool: a click fires on_pick at release; no boxes.
+            # Pick tool: a click fires on_pick when the button comes up
+            # (``_finish_pick``); no boxes.
             if n_press == 1:
                 self._grab = "pick"
+                self._press = (x, y)
             return
         if n_press >= 2:
             # Double-click zooms to the clicked exposure (draw tool).
@@ -1241,7 +1254,9 @@ class PreviewCanvas(Gtk.Widget):
             self._band = ((px, py), (px, py))
 
     def _on_released(self, gesture, n_press, x, y):
-        # A pure click never fires drag-end: close out the grab here.
+        # Close out whatever grab drag-end has not already closed. GTK
+        # emits drag-end for every press, a click included, and usually
+        # BEFORE this signal, so each grab must survive either order.
         if self._grab == "pin":
             # Issue #80: a click on a pin (a drag ends in drag-end).
             press = self._press if self._press is not None else (x, y)
@@ -1252,11 +1267,8 @@ class PreviewCanvas(Gtk.Widget):
             # drag never reaches here because drag-end releases first.
             self._fire_custom_release(*self._to_preview(x, y))
         elif self._grab == "pick":
-            # A click (no drag) in pick mode fires the hook with the
-            # PREVIEW-px point; a drag never reaches here because
-            # drag-end clears the grab first.
-            if self.on_pick is not None:
-                self.on_pick(*self._to_preview(x, y))
+            # A pick-tool click, if drag-end has not delivered it yet.
+            self._finish_pick(x, y)
         elif self._grab == "band":
             self._band = None
             self.queue_draw()
@@ -1309,6 +1321,10 @@ class PreviewCanvas(Gtk.Widget):
             else:
                 self._finish_pin(self._press[0] + dx, self._press[1] + dy)
             return
+        if self._grab == "pick" and self._press is not None:
+            # A pick-tool press ends here first in the running app (see
+            # ``_finish_pick``): a click picks, a drag picks nothing.
+            self._finish_pick(self._press[0] + dx, self._press[1] + dy)
         if self._grab == "custom" and self._press is not None:
             # Custom tool (issue #75): a drag ends here, so deliver the
             # handler's release at the end point; ``_fire_custom_release``
@@ -1381,6 +1397,31 @@ class PreviewCanvas(Gtk.Widget):
             return
         self._grab = None
         self._call_custom("release", x, y)
+
+    def _finish_pick(self, x, y):
+        """End a pick-tool press at widget point ``(x, y)``: exactly once.
+
+        GTK emits drag-end for EVERY primary press, a click with no
+        movement included, and runs a widget's controllers newest first,
+        so the drag gesture (added after the click gesture) normally
+        delivers drag-end before the click gesture's ``released``. Both
+        route here; whichever runs first clears the grab, so the other
+        is a no-op. (Before this, drag-end cleared the grab silently and
+        ``released`` found nothing, so in the running app no pick-tool
+        click ever reached ``on_pick``.) A press that travelled more
+        than ``PICK_CLICK_SLOP_PX`` widget px is a drag and picks
+        nothing; a click picks the spot where it was pressed.
+        """
+        if self._grab != "pick":
+            return
+        press = self._press if self._press is not None else (x, y)
+        self._grab = None
+        self._press = None
+        dx, dy = x - press[0], y - press[1]
+        if dx * dx + dy * dy > PICK_CLICK_SLOP_PX * PICK_CLICK_SLOP_PX:
+            return
+        if self.on_pick is not None:
+            self.on_pick(*self._to_preview(*press))
 
     # --- change notifications --------------------------------------------
 

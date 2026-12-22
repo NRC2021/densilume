@@ -366,7 +366,11 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
   that exposure's neutral points with this one, shown as marker `1`
   (see `White balance` under the adjustment cards). The gains are
   computed the same way as before, from that one pixel. Outside the
-  box it stores the gains with no marker, as before.
+  box it stores the gains with no marker, as before. A click reads the
+  spot where the button went down; a press that moves the pointer more
+  than 4 screen pixels before you let go is a drag and reads nothing.
+  The same holds for the `Add Point`, `Pick Black Point` and `Pick
+  White Point` pipettes.
 
 The scroll wheel always zooms at the cursor. The zoom controls are
 zoom out / zoom in (the magnifier icons), `Fit` (the whole preview in
