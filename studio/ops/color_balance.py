@@ -58,15 +58,18 @@ Parameters
     pixel keeps its brightness to within rounding (PR #153 review).
     Unclipped pixels need no pass and are unchanged by it. This path
     depends on the pixel's RGB, not on its luma alone, so it runs per
-    band through ``PIL.ImageMath`` in 32-bit float and rounds half up
+    band through ``PIL.ImageMath`` in 32-bit float, in strips of rows
+    (:mod:`._rows`, byte-identical, bounded memory), and rounds half up
     once at the end. When clear, the raw channel shifts are added as
     they are (which also brightens or darkens the range), through
     per-luma lookup tables.
 
 Identity is every offset at 0 (whatever ``preserve_luminosity`` says).
-An identity request — and any single-band ``"L"`` input, which has no
-chroma to rebalance — returns an equal copy on a NEW image. Other
-non-RGB modes convert to ``"RGB"`` first, as the other ops do. Bad
+Any single-band ``"L"`` input, which has no chroma to rebalance,
+returns an equal copy on a NEW image. An identity request returns a
+NEW copy in the work mode every op uses (``adjust._work_copy``): ``"L"``
+and ``"RGB"`` keep their mode, any other mode (RGBA, say) converts to
+``"RGB"``, exactly as at a non-zero setting. Bad
 parameters raise ``ValueError`` naming ``color_balance.<param>``.
 
 Issue: https://github.com/NRC2021/densilume/issues/82
@@ -74,6 +77,8 @@ Issue: https://github.com/NRC2021/densilume/issues/82
 
 from PIL import Image, ImageChops, ImageMath
 
+from .. import adjust
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "color_balance"
@@ -156,16 +161,17 @@ def _delta_tables(p):
 def apply_pil(image, params):
     """The colour balance on a NEW image; the input is never touched.
 
-    Identity (all offsets 0) and ``"L"`` input come back as an equal
-    copy; other non-RGB modes convert to ``"RGB"`` first. Raises
+    ``"L"`` input comes back as an equal copy, identity (all offsets 0)
+    as a work-mode copy (``"L"``/``"RGB"`` kept, anything else converted
+    to ``"RGB"``); other non-RGB modes convert to ``"RGB"`` first. Raises
     ValueError on bad params, before any pixel work.
     """
     p = validate(params)
     if not _shifted(p) or image.mode == "L":
-        return image.copy()
+        return adjust._work_copy(image)
     rgb = image if image.mode == "RGB" else image.convert("RGB")
     if p["preserve_luminosity"]:
-        return _preserved(rgb, p)
+        return apply_in_row_strips(_preserved, rgb, p)
     luma = rgb.convert("L")
     red, green, blue = rgb.split()
     bands = []
