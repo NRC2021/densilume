@@ -256,18 +256,24 @@ class ScanJobsView(Gtk.Box):
         except Exception as exc:  # run_jobs' body never raises; belt and braces
             results = []
             run_error = str(exc)
-        GLib.idle_add(self._run_finished, results, total, run_error)
+        GLib.idle_add(self._run_finished, results, total, run_error, queued)
 
     def _set_progress(self, done, total):
-        """Idle callback: one exposure landed."""
+        """Idle callback: one exposure landed (scanned or failed)."""
         self._progress_bar.set_fraction(done / total if total else 1.0)
+        # "processed", not "scanned": a failed exposure counts here
+        # too (issue #216).
         self._summary_label.set_text(
-            f"{done} of {total} exposures scanned"
+            f"{done} of {total} exposures processed"
         )
         return GLib.SOURCE_REMOVE
 
-    def _run_finished(self, results, total, run_error):
-        """Idle callback: the batch ended — honest summary (issue #103)."""
+    def _run_finished(self, results, total, run_error, queued=()):
+        """Idle callback: the batch ended — honest summary (issue #103).
+
+        When exposures failed, the first failure is named with its job
+        and exposure number, as the preview window does (issue #216).
+        """
         self._running = False
         self._progress_bar.set_visible(False)
         if run_error is not None:
@@ -282,19 +288,42 @@ class ScanJobsView(Gtk.Box):
         else:
             ok = sum(1 for result in results if result.get("ok"))
             failed = sum(1 for result in results if result.get("error"))
-            stopped = self._stop_requested or any(
+            # "Stopped" only when exposures were really skipped: a Stop
+            # pressed during the last exposure lets the run finish
+            # (issue #216). Failures are counted either way.
+            skipped = len(results) < total or any(
                 result.get("stopped") for result in results
             )
-            if stopped:
-                summary = (
-                    f"Scan jobs stopped — {ok} of {total} exposures scanned"
-                )
-            else:
-                summary = (
-                    f"Scan jobs finished — {ok} of {total} exposures scanned"
-                )
-                if failed:
-                    summary += f", {failed} failed"
+            verb = "stopped" if skipped else "finished"
+            summary = f"Scan jobs {verb} — {ok} of {total} exposures scanned"
+            if failed:
+                summary += f", {failed} failed"
+                first = _first_failure(results, queued)
+                if first is not None:
+                    summary += f" — {first}"
         self._summary_label.set_text(summary)
         self._update_controls()
         return GLib.SOURCE_REMOVE
+
+
+def _first_failure(results, queued):
+    """``"<job>, exposure <n>: <error>"`` for the first failure (#216).
+
+    ``run_jobs`` returns one record per exposure, job by job and in
+    order (a stop only cuts the tail), so the records line up with the
+    queued jobs' exposures. Returns None when nothing failed.
+    """
+    places = [
+        (job.name, nn)
+        for job in queued
+        for nn in range(1, len(job.exposures) + 1)
+    ]
+    for index, result in enumerate(results):
+        error = result.get("error")
+        if not error:
+            continue
+        if index < len(places):
+            name, nn = places[index]
+            return f"{name}, exposure {nn}: {error}"
+        return error
+    return None

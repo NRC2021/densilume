@@ -19,7 +19,7 @@ old recipes.
 Issue: https://github.com/NRC2021/densilume/issues/97
 """
 
-from .. import denoise
+from .. import adjust, denoise
 from ._engines import record_engine
 from ._schema import Param, check_params
 
@@ -57,14 +57,21 @@ def is_identity(params):
 def render(image, params):
     """Run the op; returns :func:`studio.denoise.denoise`'s result dict.
 
-    At identity the image is a plain copy, nothing runs (``engine``
-    None) and nothing is recorded. Otherwise the engine that ran is
-    recorded (``studio.ops.record_engine``). Raises ValueError on invalid
-    params; never on a venv failure.
+    At identity the image is a plain copy in the work mode ("L" or
+    "RGB"; any other mode comes back as RGB, as when active, issue
+    #239), nothing runs (``engine`` None) and nothing is recorded.
+    Otherwise the engine that ran is recorded
+    (``studio.ops.record_engine``). Raises ValueError on invalid params;
+    never on a venv failure.
     """
     p = validate(params)
     if p["luminance"] == 0.0 and p["color"] == 0.0:
-        return {"image": image.copy(), "engine": None, "reason": None, "note": None}
+        return {
+            "image": adjust._work_copy(image),
+            "engine": None,
+            "reason": None,
+            "note": None,
+        }
     result = denoise.denoise(image, p["luminance"], p["color"], p["detail"])
     record_engine(ID, result["engine"])
     return result

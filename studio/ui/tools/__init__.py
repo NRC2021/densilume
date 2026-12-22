@@ -10,19 +10,21 @@ from .levels_tool import LevelsTool
 from .neutral_tool import NeutralTool
 from .noise_reduction_tool import NoiseReductionTool
 from .saturation_panel import SaturationTool
+from .selective_color_panel import SelectiveColorTool
 from .sharpen_tool import SharpenTool
 
 #: The tools in DISPLAY order (plan decision 3): Levels card, Curves,
-#: Film profile, Colour balance, Saturation, Adaptive contrast,
-#: Sharpen, Grain reduction, Noise reduction, Smart Heal (+ its note),
-#: White balance. The parity round grows this tuple toward the plan's
-#: final order (#82 lands Colour balance and Saturation, #85 Adaptive
-#: contrast, #97 Noise reduction).
+#: Selective colour (issue #83), Film profile, Colour balance,
+#: Saturation (issue #82), Adaptive contrast (issue #85), Sharpen,
+#: Grain reduction, Noise reduction (issue #97), Smart Heal (+ its
+#: note), White balance. The parity round grows this tuple toward the
+#: plan's final order.
 #: ``AdjustmentPanel.get_recipe`` re-sorts the ops into
 #: ``ops.CANONICAL_ORDER`` whatever this order is.
 TOOL_CLASSES = (
     LevelsTool,
     CurvesTool,
+    SelectiveColorTool,
     FilmLookTool,
     ColorBalanceTool,
     SaturationTool,
@@ -46,5 +48,6 @@ __all__ = [
     "NeutralTool",
     "NoiseReductionTool",
     "SaturationTool",
+    "SelectiveColorTool",
     "SharpenTool",
 ]

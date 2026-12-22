@@ -248,7 +248,7 @@ class AdaptiveContrastTool(Tool):
         params = {
             "shadow_lift": shadow,
             "highlight_comp": highlight,
-            "mask_size": round(self.radius_row.get_value(), 1),
+            "mask_size": float(self.radius_row.get_value()),
             "local_contrast": local,
         }
         if self._auto_clip_pct > 0.0:

@@ -295,7 +295,7 @@ class SixteenBitEditPaneTests(unittest.TestCase):
 
         self._open_synchronously(self.source16)
         recipe = Recipe(ops=[dict(LEVELS)])
-        self.page._panel.set_recipe(recipe)
+        self.page.commit_recipe(recipe)
         result = self.page.save_current(run_sync=True)
         self.assertTrue(result["ok"], result["message"])
         with Image.open(self.source8) as eight:

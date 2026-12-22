@@ -683,9 +683,12 @@ class StartupCheckTests(unittest.TestCase):
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class PreviewWindowTests(unittest.TestCase):
-    """The Preview window: an exposure cannot store noise reduction yet."""
+    """The Preview window: since #158 (PR #245) an exposure keeps noise
+    reduction in its ``extra_ops``, so scans apply it like every tool the
+    preview shows, and no toast names it as not applied."""
 
-    def test_save_settings_names_it_as_not_applied_to_scans(self):
+    def test_an_exposure_keeps_it_so_scans_apply_it(self):
+        from studio import jobs
         from studio import recipe as recipes
         from studio.ui import preview_window
 
@@ -696,10 +699,15 @@ class PreviewWindowTests(unittest.TestCase):
             ]
         )
         self.assertEqual(preview_window._dropped_tool_labels(panel), ["noise reduction"])
-        self.assertEqual(
-            preview_window._saved_message("x.tiff", [], ["noise reduction"]).split(" — ")[-1],
-            "saved but not applied to scans from this window: noise reduction",
-        )
+        extra = recipes.exposure_extra_ops(panel)
+        self.assertEqual([op["op"] for op in extra], ["noise_reduction"])
+        exposure = {
+            "levels": (0, 1.0, 255), "profile": None, "sharpen": 0.0,
+            "grain": 3, "heal": False, "heal_sensitivity": 50,
+            "wb_gains": None, "extra_ops": extra,
+        }
+        self.assertIn("noise reduction", jobs.adjustment_steps(exposure))
+        self.assertFalse(hasattr(preview_window, "SAVED_UNAPPLIED_PART"))
 
 
 # --- the panel tool ------------------------------------------------------------

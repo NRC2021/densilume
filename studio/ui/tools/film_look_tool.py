@@ -1,4 +1,14 @@
-"""Film-look tool: creative stock-inspired profiles (issue #73, PAR-03)."""
+"""Film-look tool: creative stock-inspired profiles (issue #73, PAR-03).
+
+The tool has no strength control. A look loaded at partial strength
+(from a settings file or a preset) keeps that strength: ``_params``
+hands back the strength ``set_params`` was given, so opening and
+saving never turns the look up to full strength (issue #202). Any look
+the user picks starts at full strength, also when it replaces a
+partial-strength look (River's option B, 2026-12-21), because nothing
+on screen could show a strength carried over from another look. Undo
+brings the loaded look back at its own strength.
+"""
 
 import gi
 
@@ -13,8 +23,13 @@ from ._common import Tool, set_accessible_label  # noqa: E402
 class FilmLookTool(Tool):
     OP_ID = "film_look"
 
+    #: The strength a newly chosen look gets (no control for it yet).
+    DEFAULT_STRENGTH = 1.0
+
     def __init__(self, on_changed):
         super().__init__(on_changed)
+        #: The strength set_params loaded, kept unchanged (issue #202).
+        self._strength = self.DEFAULT_STRENGTH
         self.row = Adw.ActionRow(
             title="Film profile",
             subtitle="Inspired by stock characteristics — not manufacturer data",
@@ -31,7 +46,7 @@ class FilmLookTool(Tool):
             "Film-stock-inspired profile applied at scan time"
         )
         set_accessible_label(self.dropdown, "Film profile")
-        self.dropdown.connect("notify::selected", lambda row, param: self._emit())
+        self.dropdown.connect("notify::selected", self._on_selected)
         self.row.add_suffix(self.dropdown)
         self.rows = [self.row]
 
@@ -43,12 +58,20 @@ class FilmLookTool(Tool):
                 selected = self.profile_ids.index(profile)
             except ValueError:
                 selected = 0
+            strength = (params or {}).get("strength", self.DEFAULT_STRENGTH)
+            self._strength = strength if selected > 0 else self.DEFAULT_STRENGTH
             self.dropdown.set_selected(selected)
         finally:
             self._loading = False
+
+    def _on_selected(self, _dropdown, _param):
+        """Every look the user picks starts at full strength (#202, option B)."""
+        if not self._loading:
+            self._strength = self.DEFAULT_STRENGTH
+        self._emit()
 
     def _params(self):
         selected = self.dropdown.get_selected()
         if selected <= 0 or selected >= len(self.profile_ids):
             return None
-        return {"profile": self.profile_ids[selected], "strength": 1.0}
+        return {"profile": self.profile_ids[selected], "strength": self._strength}
