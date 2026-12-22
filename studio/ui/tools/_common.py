@@ -35,6 +35,11 @@ class Tool:
         self._loading = False
         #: Widgets the panel adds to its PreferencesGroup, in order.
         self.rows = []
+        #: Called with no arguments when a VIEW-only setting the page
+        #: must redraw for changes (the Levels card's clipping overlay,
+        #: issue #77; Selective colour's affected-area mask, issue #83).
+        #: Set by the AdjustmentPanel; never a recipe change.
+        self.on_view_changed = None
 
     def set_params(self, params):
         """Show ``params`` (normalised op params without "op"/"v"), or the
@@ -56,3 +61,12 @@ class Tool:
         """Call from widget handlers; silent while set_params is loading."""
         if not self._loading:
             self._on_changed()
+
+    def _emit_view_changed(self):
+        """Tell the page to redraw the live result: a view-only change.
+
+        Never touches the recipe, so ``on_changed`` is not called.
+        Silent while ``set_params`` is loading.
+        """
+        if not self._loading and callable(self.on_view_changed):
+            self.on_view_changed()
