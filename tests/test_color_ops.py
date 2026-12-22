@@ -1177,7 +1177,7 @@ class SingleBandLockTests(_DisplayTestCase):
             ]
         )
         requests = []
-        page._live.request = lambda image, sent: requests.append((image, sent))
+        page._live.request = lambda image, sent, view=None: requests.append((image, sent))
         self.assertTrue(page.commit_recipe(recipe))
         self.assertEqual(len(requests), 1)
         image, sent = requests[0]
@@ -1201,7 +1201,7 @@ class SingleBandLockTests(_DisplayTestCase):
         scene_rgb().save(colour)
         page = self._loaded_page(colour)
         requests = []
-        page._live.request = lambda image, sent: requests.append(image)
+        page._live.request = lambda image, sent, view=None: requests.append(image)
         page._request_render()
         self.assertEqual([image.mode for image in requests], ["RGB"])
         self.assertIs(requests[0], page._docs[str(colour)]["base"])

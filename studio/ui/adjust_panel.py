@@ -191,8 +191,32 @@ class AdjustmentPanel(Gtk.Box):
         tool = self.tools.get("selective_color")
         return bool(tool is not None and tool.show_affected_area())
 
-    def decorate_live_result(self, image):
+    def live_view(self, recipe=None):
+        """What the live-preview worker draws for a result, or None (issue #295).
+
+        Call it on the GTK thread when requesting a render of ``recipe``
+        (default: :meth:`get_recipe`) and pass it as the request's
+        ``view``. While Selective colour's ``Show affected area`` is on it
+        is that tool's mask drawing (a snapshot of the crop, the values,
+        the range and ``recipe``); while only ``Show clipping`` is on it
+        marks the clipped pixels; otherwise None. The callable touches no
+        widget, so it runs on the worker and the GTK thread only makes the
+        texture.
+        """
+        if self.show_affected_area():
+            if recipe is None:
+                recipe = self.get_recipe()
+            return self.tools["selective_color"].affected_area_view(recipe)
+        if self.show_clipping():
+            return ops.levels.overlay_clipping
+        return None
+
+    def decorate_live_result(self, image, shown=None):
         """What a page should DISPLAY for a live render ``image``.
+
+        ``shown`` is what the worker already drew for it from
+        :meth:`live_view` (issue #295); when given, it is returned as it
+        is and nothing is drawn here. Without it:
 
         ``image`` itself; or, while Selective colour's ``Show affected
         area`` is on, a NEW grey image of the selected colour range's
@@ -204,12 +228,12 @@ class AdjustmentPanel(Gtk.Box):
         if image is None:
             return image
         if self.show_affected_area():
-            return self.tools["selective_color"].affected_area_preview(
-                image, self.get_recipe()
-            )
+            if shown is not None:
+                return shown
+            return self.live_view()(image)
         if not self.show_clipping():
             return image
-        return ops.levels.overlay_clipping(image)
+        return shown if shown is not None else ops.levels.overlay_clipping(image)
 
     def set_description(self, text):
         """The group's description line."""
