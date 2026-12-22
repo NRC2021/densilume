@@ -23,6 +23,13 @@ Layers (scanner never involved; GUI classes use the display canary):
    every schema width with the shift at ±180, and a shift beyond the cap
    rendering byte-identical to the cap.
 
+   ``RowStripTests`` (headless, issue #297) -- the render and the
+   ``Show affected area`` mask run in strips of rows (``_rows``): strip
+   output is byte-identical to whole-image output on an image taller
+   than two strips with a ragged last strip, for the six hue vectors,
+   the picked hues and every range at once, and the float planes are
+   only ever built one strip at a time.
+
 3. ``RenderIntegrationTests`` (headless) -- ``studio.render.render``
    runs the op between LUT runs and matches sequential ``apply_pil``;
    a 16/48-bit render refuses the op BY NAME and ``render_file`` falls
@@ -54,6 +61,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -614,6 +622,105 @@ class HueShiftCapTests(unittest.TestCase):
                             wheel, {f"{name}_hue": sign * (cap - 3.0), "width": width}
                         )
                         self.assertNotEqual(below.tobytes(), at_cap)
+
+
+class RowStripTests(unittest.TestCase):
+    """Issue #297: the op and its mask run in strips of rows, byte-identical.
+
+    Selective colour kept about forty 32-bit float planes alive at once
+    (2.0 GB at 19 MP). It works pixel by pixel, so strips of
+    ``_rows.STRIP_ROWS`` (512) rows give the same bytes. The fixture is
+    taller than two strips with a ragged last strip (1101 = 2 x 512 + 77
+    rows), mixing random colours, a hue wheel and neutral greys.
+    """
+
+    HEIGHT = 2 * 512 + 77
+
+    #: The six hue vectors, the picked (custom) hues, and everything.
+    CASES = (
+        {
+            "red_hue": 20.0, "red_saturation": -0.3,
+            "yellow_lightness": 0.25, "green_hue": -15.0,
+            "green_saturation": 0.6, "cyan_lightness": -0.4,
+            "blue_hue": 30.0, "blue_saturation": 0.4,
+            "magenta_saturation": -0.8, "magenta_lightness": 0.1,
+        },
+        {
+            "custom1_center": 25.0, "custom1_hue": -10.0,
+            "custom1_lightness": 0.2, "custom2_center": 205.0,
+            "custom2_saturation": 0.5, "width": 35.0,
+        },
+        EVERYTHING,
+    )
+
+    def tall_scene(self):
+        width = 40
+        image = random_rgb((width, self.HEIGHT), seed=297)
+        wheel = hue_wheel(width)
+        for top in range(0, self.HEIGHT, 97):
+            image.paste(wheel, (0, top))
+        ramp = grey_ramp().resize((width, 1))
+        for top in range(50, self.HEIGHT, 131):
+            image.paste(ramp, (0, top))
+        return image
+
+    def whole_and_strips(self, function):
+        from studio.ops import _rows
+
+        self.assertEqual(_rows.STRIP_ROWS, 512)
+        scene = self.tall_scene()
+        before = scene.tobytes()
+        with mock.patch.object(_rows, "STRIP_ROWS", 10**6):
+            whole = function(scene)
+        strips = function(scene)
+        self.assertEqual(scene.tobytes(), before)  # the input is untouched
+        return scene, whole, strips
+
+    def test_render_strips_give_the_whole_image_bytes(self):
+        for params in self.CASES:
+            with self.subTest(params=sorted(params)):
+                scene, whole, strips = self.whole_and_strips(
+                    lambda image: sc.apply_pil(image, params)
+                )
+                self.assertEqual((strips.mode, strips.size), (whole.mode, whole.size))
+                self.assertEqual(strips.tobytes(), whole.tobytes())
+                self.assertNotEqual(whole.tobytes(), scene.tobytes())
+
+    def test_mask_strips_give_the_whole_image_bytes(self):
+        for params in self.CASES:
+            for ranges in (None, ("red",), ("custom2",), ("green", "custom1")):
+                with self.subTest(params=sorted(params), ranges=ranges):
+                    _, whole, strips = self.whole_and_strips(
+                        lambda image: sc.weight_mask(image, params, ranges)
+                    )
+                    self.assertEqual((strips.mode, strips.size), ("L", whole.size))
+                    self.assertEqual(whole.mode, "L")
+                    self.assertEqual(strips.tobytes(), whole.tobytes())
+                    self.assertGreater(whole.getextrema()[1], 0)
+        _, whole, strips = self.whole_and_strips(
+            lambda image: sc.mask_preview(image, EVERYTHING, ranges=("red",))
+        )
+        self.assertEqual(strips.mode, "RGB")
+        self.assertEqual(strips.tobytes(), whole.tobytes())
+
+    def test_the_float_planes_are_built_one_strip_at_a_time(self):
+        scene = self.tall_scene()
+        for label, call in (
+            ("render", lambda: sc.apply_pil(scene, EVERYTHING)),
+            ("mask", lambda: sc.weight_mask(scene, EVERYTHING)),
+            ("mask preview", lambda: sc.mask_preview(scene, {}, ("red",))),
+        ):
+            with self.subTest(call=label):
+                with mock.patch.object(sc, "_Planes", wraps=sc._Planes) as spy:
+                    call()
+                heights = [c.args[0].size[1] for c in spy.call_args_list]
+                self.assertEqual(heights, [512, 512, 77])
+
+    def test_an_image_one_strip_tall_runs_in_one_piece(self):
+        image = random_rgb((30, 512), seed=7)
+        with mock.patch.object(sc, "_Planes", wraps=sc._Planes) as spy:
+            sc.apply_pil(image, EVERYTHING)
+        self.assertEqual([c.args[0].size[1] for c in spy.call_args_list], [512])
 
 
 class RenderIntegrationTests(unittest.TestCase):
