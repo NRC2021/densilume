@@ -61,9 +61,9 @@ code is written from this issue.
 
 ## Issue #253 tests
 
-- [ ] every primary action in the workspace map appears in a wireframe
-- [ ] the tokens pass the contrast rules (see
+- [x] every primary action in the workspace map appears in a wireframe
+- [x] the tokens pass the contrast rules (see
       [`signature-look-tokens.md`](signature-look-tokens.md))
-- [ ] the boot wireframes cover the three Capture states: first run, last
+- [x] the boot wireframes cover the three Capture states: first run, last
       preview restored and no scanner
-- [ ] (by hand) River's approval is recorded
+- [x] (by hand) River's approval is recorded
