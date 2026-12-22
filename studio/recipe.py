@@ -599,27 +599,40 @@ def load_sidecar(image_path):
     ``hash`` (``recipe_hash`` of ``recipe``);
     ``message`` (why a corrupt sidecar was rejected, else None).
     """
-    found = None
     try:
         found = find_sidecar(image_path) if image_path else None
-        if found is not None:
-            loaded = load(found)
-            return {
-                "status": "loaded",
-                "recipe": loaded,
-                "path": found,
-                "hash": recipe_hash(loaded),
-                "message": None,
-            }
-        status, message = "missing", None
     except (OSError, ValueError, TypeError) as exc:
-        status, message = "corrupt", str(exc)
-    default = Recipe()
+        return _sidecar_result("corrupt", None, None, str(exc))
+    return load_sidecar_at(found)
+
+
+def load_sidecar_at(sidecar):
+    """Load the sidecar file ``sidecar`` itself, with no lookup. NEVER raises.
+
+    The same dict as :func:`load_sidecar`; ``sidecar`` None means the
+    file has no settings (``"missing"``). For a caller that has already
+    chosen which sidecar belongs to a capture (the raw archive, issue
+    #195), so no fallback candidate can stand in for it.
+    """
+    if sidecar is None:
+        return _sidecar_result("missing", None, None, None)
+    found = None
+    try:
+        found = Path(sidecar)
+        loaded = load(found)
+    except (OSError, ValueError, TypeError) as exc:
+        return _sidecar_result("corrupt", None, found, str(exc))
+    return _sidecar_result("loaded", loaded, found, None)
+
+
+def _sidecar_result(status, loaded, path, message):
+    """The :func:`load_sidecar` dict; ``loaded`` None means the default recipe."""
+    recipe = loaded if loaded is not None else Recipe()
     return {
         "status": status,
-        "recipe": default,
-        "path": found,
-        "hash": recipe_hash(default),
+        "recipe": recipe,
+        "path": path,
+        "hash": recipe_hash(recipe),
         "message": message,
     }
 

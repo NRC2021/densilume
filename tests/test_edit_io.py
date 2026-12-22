@@ -9,7 +9,11 @@ acceptance 2 (a preset on 3 files gives 3 renders and 3 sidecars) run
 with the real ``render_file`` — no scanner, no installed converter is
 ever touched.
 
+``OpenOnlyOwnSettingsTests`` covers issue #194: a file opens with only
+the settings saved for its own pixels, never its capture's.
+
 Issue: https://github.com/NRC2021/densilume/issues/75
+Issue: https://github.com/NRC2021/densilume/issues/194
 
 Run from the repo root:
 
@@ -31,12 +35,20 @@ if str(REPO_ROOT) not in sys.path:
 from PIL import Image  # noqa: E402
 
 from studio import edit_io, presets  # noqa: E402
-from studio.recipe import Recipe, save_sidecar, sidecar_path  # noqa: E402
+from studio.recipe import (  # noqa: E402
+    Recipe,
+    load as load_recipe,
+    load_sidecar,
+    save_sidecar,
+    sidecar_path,
+    source_from_file,
+)
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 GRAIN = {"op": "grain", "v": 1, "strength": 2}
+SHARPEN = {"op": "sharpen", "v": 1, "amount": 1.5}
 
 
 def make_scratch_dir() -> Path:
@@ -343,6 +355,28 @@ class ApplyPresetTests(unittest.TestCase):
         for item in results:
             self.assertIn("banana", item["message"])
 
+    def test_recipes_merge_into_the_settings_the_caller_shows(self):
+        """Issue #197: a path in ``recipes`` merges into THAT recipe.
+
+        a.tiff's caller holds an unsaved Levels change (its sidecar has
+        only Grain); b.tiff is not in ``recipes``, so its saved settings
+        are used exactly as before.
+        """
+        save_sidecar(Recipe(ops=[GRAIN]), self.sources[0])
+        save_sidecar(Recipe(ops=[GRAIN]), self.sources[1])
+        shown = Recipe(ops=[LEVELS])
+        results = edit_io.apply_preset_to_files(
+            self.sources[:2],
+            [SHARPEN],
+            recipes={str(self.sources[0]): shown},
+        )
+        self.assertTrue(all(item["ok"] for item in results), results)
+        reopened_a, _note = edit_io.open_for_edit(self.sources[0])
+        reopened_b, _note = edit_io.open_for_edit(self.sources[1])
+        self.assertEqual(reopened_a.ops, [LEVELS, SHARPEN])
+        self.assertEqual(reopened_b.ops, [GRAIN, SHARPEN])
+        self.assertEqual(shown.ops, [LEVELS], "the caller's recipe was mutated")
+
 
 #: File-specific ops (decision D4): retouch strokes (#96) and, once
 #: PR #164 lands, densitometer points. Each pair is (this file's op,
@@ -485,6 +519,137 @@ class ApplyPresetKeepsFileSpecificOpsTests(unittest.TestCase):
     def test_preset_keeps_the_targets_points(self):
         """Apply Preset: a preset's densitometer points are never applied."""
         self._check_preset(DENSITOMETER_OWN, DENSITOMETER_OTHER)
+
+
+SCAN_EXPOSURE = {"levels": (40, 1.0, 200)}
+
+
+def make_gradient(path) -> Path:
+    """A gradient TIFF, so applying Levels twice changes its pixels."""
+    Image.linear_gradient("L").resize((64, 64)).convert("RGB").save(path)
+    return Path(path)
+
+
+def pixels(path) -> tuple:
+    with Image.open(path) as image:
+        return image.mode, image.size, image.tobytes()
+
+
+class OpenOnlyOwnSettingsTests(unittest.TestCase):
+    """Issue #194: a file opens with only the settings saved for it.
+
+    Uses the real scan-time writer (``jobs.write_adjusted_outputs``) and
+    the real ``render_file``. Run from the repo root:
+
+        python3 -m unittest tests.test_edit_io.OpenOnlyOwnSettingsTests -v
+    """
+
+    def setUp(self):
+        from studio import jobs
+
+        self.dir = make_scratch_dir()
+        self.capture = make_gradient(self.dir / "roll_exposure01.tiff")
+        self.adjusted = self.dir / "roll_exposure01_adjusted.tiff"
+        with Image.open(self.capture) as image:
+            image.load()
+            adjusted, steps = jobs.apply_exposure_adjustments(image, SCAN_EXPOSURE)
+        sidecar, error = jobs.write_adjusted_outputs(
+            SCAN_EXPOSURE, str(self.capture), adjusted, str(self.adjusted), steps
+        )
+        self.assertIsNone(error)
+        self.capture_sidecar = Path(sidecar)
+        self.scan_ops = load_recipe(self.capture_sidecar).ops
+        self.assertTrue(self.scan_ops)
+        self.before = {
+            path: path.read_bytes()
+            for path in (self.capture, self.adjusted, self.capture_sidecar)
+        }
+
+    def tearDown(self):
+        for path, data in self.before.items():
+            self.assertEqual(path.read_bytes(), data, f"{path.name} was modified")
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_adjusted_file_opens_empty_and_saves_unchanged_pixels(self):
+        """_adjusted.tiff: empty recipe; a no-change save keeps its pixels."""
+        recipe, note = edit_io.open_for_edit(self.adjusted)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, [])
+        self.assertEqual(Path(recipe.source["path"]).name, self.adjusted.name)
+        # Convert's read-only Saved settings row keeps the fallback.
+        shown = load_sidecar(self.adjusted)
+        self.assertEqual(shown["path"], self.capture_sidecar)
+        self.assertEqual(shown["recipe"].ops, self.scan_ops)
+        result = edit_io.save_edit(self.adjusted, recipe)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(pixels(result["render"]), pixels(self.adjusted))
+
+    def test_deep_file_ignores_the_capture8_settings(self):
+        """A deep <name>.tiff never loads <name>_capture8.tiff's settings."""
+        capture8 = make_gradient(self.dir / "deep_capture8.tiff")
+        save_sidecar(
+            Recipe(ops=[LEVELS], source=source_from_file(capture8)), capture8
+        )
+        deep = make_gradient(self.dir / "deep.tiff")
+        recipe, note = edit_io.open_for_edit(deep)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, [])
+        self.assertEqual(Path(recipe.source["path"]).name, "deep.tiff")
+        # ...while the capture itself still opens with them.
+        own, _note = edit_io.open_for_edit(capture8)
+        self.assertEqual(own.ops, [LEVELS])
+
+    def test_own_sidecar_naming_another_file_gives_defaults(self):
+        """A file's own sidecar whose source is another file: no ops, no note."""
+        # Other pixels than the capture's: a byte-identical copy would be
+        # the renamed-capture case below.
+        other = make_tiff(self.dir / "other.tiff")
+        save_sidecar(
+            Recipe(ops=[LEVELS], source=source_from_file(self.capture)), other
+        )
+        recipe, note = edit_io.open_for_edit(other)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, [])
+        self.assertEqual(Path(recipe.source["path"]).name, "other.tiff")
+
+    def test_renamed_capture_keeps_its_settings(self):
+        """A capture renamed together with its sidecar opens with its settings.
+
+        The sidecar's ``source.path`` keeps the old name, but its
+        ``source.sha256`` matches the file, so they are still its own.
+        """
+        renamed = self.dir / "wedding_01.tiff"
+        renamed_sidecar = sidecar_path(renamed)
+        shutil.copy2(self.capture, renamed)
+        shutil.copy2(self.capture_sidecar, renamed_sidecar)
+        recipe, note = edit_io.open_for_edit(renamed)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, self.scan_ops)
+        self.assertEqual(renamed_sidecar.read_bytes(), self.capture_sidecar.read_bytes())
+
+    def test_capture_and_edit_pane_saves_still_reopen(self):
+        """No regression: a capture's and an Edit-pane save's settings reload."""
+        recipe, note = edit_io.open_for_edit(self.capture)
+        self.assertIsNone(note)
+        self.assertEqual(recipe.ops, self.scan_ops)
+        # The _adjusted file's own settings, saved from the Edit pane.
+        result = edit_io.save_edit(self.adjusted, Recipe(ops=[GRAIN]))
+        self.assertTrue(result["ok"], result["message"])
+        reopened, note = edit_io.open_for_edit(self.adjusted)
+        self.assertIsNone(note)
+        self.assertEqual(reopened.ops, [GRAIN])
+
+    def test_moved_folder_still_reopens_its_settings(self):
+        """Names, not folders, are compared (no re-hash, decision D9)."""
+        moved = make_scratch_dir()
+        try:
+            shutil.copy2(self.capture, moved / self.capture.name)
+            shutil.copy2(self.capture_sidecar, moved / self.capture_sidecar.name)
+            recipe, note = edit_io.open_for_edit(moved / self.capture.name)
+            self.assertIsNone(note)
+            self.assertEqual(recipe.ops, self.scan_ops)
+        finally:
+            shutil.rmtree(moved, ignore_errors=True)
 
 
 if __name__ == "__main__":

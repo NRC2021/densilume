@@ -11,6 +11,10 @@ here; no test in this file may ever touch a real scanner):
 2. ``JobRunTests`` — ``run_jobs``: N exposures give N files, an honest
    stop after the first exposure gives 1, one failing exposure does
    not stop the rest, and multi-pass scans two passes and merges.
+   ``UnpreparedFolderTests`` (issue #216) — a job whose output folder
+   cannot be created, read or written fails its own exposures only,
+   with or without a batch name, the scanner is never called for it,
+   and the run goes on with the next job.
    ``NamingTests`` — output names NEVER overwrite (issue #103): two
    runs over the same jobs — batch or plain — write different files
    and leave the first run's byte-identical, and a run alongside an
@@ -28,6 +32,10 @@ here; no test in this file may ever touch a real scanner):
    (``run_jobs``' batch and the preview window's ``_exposure_worker``)
    — a turned-away session scans nothing and every item reports the
    busy error.
+
+5. ``BracketNameTests`` — issue #215: noise reduction (multi-sampling)
+   works when the folder or base name holds ``{`` or ``}``; the real
+   ``acquire.scan_frames`` runs over the stubbed ``scan_frame``.
 
 Issue: https://github.com/NRC2021/densilume/issues/103
 
@@ -141,6 +149,12 @@ class BlockGate:
     def __init__(self):
         self.entered = threading.Event()
         self.release = threading.Event()
+
+
+#: The real multi-pass driver, saved before any test patches it: it only
+#: reaches the scanner through ``acquire.scan_frame``, which every test
+#: here stubs.
+REAL_SCAN_FRAMES = acquire_module.scan_frames
 
 
 class _JobsTestCase(unittest.TestCase):
@@ -359,6 +373,158 @@ class JobRunTests(_JobsTestCase):
         self.assertIn("multi-pass offset -40", results[0]["summary"])
 
 
+class UnpreparedFolderTests(_JobsTestCase):
+    """Issue #216: a job whose folder cannot be prepared fails alone.
+
+    The folder is blocked by a plain FILE standing where its parent
+    directory should be, so ``mkdir`` fails for every user (root
+    included) without touching permissions.
+    """
+
+    def test_an_unwritable_batch_folder_fails_only_its_own_job(self):
+        blocker = self.tmp / "unplugged"
+        blocker.write_bytes(b"not a folder")
+        bad_dir = blocker / "batch"
+        job_list = [
+            jobs.ScanJob(
+                name="first",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(self.tmp / "one")},
+            ),
+            jobs.ScanJob(
+                name="second",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(bad_dir), "batch_name": "roll"},
+            ),
+            jobs.ScanJob(
+                name="third",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(self.tmp / "three")},
+            ),
+        ]
+        progress = []
+        results = jobs.run_jobs(
+            job_list,
+            progress=lambda done, total, result: progress.append((done, total)),
+        )
+
+        self.assertEqual(
+            [result["ok"] for result in results],
+            [True, True, False, False, True, True],
+        )
+        for result in results[2:4]:
+            self.assertIn("output folder not ready", result["error"])
+            self.assertEqual(result["files"], [])
+        self.assertEqual(
+            [Path(result["files"][0]).name for result in results if result["ok"]],
+            [
+                "first_exposure01.tiff",
+                "first_exposure02.tiff",
+                "third_exposure01.tiff",
+                "third_exposure02.tiff",
+            ],
+        )
+        # Nothing was scanned for the job that could not be prepared.
+        self.assertEqual(len(self.scan_calls), 4)
+        self.assertFalse(any(str(blocker) in call["path"] for call in self.scan_calls))
+        self.assertEqual(blocker.read_bytes(), b"not a folder")
+        self.assertEqual(progress, [(n, 6) for n in range(1, 7)])
+
+    def test_an_unreadable_plain_folder_fails_the_exposure_not_the_run(self):
+        job_list = [
+            jobs.ScanJob(
+                name="first",
+                exposures=[make_exposure()],
+                output={"dir": str(self.tmp)},
+            ),
+            jobs.ScanJob(
+                name="second",
+                exposures=[make_exposure()],
+                output={"dir": str(self.tmp)},
+            ),
+        ]
+        real_first_free = jobs._first_free_exposure_index
+
+        def first_free(out_dir, job_name, start):
+            if job_name == "first":
+                raise PermissionError(13, "Permission denied", out_dir)
+            return real_first_free(out_dir, job_name, start)
+
+        with mock.patch.object(jobs, "_first_free_exposure_index", first_free):
+            results = jobs.run_jobs(job_list)
+
+        self.assertEqual([result["ok"] for result in results], [False, True])
+        self.assertIn("Permission denied", results[0]["error"])
+        self.assertEqual(len(self.scan_calls), 1)
+
+
+    def test_a_plain_job_whose_folder_cannot_be_created_is_never_scanned(self):
+        """Issue #216: a job without a batch name is prepared too."""
+        blocker = self.tmp / "unplugged"
+        blocker.write_bytes(b"not a folder")
+        job_list = [
+            jobs.ScanJob(
+                name="plain",
+                exposures=[make_exposure(), make_exposure()],
+                output={"dir": str(blocker / "plain")},
+            ),
+            jobs.ScanJob(
+                name="next",
+                exposures=[make_exposure()],
+                output={"dir": str(self.tmp / "next")},
+            ),
+        ]
+        results = jobs.run_jobs(job_list)
+
+        self.assertEqual([result["ok"] for result in results], [False, False, True])
+        for result in results[:2]:
+            self.assertIn("output folder not ready", result["error"])
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls],
+            [str(self.tmp / "next" / "next_exposure01.tiff")],
+        )
+        self.assertEqual(blocker.read_bytes(), b"not a folder")
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "root ignores folder permissions",
+    )
+    def test_a_read_only_existing_folder_is_never_scanned(self):
+        """Issue #216: an existing read-only folder fails before the scan.
+
+        ``mkdir(exist_ok=True)`` and listing the folder both succeed on
+        it, so the write check is what keeps the scanner out — for a
+        batch job and a plain job alike.
+        """
+        locked = self.tmp / "locked"
+        locked.mkdir()
+        (locked / "keep.txt").write_bytes(b"already here")
+        locked.chmod(0o555)
+        # Runs before setUp's rmtree (cleanups are last in, first out).
+        self.addCleanup(locked.chmod, 0o755)
+        job_list = [
+            jobs.ScanJob(
+                name="batch",
+                exposures=[make_exposure()],
+                output={"dir": str(locked), "batch_name": "roll"},
+            ),
+            jobs.ScanJob(
+                name="plain",
+                exposures=[make_exposure()],
+                output={"dir": str(locked)},
+            ),
+        ]
+        results = jobs.run_jobs(job_list)
+
+        self.assertEqual([result["ok"] for result in results], [False, False])
+        for result in results:
+            self.assertIn("output folder not ready", result["error"])
+            self.assertIn("Permission denied", result["error"])
+        self.assertEqual(self.scan_calls, [])
+        self.assertEqual(sorted(p.name for p in locked.iterdir()), ["keep.txt"])
+        self.assertEqual((locked / "keep.txt").read_bytes(), b"already here")
+
+
 class NamingTests(_JobsTestCase):
     """Output names never overwrite (issue #103, originals sacred).
 
@@ -464,6 +630,51 @@ class NamingTests(_JobsTestCase):
         )
         # The earlier session's files are byte-identical afterwards.
         self.assertEqual(self.file_md5s(leftovers), before)
+
+
+class BracketNameTests(_JobsTestCase):
+    """Issue #215: curly brackets in the folder or name, noise reduction on."""
+
+    def run_multisample(self, out_dir, base):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(acquire_module, "scan_frames", REAL_SCAN_FRAMES):
+            return jobs.run_exposure(
+                make_exposure(multisample=2), str(out_dir), base, {"depth": "8"}
+            )
+
+    def test_brackets_in_folder_and_name_scan_and_keep_their_names(self):
+        out_dir = self.tmp / "Roll {2026}"
+        result = self.run_multisample(out_dir, "scan {A}")
+
+        self.assertTrue(result["ok"], result["error"])
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls],
+            [str(out_dir / "scan {A}_p1.tiff"), str(out_dir / "scan {A}_p2.tiff")],
+        )
+        self.assertTrue((out_dir / "scan {A}.tiff").is_file())
+
+    def test_single_brace_names_work_too(self):
+        for base in ("open {", "close }", "{0}", "{index}"):
+            with self.subTest(base=base):
+                self.scan_calls.clear()
+                result = self.run_multisample(self.tmp / "plain", base)
+                self.assertTrue(result["ok"], result["error"])
+                self.assertEqual(
+                    self.scan_calls[0]["path"],
+                    str(self.tmp / "plain" / f"{base}_p1.tiff"),
+                )
+
+    def test_plain_names_are_unchanged(self):
+        pattern = jobs.single_frame_output_pattern(self.tmp, "Gig-2026_003")
+        self.assertEqual(
+            pattern, str(self.tmp) + os.sep + "{index!s:.0s}Gig-2026_003.tiff"
+        )
+        result = self.run_multisample(self.tmp / "out", "cap")
+        self.assertTrue(result["ok"], result["error"])
+        self.assertEqual(
+            [Path(call["path"]).name for call in self.scan_calls],
+            ["cap_p1.tiff", "cap_p2.tiff"],
+        )
 
 
 class ScanJobTests(_JobsTestCase):
@@ -663,6 +874,9 @@ class FakeWorker:
 
     def set_status(self, text):
         self.statuses.append(text)
+
+    def _seed_batch_counter(self, batch, out_dir):
+        """The worker seeds the counter from the folder first (#193)."""
 
     def _reserve_batch_index(self, batch):
         self._batch_index += 1

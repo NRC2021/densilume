@@ -1,4 +1,5 @@
-"""Issue #191 — the Library opens on a folder that holds scans.
+"""Issues #191 and #220 — the Library opens on a folder that holds scans,
+and shows each file's own thumbnail.
 
 The Library built each file's thumbnail placeholder with GTK 3's
 ``Gtk.Image.set_icon_name``, which GTK 4 does not have. Any scan or
@@ -8,7 +9,13 @@ page raise while it was built, so the main window never appeared.
 GUI-wiring tests on a real ``LibraryPage`` over a scratch folder; they
 never read the user's own folders.
 
-Issue: https://github.com/NRC2021/densilume/issues/191
+Issue #220: each thumbnail went through a temporary file named after the
+first 30 characters of the file's name. Scans from one session share
+those characters and are thumbnailed at the same time, so one file could
+show another's picture or none.
+
+Issues: https://github.com/NRC2021/densilume/issues/191
+        https://github.com/NRC2021/densilume/issues/220
 
 Run from the repo root:
 
@@ -19,9 +26,11 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -128,6 +137,45 @@ class LibraryOpensOnAFolderWithScansTests(unittest.TestCase):
         self.assertTrue(
             wait_until(lambda: thumb.get_icon_name() == "image-x-generic-symbolic")
         )
+
+
+    def test_files_sharing_a_long_name_prefix_each_get_their_own_thumbnail(self):
+        """Issue #220: two scans from one session, thumbnailed at once."""
+        stem = "scan_20261210_093015_exposure"  # 29 characters, shared
+        colours = {"01": (255, 0, 0), "02": (0, 0, 255)}
+        paths = {}
+        for nn, colour in colours.items():
+            path = self.library / f"{stem}{nn}_long_suffix.tif"
+            Image.new("RGB", (64, 48), colour).save(path)
+            paths[nn] = str(path)
+
+        # Hold each thread between writing its temporary PNG and reading
+        # it back, so both are in that window together.
+        barrier = threading.Barrier(2, timeout=5)
+        real_save = Image.Image.save
+
+        def save_then_wait(im, fp, *args, **kwargs):
+            real_save(im, fp, *args, **kwargs)
+            if str(fp).endswith(".png"):
+                barrier.wait()
+
+        results = {}
+
+        def thumbnail(nn):
+            results[nn] = LibraryPage._generate_thumbnail(None, paths[nn])
+
+        with mock.patch.object(Image.Image, "save", save_then_wait):
+            threads = [threading.Thread(target=thumbnail, args=(nn,)) for nn in colours]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+
+        for nn, colour in colours.items():
+            pixbuf = results.get(nn)
+            self.assertIsNotNone(pixbuf, f"exposure {nn} got no thumbnail")
+            pixel = tuple(pixbuf.get_pixels()[:3])
+            self.assertEqual(pixel, colour, f"exposure {nn} shows the wrong picture")
 
 
 if __name__ == "__main__":

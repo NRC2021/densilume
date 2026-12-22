@@ -67,6 +67,7 @@ the co-owners'. The specialist charters, dormant under ADR-0003, are `AGENTS/01-
 densilume/
 ├── studio/               # The application (Python + GTK4)
 │   ├── main.py           # GTK app entry point
+│   ├── startup.py        # GTK-free startup checks (scanner, converters, 48/64-bit output) behind the loading overlay (issue #176)
 │   ├── acquire.py        # Scanner acquisition (SANE epkowa): preview, frames, passes
 │   ├── framedetect.py    # Strip -> individual photo detection (v3, issue #63)
 │   ├── hdr.py            # Multi-pass align + merge (issue #34)
@@ -98,6 +99,7 @@ densilume/
 │   │   └── recovery.py   # Retry/backoff + failure suggestions (issue #2)
 │   └── ui/              # GTK4 widgets
 │       ├── window.py     # Main window with 8-page navigation
+│       ├── loading_overlay.py   # Startup LoadingOverlay: scrim, spinner and status lines until every startup check has reported (issue #176)
 │       ├── scan_page.py
 │       ├── library_page.py
 │       ├── convert_page.py
@@ -113,6 +115,8 @@ densilume/
 │       ├── preview_window.py    # SilverFast-style preview window (issue #55)
 │       ├── preview_canvas.py    # mm-space canvas: Draw/Pan/Pick tools
 │       ├── histogram_widget.py  # Histogram + levels markers
+│       ├── tools/               # Adjustments panel tools, one op each (issue #73)
+│       │   └── _common.py       # Tool base class: ALL behaviour shared by 2+ tools (rule below)
 │       ├── style.css            # Shared stylesheet (issue #56)
 │       └── recovery_options.py  # Shared "Recovery" settings group (issue #2)
 ├── docs/
@@ -129,6 +133,12 @@ densilume/
 ├── TASK_BOARD.md
 └── ROADMAP.md
 ```
+
+**Rule: shared tool behaviour lives in `studio/ui/tools/_common.py`.** When two or more
+Adjustments panel tools need the same behaviour, put it on the `Tool` base class (or a
+helper) in `_common.py` and have each tool call it. Do not copy it from one tool into
+another. Reviews reject the copy. (Set by Luz in the PR #153 review; the first case is
+`Tool._lock_rows`, which greys out a colour tool on a one-channel grey file.)
 
 ## Tool locations (persisted)
 

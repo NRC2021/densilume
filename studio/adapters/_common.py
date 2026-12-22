@@ -21,6 +21,35 @@ TOOLS_ROOT = Path.home() / ".local" / "opt" / "densilume"
 TOOLS_MANIFEST = TOOLS_ROOT / "tools_manifest.json"
 
 
+def new_output_dir(parent, name: str) -> str:
+    """Create and return a fresh, empty folder for one conversion run.
+
+    Issue #212: every run used to write into ``<parent>/<name>``, so
+    converting the same scan again silently overwrote the earlier
+    results, and because no *new* file names appeared the run reported
+    "produced no output files". Now the first run gets ``<name>``, and
+    each later run the first free ``<name>-2``, ``<name>-3``, … An
+    existing folder (even an empty one) or a file of that name is never
+    reused, so earlier results stay byte-identical and every output of
+    this run is new to the adapter's snapshot. ``mkdir`` without
+    ``exist_ok`` claims the name atomically, so two runs started at the
+    same time (Convert and Queue on one scan) never share a folder.
+    Other ``OSError`` (no permission, read-only disk) propagates, just
+    as ``os.makedirs`` did before.
+    """
+    parent = Path(parent)
+    parent.mkdir(parents=True, exist_ok=True)
+    index = 1
+    while True:
+        candidate = parent / (name if index == 1 else f"{name}-{index}")
+        try:
+            candidate.mkdir()
+        except FileExistsError:
+            index += 1
+            continue
+        return str(candidate)
+
+
 def snapshot_files(output_dir: Path) -> set:
     """Return the set of files currently present under output_dir."""
     if not output_dir.exists():
