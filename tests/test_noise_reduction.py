@@ -10,7 +10,11 @@ Acceptance (the issue's "## Tests" boxes):
 - Venv path: noise sigma on flat patches drops by at least 40%, while the
   edge 10-90% rise distance changes by less than 10% on a fixture --
   ``VenvDenoiseTests`` (skipped when the filmscan venv cannot run it).
-- The fallback is labelled -- ``FallbackTests`` (always run).
+- The fallback is labelled -- ``FallbackTests`` (always run), and every
+  render records which engine ran (``EngineRecordTests``): the panel note
+  names it after each live preview, a save that ran the fallback says so,
+  and a saved file's TIFF description and a raw archive's fingerprint
+  record it (issue #85's engine log, from PR #154).
 
 Also: the availability probe runs the real denoise code path, so a venv
 whose OpenCV lacks the call is reported unavailable (issue #180's lesson),
@@ -23,6 +27,7 @@ Run from the repo root:
     python3 -m unittest tests.test_noise_reduction -v
 """
 
+import contextlib
 import os
 import random
 import shutil
@@ -40,9 +45,11 @@ if str(REPO_ROOT) not in sys.path:
 
 from PIL import Image  # noqa: E402
 
-from studio import adjust, denoise, ops, startup  # noqa: E402
+from studio import adjust, denoise, edit_io, ops, raw_archive, startup  # noqa: E402
+from studio import render as render_module  # noqa: E402
 from studio.ops import grain as grain_op  # noqa: E402
 from studio.ops import noise_reduction  # noqa: E402
+from studio.recipe import Recipe  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -433,6 +440,140 @@ class ProbeTests(_CacheResetMixin, _ScratchMixin, unittest.TestCase):
         self.assertEqual(denoise.cached_check(), available_status())
 
 
+# --- which engine ran: the engine log (issue #85, PR #154) -------------------
+
+
+#: Active noise reduction (luminance on, colour off).
+ACTIVE = {"luminance": 40.0, "color": 0.0, "detail": 50.0}
+
+
+class EngineRecordTests(_ScratchMixin, unittest.TestCase):
+    """Every render that runs records its engine, and a save says so."""
+
+    def setUp(self):
+        self.image = Image.radial_gradient("L").convert("RGB").resize((48, 32))
+        self.tmp = self.make_scratch()
+
+    def fallback(self):
+        """The venv is unavailable: the median filter runs."""
+        return mock.patch.object(denoise, "check", return_value=unavailable_status())
+
+    @contextlib.contextmanager
+    def venv(self):
+        """The venv runs (stubbed: its result is a copy of the input)."""
+        with mock.patch.object(denoise, "check", return_value=available_status()), \
+                mock.patch.object(
+                    denoise, "run_venv",
+                    side_effect=lambda image, *args: (adjust._work_copy(image), None),
+                ):
+            yield
+
+    def recipe(self):
+        return Recipe(ops=[{"op": "noise_reduction", "v": 1, **ACTIVE}])
+
+    def source(self):
+        src = self.tmp / "src.tiff"
+        self.image.save(src, format="TIFF")
+        return src
+
+    def test_the_fallback_records_pil_median(self):
+        with self.fallback(), ops.recording_engines() as engines:
+            noise_reduction.apply_pil(self.image, ACTIVE)
+        self.assertEqual(engines, {"noise_reduction": denoise.ENGINE_MEDIAN})
+
+    def test_the_venv_records_cv2_nlmeans(self):
+        with self.venv(), ops.recording_engines() as engines:
+            noise_reduction.apply_pil(self.image, ACTIVE)
+        self.assertEqual(engines, {"noise_reduction": denoise.ENGINE_NLM})
+
+    def test_a_failed_venv_run_records_the_fallback(self):
+        with mock.patch.object(denoise, "check", return_value=available_status()), \
+                mock.patch.object(
+                    denoise, "run_venv", return_value=(None, denoise.REASON_RUN_FAILED)
+                ), ops.recording_engines() as engines:
+            noise_reduction.apply_pil(self.image, ACTIVE)
+        self.assertEqual(engines, {"noise_reduction": denoise.ENGINE_MEDIAN})
+
+    def test_identity_records_nothing(self):
+        with ops.recording_engines() as engines:
+            noise_reduction.apply_pil(self.image, {})
+            noise_reduction.apply_pil(self.image, {"detail": 80.0})
+        self.assertEqual(engines, {})
+
+    def test_the_save_note_is_one_fixed_sentence(self):
+        """The engine log holds the engine, not the reason, so the save
+        message's sentence must not carry a reason placeholder."""
+        notes = ops.engine_notes({"noise_reduction": denoise.ENGINE_MEDIAN})
+        self.assertEqual(
+            notes,
+            [
+                "Noise reduction: median-filter fallback — non-local means in "
+                "the filmscan venv did not run."
+            ],
+        )
+        self.assertEqual(ops.engine_notes({"noise_reduction": denoise.ENGINE_NLM}), [])
+
+    def test_render_file_reports_and_describes_the_engine(self):
+        src = self.source()
+        before = src.read_bytes()
+        with self.fallback():
+            result = render_module.render_file(src, self.recipe(), self.tmp / "out.tiff")
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["engines"], {"noise_reduction": "pil-median"})
+        with Image.open(self.tmp / "out.tiff") as out:
+            description = out.tag_v2.get(270)
+        self.assertIn("engines noise_reduction=pil-median", description)
+        self.assertEqual(src.read_bytes(), before)
+
+    def test_the_save_message_names_the_fallback(self):
+        with self.fallback():
+            result = edit_io.save_edit(str(self.source()), self.recipe())
+        self.assertTrue(result["ok"], result)
+        self.assertIn(denoise.ENGINE_MEDIAN_NOTE, result["message"])
+
+    def test_the_save_message_is_empty_when_the_venv_ran(self):
+        with self.venv():
+            result = edit_io.save_edit(str(self.source()), self.recipe())
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["message"], "")
+
+    def test_the_fingerprint_records_the_engine(self):
+        with self.fallback():
+            fingerprint = raw_archive.render_fingerprint(self.source(), self.recipe())
+        self.assertEqual(fingerprint["engines"], {"noise_reduction": "pil-median"})
+
+    def test_the_archive_save_message_names_the_fallback(self):
+        archive = self.tmp / "archive"
+        exported = raw_archive.export_raw_archive(str(self.source()), str(archive))
+        self.assertTrue(exported["ok"], exported)
+
+        class Page:
+            def register_opener(self, opener, patterns, label):
+                self.opener = opener
+
+            def _toast(self, text):
+                raise AssertionError(text)
+
+        page = Page()
+        raw_archive.attach_to_edit_page(page)
+        target = page.opener(str(archive))
+        self.assertIsNotNone(target)
+        with self.fallback():
+            result = target.save(self.recipe())
+        self.assertTrue(result["ok"], result)
+        self.assertIn(denoise.ENGINE_MEDIAN_NOTE, result["message"])
+
+    def test_the_live_render_tags_its_result_with_the_engine(self):
+        import studio.ui.live_preview as live_preview
+
+        with self.fallback():
+            out = live_preview._default_render(self.image, self.recipe())
+        self.assertEqual(
+            out.info[ops.ENGINES_INFO_KEY], {"noise_reduction": "pil-median"}
+        )
+        self.assertNotIn(ops.ENGINES_INFO_KEY, self.image.info)
+
+
 # --- the op ------------------------------------------------------------------
 
 
@@ -619,6 +760,34 @@ class ToolTests(_CacheResetMixin, unittest.TestCase):
         self.tool.color_row.set_value(20)
         self.assertEqual(self.changes, [1])
         self.assertEqual(self.tool.get_op()["color"], 20.0)
+
+    def test_the_note_follows_the_engine_the_live_render_used(self):
+        from studio.ui.tools.noise_reduction_tool import NOISE_REDUCTION_NOTE
+
+        self.tool.set_params({"luminance": 30.0})
+        self.assertEqual(self.tool.note_label.get_text(), NOISE_REDUCTION_NOTE)
+        self.tool.set_live_engines({"noise_reduction": denoise.ENGINE_MEDIAN})
+        self.assertEqual(self.tool.note_label.get_text(), denoise.ENGINE_MEDIAN_NOTE)
+        self.tool.set_live_engines({"noise_reduction": denoise.ENGINE_NLM})
+        self.assertEqual(self.tool.note_label.get_text(), denoise.ENGINE_NLM_NOTE)
+        # A render with noise reduction off (only another op's engine, or
+        # nothing) leaves the note alone; none of this is an edit.
+        self.tool.set_live_engines({"adaptive_contrast": "pil-usm"})
+        self.tool.set_live_engines({})
+        self.assertEqual(self.tool.note_label.get_text(), denoise.ENGINE_NLM_NOTE)
+        self.assertEqual(self.changes, [])
+
+    def test_the_panel_passes_live_engines_to_the_tool(self):
+        from studio.ui.adjust_panel import AdjustmentPanel
+
+        panel = AdjustmentPanel()
+        image = Image.new("RGB", (8, 8))
+        image.info[ops.ENGINES_INFO_KEY] = {"noise_reduction": denoise.ENGINE_MEDIAN}
+        self.assertIs(panel.decorate_live_result(image), image)
+        self.assertEqual(
+            panel.tools["noise_reduction"].note_label.get_text(),
+            denoise.ENGINE_MEDIAN_NOTE,
+        )
 
     def test_sits_beside_grain_reduction(self):
         from studio.ui.tools import TOOL_CLASSES, GrainTool, NoiseReductionTool

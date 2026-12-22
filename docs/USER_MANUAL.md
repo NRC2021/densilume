@@ -668,12 +668,20 @@ unaffected.
   venv, or OpenCV there cannot run the filter — or a run fails, the
   same `Grain reduction` median filter runs instead, at a strength
   set by the larger of the two noise settings, and the detail setting
-  has no effect. The fallback says so and why: `Noise reduction:
-  median-filter fallback — <reason>.`, where the reason is `the
-  filmscan venv is not installed`, `OpenCV denoising could not run in
-  the filmscan venv`, `the filmscan venv denoise run failed` or `the
-  filmscan venv denoise run did not finish in time`. It runs after
-  grain reduction and before sharpening. It is not AI.
+  has no effect. A run that fails or does not finish in time falls
+  back for that preview or save only. Before the first preview the
+  note is the general one above; after each preview it names the
+  method that preview really used: `Noise reduction runs as
+  edge-preserving non-local means in the filmscan venv.` or `Noise
+  reduction: median-filter fallback — non-local means in the filmscan
+  venv did not run.` The loading screen's `Noise reduction` line says
+  why the fallback runs (`the filmscan venv is not installed` or
+  `OpenCV denoising could not run in the filmscan venv`). A save that
+  ran the fallback still happens and says so with the same fallback
+  sentence. A saved file records the method in its TIFF description
+  (`engines noise_reduction=cv2-nlmeans` or `…=pil-median`), and a raw
+  archive records it in its fingerprint. It runs after grain reduction
+  and before sharpening. It is not AI.
 - `Smart Heal` — software dust & scratch detection and repair, with
   `Heal sensitivity` (0–100). Honest limit: it is software defect
   removal only — the V550 exposes no infrared channel, so this is
@@ -1304,8 +1312,10 @@ for example, `the settings file this version could not read was kept
 as <file>`, the note that a deeper render was not available and
 the 8-bit file was written instead, `Local contrast: PIL fallback —
 CLAHE in the filmscan venv did not run.` when local contrast had to
-run as the fallback (the save still happens, and says so rather than
-refusing), or that an archive re-render used
+run as the fallback, `Noise reduction: median-filter fallback —
+non-local means in the filmscan venv did not run.` when noise
+reduction did (either way the save still happens, and says so rather
+than refusing), or that an archive re-render used
 a different engine than the archived render.
 
 ### Undo and redo

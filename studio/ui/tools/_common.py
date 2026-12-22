@@ -73,3 +73,18 @@ class Tool:
                 row._densilume_tooltip = row.get_tooltip_text()
             row.set_sensitive(not single_band)
             row.set_tooltip_text(tooltip if single_band else row._densilume_tooltip)
+
+    def _show_engine_note(self, engines, notes):
+        """Show on ``self.note_label`` the engine a live render used; never emits.
+
+        For a tool whose op picks an engine at render time (issue #85's
+        engine log). ``engines`` is the render's ``{op_id: engine}``
+        record and ``notes`` maps this op's engine ids to the sentence to
+        show. A render that recorded nothing for the op (the op was off,
+        or ran nothing that varies) leaves the note as it was. Shared by
+        Adaptive contrast and Noise reduction: behaviour two or more
+        tools need lives here, never copied between them.
+        """
+        note = notes.get((engines or {}).get(self.OP_ID))
+        if note:
+            self.note_label.set_label(note)

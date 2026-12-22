@@ -57,16 +57,25 @@ VENV_PROBE_TIMEOUT = 20
 ENGINE_NLM = "cv2-nlmeans"
 ENGINE_MEDIAN = "pil-median"
 
-#: Why the median fallback ran (plain words; docs/USER_MANUAL.md quotes them).
+#: Why the median fallback ran (plain words). The loading screen shows the
+#: first two and docs/USER_MANUAL.md quotes them; the other two are only
+#: in the result dict.
 REASON_NO_VENV = "the filmscan venv is not installed"
 REASON_PROBE_FAILED = "OpenCV denoising could not run in the filmscan venv"
 REASON_RUN_FAILED = "the filmscan venv denoise run failed"
 REASON_TIMED_OUT = "the filmscan venv denoise run did not finish in time"
 
-#: One sentence per engine, for the result dict and the UI. Only the
-#: fallback needs saying when it runs (see ``studio.ops.noise_reduction``).
+#: One sentence per engine (docs/USER_MANUAL.md quotes them). The panel
+#: note and the save message use these fixed wordings: they learn only
+#: WHICH engine ran (``studio.ops.record_engine``), not why. Only the
+#: fallback needs saying in a save message (``studio.ops.noise_reduction``).
 ENGINE_NLM_NOTE = "Noise reduction runs as edge-preserving non-local means in the filmscan venv."
-ENGINE_MEDIAN_NOTE = "Noise reduction: median-filter fallback — {reason}."
+ENGINE_MEDIAN_NOTE = (
+    "Noise reduction: median-filter fallback — non-local means in the "
+    "filmscan venv did not run."
+)
+#: The result dict's fallback note, which can say why (a ``REASON_*``).
+ENGINE_MEDIAN_REASON_NOTE = "Noise reduction: median-filter fallback — {reason}."
 
 #: Median-filter strength range of ``adjust.reduce_grain``.
 MEDIAN_MAX_STRENGTH = 7
@@ -216,5 +225,5 @@ def denoise(image, luminance, color, detail):
         "image": fallback(work, luminance, color),
         "engine": ENGINE_MEDIAN,
         "reason": reason,
-        "note": ENGINE_MEDIAN_NOTE.format(reason=reason),
+        "note": ENGINE_MEDIAN_REASON_NOTE.format(reason=reason),
     }

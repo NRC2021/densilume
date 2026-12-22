@@ -8,14 +8,19 @@ existing median filter (the ``grain`` op's method), and the result says
 which engine ran.
 
 The two engines look different (the fallback softens edges and cannot
-separate brightness from colour noise), so :data:`ENGINE_NOTES` maps the
-fallback engine to the sentence the UI shows when it ran. The ``grain``
-op v1 is unchanged and stays for old recipes.
+separate brightness from colour noise), so every render that runs
+records its engine (``studio.ops.record_engine``, issue #85's engine
+log): the panel note names the engine the live preview really used, a
+saved file's TIFF description and a raw archive's fingerprint record
+it, and :data:`ENGINE_NOTES` gives the sentence a save message shows
+when the fallback ran. The ``grain`` op v1 is unchanged and stays for
+old recipes.
 
 Issue: https://github.com/NRC2021/densilume/issues/97
 """
 
 from .. import denoise
+from ._engines import record_engine
 from ._schema import Param, check_params
 
 ID = "noise_reduction"
@@ -31,9 +36,10 @@ PARAMS = (
 ENGINE_NLM = denoise.ENGINE_NLM
 ENGINE_MEDIAN = denoise.ENGINE_MEDIAN
 
-#: What the UI says about an engine when it ran. Only the weaker engine
-#: needs saying: a render that got the engine it asked for has nothing to
-#: report. The reason is filled in from the render's result.
+#: What a save message says about an engine when it ran
+#: (``studio.ops.engine_notes``). Only the weaker engine needs saying: a
+#: render that got the engine it asked for has nothing to report. A fixed
+#: sentence, because the engine log holds the engine, not the reason.
 ENGINE_NOTES = {ENGINE_MEDIAN: denoise.ENGINE_MEDIAN_NOTE}
 
 
@@ -51,13 +57,17 @@ def is_identity(params):
 def render(image, params):
     """Run the op; returns :func:`studio.denoise.denoise`'s result dict.
 
-    At identity the image is a plain copy and nothing runs (``engine``
-    None). Raises ValueError on invalid params; never on a venv failure.
+    At identity the image is a plain copy, nothing runs (``engine``
+    None) and nothing is recorded. Otherwise the engine that ran is
+    recorded (``studio.ops.record_engine``). Raises ValueError on invalid
+    params; never on a venv failure.
     """
     p = validate(params)
     if p["luminance"] == 0.0 and p["color"] == 0.0:
         return {"image": image.copy(), "engine": None, "reason": None, "note": None}
-    return denoise.denoise(image, p["luminance"], p["color"], p["detail"])
+    result = denoise.denoise(image, p["luminance"], p["color"], p["detail"])
+    record_engine(ID, result["engine"])
+    return result
 
 
 def apply_pil(image, params):

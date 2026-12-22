@@ -4,7 +4,8 @@ Edits the ``noise_reduction`` op: separate strengths for brightness and
 colour noise, plus how much edge detail to keep. Building the tool never
 probes the filmscan venv (issue #180): the probe runs with the startup
 checks, off the GTK thread. Which engine actually ran is reported by the
-render (``studio.denoise``), not guessed here.
+render (``studio.ops.record_engine``), not guessed here: after each live
+preview the note names that engine (:meth:`set_live_engines`).
 """
 
 import gi
@@ -13,6 +14,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
+from ... import denoise  # noqa: E402
+from ...ops import noise_reduction  # noqa: E402
 from ._common import Tool, set_accessible_label  # noqa: E402
 
 #: The note under the rows (docs/USER_MANUAL.md quotes it verbatim).
@@ -20,6 +23,13 @@ NOISE_REDUCTION_NOTE = (
     "Keeps edges sharp when the filmscan venv can run it; otherwise the "
     "median filter runs instead and softens fine detail."
 )
+
+#: What the note says once a live preview has reported its engine
+#: (docs/USER_MANUAL.md quotes both).
+ENGINE_LIVE_NOTES = {
+    noise_reduction.ENGINE_NLM: denoise.ENGINE_NLM_NOTE,
+    noise_reduction.ENGINE_MEDIAN: denoise.ENGINE_MEDIAN_NOTE,
+}
 
 
 def _spin_row(title, subtitle, tooltip, value):
@@ -76,6 +86,15 @@ class NoiseReductionTool(Tool):
         on = self._is_on()
         self.detail_row.set_sensitive(on)
         self.note_label.set_visible(on)
+
+    def set_live_engines(self, engines):
+        """Name the engine a live render used for noise reduction; never emits.
+
+        ``engines`` is the render's ``{op_id: engine}`` record. A render
+        with noise reduction off records nothing for this op and leaves
+        the note as it was.
+        """
+        self._show_engine_note(engines, ENGINE_LIVE_NOTES)
 
     def _on_value(self, row, param):
         self._update_sensitivity()
