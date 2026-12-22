@@ -548,6 +548,8 @@ class FullResolutionViewTests(unittest.TestCase):
         self.addCleanup(proxy.stop)
         self.full_calls = []
         self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")
+        #: The page's own worker-thread render for the full view.
+        self.page_full_render = self.page._full_live._render
         sync = {
             "schedule": lambda _ms, fn: fn() or 1,
             "cancel_timer": lambda _timer: None,
@@ -669,6 +671,71 @@ class FullResolutionViewTests(unittest.TestCase):
         self.open_at(self.big, zoom_100=True)
         self.assertIn("Full-resolution view failed: out of memory", statuses)
         self.assertFalse(self.page._full_res_label.get_visible())
+
+    def test_show_clipping_is_marked_by_the_worker_not_the_gtk_thread(self):
+        """Marking clipped pixels on a full-size render froze the window for
+        about 0.3 s at 3200 dpi size (real-scan check, 2026-12-22), so the
+        worker marks them; the GTK thread only makes the texture."""
+        from studio.ops import levels
+        from studio.ui.live_preview import LivePreviewController
+
+        clip = self.tmp / "clip.tiff"
+        coloured_edge((255, 255, 255), (20, 30, 40), size=(1600, 1000)).save(clip)
+        self.before[clip] = clip.read_bytes()
+        thread = {"now": "gtk"}
+        posted = []
+
+        def worker(fn):
+            thread["now"] = "worker"
+            try:
+                fn()
+            finally:
+                thread["now"] = "gtk"
+
+        real_overlay = levels.overlay_clipping
+        marked = []
+
+        def overlay_spy(image):
+            marked.append((thread["now"], image.size))
+            return real_overlay(image)
+
+        real_texture = self.edit_page.pil_to_texture
+        textures = []
+
+        def texture_spy(image):
+            textures.append(image.copy())
+            return real_texture(image)
+
+        self.page._full_live = LivePreviewController(
+            self.page._on_full_result,
+            self.page._on_full_error,
+            render_fn=self.page_full_render,
+            schedule=lambda _ms, fn: fn() or 1,
+            cancel_timer=lambda _timer: None,
+            start_worker=worker,
+            post_to_main=lambda fn, *args: posted.append((fn, args)),
+            debounce_ms=0,
+        )
+        with mock.patch.object(levels, "overlay_clipping", side_effect=overlay_spy), \
+                mock.patch.object(self.edit_page, "pil_to_texture", side_effect=texture_spy):
+            self.open_at(clip, zoom_100=True)
+            self.page._panel.tools["levels"].clipping_toggle.set_active(True)
+            while posted:
+                fn, args = posted.pop(0)
+                fn(*args)
+
+        full = (1600, 1000)
+        self.assertIn(("worker", full), marked)
+        self.assertNotIn(("gtk", full), marked)
+        with Image.open(clip) as handle:
+            base = handle.convert("RGB")
+        rec = recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 1.0}])
+        plain = render.render(base, rec)[0]
+        expected = real_overlay(plain)
+        self.assertNotEqual(expected.tobytes(), plain.tobytes())  # pixels really are marked
+        shown = [image for image in textures if image.size == full]
+        self.assertEqual(shown[-1].tobytes(), expected.tobytes())
+        self.assertEqual(self.page._full_res_label.get_label(), "Full resolution")
 
     def test_the_real_full_render_is_render_render(self):
         image = coloured_edge(*EDGE_PAIRS[0], size=(40, 30))

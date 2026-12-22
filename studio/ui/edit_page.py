@@ -124,15 +124,21 @@ _DEFAULT_DPI = (300.0, 300.0)
 EDIT_DEBOUNCE_MS = 120
 
 
-def _render_full(image, recipe):
+def _render_full(image, recipe, show_clipping=False):
     """The whole file through ``recipe`` at full resolution (issue #98).
 
-    Looked up at call time, like the live preview's ``render_proxy``, so
-    tests can patch ``studio.render.render``.
+    With ``show_clipping`` the clipped pixels are marked here as well
+    (``ops.levels.overlay_clipping``), so the worker thread does that too:
+    on the GTK thread it froze the window for about 0.3 s at 3200 dpi size
+    (real-scan check, 2026-12-22). Looked up at call time, like the live
+    preview's ``render_proxy``, so tests can patch ``studio.render.render``.
     """
-    from .. import render
+    from .. import ops, render
 
-    return render.render(image, recipe)[0]
+    rendered = render.render(image, recipe)[0]
+    if show_clipping:
+        rendered = ops.levels.overlay_clipping(rendered)
+    return rendered
 
 
 def _set_accessible_label(widget, label):
@@ -210,7 +216,7 @@ class EditPage(Gtk.Box):
         self._full_live = LivePreviewController(
             self._on_full_result,
             self._on_full_error,
-            render_fn=_render_full,
+            render_fn=self._render_full_view,
             debounce_ms=0,
         )
         #: (key, texture) of the last full-resolution render, and the key
@@ -218,6 +224,9 @@ class EditPage(Gtk.Box):
         #: clipping), so a cached render is reused only for the same view.
         self._full_shown = None
         self._full_pending = None
+        #: Show clipping as of the latest full-render request; read by
+        #: the worker (:meth:`_render_full_view`).
+        self._full_clipping = False
         #: The last live-preview (proxy) texture and its box, so zooming
         #: back out can put it back without a new render.
         self._proxy_overlay = None
@@ -820,8 +829,20 @@ class EditPage(Gtk.Box):
         if self._full_pending == key:
             return
         self._full_pending = key
+        self._full_clipping = key[2]
         self._set_full_label(FULL_RES_RENDERING_TEXT)
         self._full_live.request(self._current_doc()["base"], self._get_panel_recipe())
+
+    def _render_full_view(self, image, recipe):
+        """The full view's render, on the worker thread, with Show clipping as requested.
+
+        :meth:`_update_full_view` records the toggle on the GTK thread just
+        before each request. A later request may overwrite it while an
+        earlier render runs, but that earlier result is stale and the
+        controller drops it, so a shown render always used its own
+        request's setting.
+        """
+        return _render_full(image, recipe, show_clipping=self._full_clipping)
 
     def _set_full_label(self, text):
         self._full_res_label.set_label(text)
@@ -836,8 +857,9 @@ class EditPage(Gtk.Box):
         doc = self._current_doc()
         if image is None or key is None or doc is None or doc["base"] is None:
             return
-        shown = self._panel.decorate_live_result(image)
-        self._full_shown = (key, pil_to_texture(shown))
+        # The worker already marked the clipped pixels when this key had
+        # Show clipping on, so the GTK thread only makes the texture.
+        self._full_shown = (key, pil_to_texture(image))
         if self._full_view_key() == key:
             width, height = doc["base"].size
             self._canvas.set_overlay(self._full_shown[1], (0, 0, width, height))
