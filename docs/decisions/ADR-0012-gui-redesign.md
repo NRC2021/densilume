@@ -1,8 +1,14 @@
 # ADR-0012: GUI redesign: four workspaces, a Jobs drawer and shareable themes
 
-- Status: **Proposed** — awaiting River (product and look) and Luz (architecture) approval
+- Status: **ACCEPTED**. Approved by River (product and look) on 2026-12-21 —
+  the four workspaces, the boot rule, the theme names and the Film Gate look,
+  recorded on #253
+  (https://github.com/NRC2021/densilume/issues/253#issuecomment-7935386398) —
+  and by Luz (architecture) on 2026-12-22, in the review of PR #278.
+  Implementation is authorized.
 - Date: 2026-12-16; revised 2026-12-18 after review (theme name, shortcuts, safety rules);
-  revised 2026-12-19 (theme names chosen after a recorded name search, label map completed)
+  revised 2026-12-19 (theme names chosen after a recorded name search, label map completed);
+  revised 2026-12-21 (Preferences inside the main window; D11 rules); accepted 2026-12-22
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0009 decision 1 (the separate Preview window) and the single stylesheet
   from #56. It keeps ADR-0009's honesty rules.
