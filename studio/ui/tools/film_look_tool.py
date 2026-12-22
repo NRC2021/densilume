@@ -1,8 +1,14 @@
-"""Film-look tool: creative stock-inspired profiles (issues #73, #87).
+"""Film-look tool: creative stock-inspired profiles (issues #73, #87, #202).
 
 ``Profile strength`` (issue #87, PAR-20) is the op's ``strength``
 param as a numeric row: 1.0 (the default) is the full look, lower
-values blend it back toward the unprofiled image.
+values blend it back toward the unprofiled image. A look loaded at
+partial strength (from a settings file or a preset) keeps that
+strength: the row shows it and ``_params`` hands it back, so opening
+and saving never turns the look up to full strength (issue #202). Any
+look the user picks starts at full strength, also when it replaces a
+partial-strength look (River's option B, 2026-12-21). Undo brings the
+loaded look back at its own strength.
 """
 
 import gi

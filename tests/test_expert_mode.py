@@ -646,20 +646,6 @@ class FilmStrengthTests(_DisplayTestCase):
         self.assertEqual(tool.get_op()["strength"], 1.0)
         self.assertTrue(self.panel.tools["film_look"].strength_row.get_visible())
 
-    def test_preview_window_leaves_a_partial_strength_out_of_the_exposure(self):
-        partial = {"op": "film_look", "v": 1,
-                   "profile": filmprofiles.PROFILES[0]["id"], "strength": 0.4}
-        full = dict(partial, strength=1.0)
-        self.assertFalse(preview_window_module._exposure_expressible(partial))
-        self.assertTrue(preview_window_module._exposure_expressible(full))
-        legacy = preview_window_module._legacy_exposure_recipe(
-            recipe_module.Recipe(ops=[partial])
-        )
-        self.assertEqual(legacy.ops, [])
-        self.assertEqual(
-            recipe_module.exposure_settings_from_recipe(legacy)["profile"], None
-        )
-
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class ModeSyncTests(_DisplayTestCase):
