@@ -81,7 +81,23 @@ NO_PANEL_TOOL = {
 #: kinds may appear, each with the control that edits it.
 NOT_NUMERIC = {
     ("film_look", "profile"): "choice: picked in the Film profile dropdown",
+    ("color_balance", "preserve_luminosity"): "bool: the Preserve luminosity switch",
 }
+
+#: Ops whose identity ignores some params: Selective colour's ``width``
+#: and custom-range centres change nothing until a range has a hue,
+#: saturation or lightness, so the op is off and an edit to them alone
+#: puts no op in the recipe (issue #83). The numeric-entry and reset tests
+#: start these ops from the params below (an active range) instead of
+#: the schema defaults. Reviewed list (merge of main into #166).
+ACTIVE_START = {
+    "selective_color": {"red_hue": 10.0},
+}
+
+
+def start_params(op_id):
+    """The params the numeric-entry and reset tests load ``op_id`` with."""
+    return ops.get(op_id).validate(dict(ACTIVE_START.get(op_id, {})))
 
 #: The kinds that may be listed in NOT_NUMERIC.
 NOT_NUMERIC_KINDS = ("choice", "bool", "points")
@@ -106,7 +122,7 @@ def _numeric_types():
 
 
 def full_recipe():
-    """Every tool on: the six legacy ops plus a curve."""
+    """Every tool on: the six legacy ops, a curve and the colour tools."""
     built = recipe_module.exposure_to_recipe(
         {
             "levels": (10, 2.0, 200),
@@ -126,8 +142,13 @@ def full_recipe():
         "g": [[0, 0], [255, 255]],
         "b": [[0, 0], [255, 255]],
     }
+    colour = [
+        {"op": "color_balance", "v": 1, "shadows": [10.0, 0.0, -10.0]},
+        {"op": "saturation", "v": 1, "saturation": 0.25, "vibrance": 0.5},
+        {"op": "selective_color", "v": 1, "red_hue": 10.0},
+    ]
     ops_list = sorted(
-        [*built.ops, ops.validate_op(curve)],
+        [*built.ops, ops.validate_op(curve), *(ops.validate_op(op) for op in colour)],
         key=lambda op: ops.CANONICAL_ORDER.index(op["op"]),
     )
     return recipe_module.Recipe(ops=ops_list)
@@ -244,7 +265,7 @@ class ExpertModeRegistryTests(_DisplayTestCase):
                     continue   # points: the curve tests drive In / Out
                 for index, widget in enumerate(widgets):
                     with self.subTest(op=op_id, param=name, control=index):
-                        tool.load_params(module.validate({}))
+                        tool.load_params(start_params(op_id))
                         target = param.lo + (param.hi - param.lo) / 4.0
                         if param.kind == "int":
                             target = round(target)
@@ -438,10 +459,9 @@ class ResetTests(_DisplayTestCase):
             for widget in tool.control_reset_buttons
         }
         for op_id, tool in self.panel.tools.items():
-            module = ops.get(op_id)
             for widget, button in tool.control_reset_buttons.items():
                 with self.subTest(op=op_id, control=widget.get_title()):
-                    tool.load_params(module.validate({}))
+                    tool.load_params(start_params(op_id))
                     adjustment = widget.get_adjustment()
                     other = (
                         adjustment.get_lower()

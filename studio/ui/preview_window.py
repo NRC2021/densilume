@@ -76,7 +76,7 @@ from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, reci
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
-from ..adapters import get_all_adapters
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..export import (
     batch_base_name,
@@ -86,6 +86,7 @@ from ..export import (
 )
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
+from .plain_text import plain_row
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
     MM_PER_INCH,
@@ -990,7 +991,7 @@ class PreviewWindow(Adw.Window):
         sidebar.append(self._adjust_panel)
 
         # --- saved settings (issue #74) ---------------------------------
-        self._recipe_row = Adw.ActionRow(title="Saved settings")
+        self._recipe_row = plain_row(title="Saved settings")
         self._recipe_row.set_subtitle("Scan this exposure to save its settings")
         self._save_recipe_button = Gtk.Button(label="Save Settings to Capture")
         self._save_recipe_button.set_valign(Gtk.Align.CENTER)
@@ -1101,8 +1102,8 @@ class PreviewWindow(Adw.Window):
         self._engine_dropdown.set_tooltip_text(
             "Engine for Scan & Archive: \"None\" archives the scans as "
             "captured; a chosen converter runs on each finished scan "
-            "(results in converted/) and its positive is archived "
-            "alongside the scan"
+            "(results in converted/, one folder per scan) and its positive "
+            "is archived alongside the scan"
         )
         _set_accessible_label(
             self._engine_dropdown, "Convert engine for Scan and Archive"
@@ -2242,17 +2243,32 @@ class PreviewWindow(Adw.Window):
         contrast = int(exposure.get("contrast") or 0)
         snapshot = dict(exposure)
 
-        self._test_running = True
-        self._set_session_ui(True)
-        self.set_status(
-            f"Test-scanning Exposure {self._canvas.get_selected_index() + 1}…"
-        )
-        self._toast("Test scan started")
-        threading.Thread(
-            target=self._test_scan_worker,
-            args=(snapshot, mm, brightness, contrast, config),
-            daemon=True,
-        ).start()
+        # One scanner user at a time (issue #183): Test Scan holds
+        # ``jobs.SCANNER_LOCK`` like every other scan, so it never runs
+        # alongside a Queue Scan Jobs run (which ``is_busy()`` cannot
+        # see). Its worker releases the lock when the scan ends, however
+        # it ends.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self.set_status(jobs.SCANNER_BUSY_ERROR)
+            return
+        try:
+            self._test_running = True
+            self._set_session_ui(True)
+            self.set_status(
+                f"Test-scanning Exposure "
+                f"{self._canvas.get_selected_index() + 1}…"
+            )
+            self._toast("Test scan started")
+            threading.Thread(
+                target=self._test_scan_worker,
+                args=(snapshot, mm, brightness, contrast, config),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            # The worker never started, so nothing else would free the
+            # scanner: release it here and leave the window usable.
+            jobs.SCANNER_LOCK.release()
+            self._test_scan_failed(str(exc) or type(exc).__name__)
 
     def _test_scan_worker(self, exposure, mm, brightness, contrast, config):
         try:
@@ -2275,12 +2291,17 @@ class PreviewWindow(Adw.Window):
                 adjusted.save(result_path, format="TIFF")
             else:
                 result_path = capture
-            GLib.idle_add(
+            done = (
                 self._test_scan_done,
                 str(result_path), steps, brightness, contrast,
             )
         except Exception as exc:
-            GLib.idle_add(self._test_scan_failed, str(exc))
+            done = (self._test_scan_failed, str(exc))
+        finally:
+            jobs.SCANNER_LOCK.release()  # taken by _on_test_scan (issue #183)
+        # The window hears the test scan ended only once the scanner is
+        # free (issue #183).
+        GLib.idle_add(*done)
 
     def _test_scan_done(self, result_path, steps, brightness, contrast):
         self._test_running = False
@@ -2493,9 +2514,16 @@ class PreviewWindow(Adw.Window):
         # slip in mid-session. Taken before the first item and released
         # after the last one (the post step touches no scanner).
         acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
+                if acquired:
+                    # Never restart at 001 over files already there
+                    # (#193); in the worker, so a failure reaches the
+                    # session status instead of the click handler.
+                    self._seed_batch_counter(batch_name, out_dir)
+            next_index = 1
             for nn, (_index, exposure) in enumerate(selected, start=1):
                 if self._stop_requested:
                     stopped = True
@@ -2508,7 +2536,13 @@ class PreviewWindow(Adw.Window):
                             batch_name, self._reserve_batch_index(batch_name)
                         )
                     else:
-                        base = f"{stem}_exposure{nn:02d}"
+                        # Never assume 01 is free: an earlier session
+                        # into this folder may own it (issue #193).
+                        next_index = jobs._first_free_exposure_index(
+                            out_dir, stem, next_index
+                        )
+                        base = f"{stem}_exposure{next_index:02d}"
+                        next_index += 1
                     result = jobs._run_exposure(
                         exposure,
                         out_dir,
@@ -2547,6 +2581,13 @@ class PreviewWindow(Adw.Window):
                     output_nns.append(nn)
                     settings_used.append(result["summary"])
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2559,14 +2600,11 @@ class PreviewWindow(Adw.Window):
                     "multisample": multisample_reports,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                 },
             )
             return
-        finally:
-            if acquired:
-                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): convert (optional) + archive
         # each finished scan. Failures never lose the scans — they are
@@ -2623,6 +2661,13 @@ class PreviewWindow(Adw.Window):
         with nothing scanned; once the capture exists every crop is
         produced from it (crops are free) and the status says the
         capture completed and was split into N files.
+
+        The scanner is a SESSION lock here too (issues #103 and #183):
+        the worker holds ``jobs.SCANNER_LOCK`` exactly as
+        :meth:`_exposure_worker` does, so a Queue Scan Jobs run cannot
+        scan alongside the capture. A session that finds it held scans
+        NOTHING and every ticked exposure reports
+        ``jobs.SCANNER_BUSY_ERROR``.
         """
         outputs = []
         output_nns = []
@@ -2637,10 +2682,20 @@ class PreviewWindow(Adw.Window):
             "split_stopped_during_capture": False,
         }
 
+        # Session lock (issue #183): taken before the capture, released
+        # once the crops are made (the post step touches no scanner).
+        acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if self._stop_requested:
                 # Stop before the capture starts: nothing is scanned.
                 stopped = True
+            elif not acquired:
+                # Another scan holds the scanner: scan NOTHING, and
+                # report the same honest busy error for every exposure.
+                errors.extend(
+                    (nn, jobs.SCANNER_BUSY_ERROR) for nn in range(1, total + 1)
+                )
             else:
                 if batch_name:
                     Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2663,12 +2718,22 @@ class PreviewWindow(Adw.Window):
                 else:
                     # The kept capture carries the naming base
                     # reserved for the FIRST exposure of the session.
+                    # Never an earlier session's name (issue #193): the
+                    # first free number, then onward from there.
+                    next_index = 1
                     if batch_name:
+                        # Never restart at 001 over files already there
+                        # (#193); a failure lands in the session status.
+                        self._seed_batch_counter(batch_name, out_dir)
                         first_base = batch_base_name(
                             batch_name, self._reserve_batch_index(batch_name)
                         )
                     else:
-                        first_base = f"{stem}_exposure01"
+                        next_index = jobs._first_free_exposure_index(
+                            out_dir, stem, 1
+                        )
+                        first_base = f"{stem}_exposure{next_index:02d}"
+                        next_index += 1
                     split_path = os.path.join(
                         out_dir, f"{first_base}_splitsource.tiff"
                     )
@@ -2698,18 +2763,21 @@ class PreviewWindow(Adw.Window):
                     for nn, ((_index, exposure), mm) in enumerate(
                         zip(selected, clamped), start=1
                     ):
-                        # The existing naming seam, exactly.
-                        if batch_name:
-                            base = (
-                                first_base
-                                if nn == 1
-                                else batch_base_name(
-                                    batch_name,
-                                    self._reserve_batch_index(batch_name),
-                                )
+                        # The existing naming seam; the first crop
+                        # takes the capture's base.
+                        if nn == 1:
+                            base = first_base
+                        elif batch_name:
+                            base = batch_base_name(
+                                batch_name,
+                                self._reserve_batch_index(batch_name),
                             )
                         else:
-                            base = f"{stem}_exposure{nn:02d}"
+                            next_index = jobs._first_free_exposure_index(
+                                out_dir, stem, next_index
+                            )
+                            base = f"{stem}_exposure{next_index:02d}"
+                            next_index += 1
                         final_path = os.path.join(out_dir, f"{base}.tiff")
                         if depth_id != "8":
                             target_path = os.path.join(
@@ -2796,6 +2864,13 @@ class PreviewWindow(Adw.Window):
                         except Exception as exc:  # one failure never stops the rest
                             errors.append((nn, str(exc)))
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2807,7 +2882,7 @@ class PreviewWindow(Adw.Window):
                     "multipass_used": False,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                     **split_info,
                 },
@@ -2838,12 +2913,30 @@ class PreviewWindow(Adw.Window):
             },
         )
 
+    def _seed_batch_counter(self, batch, out_dir):
+        """Move ``batch``'s counter past what ``out_dir`` holds (#193).
+
+        Called once per session, in the worker thread inside its error
+        handling, before the first index is reserved: the counter jumps
+        to the highest ``<batch>_NNN`` already in the folder, exactly as
+        ``jobs.run_jobs`` seeds its own. A folder Scan Jobs filled (Scan
+        Jobs keeps its own count), or one left from before the settings
+        were reset, is never overwritten. The counter never moves
+        backwards.
+        """
+        jobs.seed_batch_counter(
+            self._settings if self._settings is not None else self._batch_counters,
+            batch,
+            out_dir,
+        )
+
     def _reserve_batch_index(self, batch) -> int:
         """One index per exposure for a named batch (issue #105).
 
         Persisted through the settings store so numbering continues
         across scans and app sessions; without settings it falls back
-        to the same single counter implementation in memory.
+        to the same single counter implementation in memory. The
+        session seeds it from the folder first (``_seed_batch_counter``).
         """
         if self._settings is not None:
             return self._settings.reserve_batch_index(batch)
@@ -2853,8 +2946,11 @@ class PreviewWindow(Adw.Window):
         """Scan & Archive post-step (issue #105) — worker thread only.
 
         Per finished scan: optionally convert with the engine chosen
-        in "Convert with:" (``run_with_recovery``; results into
-        ``converted/``), then ``export_scan`` into a fresh
+        in "Convert with:" (``run_with_recovery``; results into a fresh
+        ``converted/<engine>/`` folder per scan — ``<engine>``, then
+        ``<engine>-2``, … as Convert names them, issues #212 and #287 —
+        because some engines always write the same file name), then
+        ``export_scan`` into a fresh
         ``archive/<scan base>/`` folder — one archive folder per scan
         so repeated runs never overwrite each other (the Export pane's
         promise). With no engine (or a failed conversion) only the
@@ -2872,9 +2968,14 @@ class PreviewWindow(Adw.Window):
             adapter_results = {}
             if adapter is not None:
                 try:
-                    result = run_with_recovery(
-                        adapter, scan_path, converted_dir
-                    )
+                    # A fresh folder per scan (<engine>, <engine>-2, …):
+                    # minilab and Negative Vibes always write the same
+                    # file name, so a shared folder let the next scan
+                    # overwrite this one's positive (issue #287). Made
+                    # inside the try, so a folder that can't be created
+                    # is this scan's error and the session goes on.
+                    run_dir = new_output_dir(converted_dir, adapter.name)
+                    result = run_with_recovery(adapter, scan_path, run_dir)
                     adapter_results[adapter.name] = result
                     if result.exit_code == 0 and result.outputs:
                         positive = result.outputs[0]
