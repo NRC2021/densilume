@@ -812,10 +812,11 @@ class PreviewWindowTests(_SidecarWindowCase):
             Recipe(ops=[dict({"op": "invert", "v": 1}, **KNOWN)]), capture
         )
         window = self.make_window()
+        # Since #158 (PR #245) the window holds and applies every tool it
+        # shows, so the toast no longer names tools as not applied.
         self.assertEqual(
             self.apply(window, capture),
-            ["Settings loaded from neg.tiff — not applied in this window: "
-             "negative conversion"],
+            ["Settings loaded from neg.tiff"],
         )
 
 

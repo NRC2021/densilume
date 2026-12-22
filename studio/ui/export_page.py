@@ -514,7 +514,9 @@ class ExportPage(Gtk.Box):
         """Handle export completion.
 
         A raw-archive result (issue #112) reports the archive folder
-        and its manifest: there is no rendered positive to report.
+        and its manifest: there is no rendered positive to report. It
+        also names the capture it archived, which for a scan's
+        ``_adjusted`` or deep file is not the file shown (issue #195).
         """
         self._exporting = False
         self._progress_bar.set_visible(False)
@@ -527,10 +529,13 @@ class ExportPage(Gtk.Box):
                 done = result.get("archive_dir", "")
             else:
                 done = result.get("positive_path", "")
-            status = (
-                f"Export complete: {done}\n"
-                f"Manifest: {manifest}"
-            )
+            status = f"Export complete: {done}\n"
+            # The capture a raw archive holds can differ from the file
+            # shown here (issue #195): name the one actually archived.
+            capture = result.get("capture_path") if raw_archive else None
+            if capture:
+                status += f"Archived capture: {os.path.basename(capture)}\n"
+            status += f"Manifest: {manifest}"
             if self._profile_note:
                 status += f"\n{self._profile_note}"
             elif result.get("errors"):

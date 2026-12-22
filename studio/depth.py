@@ -289,6 +289,31 @@ def _ensure_parent(target: Path) -> None:
         os.makedirs(parent, exist_ok=True)
 
 
+#: TIFF tag numbers for the resolution (issue #283).
+_X_RESOLUTION = 282
+_Y_RESOLUTION = 283
+
+
+def recorded_dpi(path):
+    """The dpi a TIFF at ``path`` records, or None when it records none.
+
+    Issue #283: PIL reads a file without resolution tags as 1 dpi, so
+    ``info["dpi"]`` alone cannot tell "1 dpi" from "no resolution".
+    This checks the X/Y resolution tags first, and returns PIL's dpi
+    (centimetres converted to inches) only when they are there. Never
+    raises: an unreadable file is None too.
+    """
+    try:
+        with Image.open(str(path)) as im:
+            tags = getattr(im, "tag_v2", {})
+            if _X_RESOLUTION not in tags or _Y_RESOLUTION not in tags:
+                return None
+            dpi = im.info.get("dpi")
+    except (OSError, ValueError):
+        return None
+    return tuple(float(v) for v in dpi) if dpi else None
+
+
 def _copy_passthrough(source: Path, target: Path) -> None:
     """Byte-for-byte copy of the original — no conversion at all."""
     _ensure_parent(target)
