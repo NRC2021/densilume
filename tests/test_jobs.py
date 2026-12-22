@@ -719,6 +719,9 @@ class FakeWorker:
     def set_status(self, text):
         self.statuses.append(text)
 
+    def _seed_batch_counter(self, batch, out_dir):
+        """The worker seeds the counter from the folder first (#193)."""
+
     def _reserve_batch_index(self, batch):
         self._batch_index += 1
         return self._batch_index
