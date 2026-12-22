@@ -65,7 +65,10 @@ class ComparePage(Gtk.Box):
         The expected shape matches the Convert pane's results:
         ``{adapter_name: {"status", "outputs", "stats", ...}}``.
         The first available output is auto-selected so the Export
-        pane always has a default choice.
+        pane always has a default choice. A result set with no output
+        clears the selection and says so to the selection callback, so
+        Export never keeps offering an earlier conversion's positive
+        (issue #288).
         """
         self._results = results or {}
         self._results_token += 1
@@ -98,6 +101,7 @@ class ComparePage(Gtk.Box):
             self._summary_label.set_text("")
             self._selection_label.set_text("")
             self._stack.set_visible_child_name("empty")
+            self._notify_selection(None)
             return
 
         for adapter_name, output_path, stats in entries:
@@ -284,7 +288,10 @@ class ComparePage(Gtk.Box):
         """Store the selection and refresh the visual state of all cards."""
         self._selected_output = output_path
         self._update_selection_ui()
-        # Notify the window if a callback is registered
+        self._notify_selection(output_path)
+
+    def _notify_selection(self, output_path):
+        """Tell the window (and so Export) what is selected; None = nothing."""
         if hasattr(self, "selection_callback") and self.selection_callback:
             self.selection_callback(output_path)
 

@@ -13,8 +13,11 @@
 # scanning/conversion with whichever tools are present).
 #
 # Idempotent: safe to re-run over an existing installation. The old
-# installed copy is removed before the new one is copied, so files
-# deleted from the source tree never linger in the install.
+# installed studio/ copy is removed before the new one is copied, so files
+# deleted from the source tree never linger in the install. Only studio/
+# is replaced: everything else in ~/.local/share/densilume/ (the archive
+# of projects, rolls, ratings and tags, archive.db and its -wal/-shm
+# files, issue #114) is kept, as user settings are.
 #
 # Part of the Densilume project (GPL-3.0).
 
@@ -92,12 +95,14 @@ else
 fi
 
 # --- clean copy of studio/ (rsync-style: remove old, then copy) ------------
+# Only the studio/ package is replaced. $INSTALL_ROOT also holds the
+# user's archive (archive.db, #114), which an update must never delete.
 
 say ""
 say "Installing application files to $INSTALL_STUDIO ..."
-if [ -d "$INSTALL_ROOT" ]; then
-    say "  removing previous installation at $INSTALL_ROOT"
-    rm -rf "$INSTALL_ROOT"
+if [ -e "$INSTALL_STUDIO" ] || [ -L "$INSTALL_STUDIO" ]; then
+    say "  removing previous installation at $INSTALL_STUDIO"
+    rm -rf "$INSTALL_STUDIO"
 fi
 mkdir -p "$INSTALL_ROOT"
 cp -a "$SRC_STUDIO" "$INSTALL_STUDIO"

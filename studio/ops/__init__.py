@@ -18,7 +18,10 @@ issues; output settings are the recipe's ``output`` block, not an op.
 
 Version 1 of each op wraps the pre-recipe ``studio/adjust.py`` and
 ``studio/filmprofiles.py`` functions with no algorithm change; a golden
-test (``tests/test_exposure_golden.py``) pins the output bytes. The ops
+test (``tests/test_exposure_golden.py``) pins the output bytes. The one
+recorded exception is issue #209 (River's decision, 2026-12-14), which
+corrected the ``defect_repair``, ``grain`` and ``film_look`` v1 ops in
+place as a one-off; the rule otherwise stands. The ops
 call those functions through the module attribute at call time, so
 tests can patch ``studio.adjust.X`` as before. The ``retouch`` op
 (issue #96) has no pre-recipe function: it is a native op with a
@@ -37,6 +40,7 @@ from . import (
     neutral,
     retouch,
     saturation,
+    selective_color,
     sharpen,
 )
 
@@ -79,6 +83,7 @@ REGISTRY = {
         levels,
         curves,
         color_balance,
+        selective_color,
         saturation,
         grain,
         sharpen,
