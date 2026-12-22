@@ -1722,6 +1722,15 @@ missing. If the row reads `Original scan unknown`, the positive
 arrived without the file it came from: convert its scan again in the
 Convert pane, and the row changes to `Ready to export`.
 
+If the last conversion produced no output — every converter failed —
+Compare shows `The conversion produced no output files to compare.`
+and Export shows `No positive selected` (`Select an output in the
+Compare pane first`), even if an earlier conversion had a positive:
+Export never archives a positive from a conversion other than the
+last one. With `Raw archive` on, Export archives the scan that last
+conversion read. Fix the converter (see its message in the Convert
+pane) and convert again; the first result is then selected as usual.
+
 ### Resetting the app to defaults
 
 Close the app and delete the settings file:
