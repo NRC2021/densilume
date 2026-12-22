@@ -317,6 +317,30 @@ class AdjustmentSeamTests(_DisplayTestCase):
         self.assertEqual(set(exposure), keys_before)
         self.assertIn("retouch", [op["op"] for op in window._adjust_panel.get_recipe().ops])
 
+    def test_pasted_partial_film_look_lands_at_full_strength(self):
+        """#202: the Preview window still shows a pasted look at full strength.
+
+        The Film look tool now keeps a partial strength, but an exposure
+        can only hold a look at 1.0: a paste must not fail, and a later
+        slider move must not raise on the exposure write-back.
+        """
+        window = self.make_window()
+        exposure = window._canvas.exposures[0]
+        profile = filmprofiles.PROFILES[0]["id"]
+        pasted = recipe_module.Recipe(
+            ops=[{"op": "film_look", "v": 1, "profile": profile, "strength": 0.5}]
+        )
+        with mock.patch.object(window, "_request_live_preview"):
+            window._on_toolbar_set_recipe(pasted)
+            self.assertEqual(exposure["profile"], profile)
+            window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+        self.assertEqual(exposure["sharpen"], 2.5)
+        self.assertIn(
+            {"op": "film_look", "v": 1, "profile": profile, "strength": 1.0},
+            window._adjust_panel.get_recipe().ops,
+        )
+        self.assertEqual(pasted.ops[0]["strength"], 0.5)  # input untouched
+
     def test_a_real_curve_edit_keeps_the_other_cards_working(self):
         """Issue #78 on top of #141: the Curves card in the Preview window.
 
