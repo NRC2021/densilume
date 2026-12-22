@@ -501,6 +501,55 @@ by "no 8-bit posterisation":
 This changes a *test*, not the feature. Persistent worker, 16/48-bit
 output, the fallback and the honest labels are all unchanged.
 
+### 5.2 Decision P2: scans render the whole per-exposure recipe (2026-12-15, #158)
+
+The first round's plan deferred this as decision P2, but the decision
+was never written into the repository. Until #158, a Preview-window
+exposure was a dict holding only the six original settings (Smart
+Heal, white balance, film look, levels, grain, sharpen), so a scan
+applied only those six. The #141 seam kept the other tools out of the
+exposure dict, and its toasts said scans did not apply them. The
+Adjustments panel and the live preview could already show a curve or
+per-channel levels, so the scanned file did not match the preview.
+
+**Decision (closes P2).** A scan renders the exposure's whole recipe,
+from every scan path: Test Scan, Scan Selected Exposures (also when it
+scans once and splits into exposures), and Scan Jobs.
+
+- An exposure keeps what its six keys cannot hold in an `extra_ops`
+  list (`recipe.exposure_extra_ops`): every other op, and per-channel
+  levels as a `levels` op carrying only its R/G/B overrides.
+  `recipe.exposure_full_recipe` merges the six settings and `extra_ops`
+  back into one recipe in canonical order. The panel is rebuilt from
+  that recipe, so the tools survive a reselection, a box nudge or
+  resize, Load Settings from Capture and the end of a scan.
+  `ScanJob`'s deep copy carries `extra_ops` into queued jobs.
+- `jobs.apply_exposure_adjustments` is the one scan path. An exposure
+  with no `extra_ops` still renders one op at a time, so legacy-only
+  output stays byte-identical to the pre-recipe code
+  (`tests/test_exposure_golden.py`, untouched). An exposure with
+  `extra_ops` renders its whole recipe through `render.render`, so its
+  `_adjusted` file equals `render.render_file` of the recipe on the
+  capture. The sidecar records the whole recipe.
+- Load Settings from Capture brings in every tool the file holds except
+  `recipe_edit.NON_TRANSFERABLE_OPS` (retouch strokes; decision D4),
+  through `recipe_edit.merge_transferable_ops` (#165).
+- Save Settings to Capture keeps from the existing sidecar only the ops
+  the Adjustments panel has no tool for (`AdjustmentPanel.has_tool`:
+  retouch strokes). The #141 rule kept every op beyond the six, and
+  saved per-channel levels, because an exposure could not hold them.
+  Now that it does, a tool missing from the window was removed there on
+  purpose and stays removed.
+- Layouts still store box geometry only, so loading a layout resets
+  `extra_ops` along with the other per-exposure settings.
+
+**Why the plan and not an ADR.** This finishes what PAR-03/PAR-04 (#73,
+#74) already planned: the panel edits the exposure's recipe and the
+scan writes that recipe. It is inside ADR-0011's scope and adds no new
+capability, tool or dependency. Tools that land later (in-house
+inversion, #88; colour balance, #82; and so on) reach scans through
+`extra_ops` with no further scan-path change.
+
 ### M1: Tone and colour
 
 | ID | Item | Accept |
