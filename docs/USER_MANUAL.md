@@ -653,9 +653,7 @@ unaffected.
   and save the file, but any look you pick from the list, including a
   different one, starts at full strength. `Undo` brings the saved look
   back at its own strength. The Preview window applies a look at full strength only,
-  so a partial-strength look pasted there is shown at full strength,
-  and one read by `Load Settings from Capture…` loads at full strength
-  with a confirmation that says so.
+  so a partial-strength look pasted there is shown at full strength.
 - `Colour balance` — three cards, `Colour balance — Shadows (dark
   areas)`, `Colour balance — Midtones (middle tones)` and `Colour
   balance — Highlights (bright areas)`, each with three sliders from
