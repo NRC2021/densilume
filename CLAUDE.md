@@ -127,6 +127,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (#112) |
+| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags. It indexes files and never writes one (#114) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
@@ -135,6 +136,8 @@ already running always finishes. Keep that "honest stop" wording.
 | `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (#96) |
 | `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (#103) |
 | `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (#103) |
+| `startup.py` | GTK-free startup checks behind the loading overlay: `StartupChecks` runs the scanner, converter and 48/64-bit output probes in parallel on worker threads, reports "started" then one "finished"/"failed" event each, never raises, 45 s deadline (#176) |
+| `ui/loading_overlay.py` | The startup `LoadingOverlay`: dark scrim over the panes, card with `Adw.Spinner` (`Gtk.Spinner` before libadwaita 1.6), heading and status lines; `StudioWindow` shows it until every startup check has reported (#176) |
 | `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (#104) |
 
 ### How adjustments work today (the main limitation for parity)
@@ -173,7 +176,9 @@ Several things don't exist yet:
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from
 `exposure_to_recipe()`, so they cannot drift apart. `tests/test_exposure_golden.py` pins their
 output bytes and steps against a frozen copy of the pre-recipe code: an op change that alters
-output needs a new op version, not an edit to a v1 op.
+output needs a new op version, not an edit to a v1 op. The one recorded exception is #209
+(River's decision, 2026-12-14), which corrected the `defect_repair`, `grain` and `film_look` v1
+ops in place as a one-off; the rule otherwise stands.
 
 ## Invariants (tests and review enforce these)
 
@@ -196,6 +201,10 @@ output needs a new op version, not an edit to a v1 op.
   return `None` or an error dict so the caller can fall back.
 - New persisted settings go into `settings.DEFAULTS`. New dependencies or tools get a
   license audit in `docs/LEGAL_COMPLIANCE.md` (the app is GPL-3.0).
+- **Shared tool behaviour lives in `ui/tools/_common.py`.** When two or more Adjustments
+  panel tools need the same behaviour, it goes on the `Tool` base class (or a helper) in
+  `studio/ui/tools/_common.py` and each tool calls it. Never copy it between tools (Luz,
+  PR #153 review; first case: `Tool._lock_rows`).
 - Don't use LaserSoft's trademarked tool names (NegaFix, SRDx, GANE, AACO, …) in UI or
   code. Name features for what they do.
 

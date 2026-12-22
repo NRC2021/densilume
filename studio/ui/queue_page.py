@@ -42,9 +42,10 @@ import threading
 from pathlib import Path
 
 from .. import edit_io, presets, recipe
-from ..adapters import get_all_adapters
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from .recovery_options import make_recovery_group
+from .plain_text import plain_row
 from .scan_jobs_view import ScanJobsView
 
 # --- the mode switcher (issue #103) --------------------------------------
@@ -267,6 +268,7 @@ class QueuePage(Gtk.Box):
         body.append(adapter_frame)
         self._adapter_frame = adapter_frame
         self._adapter_checks = {}
+        self._adapter_rows = {}  # name -> Adw.ActionRow (issue #176)
 
         # --- Recovery options (issue #2) ---
         self._recovery_group, self._get_recovery_options = make_recovery_group()
@@ -512,7 +514,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "tiff": tiff, "row": None}
         self._preset_queue.append(entry)
 
-        row = Adw.ActionRow(
+        row = plain_row(
             title=Path(path).name,
             subtitle=path if tiff else NOT_TIFF_TEXT,
         )
@@ -713,38 +715,62 @@ class QueuePage(Gtk.Box):
     # --- Convert body: today's behaviour, unchanged ----------------------
 
     def _populate_adapters(self):
-        """Create checkboxes for each available adapter."""
+        """Create one checkbox per converter, in the "checking…" state.
+
+        Availability is not asked here (issue #176): the window checks
+        every converter once per startup on a worker thread and calls
+        ``apply_adapter_availability``. Until then every checkbox is
+        unticked and insensitive.
+        """
         for adapter in get_all_adapters():
             name = adapter.name
-            available = adapter.is_available()
             self._adapters[name] = adapter
 
             check = Gtk.CheckButton()
-            check.set_active(available and name in ("negpy", "darktable"))
-            check.set_sensitive(available)
+            check.set_active(False)
+            check.set_sensitive(False)
             check.set_tooltip_text(adapter.description or name)
 
             row = Adw.ActionRow(
                 title=adapter.description or name,
-                subtitle=name + ("" if available else " (unavailable)"),
+                subtitle=f"{name} (checking…)",
             )
             row.set_activatable(False)
             check.set_valign(Gtk.Align.CENTER)
             row.add_prefix(check)
             self._adapter_frame.add(row)
             self._adapter_checks[name] = check
+            self._adapter_rows[name] = row
             check.connect("toggled", self._on_adapter_toggled)
 
-        # Restore checkbox states (issue #3), guarded against re-saving.
+    def get_adapters(self):
+        """This pane's converter adapters, in row order."""
+        return list(self._adapters.values())
+
+    def apply_adapter_availability(self, availability):
+        """Show which converters can run (issue #176). UI thread only.
+
+        ``availability`` maps adapter name → bool; a name it lacks
+        counts as unavailable. NegPy and darktable are ticked by
+        default when available, then the saved selection (issue #3) is
+        restored, guarded against re-saving.
+        """
         saved = self._settings.get("queue_adapters") if self._settings else None
-        if saved:
-            self._loading = True
-            try:
-                for name, check in self._adapter_checks.items():
-                    if name in saved:
-                        check.set_active(bool(saved[name]))
-            finally:
-                self._loading = False
+        self._loading = True
+        try:
+            for name, check in self._adapter_checks.items():
+                available = bool(availability.get(name, False))
+                self._adapter_rows[name].set_subtitle(
+                    name + ("" if available else " (unavailable)")
+                )
+                check.set_sensitive(available)
+                if saved and name in saved:
+                    check.set_active(bool(saved[name]))
+                else:
+                    check.set_active(available and name in ("negpy", "darktable"))
+        finally:
+            self._loading = False
+        self._update_run_state()
 
     def _on_adapter_toggled(self, check):
         """Persist the queue adapter selection and refresh the run state."""
@@ -802,7 +828,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "status": "pending", "result": None}
         self._queue.append(entry)
 
-        row = Adw.ActionRow(
+        row = plain_row(
             title=Path(path).name,
             subtitle=path,
         )
@@ -815,6 +841,9 @@ class QueuePage(Gtk.Box):
 
         self._file_list.append(row)
         self._list_stack.set_visible_child_name("list")
+        # Every caller — Add Files, Open With, a finished scan — leaves
+        # Run Queue in step with the list (issue #213).
+        self._update_run_state()
 
     def _on_clear(self, button):
         """Clear all files from the queue."""
@@ -877,6 +906,10 @@ class QueuePage(Gtk.Box):
 
         for entry in self._queue:
             entry["status"] = "running"
+            # Each run starts clean: the summary and the row detail
+            # describe this run only, never an earlier one (issue #213).
+            entry["result"] = {}
+            self._show_entry_failures(entry, [])
             GLib.idle_add(self._update_entry_icon, entry, "running")
 
         recovery_options = self._get_recovery_options()
@@ -897,10 +930,6 @@ class QueuePage(Gtk.Box):
                         stopped = True
                         break
                     adapter = self._adapters[adapter_name]
-                    out_dir = os.path.join(
-                        input_dir, f"{base_name}_converted", adapter_name
-                    )
-                    os.makedirs(out_dir, exist_ok=True)
 
                     GLib.idle_add(
                         self._set_progress_label,
@@ -909,6 +938,15 @@ class QueuePage(Gtk.Box):
                     )
 
                     try:
+                        # Inside the try: a folder that can't be written
+                        # is this file's error, and the queue carries on
+                        # (issue #213). A fresh folder per run (<adapter>,
+                        # <adapter>-2, …): converting a scan again never
+                        # overwrites the earlier results (issue #212).
+                        out_dir = new_output_dir(
+                            os.path.join(input_dir, f"{base_name}_converted"),
+                            adapter_name,
+                        )
                         result = run_with_recovery(
                             adapter, input_path, out_dir, recovery_options
                         )
@@ -930,22 +968,70 @@ class QueuePage(Gtk.Box):
 
                 if stopped:
                     break
-                entry["status"] = "done"
-                GLib.idle_add(self._update_entry_icon, entry, "done")
+                # Only a file where nothing passed gets the error icon;
+                # a partial pass keeps the check and its detail names
+                # the converters that failed (issue #213).
+                failed = [
+                    name
+                    for name, info in entry["result"].items()
+                    if info["status"] != "pass"
+                ]
+                status = "done" if len(failed) < len(entry["result"]) else "error"
+                entry["status"] = status
+                GLib.idle_add(self._update_entry_icon, entry, status)
+                GLib.idle_add(self._show_entry_failures, entry, failed)
 
             if stopped:
                 # Escape stopped the queue: conversions already in
                 # flight finished; the rest goes back to pending.
-                for entry in self._queue:
-                    if entry["status"] != "done":
-                        entry["status"] = "pending"
-                        GLib.idle_add(self._update_entry_icon, entry, "pending")
+                self._reset_unfinished_entries()
                 GLib.idle_add(self._queue_stopped, completed, total_jobs)
             else:
                 GLib.idle_add(self._queue_complete, total_files, selected)
 
-        thread = threading.Thread(target=process_queue, daemon=True)
+        def run_queue():
+            """Thread body: the pane ALWAYS leaves "running" (issue #213).
+
+            ``process_queue`` records each conversion's own failure; this
+            catches anything else, so the run ends with an honest
+            "Queue failed" summary instead of a pane stuck "running".
+            """
+            try:
+                process_queue()
+            except Exception as exc:  # belt and braces
+                self._reset_unfinished_entries()
+                GLib.idle_add(
+                    self._queue_complete,
+                    total_files,
+                    selected,
+                    f"{type(exc).__name__}: {exc}",
+                )
+
+        thread = threading.Thread(target=run_queue, daemon=True)
         thread.start()
+
+    def _reset_unfinished_entries(self):
+        """Worker thread: files the run never finished go back to pending."""
+        for entry in self._queue:
+            if entry["status"] == "running":
+                entry["status"] = "pending"
+                GLib.idle_add(self._update_entry_icon, entry, "pending")
+
+    def _show_entry_failures(self, entry, failed):
+        """A row's detail: its path, then the converters that failed.
+
+        Plain text, never markup: a path with ``&`` or ``<`` would
+        otherwise blank the row (issue #213, the same rule as #219's
+        ``plain_row``). Markup is switched off before the text is set.
+        """
+        row = entry.get("row")
+        if row is not None:
+            detail = entry["path"]
+            if failed:
+                detail += " — failed: " + ", ".join(failed)
+            row.set_use_markup(False)
+            row.set_subtitle(detail)
+        return GLib.SOURCE_REMOVE
 
     def _set_progress_label(self, text, fraction):
         """Update the progress label and bar (called from main thread)."""
@@ -966,11 +1052,20 @@ class QueuePage(Gtk.Box):
             entry["icon"].set_from_icon_name(icon_name)
         return GLib.SOURCE_REMOVE
 
-    def _queue_complete(self, total_files, adapters_used):
-        """Handle queue completion."""
+    def _queue_complete(self, total_files, adapters_used, run_error=None):
+        """Handle queue completion.
+
+        ``run_error`` is set when the worker itself broke (issue #213):
+        the summary then says so instead of claiming the queue completed.
+        """
         self._running = False
         self._progress_bar.set_visible(False)
-        self._run_button.set_sensitive(True)
+        self._update_run_state()
+
+        if run_error is not None:
+            self._progress_label.set_text(f"Queue failed — {run_error}")
+            _notify(self, "Queue failed")
+            return GLib.SOURCE_REMOVE
 
         # Count successes
         total_jobs = total_files * len(adapters_used)

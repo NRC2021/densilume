@@ -344,6 +344,19 @@ class SelectiveColorOpTests(unittest.TestCase):
         self.assertEqual(out.mode, "RGB")
         self.assertEqual(out.size, rgba.size)
 
+    def test_identity_converts_other_modes_to_rgb_like_an_active_render(self):
+        """At identity an RGBA input comes back as its RGB conversion,
+        the same mode as at a non-zero setting (the op contract #239 adds
+        to ``tests/test_ops.py``); the input is untouched."""
+        rgba = random_rgb().convert("RGBA")
+        before = rgba.tobytes()
+        out = sc.apply_pil(rgba, {})
+        self.assertIsNot(out, rgba)
+        self.assertEqual(out.mode, "RGB")
+        self.assertEqual(out.mode, sc.apply_pil(rgba, {"red_hue": 30}).mode)
+        self.assertEqual(out.tobytes(), rgba.convert("RGB").tobytes())
+        self.assertEqual(rgba.tobytes(), before)
+
     def test_value_error_names_the_parameter(self):
         cases = {
             "red_hue": [181, -181, True, "1", None, math.nan],

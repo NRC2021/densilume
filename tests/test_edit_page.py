@@ -31,6 +31,7 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 LEVELS_B = {"op": "levels", "v": 1, "black": 20, "mid": 2.0, "white": 200}
 GRAIN = {"op": "grain", "v": 1, "strength": 2}
+SHARPEN = {"op": "sharpen", "v": 1, "amount": 1.5}
 
 
 def make_scratch_dir() -> Path:
@@ -289,6 +290,108 @@ class EditPageTests(unittest.TestCase):
         # The pane follows the sidecars and keeps it undoable.
         self.assertEqual(self.page.get_current_recipe().ops, [LEVELS])
         self.assertTrue(self.page.undo())
+
+    def _assert_saved_as(self, source, ops):
+        """The sidecar holds ``ops`` and the _edited copy is a render of them."""
+        from PIL import Image
+
+        from studio.recipe import load_sidecar
+        from studio.render import render_file
+
+        self.assertEqual(load_sidecar(source)["recipe"].ops, ops)
+        self.assertEqual(self.page._docs[str(source)]["recipe"].ops, ops)
+        expected = self.tmp / f"{source.stem}_expected.tiff"
+        result = render_file(source, self.Recipe(ops=list(ops)), expected)
+        self.assertTrue(result.get("success"), result)
+        with Image.open(self.tmp / f"{source.stem}_edited.tiff") as saved, \
+                Image.open(expected) as wanted:
+            self.assertEqual(saved.size, wanted.size)
+            self.assertEqual(saved.tobytes(), wanted.tobytes())
+
+    def test_apply_preset_to_all_includes_the_unsaved_change(self):
+        """Issue #197: an unsaved Levels change + a Sharpen preset are saved.
+
+        The Levels edit is still pending (no debounce fire, nothing
+        saved); the saved settings and the _edited copy must hold Levels
+        AND Sharpen — what the pane shows afterwards.
+        """
+        from studio import presets
+
+        presets.save_preset(self.preset_dir, "Crisp", [SHARPEN])
+        self.page.open_files([str(self.src)])
+        self.page._panel.set_recipe(self._recipe(LEVELS))
+        # A user edit emits "changed", which arms the debounce.
+        self.page._on_panel_changed(self.page._panel)
+        results = self.page.apply_preset_to_all("Crisp", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self._assert_saved_as(self.src, [LEVELS, SHARPEN])
+        self.assertEqual(self.page.get_current_recipe().ops, [LEVELS, SHARPEN])
+
+    def test_apply_preset_to_all_includes_another_files_unsaved_change(self):
+        """Issue #197: a file not on screen keeps its unsaved change too."""
+        from studio import presets
+
+        presets.save_preset(self.preset_dir, "Crisp", [SHARPEN])
+        self.page.open_files([str(self.src), str(self.src2)])
+        self.page._panel.set_recipe(self._recipe(LEVELS))
+        self.page._on_edit_timer()  # a: committed to history, never saved
+        self.page._select_path(str(self.src2))
+        results = self.page.apply_preset_to_all("Crisp", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self._assert_saved_as(self.src, [LEVELS, SHARPEN])
+        self._assert_saved_as(self.src2, [SHARPEN])
+
+    def test_apply_preset_to_all_without_unsaved_changes_is_unchanged(self):
+        """Issue #197: no unsaved change — the saved settings plus the preset."""
+        from studio import presets
+        from studio.recipe import save_sidecar
+
+        presets.save_preset(self.preset_dir, "Crisp", [SHARPEN])
+        save_sidecar(self._recipe(GRAIN), self.src)
+        self.page.open_files([str(self.src)])
+        results = self.page.apply_preset_to_all("Crisp", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        self._assert_saved_as(self.src, [GRAIN, SHARPEN])
+
+    def test_apply_preset_to_all_keeps_each_files_own_strokes(self):
+        """Issue #165: a preset's strokes land nowhere; pane matches sidecar."""
+        from studio import presets
+        from studio.recipe import Recipe, load_sidecar, save_sidecar
+
+        own = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.9, 0.9]], "radius": 0.05, "hardness": 1.0}
+            ],
+        }
+        other = {
+            "op": "retouch",
+            "v": 1,
+            "strokes": [
+                {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
+            ],
+        }
+        # save_preset validates but does not filter: like a hand-written file.
+        presets.save_preset(self.preset_dir, "Hand", [other, LEVELS])
+        save_sidecar(Recipe(ops=[own, GRAIN]), self.src)
+        self.page.open_files([str(self.src), str(self.src2)])
+        results = self.page.apply_preset_to_all("Hand", run_sync=True)
+        self.assertTrue(all(item["ok"] for item in results), results)
+        expected = {
+            str(self.src): [own, LEVELS, GRAIN],
+            str(self.src2): [LEVELS],
+        }
+        for source in (self.src, self.src2):
+            with self.subTest(source=source.name):
+                self.assertEqual(
+                    load_sidecar(source)["recipe"].ops, expected[str(source)]
+                )
+                self.assertEqual(
+                    self.page._docs[str(source)]["recipe"].ops,
+                    expected[str(source)],
+                )
+                self.assertEqual(source.read_bytes(), self.bytes_before[source])
 
     def test_apply_preset_to_all_without_files(self):
         """No open files: no batch, and it says so."""
