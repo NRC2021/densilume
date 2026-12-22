@@ -48,6 +48,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import studio.edit_io as edit_io_module
+import studio.jobs as jobs
 import studio.ops as ops
 import studio.ops.adaptive_contrast as ac
 import studio.raw_archive as raw_archive
@@ -998,6 +999,51 @@ class EngineRecordTests(unittest.TestCase):
         self.assertEqual(result["engines"], {})
         with Image.open(self.tmp / "out.tiff") as out:
             self.assertNotIn("engines", out.tag_v2.get(270))
+
+    def _scanned_description(self, params):
+        """A scan's ``_adjusted`` file for an exposure whose extra op is
+        adaptive contrast with ``params``, written the way every scan
+        path writes it (``jobs.apply_exposure_adjustments`` then
+        ``jobs.write_adjusted_outputs``); returns its ImageDescription.
+        """
+        capture = self.tmp / "capture.tiff"
+        tone_fixture().save(capture, format="TIFF")
+        before = capture.read_bytes()
+        exposure = {
+            "levels": (0, 1.0, 255), "profile": None, "sharpen": 0.0,
+            "grain": 0, "heal": False, "heal_sensitivity": 50,
+            "wb_gains": None,
+            "extra_ops": [{"op": "adaptive_contrast", "v": 1, **params}],
+        }
+        with Image.open(capture) as image:
+            image.load()
+            adjusted, steps = jobs.apply_exposure_adjustments(image, exposure)
+            self.assertNotIn(ops.ENGINES_INFO_KEY, image.info)
+        self.assertEqual(steps, ["adaptive contrast"])
+        out = self.tmp / "capture_adjusted.tiff"
+        _sidecar, error = jobs.write_adjusted_outputs(
+            exposure, str(capture), adjusted, str(out), steps
+        )
+        self.assertIsNone(error)
+        self.assertEqual(capture.read_bytes(), before)
+        with Image.open(out) as written:
+            return written.tag_v2.get(270)
+
+    def test_a_scanned_adjusted_file_names_the_fallback_engine(self):
+        """Since #245 scans run this tool: a scan whose local contrast fell
+        back says so in its ``_adjusted`` file, as ``render_file`` does."""
+        with _failing_worker():
+            description = self._scanned_description(LOCAL)
+        self.assertTrue(description.startswith("Densilume Studio adjusted output"))
+        self.assertTrue(description.endswith("; engines adaptive_contrast=pil-usm"))
+
+    def test_a_scanned_adjusted_file_names_clahe_when_it_ran(self):
+        with _fake_worker("clahe"):
+            description = self._scanned_description(LOCAL)
+        self.assertTrue(description.endswith("; engines adaptive_contrast=cv2-clahe"))
+
+    def test_a_scanned_file_without_engines_keeps_its_description(self):
+        self.assertNotIn("engines", self._scanned_description(ACTIVE))
 
     def test_fingerprint_records_the_engine(self):
         src = self.tmp / "src.tiff"

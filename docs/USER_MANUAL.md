@@ -727,7 +727,8 @@ unaffected.
     pixels grey, so a black-and-white picture stays neutral. Before the
     first preview the note is a
     guess from whether the helper is installed; after each preview it
-    names the method that preview really used. A saved file records the
+    names the method that preview really used. A saved file — an Edit
+    pane save, or the `_adjusted` file a scan writes — records the
     method in its TIFF description (`engines
     adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
     records it in its fingerprint.
