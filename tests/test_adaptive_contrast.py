@@ -1218,6 +1218,17 @@ class AdaptiveContrastToolTests(_DisplayTestCase):
             ac.suggest_params(tone_fixture())["mask_size"],
         )
 
+    def test_a_quarter_mask_size_survives_another_edit(self):
+        """Luz's PR #154 approval: the recipe keeps the mask size that was
+        set. A loaded 5.25 used to save back as 5.2 after any other edit,
+        because the tool rounded it to one decimal."""
+        self.tool.set_params({"shadow_lift": 0.4, "mask_size": 5.25})
+        self.assertEqual(self.tool.get_op()["mask_size"], 5.25)
+        self.changes.clear()
+        self.tool.shadow_row.set_value(0.5)               # another edit
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.tool.get_op()["mask_size"], 5.25)
+
     def test_auto_is_disabled_without_a_source_image(self):
         self.assertFalse(self.tool.auto_button.get_sensitive())
         self.tool.set_source_image(tone_fixture())
