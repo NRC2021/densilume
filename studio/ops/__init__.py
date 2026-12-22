@@ -12,6 +12,11 @@ Every edit is an *op*: a module in this package that declares
 - optionally ``lut(params)``, per-channel float LUTs for later fusion
   (PAR-02).
 
+An op that picks an engine at render time (``adaptive_contrast``'s
+local contrast: venv CLAHE or the PIL fallback) calls
+:func:`record_engine`; a renderer wraps its work in
+:func:`recording_engines` to learn what ran (issue #85 review).
+
 Ops run in :data:`CANONICAL_ORDER` (plan ``docs/plans/silverfast-parity.md``
 §3.1, ADR-0011). Slots without a module yet are reserved for later
 issues; output settings are the recipe's ``output`` block, not an op.
@@ -27,7 +32,27 @@ custom ``validate`` (see ``studio/ops/retouch.py``).
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
-from . import curves, defect_repair, film_look, grain, levels, neutral, noise_reduction, retouch, sharpen
+from ._engines import (  # noqa: F401 (re-exported)
+    ENGINES_INFO_KEY,
+    describe_engines,
+    engine_notes,
+    record_engine,
+    recording_engines,
+)
+from . import (
+    adaptive_contrast,
+    color_balance,
+    curves,
+    defect_repair,
+    film_look,
+    grain,
+    levels,
+    neutral,
+    noise_reduction,
+    retouch,
+    saturation,
+    sharpen,
+)
 
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
@@ -57,7 +82,8 @@ CANONICAL_ORDER = (
     "densitometer",
 )
 
-#: Implemented ops by ID.
+#: Implemented ops by ID, in :data:`CANONICAL_ORDER` (colour balance
+#: after levels, saturation after the colour group, issue #82).
 REGISTRY = {
     module.ID: module
     for module in (
@@ -67,6 +93,9 @@ REGISTRY = {
         film_look,
         levels,
         curves,
+        color_balance,
+        saturation,
+        adaptive_contrast,
         grain,
         noise_reduction,
         sharpen,
