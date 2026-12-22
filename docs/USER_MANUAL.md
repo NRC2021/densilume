@@ -107,8 +107,14 @@ entirely user-local — **no sudo** — installing to
 `~/.local/share/densilume`, with a launcher at
 `~/.local/bin/densilume` and a `.desktop` entry so the
 app appears in your applications menu. Make sure `~/.local/bin` is on
-your `PATH` to use the launcher from a terminal. `./uninstall.sh`
-removes everything.
+your `PATH` to use the launcher from a terminal. Running `./install.sh`
+again updates the app: it replaces only the installed program files.
+`./uninstall.sh` removes the program files, the launcher, the menu entry
+and the icon. Both keep your settings (`~/.config/densilume`) and your
+archive of projects, rolls, ratings and tags (`archive.db` in
+`~/.local/share/densilume`); the uninstaller ends with "Note: your
+archive (projects, rolls, ratings and tags) was left in place at" and
+the folder. Delete those folders yourself for a full reset.
 
 ### Running from a repo checkout
 
@@ -277,6 +283,20 @@ success: `Scan complete: <path> (<size> MiB in <seconds>s)`, and the
 scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
+
+**A second scan never replaces the first.** Without a batch name, the
+first `Start Scan` after you choose a file under `Save to…` writes
+that file (the save dialog has already asked before replacing one
+that exists). Every later `Start Scan`, and any scan to a file that
+already exists without a fresh choice in the dialog, is saved under the
+next free name beside it: `densilume_scan_002.tiff`, then
+`densilume_scan_003.tiff`, and so on. At a deeper bit depth its 8-bit
+capture takes the same number (`densilume_scan_002_capture8.tiff`), so
+a deep file and its capture always come from the same scan. The
+completion status names the file actually written, and that file is
+the one handed to Convert. Nothing already on disk is overwritten.
+With a batch name, scans are numbered inside the batch folder instead
+(see [Named batches](#named-batches)).
 
 Inside Densilume, too, only one scan runs at a time. While another
 scan is running, `Start Scan` and `Preview` (and Ctrl+S / Ctrl+P)
@@ -500,10 +520,12 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` opens with the `Auto tone` rows, then holds the seven
-SOFTWARE adjustments — the `Levels` card, the `Curves` card, `Film
-profile`, `Sharpen`, `Grain reduction`, `Smart Heal` (with `Heal
-sensitivity`) and `White balance` — in the order listed below.
+`Adjustments` opens with the `Auto tone` rows, then holds the ten
+SOFTWARE adjustments — the `Levels` card, the `Curves` card,
+`Selective colour`, `Film profile`, the three `Colour balance` cards,
+`Saturation` and `Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal`
+(with `Heal sensitivity`) and `White balance` — in the order listed
+below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -513,10 +535,15 @@ an overlay inside that exposure's box. The `View:` toolbar buttons —
 adjustments, right half with them) — choose what the box shows, and
 the `\` key flips Before ↔ After (from Split it goes to Before).
 Adjustments still run at scan time in a fixed order — smart heal →
-white balance → film profile → levels → grain reduction → sharpen —
-each on a NEW image; with none set, no adjusted file is produced, and
-with adjustments set the scan writes them to a NEW
-`<stem>_exposureNN_adjusted.tiff` — originals are never modified. If
+white balance → film profile → levels → curves → grain reduction →
+sharpen — each on a NEW image; with none set, no adjusted file is
+produced, and with adjustments set the scan writes them to a NEW
+`<stem>_exposureNN_adjusted.tiff` — originals are never modified.
+Every tool the live preview shows is applied: `Test Scan`, `Scan
+Selected Exposures…` (also with `Scan once, split into exposures`) and
+the scan jobs queued with `Add to Scan Jobs` all apply the curve and
+the per-channel levels too, and each exposure keeps its own tools when
+you select another exposure, move or resize its box, or scan. If
 a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
@@ -579,9 +606,8 @@ unaffected.
   greyscale file in the Edit pane, `Auto` measures the grey values and
   sets the master levels only. The method is a plain statistical one —
   percentiles, an average and a gamma — not a content-aware or learned
-  model. In the Preview window the per-channel values and the curve it
-  writes follow the two limitations described below (they show in the
-  live preview, but scans apply the master levels only).
+  model. In the Preview window, scans apply the per-channel values and
+  the curve it writes, as they apply every tool the live preview shows.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not
@@ -604,8 +630,8 @@ unaffected.
   rows, to give that channel its own black point, mid gamma and white
   point; tick it again to make the channel follow the master values.
   Levels on one channel leave the other two channels exactly as they
-  were. Per-channel values are applied in the Edit pane; see the
-  limitation below for the Preview window. In the Edit pane, a
+  were. Per-channel values are applied in the Edit pane and by scans
+  from the Preview window alike. In the Edit pane, a
   greyscale file has one grey channel, so `Channel:` stays on `RGB`,
   the per-channel rows stay hidden, and the tooltip reads `This file
   has one grey channel, so only the master levels apply`.
@@ -626,11 +652,103 @@ unaffected.
   greyscale file has one grey channel, so `Channel` stays on `Master`
   and its tooltip reads `This file has one grey channel, so only the
   Master curve applies`.
+- `Selective colour` — change one range of colours and leave the
+  others alone. `Colour range` picks the range the rows below edit:
+  `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues`, `Magentas`, `Custom 1`
+  or `Custom 2`; choosing a range changes nothing by itself. For the
+  chosen range:
+  - `Hue shift` (`Degrees; positive turns red toward yellow`) turns the
+    range's colours around the colour wheel. Its range follows `Range
+    width`: about ±34 degrees at the default 60, from about ±6 at 10 to
+    about ±103 at 180 (0.9 × 2 × width ÷ π). That stops just short of
+    the point where neighbouring colours inside the range would cross
+    over each other and a smooth gradient would break into bands.
+    Narrowing `Range width` pulls any shift beyond the new limit back to
+    it; widening it again does not restore the old value. A shift saved
+    past the limit (for example pasted from an older recipe) is shown
+    and applied at the limit. Two ranges that overlap still add up:
+    pushed toward each other (say `Reds` toward yellow and `Yellows`
+    toward red) or stacked on the same colours, they can still make
+    colours meet between them. That comes from combining ranges and is
+    expected, not a fault.
+  - `Saturation` (`Percent; -100 turns the range grey`), −100 to 100:
+    −100 turns the range grey at its own brightness, +100 doubles its
+    colour (never pushing a channel past black or white).
+  - `Lightness` (`Percent; toward white or black`), −100 to 100.
+  - `Custom hue` (`Centre of the custom range, in degrees`), 0–359,
+    shows only for `Custom 1` and `Custom 2`: the hue the custom range
+    is centred on (0 red, 60 yellow, 120 green, 180 cyan, 240 blue,
+    300 magenta). They start at 30 (orange, for skin tones) and 210
+    (sky blue).
+
+  `Range width` (`Degrees each range reaches from its centre`), 10–180,
+  default 60, is shared by every range: a range's effect fades out
+  smoothly from its centre and stops completely at that many degrees
+  away. At 60, `Reds` fades out exactly where `Yellows` and `Magentas`
+  are centred, so it never touches blues, and neighbouring ranges blend
+  into each other without a seam. The effect also scales with how
+  colourful a pixel is: neutral greys, whites and blacks are never
+  changed, and nearly grey pixels change only a little.
+
+  `Show affected area` (`View only — saved files never carry it`)
+  shows the chosen range's reach on the live preview, as grey levels:
+  white where a pixel gets the range's full effect, black where it is
+  untouched. It is measured on the picture as it reaches this step,
+  after the adjustments that run before it (`Smart Heal`, `White
+  balance`, `Film profile`, `Levels` and `Curves`). It
+  only changes what the preview shows; saved files and scans never
+  carry it, and while it is on it replaces the `Show clipping` marks.
+  Like those marks it is drawn over the live preview, which appears
+  once any adjustment is set. In the Edit pane a greyscale file has no
+  colour to select, so the rows are greyed out and the `Colour range`
+  tooltip reads `This file has one grey channel, so there is no colour
+  to select`. The custom hue is set with `Custom hue`; this build has
+  no pick-from-image for it.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
-  after stocks, not measured manufacturer curves.
+  after stocks, not measured manufacturer curves. The row has no
+  strength control: a look saved at partial strength (in a settings
+  file or a preset) keeps that strength in the Edit pane when you open
+  and save the file, but any look you pick from the list, including a
+  different one, starts at full strength. `Undo` brings the saved look
+  back at its own strength. The Preview window applies a look at full strength only,
+  so a partial-strength look pasted there is shown at full strength.
+- `Colour balance` — three cards, `Colour balance — Shadows (dark
+  areas)`, `Colour balance — Midtones (middle tones)` and `Colour
+  balance — Highlights (bright areas)`, each with three sliders from
+  −100 to 100: `Cyan–Red`, `Magenta–Green` and `Yellow–Blue` (each
+  slider's tooltip reads, for example, `Shadows Cyan–Red offset, -100
+  to 100 (0 = unchanged)`). A slider pushes its tonal range toward the
+  named colour; 0 leaves it alone. The ranges overlap smoothly by
+  brightness: a shadow shift is strongest in black and fades to nothing
+  at white, and a highlight shift the other way round, so correcting
+  the shadows never tints the brightest highlights. `Preserve
+  luminosity` (on by default; subtitle `Keep each range's brightness
+  while its colour shifts`, tooltip `Hold the picture's luminance while
+  the colour offsets apply`) keeps each pixel's brightness while its
+  colour moves, so pure black and pure white stay exactly as they are,
+  each slider keeps its own hue (a Cyan–Red push only reddens or cools,
+  it adds no magenta or green), and an equal push on all three sliders
+  of a range, which would only brighten or darken, changes nothing;
+  turn it off and a shift also lightens or darkens its range, and
+  tints black and white too.
+- `Saturation` (`-1 to 1 — negative mutes every colour, 0 is off`;
+  tooltip `Colour saturation, -1 to 1 (0 = unchanged)`) — scales every
+  colour's saturation: −1 makes the picture fully grey at the same
+  brightness (a deep blue sky becomes a dark grey, not white), +1
+  doubles the saturation where no channel would clip. `Vibrance` (`0 to 1 — boosts muted colours, saturated
+  ones stay`; tooltip `Vibrance boost, 0 to 1 (weight 1 − S per
+  pixel)`) boosts muted colours more than already-strong ones: a
+  pixel's boost is weighted by `1 − S`, where S is its saturation, so
+  a fully saturated colour gets none. Both keep each pixel's
+  brightness and hue, and neutral greys stay exactly grey.
+  On a greyscale file in the Edit pane, the colour-balance and
+  saturation controls are greyed out — a grey file has no colour for
+  them to change — and their tooltip reads `This file has one grey
+  channel, so colour balance has no effect` or `This file has one grey
+  channel, so saturation has no effect`.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
@@ -654,35 +772,16 @@ unaffected.
 - `White balance` — the gains stored by `Use as white balance`;
   `Reset` removes them.
 
-**Curves and scanning — a limitation of this build.** A curve takes
-effect in the Edit pane, where it is saved with the file's settings
-(see [Editing existing files](#editing-existing-files-the-edit-pane)).
-The Preview window shows the `Curves` card too, and a curve drawn there
-shows in the live preview, but an exposure cannot store a curve yet:
-`Test Scan` and `Scan Selected Exposures…` do not apply it, and it is
-cleared when you select another exposure. `Save Settings to Capture`
-does save it with the capture's settings, so it reaches the Edit pane,
-and its confirmation says `saved but not applied to scans from this
-window: curves`. The other `Adjustments` cards keep working normally
-while a curve is drawn. Until this is fixed, set curves in the Edit
-pane after scanning, or save them from the Preview window and finish in
-the Edit pane.
-
-**Per-channel levels and scanning — a limitation of this build.** An
-exposure stores one set of levels shared by R, G and B. Per-channel
-values set in the Preview window (`Red levels`, `Green levels`, `Blue
-levels`) show in the live preview, but `Test Scan` and `Scan Selected
-Exposures…` apply only the master `Black point`, `Mid gamma` and
-`White point`, and the per-channel values are cleared when you select
-another exposure. `Load Settings from Capture…` names them as
-`per-channel levels` in its `not applied in this window` list.
-`Save Settings to Capture` saves the per-channel values shown in the
-window (naming them in its `saved but not applied to scans from this
-window` list) and keeps per-channel values already saved beside the
-capture for any channel the window leaves on `Use master levels`
-(naming them in its `kept from the existing settings` list). Set
-per-channel levels in the Edit pane after scanning, or save them from
-the Preview window and finish in the Edit pane.
+**Curves and per-channel levels in scans.** A curve and per-channel
+levels (`Red levels`, `Green levels`, `Blue levels`) drawn in the
+Preview window belong to the selected exposure, like its other
+settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
+Jobs` apply them, and the scan's settings file beside the capture
+records them, so the `Edit` pane opens the scan with them. An exposure
+that uses only the other tools is scanned exactly as before. If you
+reset a curve or tick `Use master levels` again after scanning, `Save
+Settings to Capture` saves it reset: it never brings a tool back from
+the settings saved by the scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -758,11 +857,21 @@ in order: it scans every ticked exposure exactly like `Scan Selected
 Exposures…`; if `Convert with:` names a converter (anything but
 `None` — the list is the converter adapters the app knows) it then
 runs that converter on each finished scan, results into a
-`converted/` folder inside the batch folder; and it archives each
-scan — together with its converted positive when one exists — into
-its own `archive/<name>/` folder, with the usual checksum-verified
-copy and `export_manifest.json` (one folder per scan, so repeated
-runs never overwrite each other). Without a chosen engine the archive
+`converted/` folder inside the batch folder, where each scan gets its
+own converter folder named the way `Convert` names them:
+`converted/minilab/` for the first scan, then `converted/minilab-2/`,
+`converted/minilab-3/` and so on (later sessions into the same batch
+folder carry on numbering), so a converter that always writes the same
+file name — minilab's `minilab.tif`, Negative Vibes'
+`negative_vibes.<ext>` — never overwrites an earlier scan's positive;
+and it archives each scan — together with its own converted positive
+when one exists — into its own `archive/<name>/` folder, with the
+usual checksum-verified copy and `export_manifest.json` (one folder
+per scan, so repeated runs never overwrite each other). The `Convert
+with:` tooltip reads `Engine for Scan & Archive: "None" archives the
+scans as captured; a chosen converter runs on each finished scan
+(results in converted/, one folder per scan) and its positive is
+archived alongside the scan`. Without a chosen engine the archive
 holds the original scan only, and the manifest honestly records no
 positive (`"positive_path": null`) — no positive copy is fabricated.
 A converter or archive failure never loses the scans: they stay on
@@ -797,7 +906,12 @@ takes the exposure's name and the 8-bit capture is preserved as
 `<stem>_exposure01_capture8.tiff`. With a `Batch name` set, naming
 switches to the batch scheme (see [Named batches](#named-batches)):
 everything lands in the `<name>/` folder as `<name>_001.tiff`,
-`<name>_002.tiff`, … with the same suffixes on the same index. The
+`<name>_002.tiff`, … with the same suffixes on the same index. A
+scan never overwrites an earlier one: scanning the next strip into
+the same folder and name carries on from the first free number
+(`<stem>_exposure03.tiff`, … after `01` and `02`), and a named batch
+carries on after the highest `<name>_NNN` already in its folder,
+the same rule Scan Jobs follows. The
 completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, `multi-pass exposures were
@@ -848,18 +962,17 @@ The `Saved settings` row in the settings group holds the two buttons:
   that exposure has been scanned in this session; its subtitle reads
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
-  `Settings saved beside <name>`. When the settings already saved
-  beside that capture hold tools this window has no control for (for
-  example Retouch strokes painted in the `Edit` pane), those tools are
-  kept rather than overwritten, and the confirmation names them:
+  `Settings saved beside <name>`. The file holds what the
+  `Adjustments` panel shows, curves and per-channel levels included,
+  and the panel's version wins when both hold a tool. A tool this
+  window never showed for the exposure is never deleted: when the
+  settings already saved beside that capture hold one (for example a
+  curve, per-channel levels or Retouch strokes added in the `Edit`
+  pane after the scan), it is kept, and the confirmation names it:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
-  The file holds what the `Adjustments` panel shows, including tools
-  an exposure cannot store (for example a curve). Those reach the
-  `Edit` pane, but scans from this window do not apply them, and the
-  confirmation says so:
-  `— saved but not applied to scans from this window: <tools>`. Where
-  the panel and the saved settings hold the same tool, the panel's
-  version is saved. A failure toasts
+  A tool the window did show and that you reset or removed there (for
+  example a curve, or a channel set back to `Use master levels`) is
+  left out of the file, even when the saved settings held it. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
@@ -874,14 +987,13 @@ The `Saved settings` row in the settings group holds the two buttons:
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
-  exposure. `Settings loaded from <name>` confirms it. Saved settings
-  can hold tools this window has no control for (for example Retouch
-  strokes painted in the `Edit` pane). They are left out, and the
-  confirmation names them:
+  exposure. `Settings loaded from <name>` confirms it. Every tool in
+  them loads, curves and per-channel levels included, and scans of the
+  exposure apply them. Retouch strokes painted in the `Edit` pane
+  belong to the file they were painted on and never travel to another
+  one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. Until the scan path learns those
-  tools, a scanned `_adjusted` file applies only this window's own
-  six software settings. A capture with
+  The rest of the settings still load. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
@@ -1139,17 +1251,28 @@ untouched; the original scans are never modified.
 **Stop is honest.** `Stop` (tooltip `Stop after the exposure in
 progress (it finishes honestly)`; screen-reader label `Stop scan
 jobs`) — like `Escape` — lands between exposures: the exposure in
-progress finishes and its files are written. The progress line counts
-`{done} of {total} exposures scanned`, and the summary reports what
-happened: `Scan jobs finished — {ok} of {total} exposures scanned`
-(with `, {failed} failed` added when some failed), `Scan jobs stopped
-— {ok} of {total} exposures scanned` when you stopped it, or `Scan
-jobs failed — {error}`. One exposure's failure is recorded and the
-rest continue. When another scan already owns the scanner (including
-a `Start Scan` or `Preview` from the Scan pane, or a `Test Scan`,
-`Scan Selected Exposures…` or `Scan & Archive` from the preview
-window), nothing is scanned and the summary says `The scanner is busy
-with another scan` — one scanner, one session at a time.
+progress finishes and its files are written. With multi-pass, Stop
+lands between the passes of the exposure in progress: its second pass
+is not scanned, that exposure is not finished, and the pass already
+scanned stays on disk. The progress line counts `{done} of {total}
+exposures processed` (failed ones included), and the summary reports
+what happened: `Scan jobs finished — {ok} of {total} exposures
+scanned`, `Scan jobs stopped — {ok} of {total} exposures scanned`
+when your Stop left exposures unscanned, or `Scan jobs failed —
+{error}`. A Stop pressed during the last exposure lets the run finish,
+so it says `finished` — unless that exposure is multi-pass, when
+the Stop lands between its passes and the summary says `stopped`.
+Either summary adds `, {failed} failed — {job}, exposure {n}:
+{error}` when some failed, naming the first failure. One exposure's
+failure is recorded and the rest continue. A job whose output folder
+cannot be created, read or written (its drive was unplugged, or the
+folder or its parent is read-only) counts each of its exposures as
+failed without scanning them, and the run carries on with the next
+job. When another scan already owns the scanner (including a `Start
+Scan` or `Preview` from the Scan pane, or a `Test Scan`, `Scan
+Selected Exposures…` or `Scan & Archive` from the preview window),
+nothing is scanned and the summary says `The scanner is busy with
+another scan` — one scanner, one session at a time.
 
 ## Understanding the Compare pane stats
 
@@ -1209,6 +1332,19 @@ Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings.
 
+A file opens looking exactly as it does on disk. The pane loads only
+the settings saved for that file itself (its own
+`<name>.tiff.densilume.json`, recording that file's name, or that
+file's exact contents when a capture was renamed together with its
+settings file), never the
+settings of the capture it was made from, which are already part of
+its pixels (GitHub #194). So a scan's `_adjusted` file, the deep file
+of a 16-bit scan, and a raw-archive render saved in
+`<archive>_renders/` open with default settings. To change a scan's
+settings, open its capture (`<name>.tiff`, or `<name>_capture8.tiff`
+for a deep scan) instead. The Convert pane's `Saved settings` row
+still shows the capture's settings for an `_adjusted` or deep file.
+
 A 16-bit greyscale TIFF, such as the app's own `16-bit grayscale`
 output, opens with its real tones: its values are scaled down to the
 8-bit range every edit works in (65535 becomes 255), so an upconverted
@@ -1220,8 +1356,9 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Sharpen`, `Grain reduction`, `Smart Heal`
-and `White balance` — and every one of them, curves included, is
+`Curves`, `Film profile`, `Colour balance`, `Saturation` and
+`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` and `White
+balance` — and every one of them, curves and colour included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
@@ -1255,7 +1392,10 @@ the 8-bit file was written instead.
 `Ctrl+Shift+Z` redoes it. The two toolbar buttons do the same and
 carry the tooltips `Undo (Ctrl+Z)` / `Redo (Ctrl+Shift+Z)`. Each open
 file has its own history of the last 100 settings states, and an undo
-restores a state exactly — the preview re-renders from it. The three
+restores a state exactly — the preview re-renders from it. Opening a
+file, switching files and `Save Edited Copy` are not settings changes:
+they never add an undo step, and saving an unchanged file keeps every
+setting exactly as it was opened. The three
 keys this pane adds to the `F1` shortcut list are
 `Ctrl+8 — Switch to the Edit pane`,
 `Ctrl+Z — Undo the last settings change in the Edit pane` and
@@ -1470,10 +1610,12 @@ per-export choice, not a setting: it is not remembered between
 exports. With the switch on no rendered positive is needed —
 `Export Archive` enables once the original scan and a destination are
 known — and the completion status reports the archive folder where
-the positive path usually appears:
+the positive path usually appears, and names the capture it archived
+(see below for why that can be a different file from the one shown):
 
 ```
 Export complete: {archive_dir}
+Archived capture: {capture}
 Manifest: {manifest_path}
 ```
 
@@ -1490,6 +1632,31 @@ densilume_<timestamp>/
 └── export_manifest.json     # mode "raw-archive"
 ```
 
+After a Preview-window scan, the file passed on to Export is the
+`<name>_adjusted.tiff` copy (or, after a 16/48/64-bit scan, the
+upconverted `<name>.tiff`), not the capture. The raw archive finds
+the capture through the settings saved beside it and archives that
+instead — `<name>.tiff`, or `<name>_capture8.tiff` after a deep scan
+— so the settings are applied once, to the capture:
+
+- For `<name>_adjusted.tiff`, the capture's settings come first, even
+  when the `_adjusted` copy has settings of its own from a save in
+  the Edit pane.
+- `<name>.tiff` leads to `<name>_capture8.tiff` only when the file
+  really is 16/48/64-bit. An 8-bit `<name>.tiff` is a capture itself:
+  it is archived with its own settings or none, never with the
+  settings of a `_capture8` file an earlier deep scan of the same name
+  left behind.
+- A deep scan made with **no** adjustments saves no settings, so
+  nothing leads back to its capture: the raw archive then holds the
+  upconverted `<name>.tiff` itself. To archive the 8-bit capture,
+  export `<name>_capture8.tiff` instead.
+
+If those settings are there but their capture is not, the export
+fails with `Cannot archive {file}: its settings belong to the capture
+{capture}, which is missing.` and writes nothing. Any other file with
+no saved settings is archived as it is.
+
 The manifest records the usual archive fields and adds three of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
 archived file (the manifest cannot hash itself); and
@@ -1503,8 +1670,11 @@ folder that already holds an archive, before anything is copied, and
 the originals are never modified. When you re-edit an archive and
 save, the render goes **beside** the archive — a sibling
 `<archive>_renders/` folder — as `<name>_edited.tiff` (then
-`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus that
-render's own `.densilume.json` sidecar. The archived capture is never
+`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus a
+`.densilume.json` sidecar beside it that records the archived capture
+and the settings the render was made from. Those settings are already
+part of the render, so opening the render in Edit shows it as it is,
+with default settings. The archived capture is never
 touched: a re-edit never writes a byte inside the archive. A save
 reports like any Edit-pane save with
 `Saved {render_name} and its settings`, and anything that goes wrong
@@ -1684,6 +1854,15 @@ Compare selects first, so a destination is usually all that is
 missing. If the row reads `Original scan unknown`, the positive
 arrived without the file it came from: convert its scan again in the
 Convert pane, and the row changes to `Ready to export`.
+
+If the last conversion produced no output — every converter failed —
+Compare shows `The conversion produced no output files to compare.`
+and Export shows `No positive selected` (`Select an output in the
+Compare pane first`), even if an earlier conversion had a positive:
+Export never archives a positive from a conversion other than the
+last one. With `Raw archive` on, Export archives the scan that last
+conversion read. Fix the converter (see its message in the Convert
+pane) and convert again; the first result is then selected as usual.
 
 ### Resetting the app to defaults
 
