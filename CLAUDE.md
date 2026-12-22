@@ -127,6 +127,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (#112) |
+| `metadata.py` | Per-picture metadata (title, date taken, film stock, camera, …): the record beside a capture, `captured_at` (taken when the scan starts; a fresh record per scan) written by `acquire.scan_8bit`, or by `jobs`/the split worker on the merged file or each crop, and on export an XMP sidecar plus EXIF in the archived positive (only when no pixel changes; ASCII-only EXIF text). Never writes the original (#116) |
 | `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags. It indexes files and never writes one (#114) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |

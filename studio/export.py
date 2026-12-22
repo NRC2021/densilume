@@ -23,6 +23,7 @@ from typing import List, Optional
 
 from .adapters.base import image_stats, sha256_file
 from .icc import embed_icc_profile
+from . import metadata as metadata_module
 from . import recipe as recipes
 
 
@@ -266,6 +267,7 @@ def export_scan(
     adapter_results=None,
     options: Optional[dict] = None,
     icc_profile_bytes: Optional[bytes] = None,
+    metadata: Optional[dict] = None,
     *,
     recipe_sidecar=_FIND_SIDECAR,
 ) -> dict:
@@ -296,6 +298,16 @@ def export_scan(
             Embedded only when lossless (issue #205); otherwise the
             positive is copied byte-identical and the manifest's
             ``embed_skip_reason`` says why.
+        metadata: Optional dict of per-picture fields (title, date taken,
+            film stock, …; :data:`studio.metadata.FIELDS`) given at export
+            time. Without it, the metadata record beside the original
+            (``<scan>.densilume.meta.json``) is used. Issue #116: the
+            archive gets the record, an XMP sidecar beside each archived
+            image and EXIF in the archived positive when that changes no
+            pixel; the original copy stays byte-identical. The manifest's
+            ``metadata`` block records it, with the time the scan was made
+            (when it was recorded then). Nothing is written when there is
+            no metadata.
         recipe_sidecar: The sidecar to archive with the original, or
             ``None`` for none. Left out, it is looked up as
             :func:`studio.recipe.load_sidecar` does; the raw archive
@@ -427,6 +439,15 @@ def export_scan(
         else:
             icc_entry["embedded"] = False
 
+    # Metadata (issue #116): the record, XMP beside each archived image, and
+    # EXIF inside the archived positive. The original copy is never opened.
+    metadata_entry, metadata_errors = metadata_module.archive_metadata(
+        original, original_dest, positive_dest, out_dir, metadata
+    )
+    errors.extend(metadata_errors)
+    if ((metadata_entry or {}).get("embedded") or {}).get("embedded"):
+        positive_hash = sha256_file(str(positive_dest))  # the final bytes
+
     # Identify the adapter that produced the selected positive.
     records = _iter_adapter_results(adapter_results)
     producing = (
@@ -520,6 +541,7 @@ def export_scan(
         },
         "selected_positive": selected_positive_entry,
         "recipe": recipe_entry,
+        "metadata": metadata_entry,
         "other_adapters": others,
         "environment": _environment_info(),
     }

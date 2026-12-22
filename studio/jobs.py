@@ -42,7 +42,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import acquire, depth, hdr, layouts, ops, recipe, render
+from . import acquire, depth, hdr, layouts, metadata, ops, recipe, render
 from .export import (
     batch_base_name,
     reserve_batch_index,
@@ -313,6 +313,12 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
         else:
             target_path = final_path
 
+        # When this exposure's scan started (issue #116). A single-pass
+        # scan records it beside its own file in acquire.scan_8bit; a
+        # merged exposure gets it on the merged file below.
+        merged = multisample is not None or multipass is not None
+        captured_at = metadata.now_utc() if merged else None
+
         if multisample is not None:
             # Noise reduction by averaging N identical
             # passes (issue #106): ONE scan_frames call
@@ -399,6 +405,14 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
                 result["error"] = f"merge failed: {merge.get('error')}"
                 return result
             result["multipass"] = True
+
+        if merged:
+            # The merged file is the exposure's capture: it carries the
+            # scan time, and the pass files keep no orphan records.
+            for pass_path in scanned:
+                if os.path.abspath(pass_path) != os.path.abspath(target_path):
+                    metadata.discard_record(pass_path)
+            metadata.record_capture_time(target_path, captured_at)
 
         # Software adjustments (issue #55) — NEW file, the
         # capture is never modified.
