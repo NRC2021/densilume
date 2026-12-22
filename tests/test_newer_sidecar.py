@@ -281,6 +281,54 @@ class EditPaneWordingTests(unittest.TestCase):
             "Saved settings for scan.tiff could not be read — starting from defaults",
         )
 
+    def test_a_renamed_capture_with_a_newer_file_says_so(self):
+        """#159 meets #194: renamed together with its capture, saved by a newer version.
+
+        The sidecar's ``source`` names the old file and its ``sha256``
+        matches the renamed one. With known ops that opens with them (the
+        #194 renamed-capture check); with a newer op the file cannot be
+        read at all, so it is reported as saved by a newer version and the
+        renamed file starts from defaults with its own fresh source block.
+        """
+        renamed = self.tmp / "wedding_01.tiff"
+        shutil.copy2(self.src, renamed)
+        old_source = recipe_module.source_from_file(self.src)
+        current = sidecar_data([LEVELS], source=old_source)
+        newer = sidecar_data(UNKNOWN_OP["ops"], source=old_source)
+
+        _path, data = write_raw_sidecar(renamed, current)
+        opened, note = edit_io.open_for_edit(renamed)
+        self.assertIsNone(note)
+        self.assertEqual(opened.ops, [LEVELS])
+
+        sidecar, data = write_raw_sidecar(renamed, newer)
+        opened, note = edit_io.open_for_edit(renamed)
+        self.assertEqual(opened.ops, [])
+        self.assertEqual(Path(opened.source["path"]).name, "wedding_01.tiff")
+        self.assertEqual(
+            note,
+            "Saved settings for wedding_01.tiff were saved by a newer version "
+            "of Densilume — starting from defaults",
+        )
+        self.assertEqual(sidecar.read_bytes(), data)
+        self.assertEqual(renamed.read_bytes(), self.src_bytes)
+
+    def test_only_the_files_own_newer_sidecar_is_reported(self):
+        """#194's own-sidecar rule holds for newer files too.
+
+        An ``_adjusted`` file has its capture's settings baked in, so the
+        capture's sidecar is never read for it, even one saved by a newer
+        version: no note, an empty recipe. The capture itself says so.
+        """
+        sidecar, data = write_raw_sidecar(self.src, UNKNOWN_OP)
+        adjusted = make_tiff(self.tmp / "scan_adjusted.tiff")
+        opened, note = edit_io.open_for_edit(adjusted)
+        self.assertIsNone(note)
+        self.assertEqual(opened.ops, [])
+        _opened, capture_note = edit_io.open_for_edit(self.src)
+        self.assertIn("were saved by a newer version", capture_note)
+        self.assertEqual(sidecar.read_bytes(), data)
+
     def test_saving_over_a_newer_file_keeps_it_and_says_so(self):
         _path, data = write_raw_sidecar(self.src, UNKNOWN_OP)
         result = edit_io.save_edit(

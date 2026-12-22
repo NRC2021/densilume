@@ -98,10 +98,6 @@ class LevelsTool(Tool):
         self.clipping_toggle.connect("toggled", self._on_clipping_toggled)
         view_row.append(self.clipping_toggle)
         self.card.append(view_row)
-        #: Called with no arguments when a VIEW-only setting that the
-        #: page must redraw for changes (the clipping overlay). Set by
-        #: the AdjustmentPanel; never a recipe change.
-        self.on_view_changed = None
 
         levels_label = Gtk.Label(
             label="Levels — drag the black / mid / white markers"
@@ -210,8 +206,7 @@ class LevelsTool(Tool):
 
     def _on_clipping_toggled(self, _button):
         # A view setting, not a recipe change: never _emit().
-        if callable(self.on_view_changed):
-            self.on_view_changed()
+        self._emit_view_changed()
 
     # --- state I/O --------------------------------------------------------
 

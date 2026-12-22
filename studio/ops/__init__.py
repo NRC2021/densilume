@@ -18,7 +18,10 @@ issues; output settings are the recipe's ``output`` block, not an op.
 
 Version 1 of each op wraps the pre-recipe ``studio/adjust.py`` and
 ``studio/filmprofiles.py`` functions with no algorithm change; a golden
-test (``tests/test_exposure_golden.py``) pins the output bytes. The ops
+test (``tests/test_exposure_golden.py``) pins the output bytes. The one
+recorded exception is issue #209 (River's decision, 2026-12-14), which
+corrected the ``defect_repair``, ``grain`` and ``film_look`` v1 ops in
+place as a one-off; the rule otherwise stands. The ops
 call those functions through the module attribute at call time, so
 tests can patch ``studio.adjust.X`` as before. The ``retouch`` op
 (issue #96) has no pre-recipe function: it is a native op with a
@@ -27,7 +30,19 @@ custom ``validate`` (see ``studio/ops/retouch.py``).
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 
-from . import curves, defect_repair, film_look, grain, levels, neutral, retouch, sharpen
+from . import (
+    color_balance,
+    curves,
+    defect_repair,
+    film_look,
+    grain,
+    levels,
+    neutral,
+    retouch,
+    saturation,
+    selective_color,
+    sharpen,
+)
 
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
@@ -56,7 +71,8 @@ CANONICAL_ORDER = (
     "densitometer",
 )
 
-#: Implemented ops by ID.
+#: Implemented ops by ID, in :data:`CANONICAL_ORDER` (colour balance
+#: after levels, saturation after the colour group, issue #82).
 REGISTRY = {
     module.ID: module
     for module in (
@@ -66,6 +82,9 @@ REGISTRY = {
         film_look,
         levels,
         curves,
+        color_balance,
+        selective_color,
+        saturation,
         grain,
         sharpen,
     )
