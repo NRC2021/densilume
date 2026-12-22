@@ -194,6 +194,9 @@ class EditPageTests(unittest.TestCase):
         self.page.open_files([str(self.src)])
         initial = self.page.get_current_recipe().to_dict()
         self.page._panel.set_recipe(self._recipe(LEVELS))
+        # A user edit emits "changed", which arms the debounce (#202:
+        # with no edit pending, nothing is flushed).
+        self.page._on_panel_changed(self.page._panel)
         # No debounce fire: the edit is still pending.
         self.assertTrue(self.page.undo())
         self.assertEqual(self.page.get_current_recipe().to_dict(), initial)
@@ -402,6 +405,97 @@ class EditPageTests(unittest.TestCase):
         self.assertEqual(
             self.page._status_label.get_text(), "No file is open in the Edit pane"
         )
+
+    # --- issue #202: a partial-strength film look is kept --------------
+
+    def _open_with_partial_look(self):
+        """Open ``a.tiff`` whose sidecar holds a film look at strength 0.5."""
+        from studio import filmprofiles
+        from studio.recipe import save_sidecar
+
+        look = {
+            "op": "film_look",
+            "v": 1,
+            "profile": filmprofiles.PROFILES[0]["id"],
+            "strength": 0.5,
+        }
+        save_sidecar(self._recipe(look, GRAIN), self.src)
+        self.page.open_files([str(self.src)])
+        return look
+
+    def test_partial_film_look_saves_unchanged_without_an_edit(self):
+        """#202: Save Edited Copy with no change keeps strength 0.5.
+
+        The settings file holds 0.5, and the edited copy is the real
+        render of the 0.5 recipe, not of the full-strength look.
+        """
+        from PIL import Image
+
+        from studio import ops
+        from studio.recipe import load_sidecar
+
+        look = self._open_with_partial_look()
+        result = self.page.save_current(run_sync=True)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(load_sidecar(self.src)["recipe"].ops, [look, GRAIN])
+
+        with Image.open(self.src) as handle:
+            base = handle.convert("RGB")
+        with Image.open(result["render"]) as handle:
+            saved = handle.convert("RGB").tobytes()
+        full = dict(look, strength=1.0)
+        self.assertEqual(saved, ops.apply_ops(base, [look, GRAIN])[0].tobytes())
+        self.assertNotEqual(saved, ops.apply_ops(base, [full, GRAIN])[0].tobytes())
+
+    def test_partial_film_look_survives_another_edit(self):
+        """#202: moving another control leaves the look at strength 0.5."""
+        look = self._open_with_partial_look()
+        self.page._panel.tools["sharpen"].row.set_value(2.5)
+        self.page._on_edit_timer()
+        ops = self.page.get_current_recipe().ops
+        self.assertIn(look, ops)
+        self.assertIn({"op": "sharpen", "v": 1, "amount": 2.5}, ops)
+
+    def test_picking_another_look_is_full_strength_and_undo_restores(self):
+        """#202 option B: a picked look is at 1.0; Undo brings back 0.5."""
+        look = self._open_with_partial_look()
+        tool = self.page._panel.tools["film_look"]
+        tool.dropdown.set_selected(3)
+        self.page._on_edit_timer()
+        picked = [op for op in self.page.get_current_recipe().ops
+                  if op["op"] == "film_look"]
+        self.assertEqual(picked[0]["strength"], 1.0)
+        self.assertEqual(picked[0]["profile"], tool.profile_ids[3])
+        self.assertTrue(self.page.undo())
+        self.assertIn(look, self.page.get_current_recipe().ops)
+        self.assertEqual(tool.get_op(), look)
+
+    def test_open_switch_and_save_leave_nothing_to_undo(self):
+        """#202: opening, switching files and saving are not undoable edits."""
+        self._open_with_partial_look()
+        self.page.open_files([str(self.src2)])
+        self.page._select_path(str(self.src))
+        result = self.page.save_current(run_sync=True)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertFalse(self.page._undo_button.get_sensitive())
+        self.assertFalse(self.page.undo())
+
+    def test_flush_without_an_edit_never_pushes(self):
+        """#202: with no edit pending, a save keeps the opened recipe as is.
+
+        Even a panel that cannot show some value of the recipe must not
+        turn the save into an edit or an undo step.
+        """
+        from studio.recipe import load_sidecar
+
+        look = self._open_with_partial_look()
+        with mock.patch.object(
+            self.page._panel, "get_recipe", return_value=self._recipe(LEVELS)
+        ):
+            result = self.page.save_current(run_sync=True)
+        self.assertTrue(result["ok"], result["message"])
+        self.assertEqual(load_sidecar(self.src)["recipe"].ops, [look, GRAIN])
+        self.assertFalse(self.page.undo())
 
     def test_apply_unknown_preset_reports(self):
         """A missing preset fails in the status line, never a crash."""
