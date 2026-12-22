@@ -653,7 +653,9 @@ unaffected.
   and save the file, but any look you pick from the list, including a
   different one, starts at full strength. `Undo` brings the saved look
   back at its own strength. The Preview window applies a look at full strength only,
-  so a partial-strength look pasted there is shown at full strength.
+  so a partial-strength look pasted there is shown at full strength,
+  and one read by `Load Settings from Capture…` loads at full strength
+  with a confirmation that says so.
 - `Colour balance` — three cards, `Colour balance — Shadows (dark
   areas)`, `Colour balance — Midtones (middle tones)` and `Colour
   balance — Highlights (bright areas)`, each with three sliders from
@@ -932,7 +934,20 @@ The `Saved settings` row in the settings group holds the two buttons:
   belong to the file they were painted on and never travel to another
   one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. A capture with
+  The rest of the settings still load. This window applies a film
+  profile at full strength only, so a profile saved below full
+  strength (for example by a preset in the `Edit` pane) loads at full
+  strength, every other setting still loads, and the confirmation says
+  so, for example
+  `Settings loaded from <name> — film profile Portra 400 loaded at full strength (saved at 50%)`
+  (after the `not applied in this window` part when strokes were left
+  out too). The settings file itself is not changed: if you then
+  `Save Settings to Capture` beside that same capture without
+  choosing another film profile, the file keeps its own strength, and
+  the confirmation names it:
+  `Settings saved beside <name> — kept from the existing settings: film profile strength 50%`.
+  Choose another profile, `None`, or paste settings, and the save
+  writes the profile at full strength, as the window shows it. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
