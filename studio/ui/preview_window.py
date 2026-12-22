@@ -3214,7 +3214,8 @@ class PreviewWindow(Adw.Window):
         """Ask the running session to stop (Stop / Escape).
 
         Honest like the Convert page's Escape: the flag is consulted
-        between passes/exposures, so the scan in progress finishes.
+        between exposures, so the exposure in progress finishes — all
+        its passes included (issue #313).
         """
         self._stop_requested = True
         if self._session_running:
