@@ -136,6 +136,11 @@ class ScanPage(Gtk.Box):
         self._scanner_check_running = False  # a Refresh probe is running
         self._preview_running = False  # a preview scan thread is running
         self._scan_running = False  # a Start Scan thread is running
+        #: True from a save-dialog choice until the next Start Scan uses
+        #: it: the dialog already asked before replacing that file, so
+        #: that one scan may write it. Every other scan to an existing
+        #: file takes the next free name (issue #286).
+        self._output_confirmed = False
         self._preview_requested_mm = None  # preview_scan geometry, for reference
         self._pulse_source = None
         self._preview_window = None  # created once, reused (issue #55)
@@ -582,6 +587,7 @@ class ScanPage(Gtk.Box):
                 if path:
                     self._output_path_label.set_text(path)
                     self._output_path = path
+                    self._output_confirmed = True
                     if self._settings is not None:
                         self._settings.set("last_output_dir", str(Path(path).parent))
                     _notify(self, f"Scans will be saved as {Path(path).name}")
@@ -648,37 +654,46 @@ class ScanPage(Gtk.Box):
         depth_id = getattr(self, "_depth_id", "8")
         batch = sanitize_batch_name(self._batch_row.get_text())
 
-        if depth_id == "8":
-            # Exactly the legacy behavior: the scan writes straight
-            # to the user-chosen path, no conversion step.
-            capture_path = chosen
-        else:
-            # The 8-bit capture is preserved on disk under a
-            # _capture8 name; the deep file takes the chosen path.
-            chosen_path = Path(chosen)
-            capture_path = str(
-                chosen_path.parent / f"{chosen_path.stem}_capture8.tiff"
-            )
+        # The first scan after a save-dialog choice may write that file
+        # (the dialog asked); later scans never overwrite (issue #286).
+        reuse_chosen, self._output_confirmed = self._output_confirmed, False
 
         # Run in a background thread so the GUI doesn't freeze
         def do_scan():
-            scan_target = capture_path
-            final_target = chosen
             try:
                 if batch:
                     # Named batch (issue #105): outputs land in a
                     # <batch>/ folder as <batch>_NNN.tiff, one index
                     # per scan, reserved here in the worker at the
-                    # moment the output is written.
+                    # moment the output is written. The counter first
+                    # moves past what the folder already holds, so
+                    # files Scan Jobs wrote are never overwritten (#193).
+                    folder = Path(chosen).parent / batch
+                    jobs.seed_batch_counter(
+                        self._settings
+                        if self._settings is not None
+                        else self._batch_counters,
+                        batch,
+                        folder,
+                    )
                     index = self._reserve_batch_index(batch)
                     base = batch_base_name(batch, index)
-                    folder = Path(chosen).parent / batch
                     folder.mkdir(parents=True, exist_ok=True)
                     final_target = str(folder / f"{base}.tiff")
                     scan_target = (
                         final_target
                         if depth_id == "8"
                         else str(folder / f"{base}_capture8.tiff")
+                    )
+                else:
+                    # At depth 8 the scan writes the chosen file; deeper,
+                    # the 8-bit capture keeps a _capture8 name beside the
+                    # deep file. A file an earlier scan wrote is never
+                    # replaced: the scan takes the next free <stem>_NNN
+                    # name, picked here in the worker when the output is
+                    # written (issue #286).
+                    scan_target, final_target = jobs.free_scan_paths(
+                        chosen, depth_id, reuse_chosen
                     )
                 result = scan_8bit(
                     output_path=scan_target,
