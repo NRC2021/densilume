@@ -198,6 +198,23 @@ class ReduceGrainTests(unittest.TestCase):
         self.assertEqual(out.mode, img.mode)
         self.assertEqual(out.tobytes(), img.tobytes())
 
+    def test_strength_zero_returns_rgba_as_rgb_like_strength_one(self):
+        """Issue #209: strength 0 returns the same mode as strength 1.
+
+        An RGBA input used to come back RGBA at 0 and RGB at every
+        other strength. At 0 the pixels are the input's, alpha dropped.
+        """
+        img = flat_rgb((16, 16), (100, 150, 200)).convert("RGBA")
+        img.putpixel((3, 3), (10, 20, 30, 40))
+        before = img.tobytes()
+        out = adjust.reduce_grain(img, 0)
+        self.assertIsNot(out, img)
+        self.assertEqual(out.mode, adjust.reduce_grain(img, 1).mode)
+        self.assertEqual(out.mode, "RGB")
+        self.assertEqual(out.tobytes(), img.convert("RGB").tobytes())
+        self.assertEqual(img.mode, "RGBA")
+        self.assertEqual(img.tobytes(), before)
+
     def test_returns_new_image_and_input_untouched(self):
         img = self.noisy()
         before = img.tobytes()
@@ -306,6 +323,24 @@ class DetectDefectsTests(unittest.TestCase):
         boxes = adjust.detect_defects(self.speckled(), sensitivity=100)
         self.assertEqual(len(boxes), 3)
 
+    def test_sensitivity_zero_finds_nothing_on_white_speck_on_black(self):
+        """Issue #209: sensitivity 0 finds nothing, even at full contrast.
+
+        A pure-white speck on pure black (a hot pixel, a clipped film
+        border) used to beat the 255 threshold at sensitivity 0.
+        """
+        for mode in ("RGB", "L"):
+            with self.subTest(mode=mode):
+                img = flat_rgb((64, 48), (0, 0, 0)).convert(mode)
+                paint_speck(img, 20, 20, 2, 2, 255 if mode == "L" else (255, 255, 255))
+                self.assertEqual(adjust.detect_defects(img, sensitivity=0), [])
+                self.assertEqual(adjust._detect_defects_mask(img, 0), ([], None))
+                # Any other sensitivity still finds the speck.
+                self.assertEqual(
+                    adjust.detect_defects(img, sensitivity=1),
+                    [{"x": 20, "y": 20, "w": 2, "h": 2}],
+                )
+
     def test_default_reaches_low_contrast_film_band(self):
         # Issue #68: film dust measured at 32..63 contrast levels must
         # be found at the DEFAULT sensitivity; below the band stays quiet.
@@ -392,6 +427,22 @@ class SmartHealTests(unittest.TestCase):
         out = adjust.smart_heal(img)
         self.assertIsNot(out, img)
         self.assertEqual(out.tobytes(), img.tobytes())
+
+    def test_sensitivity_zero_leaves_white_speck_on_black_unchanged(self):
+        """Issue #209: smart heal at sensitivity 0 changes no pixel.
+
+        The pure-white speck on pure black used to be repaired to black.
+        """
+        for mode in ("RGB", "L"):
+            with self.subTest(mode=mode):
+                img = flat_rgb((64, 48), (0, 0, 0)).convert(mode)
+                paint_speck(img, 20, 20, 2, 2, 255 if mode == "L" else (255, 255, 255))
+                before = img.tobytes()
+                out = adjust.smart_heal(img, 0)
+                self.assertIsNot(out, img)
+                self.assertEqual(out.mode, mode)
+                self.assertEqual(out.tobytes(), before)
+                self.assertEqual(img.tobytes(), before)
 
     def test_heal_leaves_dense_texture_alone(self):
         img = texture_l()
