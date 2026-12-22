@@ -73,6 +73,11 @@ class Tool:
         self._loading = False
         #: Widgets the panel adds to its PreferencesGroup, in order.
         self.rows = []
+        #: Called with no arguments when a VIEW-only setting the page
+        #: must redraw for changes (the Levels card's clipping overlay,
+        #: issue #77; Selective colour's affected-area mask, issue #83).
+        #: Set by the AdjustmentPanel; never a recipe change.
+        self.on_view_changed = None
 
     def set_params(self, params):
         """Show ``params`` (normalised op params without "op"/"v"), or the
@@ -94,3 +99,29 @@ class Tool:
         """Call from widget handlers; silent while set_params is loading."""
         if not self._loading:
             self._on_changed()
+
+    def _emit_view_changed(self):
+        """Tell the page to redraw the live result: a view-only change.
+
+        Never touches the recipe, so ``on_changed`` is not called.
+        Silent while ``set_params`` is loading.
+        """
+        if not self._loading and callable(self.on_view_changed):
+            self.on_view_changed()
+
+    def _lock_rows(self, single_band, tooltip):
+        """Grey out every row on a one-channel grey file; never emits.
+
+        For a tool whose op cannot change a grey (``L``) image, so its
+        controls cannot do anything there. Each row's values are kept;
+        while locked its tooltip is ``tooltip`` (why), and unlocking
+        restores the tooltip it had before. Shared by the colour tools
+        (PR #153 review): behaviour two or more tools need lives here,
+        never copied between them.
+        """
+        single_band = bool(single_band)
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_sensitive(not single_band)
+            row.set_tooltip_text(tooltip if single_band else row._densilume_tooltip)

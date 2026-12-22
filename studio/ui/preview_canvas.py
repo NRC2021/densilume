@@ -674,6 +674,26 @@ class PreviewCanvas(Gtk.Widget):
     def get_dpi(self):
         return self._dpi
 
+    def clear_preview(self):
+        """Show no picture at all: drop the preview, overlay and boxes.
+
+        The Edit pane calls this while a newly selected file loads and
+        after one fails to load, so the canvas never shows another
+        file's picture (issue #203). The dpi is kept; the next
+        ``set_preview`` replaces it.
+        """
+        self.clear_overlay()
+        self._texture = None
+        self._preview_px_size = None
+        self._fit_pending = False
+        self.exposures = []
+        self._selected = None
+        self._band = None
+        self._grab = None
+        self._fire_exposures_changed()
+        self._fire_selection_changed()
+        self.queue_draw()
+
     # --- tool marks (issue #75) ------------------------------------------
 
     def set_marks(self, marks):
@@ -731,9 +751,12 @@ class PreviewCanvas(Gtk.Widget):
         ``multipass``, and the issue #55 software-adjustment keys
         ``levels`` (black, mid gamma, white), ``profile`` (film stock
         id or None), ``sharpen`` (amount), ``grain`` (strength),
-        ``heal`` (bool), ``heal_sensitivity`` (0..100) and
+        ``heal`` (bool), ``heal_sensitivity`` (0..100),
         ``wb_gains`` ((r, g, b) floats or None — seeded from
-        ``default_wb_gains`` for new exposures).
+        ``default_wb_gains`` for new exposures) and ``extra_ops``
+        (issue #158: the recipe ops those keys cannot hold, such as a
+        curve or per-channel levels — see
+        ``studio.recipe.exposure_extra_ops``; empty for a new exposure).
         """
         px = self._clamp_box(px_box)
         mm = px_to_mm_v2(px, self._dpi[0], self._dpi[1])
@@ -751,6 +774,7 @@ class PreviewCanvas(Gtk.Widget):
             "heal": False,
             "heal_sensitivity": 50,
             "wb_gains": self.default_wb_gains,
+            "extra_ops": [],
         }
 
     def set_exposures(self, exposures):
