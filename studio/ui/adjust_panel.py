@@ -200,9 +200,20 @@ class AdjustmentPanel(Gtk.Box):
         the clipped pixels marked while ``Show clipping`` is on (issue
         #77). Display only: the recipe, the render and every saved file
         are unaffected.
+
+        Every page calls this on the main thread for each live result, so
+        it also passes the engines the render recorded (the image's
+        ``info[ops.ENGINES_INFO_KEY]``) to each tool with
+        ``set_live_engines`` — a label then names the engine that ran,
+        not one guessed in advance (issue #85 review).
         """
         if image is None:
             return image
+        engines = image.info.get(ops.ENGINES_INFO_KEY) or {}
+        for tool in self.tools.values():
+            report = getattr(tool, "set_live_engines", None)
+            if callable(report):
+                report(engines)
         if self.show_affected_area():
             return self.tools["selective_color"].affected_area_preview(
                 image, self.get_recipe()
