@@ -117,6 +117,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
 | `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
+| `denoise.py` / `denoise_venv_script.py` | `noise_reduction` op engine: OpenCV non-local means in the venv with an edge-detail blend; cached, off-GTK-thread `check()` probe that runs the real calls (a fourth startup check); labelled median-filter fallback with a reason (#97) |
 | `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
 | `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (#96) |
@@ -127,7 +128,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (#112) |
-| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags. It indexes files and never writes one (#114) |
+| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags, and `relink_roll` for a renamed or moved roll folder (#316). It indexes files and never writes one (#114) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
@@ -167,10 +168,11 @@ byte-identical in every environment. Strokes are file-specific
 presets, and one drag is one undo step. They never enter the exposure dict, so the scan
 path above is unchanged.
 
-Several things don't exist yet:
-- per-channel levels (`levels` applies one LUT to R, G and B);
-- curves;
-- in-house inversion (negatives are inverted only by the adapters);
+Per-channel levels (#77), curves (#78) and an in-house colour-negative
+conversion (the `invert` op, #88) exist as recipe ops. An exposure keeps
+every tool beyond the six legacy settings in its `extra_ops` (#158), so a
+scan from the Preview window renders the whole recipe, as the Edit pane
+does. Still missing:
 - 16-bit processing.
 
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from
@@ -179,6 +181,17 @@ output bytes and steps against a frozen copy of the pre-recipe code: an op chang
 output needs a new op version, not an edit to a v1 op. The one recorded exception is #209
 (River's decision, 2026-12-14), which corrected the `defect_repair`, `grain` and `film_look` v1
 ops in place as a one-off; the rule otherwise stands.
+
+Adding a parameter to an existing op (#305): an optional parameter that is absent by default
+keeps the op at v1 (a version bump would stop every saved recipe loading, because `validate_op`
+accepts only the op's own `VERSION`; #98's precedent). A change to existing output still needs
+a new version. A recipe that uses the new parameter fails an older build's `check_params` with
+"unknown parameter", so that build says "could not be read", not "saved by a newer version":
+#159's "newer" covers only an unknown op id or a higher op version, never an unknown parameter.
+Pattern, as `neutral.points` (#80): the op's `validate` takes the key out before `check_params`,
+checks it only if present, and leaves it out of the result when absent, so it is not in
+`PARAMS` (declared there, it would be written into every saved recipe, and `tests/test_ops.py`
+derives its invalid cases from `PARAMS`).
 
 ## Invariants (tests and review enforce these)
 

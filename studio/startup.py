@@ -1,12 +1,14 @@
 """Startup checks behind the loading overlay (issue #176).
 
-When the main window opens, three slow probes have to answer before the
+When the main window opens, four slow probes have to answer before the
 app is ready to use:
 
 - the scanner (``scanimage -L``, up to 30 s);
 - the converters (each adapter's ``is_available()``; minilab runs
   ``minilab --version``, up to 30 s);
-- 48/64-bit output support (the filmscan venv probe, up to 30 s).
+- 48/64-bit output support (the filmscan venv probe, up to 30 s);
+- edge-preserving noise reduction (``studio.denoise.check``, which runs
+  the venv's real denoise code path, up to 20 s; issue #97).
 
 Run on the GTK main loop, they froze the window long enough for the
 desktop to offer "Force Quit". This module runs them instead, each on
@@ -37,10 +39,11 @@ EVENT_STARTED = "started"
 EVENT_FINISHED = "finished"
 EVENT_FAILED = "failed"
 
-#: Ids of the three startup checks.
+#: Ids of the four startup checks.
 CHECK_SCANNER = "scanner"
 CHECK_CONVERTERS = "converters"
 CHECK_OUTPUT_DEPTHS = "output-depths"
+CHECK_NOISE_REDUCTION = "noise-reduction"
 
 #: Seconds a check may take before it is reported as failed. Longer
 #: than every probe's own subprocess timeout (30 s), so a probe that
@@ -53,6 +56,7 @@ OVERLAY_HEADING = "Starting Densilume Studio…"
 SCANNER_STARTED_TEXT = "Looking for the scanner…"
 CONVERTERS_STARTED_TEXT = "Checking the converters…"
 OUTPUT_DEPTHS_STARTED_TEXT = "Checking 48/64-bit output support…"
+NOISE_REDUCTION_STARTED_TEXT = "Checking noise reduction…"
 
 #: Scanner states (``ScannerCheckResult.get_state()``).
 SCANNER_READY = "ready"
@@ -161,6 +165,13 @@ def describe_output_depth_result(depth_ids: Sequence[str]) -> str:
     if all(depth_id in depth_ids for depth_id in DEEP_OUTPUT_DEPTHS):
         return "48/64-bit output: available"
     return "48/64-bit output: not available"
+
+
+def describe_noise_reduction_result(status: Dict[str, Any]) -> str:
+    """One overlay line for the noise-reduction check (``studio.denoise.check``)."""
+    if status.get("available"):
+        return "Noise reduction: edge-preserving (filmscan venv)"
+    return f"Noise reduction: median-filter fallback — {status.get('reason')}"
 
 
 def describe_failure(label: str, reason: str) -> str:
