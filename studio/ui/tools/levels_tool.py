@@ -37,7 +37,13 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from ... import pipettes  # noqa: E402
 from ...adjust import clamp_levels  # noqa: E402
 from ..histogram_widget import CHANNEL_VIEWS, HistogramWidget  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 #: ``Channel:`` dropdown items, in ``CHANNEL_VIEWS`` order (issue #77).
 CHANNEL_LABELS = ("RGB", "R", "G", "B", "Luma")
@@ -307,16 +313,16 @@ class LevelsTool(Tool):
         self._loading = True
         try:
             black, mid, white = self.histogram.get_levels()
-            self.black_row.set_value(black)
-            self.mid_row.set_value(mid)
-            self.white_row.set_value(white)
+            load_spin(self.black_row, black)
+            load_spin(self.mid_row, mid)
+            load_spin(self.white_row, white)
             channel_levels = self.histogram.get_channel_levels()
             for view, entry in self.channel_rows.items():
                 triple = channel_levels.get(view)
                 shown = triple if triple is not None else (black, mid, white)
-                entry["black"].set_value(shown[0])
-                entry["mid"].set_value(shown[1])
-                entry["white"].set_value(shown[2])
+                load_spin(entry["black"], shown[0])
+                load_spin(entry["mid"], shown[1])
+                load_spin(entry["white"], shown[2])
                 entry["use_master"].set_active(triple is None)
         finally:
             self._loading = was_loading
@@ -349,26 +355,26 @@ class LevelsTool(Tool):
         # View-only: no _emit() — the recipe is unchanged.
 
     def _on_master_row_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
         self.histogram.set_levels(
-            int(round(self.black_row.get_value())),
-            float(self.mid_row.get_value()),
-            int(round(self.white_row.get_value())),
+            int(round(spin_value(self.black_row))),
+            spin_value(self.mid_row),
+            int(round(spin_value(self.white_row))),
         )
         self._sync_rows()
         self._emit()
 
     def _make_channel_row_handler(self, view):
         def handler(row, _pspec):
-            if self._loading:
+            if self._loading or not spin_edited(row):
                 return
             entry = self.channel_rows[view]
             levels = self.histogram.get_channel_levels()
             levels[view] = (
-                int(round(entry["black"].get_value())),
-                float(entry["mid"].get_value()),
-                int(round(entry["white"].get_value())),
+                int(round(spin_value(entry["black"]))),
+                spin_value(entry["mid"]),
+                int(round(spin_value(entry["white"]))),
             )
             # Editing a channel row materialises the override even when
             # "Use master levels" was still ticked; _sync_rows unticks
@@ -389,10 +395,11 @@ class LevelsTool(Tool):
             else:
                 # Materialise from what the rows currently show (the
                 # master values unless the rows were already edited).
+                entry = self.channel_rows[view]
                 levels[view] = (
-                    int(round(self.channel_rows[view]["black"].get_value())),
-                    float(self.channel_rows[view]["mid"].get_value()),
-                    int(round(self.channel_rows[view]["white"].get_value())),
+                    int(round(spin_value(entry["black"]))),
+                    spin_value(entry["mid"]),
+                    int(round(spin_value(entry["white"]))),
                 )
             self.histogram.set_channel_levels(levels)
             self._sync_rows()

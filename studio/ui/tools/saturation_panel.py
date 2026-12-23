@@ -57,6 +57,11 @@ class SaturationTool(Tool):
         )
         scale.set_draw_value(False)
         scale.set_digits(2)
+        # A drag arrives unrounded (0.3333…): round every user move to the
+        # two places the value label shows. Loads (set_value) are kept
+        # exactly as the recipe has them, so reading the tool never rounds
+        # a loaded value (issue #296; Colour balance does the same).
+        scale.set_round_digits(2)
         scale.set_size_request(170, -1)
         scale.set_tooltip_text(tooltip)
         set_accessible_label(scale, title)
@@ -107,8 +112,8 @@ class SaturationTool(Tool):
 
     def _params(self):
         """Current values, or None when both are 0 (identity)."""
-        saturation = round(self.saturation_scale.get_value(), 2)
-        vibrance = round(self.vibrance_scale.get_value(), 2)
+        saturation = self.saturation_scale.get_value()
+        vibrance = self.vibrance_scale.get_value()
         if saturation == 0.0 and vibrance == 0.0:
             return None
         return {"saturation": saturation, "vibrance": vibrance}

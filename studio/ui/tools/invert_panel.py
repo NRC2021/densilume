@@ -27,7 +27,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from ...ops import invert  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 #: The tool's switch row: names the tool and states what it is.
 TITLE = "Negative conversion"
@@ -181,12 +187,12 @@ class InvertTool(Tool):
             (self.white_spins, "density_max"),
         ):
             for spin, value in zip(spins, params[key]):
-                spin.set_value(float(value))
+                load_spin(spin, float(value))
             if spins is self.black_spins:
                 # Before White is shown: an old floor above the new
                 # value would otherwise clamp it.
                 self._sync_white_floors()
-        self.gamma_row.set_value(float(params["gamma"]))
+        load_spin(self.gamma_row, float(params["gamma"]))
         self._auto_clip_pct = float(params.get("auto_clip_pct", 0.0))
         if self._auto_clip_pct > 0.0:
             self._auto_edited = False
@@ -272,6 +278,8 @@ class InvertTool(Tool):
 
     def _on_value_changed(self, widget, *args):
         if not self._loading:
+            if not spin_edited(widget):
+                return
             self._values_set = True
             # A hand edit makes the shown values the photographer's,
             # no longer Auto's: the Auto row says so and the recipe
@@ -367,16 +375,16 @@ class InvertTool(Tool):
         """
         if not self.switch_row.get_active():
             return None
-        black = [round(spin.get_value(), 3) for spin in self.black_spins]
+        black = [spin_value(spin, 3) for spin in self.black_spins]
         white = [
-            round(max(spin.get_value(), low + invert.MIN_RANGE), 3)
+            round(max(spin_value(spin), low + invert.MIN_RANGE), 3)
             for spin, low in zip(self.white_spins, black)
         ]
         params = {
-            "base_rgb": [round(spin.get_value(), 1) for spin in self.base_spins],
+            "base_rgb": [spin_value(spin, 1) for spin in self.base_spins],
             "density_min": black,
             "density_max": white,
-            "gamma": round(self.gamma_row.get_value(), 2),
+            "gamma": spin_value(self.gamma_row),
         }
         if self._auto_clip_pct > 0.0 and not self._auto_edited:
             params["auto_clip_pct"] = self._auto_clip_pct

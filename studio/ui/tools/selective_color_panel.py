@@ -45,7 +45,14 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from ... import ops, render  # noqa: E402
 from ...ops import selective_color as sc  # noqa: E402
 from ...recipe import Recipe  # noqa: E402
-from ._common import Tool, set_accessible_label, spin_row  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_row,
+    spin_value,
+)
 
 #: The group heading row's title.
 TITLE = "Selective colour"
@@ -210,14 +217,14 @@ class SelectiveColorTool(Tool):
             # stays stored as it is: loading never rewrites a recipe.
             cap = sc.hue_shift_cap(self._values["width"])
             self.hue_row.set_range(-cap, cap)
-            self.hue_row.set_value(max(-cap, min(cap, self._values[f"{name}_hue"])))
-            self.saturation_row.set_value(self._values[f"{name}_saturation"] * 100.0)
-            self.lightness_row.set_value(self._values[f"{name}_lightness"] * 100.0)
+            load_spin(self.hue_row, max(-cap, min(cap, self._values[f"{name}_hue"])))
+            load_spin(self.saturation_row, self._values[f"{name}_saturation"] * 100.0)
+            load_spin(self.lightness_row, self._values[f"{name}_lightness"] * 100.0)
             custom = name in CUSTOM_RANGES
             self.center_row.set_visible(custom)
             if custom:
-                self.center_row.set_value(self._values[f"{name}_center"] % 360.0)
-            self.width_row.set_value(self._values["width"])
+                load_spin(self.center_row, self._values[f"{name}_center"] % 360.0)
+            load_spin(self.width_row, self._values["width"])
         finally:
             self._loading = was_loading
 
@@ -317,27 +324,27 @@ class SelectiveColorTool(Tool):
         scale = 1.0 if key == "hue" else 100.0
 
         def handler(row, _pspec):
-            if self._loading:
+            if self._loading or not spin_edited(row):
                 return
             name = self.selected_range()
-            self._values[f"{name}_{key}"] = float(row.get_value()) / scale
+            self._values[f"{name}_{key}"] = spin_value(row) / scale
             self._emit()
 
         return handler
 
     def _on_center_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
         name = self.selected_range()
         if name not in CUSTOM_RANGES:
             return
-        self._values[f"{name}_center"] = float(row.get_value())
+        self._values[f"{name}_center"] = spin_value(row)
         self._emit()
 
     def _on_width_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
-        width = float(row.get_value())
+        width = spin_value(row)
         self._values["width"] = width
         # A narrower width lowers every range's hue cap: clamp the stored
         # shifts with it, so this stays ONE change (_sync_rows moves the
