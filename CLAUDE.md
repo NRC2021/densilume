@@ -182,6 +182,17 @@ output needs a new op version, not an edit to a v1 op. The one recorded exceptio
 (River's decision, 2026-12-14), which corrected the `defect_repair`, `grain` and `film_look` v1
 ops in place as a one-off; the rule otherwise stands.
 
+Adding a parameter to an existing op (#305): an optional parameter that is absent by default
+keeps the op at v1 (a version bump would stop every saved recipe loading, because `validate_op`
+accepts only the op's own `VERSION`; #98's precedent). A change to existing output still needs
+a new version. A recipe that uses the new parameter fails an older build's `check_params` with
+"unknown parameter", so that build says "could not be read", not "saved by a newer version":
+#159's "newer" covers only an unknown op id or a higher op version, never an unknown parameter.
+Pattern, as `neutral.points` (#80): the op's `validate` takes the key out before `check_params`,
+checks it only if present, and leaves it out of the result when absent, so it is not in
+`PARAMS` (declared there, it would be written into every saved recipe, and `tests/test_ops.py`
+derives its invalid cases from `PARAMS`).
+
 ## Invariants (tests and review enforce these)
 
 - **Originals are never modified.** Every function returns a new image or writes a new file.
