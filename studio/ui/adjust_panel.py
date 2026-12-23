@@ -92,6 +92,13 @@ class AdjustmentPanel(Gtk.Box):
             else:
                 raise ValueError(f"no AdjustmentPanel tool for op {op['op']!r}")
         self._source = recipe.source
+        kind = (recipe.source or {}).get("kind")
+        for tool in self.tools.values():
+            # Tools whose starting values depend on the source kind
+            # (the negative conversion, issue #88); never emits.
+            set_kind = getattr(tool, "set_source_kind", None)
+            if callable(set_kind):
+                set_kind(kind)
         self._output = dict(recipe.output)
         self._passthrough = passthrough
         present = {op["op"]: op for op in recipe.ops}
@@ -200,9 +207,20 @@ class AdjustmentPanel(Gtk.Box):
         the clipped pixels marked while ``Show clipping`` is on (issue
         #77). Display only: the recipe, the render and every saved file
         are unaffected.
+
+        Every page calls this on the main thread for each live result, so
+        it also passes the engines the render recorded (the image's
+        ``info[ops.ENGINES_INFO_KEY]``) to each tool with
+        ``set_live_engines`` — a label then names the engine that ran,
+        not one guessed in advance (issue #85 review).
         """
         if image is None:
             return image
+        engines = image.info.get(ops.ENGINES_INFO_KEY) or {}
+        for tool in self.tools.values():
+            report = getattr(tool, "set_live_engines", None)
+            if callable(report):
+                report(engines)
         if self.show_affected_area():
             return self.tools["selective_color"].affected_area_preview(
                 image, self.get_recipe()
@@ -210,6 +228,20 @@ class AdjustmentPanel(Gtk.Box):
         if not self.show_clipping():
             return image
         return ops.levels.overlay_clipping(image)
+
+    def set_pick_handler(self, handler):
+        """Route every tool's pipette toggle to ``handler(kind_or_None)`` (issue #80).
+
+        The page owns the canvas, so it arms the pick; the panel only
+        forwards the request. None disconnects every pipette.
+        """
+        for tool in self.tools.values():
+            tool.on_pick_request = handler
+
+    def show_armed(self, kind):
+        """Show ``kind``'s pipette on and every other off (None: all off); never emits."""
+        for tool in self.tools.values():
+            tool.show_armed(kind)
 
     def set_description(self, text):
         """The group's description line."""

@@ -158,10 +158,21 @@ def apply_exposure_adjustments(image, exposure):
     steps in order. With NO adjustments set the input image is
     returned alongside ``[]`` and the caller writes NO file. Invalid
     settings raise ValueError before any step runs.
+
+    An op that picks its engine at render time (adaptive contrast's
+    local contrast, issue #85) is recorded: a non-empty
+    ``{op_id: engine}`` rides on the new image's
+    ``info[ops.ENGINES_INFO_KEY]``, as in the live preview, so
+    :func:`write_adjusted_outputs` can name it in the file.
     """
     exposure_recipe = recipe.exposure_full_recipe(exposure)
     if exposure.get("extra_ops"):
-        return render.render(image, exposure_recipe)
+        rendered, steps, engines = render.render_recording(image, exposure_recipe)
+        if engines:
+            if rendered is image:  # never tag the caller's own image
+                rendered = image.copy()
+            rendered.info[ops.ENGINES_INFO_KEY] = dict(engines)
+        return rendered, steps
     current = image
     steps = []
     for op in exposure_recipe.ops:
@@ -182,8 +193,12 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
     ``adjusted_path`` is written with an ImageDescription naming the
     recipe hash and the capture's dpi (issue #283: the 16/48/64-bit file
     made from it then carries that dpi too; a capture with none gives a
-    file with none). Returns ``(sidecar_path_or_None, error_or_None)``; a
-    sidecar failure never stops the adjusted file.
+    file with none). When the render recorded engines (see
+    :func:`apply_exposure_adjustments`) the description also names them
+    as ``render.render_file`` does (``; engines adaptive_contrast=…``,
+    issue #85), so a scan that fell back says so in the file. Returns
+    ``(sidecar_path_or_None, error_or_None)``; a sidecar failure never
+    stops the adjusted file.
     """
     existing = recipe.sidecar_path(capture_path)
     if not steps and not existing.is_file():
@@ -204,10 +219,14 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
         dpi = depth.recorded_dpi(capture_path)
         if dpi:
             extra["dpi"] = dpi
+        engines = getattr(adjusted_image, "info", {}).get(ops.ENGINES_INFO_KEY)
         adjusted_image.save(
             adjusted_path,
             format="TIFF",
-            description=recipe.image_description(rec),
+            description=render._with_engines(
+                recipe.image_description(rec),
+                engines if isinstance(engines, dict) else {},
+            ),
             **extra,
         )
     return sidecar, error
