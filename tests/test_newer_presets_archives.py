@@ -10,11 +10,18 @@ have. This module covers the three places #159 left behind:
   instead of "failed its checksum check";
 - the Queue pane's ``Settings File…``: a newer file gets the same wording.
 
+Issue #358 adds a fourth case: a preset whose only problem is a setting this
+build does not know, on a tool and tool version it does know (the op-version
+rule of #305 lets a new optional setting arrive without a new version). It is
+listed, marked, refused and backed up exactly like the others; a bad value for
+a setting this build DOES know still makes the preset broken.
+
 A recipe that is really damaged keeps today's messages. Every test points the
 presets folder, HOME and XDG_CONFIG_HOME at a scratch folder, and the module
 refuses to run if the real presets folder could be reached.
 
-Issue: https://github.com/NRC2021/densilume/issues/304
+Issues: https://github.com/NRC2021/densilume/issues/304 and
+https://github.com/NRC2021/densilume/issues/358
 
 Run from the repo root:
 
@@ -34,6 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from studio import ops as oplib  # noqa: E402
 from studio import presets  # noqa: E402
 from studio import recipe as recipes  # noqa: E402
 from studio.export import MANIFEST_NAME, compute_checksums  # noqa: E402
@@ -50,6 +58,8 @@ LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 GRAIN = {"op": "grain", "v": 1, "strength": 2}
 #: An op a newer build might have, and this one has never heard of.
 FUTURE_OP = {"op": "film_grain_v9", "v": 1, "amount": 3}
+#: A setting a newer build added to a tool this build has (issue #358).
+NEW_SETTING = {"a_new_setting": 2.0}
 NEWER_TEXT = "saved by a newer version"
 
 _REAL_PRESETS_DIR = Path.home() / ".config" / "densilume" / "presets"
@@ -77,6 +87,12 @@ def tearDownModule():
 
 def make_scratch_dir() -> Path:
     return Path(tempfile.mkdtemp(prefix="pn-newer-presets-", dir=_SCRATCH_BASE)).resolve()
+
+
+def _plain(op_id):
+    """A valid op of ``op_id`` at its default settings."""
+    module = oplib.REGISTRY[op_id]
+    return {"op": op_id, "v": module.VERSION, **module.validate({})}
 
 
 def write_newer_preset(directory, name="Future Look", ops=None):
@@ -266,6 +282,137 @@ class NewerPresetSaveTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.dir.iterdir()], ["Same.json"])
 
 
+class UnknownSettingPresetTests(unittest.TestCase):
+    """Issue #358: an unknown setting on a known tool is newer, not broken."""
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.sharpen = _plain("sharpen")
+
+    def _newer_sharpen(self, name="Future Sharpen", **extra):
+        return write_newer_preset(
+            self.dir, name, ops=[dict(self.sharpen, **NEW_SETTING, **extra)]
+        )
+
+    def test_a_preset_with_an_unknown_setting_is_listed_and_marked(self):
+        presets.save_preset(self.dir, "Warm", [LEVELS])
+        self._newer_sharpen()
+        entries = presets.list_preset_entries(self.dir)
+        self.assertEqual(
+            [(entry["name"], entry["newer"]) for entry in entries],
+            [("Future Sharpen", True), ("Warm", False)],
+        )
+        self.assertIn(NEWER_TEXT, presets.preset_label(entries[0]))
+
+    def test_applying_it_is_refused_with_the_newer_note(self):
+        self._newer_sharpen()
+        with self.assertRaises(recipes.NewerRecipeError) as caught:
+            presets.load_preset(self.dir, "Future Sharpen")
+        self.assertIn(NEWER_TEXT, str(caught.exception))
+        self.assertIn("Future Sharpen", str(caught.exception))
+        self.assertNotIn("unknown parameter", str(caught.exception))
+
+    def test_every_tool_treats_an_unknown_setting_as_newer(self):
+        for op_id, module in oplib.REGISTRY.items():
+            with self.subTest(op=op_id):
+                params = module.validate({})
+                op = {"op": op_id, "v": module.VERSION, **params, **NEW_SETTING}
+                path = write_newer_preset(self.dir, f"Future {op_id}", ops=[op])
+                entry = presets._inspect(path)
+                self.assertEqual(entry, {"name": f"Future {op_id}", "newer": True})
+
+    def test_an_unknown_setting_beside_an_unknown_tool_is_newer(self):
+        self._newer_sharpen()
+        write_newer_preset(
+            self.dir, "Both", ops=[dict(self.sharpen, **NEW_SETTING), FUTURE_OP]
+        )
+        self.assertTrue(
+            all(entry["newer"] for entry in presets.list_preset_entries(self.dir))
+        )
+
+    def test_saving_over_it_keeps_the_original_bytes_in_a_backup(self):
+        original = self._newer_sharpen()
+        original_bytes = original.read_bytes()
+        path, backup = presets.save_preset_keeping(self.dir, "Future Sharpen", [GRAIN])
+        self.assertEqual(path, original)
+        self.assertIsNotNone(backup)
+        self.assertEqual(backup.read_bytes(), original_bytes)
+        self.assertEqual(presets.load_preset(self.dir, "Future Sharpen")["ops"], [GRAIN])
+        self.assertEqual(presets.list_presets(self.dir), ["Future Sharpen"])
+
+    def test_a_bad_value_for_a_known_setting_is_still_broken(self):
+        write_newer_preset(
+            self.dir, "Bad", ops=[dict(self.sharpen, amount=-5)]
+        )
+        self.assertEqual(presets.list_preset_entries(self.dir), [])
+        with self.assertRaises(ValueError) as caught:
+            presets.load_preset(self.dir, "Bad")
+        self.assertNotIsInstance(caught.exception, recipes.NewerRecipeError)
+
+    def test_a_bad_known_value_outranks_an_unknown_setting(self):
+        """On the same tool, and on another tool in the same preset."""
+        cases = {
+            "same tool": [dict(self.sharpen, amount=-5, **NEW_SETTING)],
+            "other tool": [
+                {"op": "grain", "v": 1, "strength": -1},
+                dict(self.sharpen, **NEW_SETTING),
+            ],
+        }
+        for label, ops in cases.items():
+            with self.subTest(case=label):
+                path = write_newer_preset(self.dir, f"Bad {label}", ops=ops)
+                self.assertIsNone(presets._inspect(path))
+                with self.assertRaises(ValueError) as caught:
+                    presets.load_preset(self.dir, f"Bad {label}")
+                self.assertNotIsInstance(caught.exception, recipes.NewerRecipeError)
+
+    def test_a_wrong_tool_order_outranks_an_unknown_setting(self):
+        path = write_newer_preset(
+            self.dir, "Order", ops=[dict(self.sharpen, **NEW_SETTING), GRAIN]
+        )
+        self.assertIsNone(presets._inspect(path))
+
+    def test_a_missing_or_wrong_version_is_not_made_newer_by_a_setting(self):
+        for label, version in (("old", 0), ("text", "1")):
+            with self.subTest(version=label):
+                path = write_newer_preset(
+                    self.dir,
+                    f"V {label}",
+                    ops=[dict(self.sharpen, v=version, **NEW_SETTING)],
+                )
+                self.assertIsNone(presets._inspect(path))
+
+    def test_saving_a_preset_with_an_unknown_setting_is_still_refused(self):
+        """A new preset is checked strictly: only a FILE can be newer."""
+        with self.assertRaises(ValueError) as caught:
+            presets.save_preset(
+                self.dir, "Typo", [dict(self.sharpen, **NEW_SETTING)]
+            )
+        self.assertNotIsInstance(caught.exception, recipes.NewerRecipeError)
+        self.assertEqual(list(self.dir.iterdir()), [])
+
+
+class UnknownSettingScopeTests(unittest.TestCase):
+    """The recipe rules of #305 are unchanged: a recipe with one is not newer."""
+
+    def test_a_recipe_with_an_unknown_setting_is_still_plain_broken(self):
+        op = dict(_plain("sharpen"), **NEW_SETTING)
+        with self.assertRaises(ValueError) as caught:
+            recipes.Recipe(ops=[op])
+        self.assertNotIsInstance(caught.exception, recipes.NewerRecipeError)
+        self.assertIn("unknown parameter", str(caught.exception))
+
+    def test_validate_ops_is_strict_unless_asked(self):
+        op = dict(_plain("sharpen"), **NEW_SETTING)
+        with self.assertRaises(oplib.UnknownSettingError) as caught:
+            oplib.validate_ops([op])
+        self.assertEqual(caught.exception.names, ["a_new_setting"])
+        self.assertNotIsInstance(caught.exception, oplib.NewerOpError)
+        with self.assertRaises(oplib.NewerOpError):
+            oplib.validate_ops([op], unknown_settings_newer=True)
+
+
 class _ToolbarCase(_GuiMixin, unittest.TestCase):
     def setUp(self):
         from studio.recipe_edit import RecipeClipboard
@@ -306,6 +453,23 @@ class ToolbarNewerPresetTests(_ToolbarCase):
         self.assertIs(self.holder["recipe"], before)
         self.assertIn(NEWER_TEXT, self.messages[-1])
         self.assertIn("Future Look", self.messages[-1])
+
+    def test_a_preset_with_an_unknown_setting_is_listed_and_refused(self):
+        """Issue #358: same menu mark and same note as a newer tool."""
+        write_newer_preset(
+            self.presets_dir,
+            "Future Sharpen",
+            ops=[dict(_plain("sharpen"), **NEW_SETTING)],
+        )
+        self.toolbar.refresh_presets()
+        labels = [button.get_label() for button in self.toolbar._preset_buttons]
+        self.assertEqual(len(labels), 1)
+        self.assertIn(NEWER_TEXT, labels[0])
+        before = self.holder["recipe"]
+        self.toolbar._preset_buttons[0].emit("clicked")
+        self.assertIs(self.holder["recipe"], before)
+        self.assertIn(NEWER_TEXT, self.messages[-1])
+        self.assertIn("Future Sharpen", self.messages[-1])
 
     def test_saving_over_a_newer_preset_names_the_backup(self):
         original = write_newer_preset(self.presets_dir, "Future Look")
