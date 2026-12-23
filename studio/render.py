@@ -82,13 +82,27 @@ def render(image, recipe, upto=None):
         module = oplib.get(op["op"])
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         steps.append(module.LABEL)
-        if callable(getattr(module, "lut", None)):
+        if _has_lut(module, params):
             lut_run.append((module, params))
         else:
             flush_lut_run()
             current = module.apply_pil(current, params)
     flush_lut_run()
     return current, steps
+
+
+def _has_lut(module, params):
+    """True when ``module`` renders ``params`` as per-channel float LUTs.
+
+    An op whose settings are only sometimes 1-D says so with an optional
+    ``has_lut(params)``: the black-and-white negative conversion mixes
+    the channels to grey first (issue #92), so it runs on its own,
+    outside a fused LUT run.
+    """
+    if not callable(getattr(module, "lut", None)):
+        return False
+    check = getattr(module, "has_lut", None)
+    return bool(check(params)) if callable(check) else True
 
 
 def render_proxy(image, recipe, max_edge=1200):

@@ -584,6 +584,44 @@ unaffected.
   generic values. Switching it off and on again keeps your values, so
   you can compare before and after without losing edits; press `Auto`
   to measure again. The rows below the switch:
+  - `Film` (`What was scanned; a slide is not inverted`) — what the
+    frame is: `Colour negative`, `Black-and-white negative` or
+    `Slide (positive)`. Its tooltip: `Colour and black-and-white
+    negatives are inverted, a slide is not. Changing the film sets the
+    values below again for it`. Like the other rows, it can be changed
+    only while the conversion is on. Changing it measures the frame
+    again for that film (as `Auto` does), or, with no frame, sets that
+    film's starting values; one undo brings the previous film and
+    values back. The switch's subtitle follows the choice:
+    - `Colour negative`: `In-house conversion of a colour negative — no
+      film manufacturer data` (the conversion described below).
+    - `Black-and-white negative`: `In-house conversion of a
+      black-and-white negative — no film manufacturer data`. The scan is
+      made grey first and converted with one density curve, so the
+      result is neutral grey (R = G = B) with no orange-mask handling.
+      Each row's three values move together, and `Film base` reads
+      `Scanner value of the clear film (base and fog); the three
+      channels move together`.
+    - `Slide (positive)`: `In-house tone mapping of a slide, not
+      inverted — no film manufacturer data`. Nothing is inverted. The
+      slide's starting values leave the scan exactly as it is; `Auto`
+      sets each channel's black and white point from the slide's
+      densest and clearest film (ignoring 0.5% at each end), which
+      also takes out an overall colour cast. For a slide the thinner
+      density is the white one, so the two density rows swap names:
+      the upper row is `White density` and the lower `Black density`.
+      `Film base` reads `Scanner value of the clearest film, per
+      channel`, and `Output gamma` reads `1 = no midtone change; higher
+      brightens the midtones`.
+
+    The conversion starts at the film the scan recorded: a capture made
+    with `Film Type` `Positive Film` starts as `Slide (positive)`, one
+    made with `Negative Film` (or any file without a record) as `Colour
+    negative`. The scanner offers no black-and-white setting, so choose
+    `Black-and-white negative` yourself. A scan records its film type in
+    the settings saved beside it (`<capture>.densilume.json`), which a
+    scan writes when it has adjustments, or when you use `Save Settings
+    to Capture`. Saving an edited copy keeps that record.
   - `Auto` (`Measure this frame's film base and density range`) measures
     the clearest film in the frame as the film base (the orange mask)
     and the frame's density range, per channel, and writes the numbers
@@ -613,6 +651,10 @@ unaffected.
   - `Output gamma` (0.2–5, `1 = linear in density; higher brightens the
     midtones`).
 
+  A black-and-white negative mixes the three channels into one grey
+  before converting, so an edited copy that would be saved at 16 or 48
+  bits is saved at 8 bits instead, and the save message says so.
+
   How it works: for each channel, the scanner value is divided by the
   film base, turned into density (`D = −log10 T`, the photographic
   definition of density), and stretched so the black and white densities
@@ -620,8 +662,9 @@ unaffected.
   calibrated film profile — fine-tune the result with `Levels`, `Curves`
   and `Colour balance`, which come after it. On a greyscale file in the
   Edit pane it is greyed out (`This file has one grey channel; colour
-  negative conversion needs a colour scan`); black-and-white negatives
-  are a separate, later feature. If pasted, preset or saved settings
+  negative conversion needs a colour scan`), whichever `Film` it shows:
+  the black-and-white and slide modes also expect a colour scan of the
+  film. If pasted, preset or saved settings
   switch it on for a greyscale file, its values stay greyed out but the
   switch still works, so you can switch it off; once off it stays off.
 - `Levels — drag the black / mid / white markers` — a live histogram

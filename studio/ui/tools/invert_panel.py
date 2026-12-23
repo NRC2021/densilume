@@ -17,7 +17,19 @@ itself refuses a lower White value; reading the recipe never changes
 a widget. The subtitle says what this is: an in-house conversion with
 no film manufacturer's data.
 
+Issue #92 adds one choice, ``Film``: a colour negative, a black-and-white
+negative or a slide (the op's ``kind``). It starts at the kind the
+scan's Film Type recorded in the recipe (``source.kind``; a colour
+negative when there is none), and like the values it can be changed
+only while the conversion is on. Changing it sets the values again for
+that film, as the first switch-on does (``Auto`` on the frame, or the
+film's starting values), in one change. For a black-and-white negative
+the three channels of each value move together; for a slide the density
+rows are named the slide way round (the thinner density is shown as
+white). No other screen or canvas mode is added.
+
 Issue: https://github.com/NRC2021/densilume/issues/88
+Issue: https://github.com/NRC2021/densilume/issues/92
 """
 
 import gi
@@ -55,6 +67,40 @@ WHITE_SUBTITLE = "Density above the base shown as white, per channel"
 GAMMA_TITLE = "Output gamma"
 GAMMA_SUBTITLE = "1 = linear in density; higher brightens the midtones"
 
+BASE_SUBTITLE_BW = (
+    "Scanner value of the clear film (base and fog); the three channels "
+    "move together"
+)
+BASE_SUBTITLE_SLIDE = "Scanner value of the clearest film, per channel"
+GAMMA_SUBTITLE_SLIDE = "1 = no midtone change; higher brightens the midtones"
+
+#: The film choice (issue #92): the op's ``kind``, in ``invert.KINDS`` order.
+KIND_TITLE = "Film"
+KIND_SUBTITLE = "What was scanned; a slide is not inverted"
+KIND_TOOLTIP = (
+    "Colour and black-and-white negatives are inverted, a slide is not. "
+    "Changing the film sets the values below again for it"
+)
+KIND_LABELS = {
+    "negative-color": "Colour negative",
+    "negative-bw": "Black-and-white negative",
+    "positive": "Slide (positive)",
+}
+#: The switch row's subtitle for each film: says what the tool does to it.
+KIND_SUBTITLES = {
+    "negative-color": SUBTITLE,
+    "negative-bw": (
+        "In-house conversion of a black-and-white negative — no film "
+        "manufacturer data"
+    ),
+    "positive": "In-house tone mapping of a slide, not inverted — no film manufacturer data",
+}
+_BASE_SUBTITLES = {
+    "negative-color": BASE_SUBTITLE,
+    "negative-bw": BASE_SUBTITLE_BW,
+    "positive": BASE_SUBTITLE_SLIDE,
+}
+
 #: Every row's tooltip while a grey (``L``) file is open.
 SINGLE_BAND_TOOLTIP = (
     "This file has one grey channel; colour negative conversion needs a "
@@ -70,6 +116,15 @@ WHITE_UPPER = 4.0
 _VALUE_KEYS = ("base_rgb", "density_min", "density_max", "gamma")
 
 
+def _label_triple(row, spins, title, subtitle, lower, upper):
+    """Name a triple row and its three spin boxes (tooltips, screen reader)."""
+    row.set_title(title)
+    row.set_subtitle(subtitle)
+    for name, spin in zip(_CHANNELS, spins):
+        spin.set_tooltip_text(f"{title}, {name} channel ({lower:g} to {upper:g})")
+        set_accessible_label(spin, f"{title} {name}")
+
+
 def _triple_row(title, subtitle, lower, upper, step, digits):
     """An ActionRow with three SpinButtons (R, G, B) as its suffix."""
     row = Adw.ActionRow(title=title, subtitle=subtitle)
@@ -82,10 +137,9 @@ def _triple_row(title, subtitle, lower, upper, step, digits):
         spin = Gtk.SpinButton.new_with_range(lower, upper, step)
         spin.set_digits(digits)
         spin.set_width_chars(5)
-        spin.set_tooltip_text(f"{title}, {name} channel ({lower:g} to {upper:g})")
-        set_accessible_label(spin, f"{title} {name}")
         box.append(spin)
         spins.append(spin)
+    _label_triple(row, spins, title, subtitle, lower, upper)
     row.add_suffix(box)
     return row, spins
 
@@ -121,6 +175,15 @@ class InvertTool(Tool):
         set_accessible_label(self.switch_row, TITLE)
         self.switch_row.connect("notify::active", self._on_switch)
 
+        # Issue #92: the film, i.e. the op's kind.
+        self.kind_row = Adw.ComboRow(title=KIND_TITLE)
+        self.kind_row.set_subtitle(KIND_SUBTITLE)
+        self.kind_row.set_model(
+            Gtk.StringList.new([KIND_LABELS[kind] for kind in invert.KINDS])
+        )
+        self.kind_row.set_tooltip_text(KIND_TOOLTIP)
+        set_accessible_label(self.kind_row, KIND_TITLE)
+
         self.auto_row = Adw.ActionRow(title=AUTO_TITLE, subtitle=AUTO_IDLE_SUBTITLE)
         self.auto_row.set_tooltip_text(AUTO_TOOLTIP)
         self.auto_button = Gtk.Button(label="Auto")
@@ -153,17 +216,58 @@ class InvertTool(Tool):
 
         # Start at the generic values with the switch off; connect after,
         # so building the tool never emits.
-        self._show_values(invert.default_params("negative-color"))
+        self._show_kind(invert.DEFAULT_KIND)
+        self._show_values(invert.default_params(invert.DEFAULT_KIND))
         for spin in self.base_spins + self.black_spins + self.white_spins:
             spin.connect("value-changed", self._on_value_changed)
         self.gamma_row.connect("notify::value", self._on_value_changed)
+        self.kind_row.connect("notify::selected", self._on_kind_changed)
 
-        self.value_rows = [self.auto_row, self.base_row, self.black_row,
-                           self.white_row, self.gamma_row]
+        self.value_rows = [self.kind_row, self.auto_row, self.base_row,
+                           self.black_row, self.white_row, self.gamma_row]
         self.rows = [self.switch_row] + self.value_rows
         self._sync_sensitivity()
 
     # --- helpers ----------------------------------------------------------
+
+    def _kind(self):
+        """The film the Film row shows (one of ``invert.KINDS``)."""
+        index = self.kind_row.get_selected()
+        if 0 <= index < len(invert.KINDS):
+            return invert.KINDS[index]
+        return invert.DEFAULT_KIND
+
+    def _suggested_kind(self):
+        """The recipe source's kind when it is a film, else a colour negative."""
+        if self._source_kind in invert.KINDS:
+            return self._source_kind
+        return invert.DEFAULT_KIND
+
+    def _show_kind(self, kind):
+        """Select ``kind`` in the Film row and name the rows for it.
+
+        The caller handles ``_loading``. A slide shows its thinner
+        density as white, so the two density rows swap names; the rows
+        stay in place and keep their params (issue #92).
+        """
+        self.kind_row.set_selected(invert.KINDS.index(kind))
+        self._label_for_kind(kind)
+
+    def _label_for_kind(self, kind):
+        """Titles and subtitles for ``kind``; tooltips of rows are untouched."""
+        self.switch_row.set_subtitle(KIND_SUBTITLES[kind])
+        self.base_row.set_subtitle(_BASE_SUBTITLES[kind])
+        self.gamma_row.set_subtitle(
+            GAMMA_SUBTITLE_SLIDE if kind == "positive" else GAMMA_SUBTITLE
+        )
+        low = (BLACK_TITLE, BLACK_SUBTITLE)
+        high = (WHITE_TITLE, WHITE_SUBTITLE)
+        if kind == "positive":
+            low, high = high, low
+        _label_triple(self.black_row, self.black_spins, *low, 0.0, 3.0)
+        _label_triple(
+            self.white_row, self.white_spins, *high, WHITE_LOWER, WHITE_UPPER
+        )
 
     def _show_values(self, params, edited=False):
         """Put normalised params into the widgets (caller handles _loading).
@@ -224,21 +328,17 @@ class InvertTool(Tool):
         self.auto_button.set_sensitive(editable and self._source is not None)
 
     def _starting_values(self):
-        """Auto on the frame when there is one, else the source kind's defaults."""
+        """Auto on the frame when there is one, else the film's starting values."""
         if self._source is not None:
             try:
-                return invert.suggest_params(self._source)
+                return invert.suggest_params(self._source, kind=self._kind())
             except ValueError:
                 pass
         return self._kind_defaults()
 
     def _kind_defaults(self):
-        """The source kind's starting values (``negative-color``'s otherwise)."""
-        kind = self._source_kind if self._source_kind else "negative-color"
-        try:
-            return invert.default_params(kind)
-        except ValueError:
-            return invert.default_params("negative-color")
+        """The starting values of the film the Film row shows."""
+        return invert.default_params(self._kind())
 
     # --- wiring -----------------------------------------------------------
 
@@ -259,7 +359,7 @@ class InvertTool(Tool):
         if self._source is None:
             return
         try:
-            suggested = invert.suggest_params(self._source)
+            suggested = invert.suggest_params(self._source, kind=self._kind())
         except ValueError:
             return
         self._loading = True
@@ -270,6 +370,29 @@ class InvertTool(Tool):
         self._values_set = True
         self._emit()
 
+    def _on_kind_changed(self, row, param):
+        """A new film: name the rows for it and, while on, set the values again.
+
+        The values come from ``Auto`` on the frame for that film, or from
+        its starting values without a frame, exactly as on the first
+        switch-on; it is one change (one undo step). While the conversion
+        is off nothing is emitted (issue #92).
+        """
+        if self._loading:
+            return
+        kind = self._kind()
+        self._label_for_kind(kind)
+        if not self.switch_row.get_active():
+            return
+        self._loading = True
+        try:
+            self._auto_edited = False
+            self._show_values(self._starting_values())
+        finally:
+            self._loading = False
+        self._values_set = self._source is not None
+        self._emit()
+
     def _on_value_changed(self, widget, *args):
         if not self._loading:
             self._values_set = True
@@ -278,9 +401,30 @@ class InvertTool(Tool):
             # stops carrying the stale auto_clip_pct (PR #155 review).
             self._auto_edited = True
             self._refresh_auto_subtitle()
+            if self._kind() == "negative-bw":
+                self._move_channels_together(widget)
             if widget in self.black_spins:
                 self._sync_white_floors()
         self._emit()
+
+    def _move_channels_together(self, widget):
+        """A black-and-white negative has one value per row (issue #92).
+
+        The other two spin boxes of the edited row take its value, under
+        the ``_loading`` guard, so the edit is one change. The edited box
+        itself is never written from its own handler.
+        """
+        loading = self._loading
+        self._loading = True
+        try:
+            for spins in (self.base_spins, self.black_spins, self.white_spins):
+                if widget in spins:
+                    value = widget.get_value()
+                    for spin in spins:
+                        if spin is not widget:
+                            spin.set_value(value)
+        finally:
+            self._loading = loading
 
     def _sync_white_floors(self):
         """Each White density box's lowest value: its Black + ``MIN_RANGE``.
@@ -311,14 +455,20 @@ class InvertTool(Tool):
         self._sync_sensitivity()
 
     def set_source_kind(self, kind):
-        """The recipe's source kind, for the starting values; never emits."""
+        """The recipe's source kind: the film the tool starts at; never emits.
+
+        It takes effect when the tool shows its off state (``set_params``
+        with None): a recipe that has the conversion shows its own film.
+        """
         self._source_kind = kind
 
     def set_single_band(self, single_band):
         """Grey out the tool on a one-channel grey file; never emits.
 
-        A colour-negative conversion needs a colour scan (black-and-white
-        negatives are a separate issue, #92). Values are kept. The lock
+        A colour-negative conversion needs a colour scan; the
+        black-and-white and slide modes (issue #92) are for colour scans
+        of that film too, so a grey file stays locked whatever the Film
+        row shows. Values are kept. The lock
         is stored, so a later ``set_params`` (undo, paste, a preset)
         keeps it; while the conversion is on the switch stays usable so
         it can be switched off.
@@ -343,12 +493,17 @@ class InvertTool(Tool):
         try:
             if params is None:
                 self.switch_row.set_active(False)
+                self._show_kind(self._suggested_kind())
                 self._values_set = False
                 self._auto_clip_pct = 0.0
                 self._auto_edited = False
                 self._refresh_auto_subtitle()
             else:
-                self._show_values(invert.validate(params), edited=True)
+                normalised = invert.validate(params)
+                # The film first: the hand-edit check compares with its
+                # starting values.
+                self._show_kind(invert.kind_of(normalised))
+                self._show_values(normalised, edited=True)
                 self.switch_row.set_active(True)
                 self._values_set = True
             self._sync_sensitivity()
@@ -380,4 +535,7 @@ class InvertTool(Tool):
         }
         if self._auto_clip_pct > 0.0 and not self._auto_edited:
             params["auto_clip_pct"] = self._auto_clip_pct
+        kind = self._kind()
+        if kind != invert.DEFAULT_KIND:
+            params[invert.KIND_PARAM] = kind
         return params

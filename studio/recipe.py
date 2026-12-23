@@ -51,6 +51,11 @@ SCHEMA = "densilume.recipe/1"
 #: What the source image holds.
 SOURCE_KINDS = ("unknown", "positive", "negative-color", "negative-bw")
 
+#: The Scan page's Film Type -> the source kind a capture records
+#: (issue #92). The scanner offers only these two, so a black-and-white
+#: negative is picked by hand in the negative conversion tool.
+FILM_TYPE_KINDS = {"Negative Film": "negative-color", "Positive Film": "positive"}
+
 #: Output settings when a recipe does not give them.
 DEFAULT_OUTPUT = {"depth": "8", "icc": None, "size": None}
 
@@ -241,6 +246,18 @@ def save(recipe, path):
         if tmp.exists():
             tmp.unlink()
     return target
+
+
+def source_kind_for_film_type(film_type):
+    """The source kind a capture scanned with ``film_type`` records (issue #92).
+
+    ``"Positive Film"`` -> ``"positive"``, ``"Negative Film"`` ->
+    ``"negative-color"``; anything else (``None`` for a flatbed scan) ->
+    ``"unknown"``. Never raises.
+    """
+    if not isinstance(film_type, str):
+        return "unknown"
+    return FILM_TYPE_KINDS.get(film_type, "unknown")
 
 
 def source_from_file(path, kind="unknown"):
