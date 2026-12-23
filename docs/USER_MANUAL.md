@@ -1300,6 +1300,26 @@ beside the file: `saved settings: <steps>`, `no saved settings`,
 unreadable — defaults` (see
 [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
+### When a roll's folder is renamed or moved
+
+The archive (`archive.db`, see [Standard install:
+`install.sh`](#standard-install-installsh)) keeps each folder of scans
+as one roll, with every frame's stars, colour label and tags. The app
+does not show the archive yet: the light table, still to come, is where
+you will browse, rate and tag rolls.
+
+The archive knows a roll by its folder. If you rename or move a folder
+that is already in the archive, the folder shows up as a **new roll**,
+starting with no stars, labels or tags, and the old roll's frames read
+as missing once they are checked.
+
+Nothing is lost meanwhile. The old roll and all its ratings, labels and
+tags stay in the archive, and the scans themselves are never changed:
+the archive only reads them. Moving or renaming the folder back to where
+it was brings the old roll back as it was. Re-linking the old roll to
+its new folder, so every frame keeps its stars, label and tags, comes to
+the app with the light table.
+
 ## Choosing the right converter adapter
 
 *Screenshot: Convert pane with adapters checked — TODO (to be captured on a desktop session)*
@@ -1957,13 +1977,20 @@ fails with `Cannot archive {file}: its settings belong to the capture
 {capture}, which is missing.` and writes nothing. Any other file with
 no saved settings is archived as it is.
 
-The manifest records the usual archive fields and adds three of its
+The manifest records the usual archive fields and adds four of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
-archived file (the manifest cannot hash itself); and
+archived file (the manifest cannot hash itself);
 `render_fingerprint` — the reproducible identity of the archived
 capture rendered with its settings, computed from the rendered pixels
 (never the file bytes), with the render's mode, size and applied
-steps.
+steps; and `render_fingerprint_version`, which says how that
+fingerprint was computed. Version 2 fingerprints a 16-bit greyscale
+capture from its real tones, the same picture the Edit pane shows.
+An archive without the field was written by an earlier version
+(version 1), whose fingerprint for a 16-bit greyscale capture is of
+an all-white picture; for every other capture the two versions give
+the same fingerprint. Checking or opening an archive compares only
+the checksums, so archives of either version keep working.
 
 **An archive is never written to.** Export refuses to write into a
 folder that already holds an archive, before anything is copied, and
