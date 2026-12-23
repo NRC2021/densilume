@@ -55,6 +55,45 @@ class Tool:
         #: issue #77; Selective colour's affected-area mask, issue #83).
         #: Set by the AdjustmentPanel; never a recipe change.
         self.on_view_changed = None
+        #: Issue #80: ``on_pick_request(kind)`` asks the page to arm a
+        #: canvas pipette (``kind`` in ``studio.pipettes.KINDS``) or,
+        #: with None, to disarm it. Set by the AdjustmentPanel.
+        self.on_pick_request = None
+        #: kind -> the tool's pipette ToggleButton (issue #80).
+        self._pipettes = {}
+        self._showing_armed = False
+
+    # --- pipettes (issue #80; shared by White balance and Levels) -----------
+
+    def _make_pipette(self, kind, label, tooltip, accessible):
+        """A pipette ToggleButton: active while the canvas waits for a click.
+
+        Toggling it on asks the page to arm ``kind``; toggling it off
+        disarms. The page reflects the armed state back through
+        :meth:`show_armed`, so only one pipette in the panel is ever on.
+        """
+        button = Gtk.ToggleButton(label=label)
+        button.set_valign(Gtk.Align.CENTER)
+        button.set_tooltip_text(tooltip)
+        set_accessible_label(button, accessible)
+        button.connect("toggled", self._on_pipette_toggled, kind)
+        self._pipettes[kind] = button
+        return button
+
+    def _on_pipette_toggled(self, button, kind):
+        if self._showing_armed:
+            return
+        if callable(self.on_pick_request):
+            self.on_pick_request(kind if button.get_active() else None)
+
+    def show_armed(self, kind):
+        """Show ``kind``'s pipette as on and every other one as off; never emits."""
+        self._showing_armed = True
+        try:
+            for name, button in self._pipettes.items():
+                button.set_active(name == kind)
+        finally:
+            self._showing_armed = False
 
     def set_params(self, params):
         """Show ``params`` (normalised op params without "op"/"v"), or the
@@ -95,6 +134,20 @@ class Tool:
         finally:
             self._loading = was_loading
 
+    def _set_lock_tooltips(self, locked, tooltip):
+        """Swap every row's tooltip for ``tooltip`` while ``locked``.
+
+        Unlocking restores the tooltip each row had before the first
+        lock. Sensitivity is left to the caller: a tool whose rows lock
+        all together uses :meth:`_lock_rows`; one that keeps some row
+        usable (the negative conversion's switch, PR #155 review) calls
+        this and sets sensitivity itself.
+        """
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_tooltip_text(tooltip if locked else row._densilume_tooltip)
+
     def _emit_view_changed(self):
         """Tell the page to redraw the live result: a view-only change.
 
@@ -116,7 +169,5 @@ class Tool:
         """
         single_band = bool(single_band)
         for row in self.rows:
-            if not hasattr(row, "_densilume_tooltip"):
-                row._densilume_tooltip = row.get_tooltip_text()
             row.set_sensitive(not single_band)
-            row.set_tooltip_text(tooltip if single_band else row._densilume_tooltip)
+        self._set_lock_tooltips(single_band, tooltip)
