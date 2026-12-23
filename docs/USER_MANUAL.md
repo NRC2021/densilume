@@ -1144,7 +1144,10 @@ The `Saved settings` row in the settings group holds the two buttons:
   newer version of Densilume, or edited by hand), they are **kept**,
   not overwritten — see
   [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
-  and the confirmation says so:
+  and the confirmation says so. For settings saved by a newer version
+  of Densilume it reads
+  `— the settings file saved by a newer version of Densilume was kept as <file>`;
+  for a file that is broken it reads
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
@@ -1159,8 +1162,10 @@ The `Saved settings` row in the settings group holds the two buttons:
   another capture's settings bring their white-balance gains without
   the markers. A capture with
   no sidecar falls back to defaults with
-  `No saved settings for <name> — using defaults`; an unreadable one
-  gives `Saved settings for <name> could not be read — using
+  `No saved settings for <name> — using defaults`. Settings saved by a
+  newer version of Densilume give `Saved settings for <name> were saved
+  by a newer version of Densilume — using defaults`; a broken settings
+  file gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
 
 ##### Settings files this version cannot read
@@ -1169,12 +1174,41 @@ A settings file can hold a tool, or a newer version of a tool, that
 this version of Densilume does not have — for example one saved by a
 newer version on another computer — or it may have been edited by
 hand. This version cannot read it, so it opens the capture with
-default settings. It never throws that file away (GitHub #144): when
+default settings.
+
+Densilume tells the two cases apart (GitHub #159), so you know whether
+to update it or to repair the file:
+
+- **Saved by a newer version.** The file is fine; its only problem is a
+  tool, or a version of a tool, this version does not have. The messages
+  say `were saved by a newer version of Densilume`: updating Densilume
+  brings the settings back. The Edit pane says `Saved settings for
+  <file> were saved by a newer version of Densilume — starting from
+  defaults`; the Preview window and the Convert pane say `Saved settings
+  for <file> were saved by a newer version of Densilume — using
+  defaults`. The Convert pane's `Saved settings` row reads `Saved by a
+  newer version — defaults`, and the Library's status line reads
+  `saved settings are from a newer version — defaults`.
+- **Unreadable.** Anything else wrong with the file — it is not valid
+  JSON, it has the wrong format, or a tool's values are out of range —
+  keeps the earlier wording: `Saved settings for <file> could not be
+  read — starting from defaults` (`— using defaults` in the Preview
+  window and the Convert pane), `Unreadable — defaults` on the Convert
+  pane's row and `saved settings unreadable — defaults` in the Library.
+
+A file with a newer tool is called "saved by a newer version" only when
+that is the only thing wrong with it; if it also has a broken value, it
+is reported as unreadable.
+
+Either way, Densilume never throws that file away (GitHub #144): when
 a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
 `Apply Preset to All Files…` or a scan), the file is kept, byte for
 byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
 (`-1`, or the next free number: an earlier kept file is never
-replaced), and the save's confirmation names the kept file. The old
+replaced), and the save's confirmation names the kept file: `the settings
+file saved by a newer version of Densilume was kept as <file>` for the
+first case, `the settings file this version could not read was kept as
+<file>` for the second. The old
 file is only replaced once the new settings have been written; if the
 save fails, the old file stays exactly where it was and no kept copy
 is left behind. To go back to the old settings, open
@@ -1184,7 +1218,8 @@ back to `<capture>.densilume.json`. If the old file cannot be kept
 reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
 the Queue's `Apply Preset` mode) counts the kept files at the end of
 its summary: `; {kept} settings file(s) this version could not read
-kept`.
+kept`, and `; {kept} settings file(s) saved by a newer version kept`
+for files saved by a newer version (each is counted in its own part).
 
 ### Scanning limitations
 
@@ -1218,6 +1253,11 @@ or `Refresh` to rescan it. Every image file (`.tiff`, `.tif`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`) appears as a thumbnail card with its name and
 size. Double-click a file to send it to the Convert pane — exactly as
 if you had just scanned it, so Export will treat it as the original.
+The status line then reads `Selected: <path> — ` and what is saved
+beside the file: `saved settings: <steps>`, `no saved settings`,
+`saved settings are from a newer version — defaults` or `saved settings
+unreadable — defaults` (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ## Choosing the right converter adapter
 
@@ -1232,9 +1272,11 @@ like and compare.
 Below the input, the `Saved settings` row shows the recipe saved
 beside the input capture (its `<capture>.densilume.json` sidecar,
 issue #74): `None saved — defaults` when there is none, the saved
-steps with a short recipe hash when there is one, or
-`Unreadable — defaults` (with a toast) when the sidecar cannot be
-read. The settings are **shown, not applied** — adapters always
+steps with a short recipe hash when there is one,
+`Saved by a newer version — defaults` (with the toast `Saved settings for
+<file> were saved by a newer version of Densilume — using defaults`) when
+a newer version wrote it, or `Unreadable — defaults` (with a toast) when
+the sidecar cannot be read. The settings are **shown, not applied** — adapters always
 receive the untouched file. The row behaves the same whether the file
 was chosen here, handed over by "Open With", or double-clicked in the
 Library (whose status line summarises the saved settings too).
@@ -1385,7 +1427,8 @@ run that stops early reports `Stopped — {ok} of {total} files saved;
 the file already running finished` instead. A stop must say it
 stopped. Either summary ends with `; {kept} settings file(s) this version
 could not read kept` when some files had settings this version could
-not read (see
+not read, and with `; {kept} settings file(s) saved by a newer version
+kept` when some had settings saved by a newer version (see
 [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### Queued scan jobs (the job manager)
@@ -1497,7 +1540,10 @@ Four routes lead in:
 that routing is unchanged — and `Open in Edit` there moves it to
 Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
-defaults` and shows the file with default settings.
+defaults` and shows the file with default settings. When they were saved
+by a newer version of Densilume, it toasts `Saved settings for {file}
+were saved by a newer version of Densilume — starting from defaults`
+instead.
 
 A file opens looking exactly as it does on disk. The pane loads only
 the settings saved for that file itself (its own
@@ -1559,12 +1605,13 @@ that goes wrong is reported as `Could not save: {message}`. A save
 that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
-as <file>`, the note that a deeper render was not available and
-the 8-bit file was written instead, `Local contrast: PIL fallback —
-CLAHE in the filmscan venv did not run.` when local contrast had to
-run as the fallback (the save still happens, and says so rather than
-refusing), or that an archive re-render used
-a different engine than the archived render.
+as <file>` (or `the settings file saved by a newer version of
+Densilume was kept as <file>`), the note that a deeper render was not
+available and the 8-bit file was written instead, `Local contrast: PIL
+fallback — CLAHE in the filmscan venv did not run.` when local contrast
+had to run as the fallback (the save still happens, and says so rather
+than refusing), or that an archive re-render used a different engine
+than the archived render.
 
 ### Undo and redo
 
@@ -1651,8 +1698,9 @@ pane shows afterwards. The status line counts the work as
 honestly — the file already running finishes — with `Stopped — {ok} of
 {total} files saved; the file already running finished`. Either
 summary ends with `; {kept} settings file(s) this version could not
-read kept` when some files had settings this version could not read
-(see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+read kept` when some files had settings this version could not read,
+and with `; {kept} settings file(s) saved by a newer version kept` when
+some had settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### The guided workflow (`Guide`)
 
@@ -1784,7 +1832,10 @@ such as a 16-bit or JPEG positive, or a colour-space mismatch — or
 `embed_error` if the rewrite itself failed); the **other
 adapters** (status, duration, warnings); the **recipe** (issue #74 —
 `status` (`archived`, or `unreadable` for a sidecar that could not be
-read), `schema`, `sha256` (the canonical recipe hash), `steps`,
+read — its `note` says `The settings sidecar was saved by a newer
+version of Densilume (<reason>); it was not archived.` when a newer
+version wrote it, or `The settings sidecar could not be read (<reason>);
+it was not archived.` otherwise), `schema`, `sha256` (the canonical recipe hash), `steps`,
 `archived_as`, `file_sha256`; `null` when the capture has no sidecar,
 and an unreadable sidecar is noted but not archived); the
 **environment** (scanner
