@@ -60,7 +60,14 @@ def sidecar_data(ops, **extra):
 #: Valid files a NEWER build might write.
 UNKNOWN_OP = sidecar_data([LEVELS, {"op": "film_grain_v9", "v": 1, "amount": 3}])
 NEWER_VERSION = sidecar_data([dict(LEVELS, v=99)])
-RESERVED_OP = sidecar_data([{"op": "invert", "v": 1}])
+#: The slots this build reserves but has no op for yet. Worked out at run
+#: time, as in test_ops and test_recipe: the set shrinks as the parity
+#: round lands ops ("invert", the first example here, landed with #88).
+RESERVED_OPS = [
+    sidecar_data([{"op": op_id, "v": 1}])
+    for op_id in oplib.CANONICAL_ORDER
+    if op_id not in oplib.REGISTRY
+]
 #: A newer op version whose params this build cannot know: not checked.
 NEWER_VERSION_NEW_PARAMS = sidecar_data([dict(LEVELS, v=2, curve_points=[1, 2])])
 
@@ -131,8 +138,11 @@ class NewerRecipeErrorTests(unittest.TestCase):
         for name, data in (
             ("an unknown op id", UNKNOWN_OP),
             ("a newer op version", NEWER_VERSION),
-            ("a reserved op slot", RESERVED_OP),
             ("a newer version with new parameters", NEWER_VERSION_NEW_PARAMS),
+            *(
+                (f"the reserved op slot {data['ops'][0]['op']!r}", data)
+                for data in RESERVED_OPS
+            ),
         ):
             with self.subTest(name):
                 path, _data = write_raw_sidecar(self.capture, data)

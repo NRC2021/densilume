@@ -4,7 +4,10 @@ GTK-free so the debounce and stale-drop rules are headless-testable: the
 GLib scheduler, the worker thread and the main-thread hop are injectable.
 With no injection it uses GLib.timeout_add / threading / GLib.idle_add
 and studio.render.render_proxy (looked up at call time, so tests can
-patch it).
+patch it). The default render records which engine each op used
+(``studio.ops.recording_engines``) and attaches a non-empty record to the
+delivered image's ``info`` under ``studio.ops.ENGINES_INFO_KEY``, so the
+panel can say what really ran (issue #85 review).
 
 Issue: https://github.com/NRC2021/densilume/issues/73
 """
@@ -21,9 +24,15 @@ def _first_image(result):
 
 
 def _default_render(image, recipe):
-    from .. import render
+    from .. import ops, render
 
-    return render.render_proxy(image, recipe)
+    with ops.recording_engines() as engines:
+        result = render.render_proxy(image, recipe)
+    if engines:
+        if result is image:  # never tag the caller's own image
+            result = image.copy()
+        result.info[ops.ENGINES_INFO_KEY] = dict(engines)
+    return result
 
 
 class LivePreviewController:
