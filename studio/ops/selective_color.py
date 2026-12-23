@@ -137,6 +137,11 @@ ID = "selective_color"
 VERSION = 1
 LABEL = "selective colour"
 
+#: An ``"L"`` input comes back unchanged at every setting (see
+#: :func:`apply_pil`), so a 16/48-bit render of a one-channel file skips
+#: this op rather than falling back to 8 bits (issues #290, #350).
+LEAVES_GREY_UNCHANGED = True
+
 #: The six fixed ranges and their centre hues in degrees.
 FIXED_CENTERS = (
     ("red", 0.0),

@@ -100,8 +100,15 @@ def main(argv) -> int:
                 widened = widened[:, :, None]
             alpha = numpy.full((height, width, 1), ALPHA_OPAQUE, dtype=numpy.uint16)
             widened = numpy.concatenate([widened, alpha], axis=2)
+        # metadata=None keeps tifffile's own {"shape": ...} JSON out of
+        # ImageDescription, so the upconversion note is the only one
+        # (#349); Pillow-based viewers read the first-and-only tag.
         tifffile.imwrite(
-            output_path, widened, description=NOTE, **_resolution_of(tifffile, input_path)
+            output_path,
+            widened,
+            description=NOTE,
+            metadata=None,
+            **_resolution_of(tifffile, input_path),
         )
     except Exception as e:
         print(f"depth conversion failed: {e}", file=sys.stderr)
