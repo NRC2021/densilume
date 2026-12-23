@@ -48,6 +48,7 @@ from ..depth import narrow_to_8bit  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
+from .pipette_controller import PipetteController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
 
@@ -62,8 +63,10 @@ UNDO_TOOLTIP = "Undo (Ctrl+Z)"
 REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
 SAVE_OK_TEXT = "Saved {render_name} and its settings"
 #: A save that succeeded with a note: the renderer's honest fallback
-#: (e.g. a deep render written as 8-bit) or a kept unreadable settings
-#: file (issue #144). Before #144 a successful save dropped the note.
+#: (e.g. a deep render written as 8-bit), a kept unreadable settings
+#: file (issue #144), or an archive re-render that used a different
+#: engine (issue #85 review). Before #144 a successful save dropped the
+#: note.
 SAVE_OK_NOTE_TEXT = SAVE_OK_TEXT + " — {message}"
 SAVE_FAIL_TEXT = "Could not save: {message}"
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
@@ -197,6 +200,15 @@ class EditPage(Gtk.Box):
         )
 
         self._build_ui()
+        # Issue #80: the panel's pipettes (neutral points, black/white
+        # points) pick on this canvas; preview px == base px here.
+        self._pipettes = PipetteController(
+            self._canvas,
+            self._panel,
+            get_image=self.get_current_base,
+            get_box=self._pipette_box,
+            set_status=self._set_status,
+        )
         self._load_extensions()
 
     # --- UI construction -------------------------------------------------
@@ -718,15 +730,18 @@ class EditPage(Gtk.Box):
         # A grey file renders as "L", exactly as its saved file does
         # (studio.render); the RGB base is for display only (PR #153 probe).
         render_base = doc.get("render_base") or doc["base"]
-        self._live.request(render_base, self._get_panel_recipe())
+        recipe = self._get_panel_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(render_base, recipe, view=self._panel.live_view(recipe))
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
             self._canvas.clear_overlay()
             return
         width, height = doc["base"].size
-        shown = self._panel.decorate_live_result(image)
+        shown = self._panel.decorate_live_result(image, shown)
         self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
 
     def _on_live_error(self, message):
@@ -805,6 +820,15 @@ class EditPage(Gtk.Box):
         # the per-channel controls (issue #78 review).
         self._panel.set_source_image(base)
         self._panel.set_single_band(doc.get("single_band", False))
+        # set_preview cleared the pins; the loaded base can carry them.
+        self._pipettes.refresh_markers()
+
+    def _pipette_box(self):
+        """Where the current base sits on the canvas: all of it (issue #80)."""
+        base = self.get_current_base()
+        if base is None:
+            return None
+        return (0, 0, base.size[0], base.size[1])
 
     def _active_view_mode(self):
         if self._view_buttons["before"].get_active():
