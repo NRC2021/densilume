@@ -2065,8 +2065,8 @@ store.
   with `A preset with a similar name already exists: "{name}"`, and
   the existing preset is left as it was. Pick a different name.
 - A preset **saved by a newer version of Densilume** — one that uses a
-  tool, or a version of a tool, this version does not have — is not
-  hidden (GitHub #304). The `Presets` menu, the `Apply Preset to All
+  tool, a version of a tool, or an extra setting on a tool this version
+  does not have — is not hidden (GitHub #304, #358). The `Presets` menu, the `Apply Preset to All
   Files…` list, the `Delete Preset…` list and the Queue's preset
   dropdown list it as `{name} (saved by a newer version)`. This
   version cannot apply it: choosing it says `Preset "{name}" was saved
@@ -2079,7 +2079,11 @@ store.
   "{name}" — the preset saved by a newer version of Densilume was kept
   as <file>`. To get it back, rename the kept file to end in `.json`.
   If the copy cannot be kept, nothing is saved. A preset file that is
-  really broken is still left out of the lists, as before.
+  really broken is still left out of the lists, as before: that
+  includes a known setting with a value out of range, even when the
+  file also has a setting this version does not know. A misspelt
+  setting name looks the same as a newer one, so it is listed and
+  kept the same way.
 
 ### Apply a preset to every open file
 
