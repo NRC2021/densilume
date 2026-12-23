@@ -22,7 +22,13 @@ sampling helper. The tests prove:
   keeps waiting, and the next click after it picks as before;
 - a render error on the worker is reported and frees the pipette, and
   a fourth point that arrived meanwhile (an undo) is reported, never
-  left as "Reading the picked spot…".
+  left as "Reading the picked spot…";
+- the next pick for the same step, with the steps before it unchanged,
+  reuses the render and is applied at once.
+
+The freeze itself was Pillow holding Python's global lock through one
+long median-filter call; ``tests.test_adjust.MedianInStripsTests``
+proves the filter now runs in short row strips with the same bytes.
 
 ``render_proxy`` is stubbed so the live preview never waits on
 rendering. GUI tests skip without a display. Originals are never
@@ -443,6 +449,30 @@ class EditPanePickOffTheWindowThreadTests(_DisplayTestCase):
         )
         self.assertEqual(len(self.changes), 2)
         self.assertIsNone(self.controller.armed)
+
+    def test_the_next_pick_for_the_same_step_reuses_the_render_at_once(self):
+        """A white pick after a black one reuses its render: no wait, no new Smart Heal.
+
+        The manual says so (#337 review): the next pick for the same
+        step, with the steps before it unchanged, is read at once.
+        """
+        self.arm("black")
+        gtk_click(self.canvas, 1.0, 1.0)
+        self.wait_for_picks()
+        expected = self.todays_sample("white", *self.centre_px(3))
+        self.heal_threads.clear()
+        self.render_threads.clear()
+        changes = len(self.changes)
+        self.arm("white")
+        gtk_click(self.canvas, *self.centre_px(3))
+        # Applied before the click returns, with nothing rendered.
+        self.assertFalse(self.controller.busy)
+        self.assertEqual(len(self.changes), changes + 1)
+        self.assertEqual(self.heal_threads, [])
+        self.assertEqual(self.render_threads, [])
+        self.assertEqual(
+            [self.op("levels")[key][2] for key in "rgb"], [round(v) for v in expected]
+        )
 
 
 if __name__ == "__main__":
