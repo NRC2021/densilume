@@ -1938,13 +1938,20 @@ fails with `Cannot archive {file}: its settings belong to the capture
 {capture}, which is missing.` and writes nothing. Any other file with
 no saved settings is archived as it is.
 
-The manifest records the usual archive fields and adds three of its
+The manifest records the usual archive fields and adds four of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
-archived file (the manifest cannot hash itself); and
+archived file (the manifest cannot hash itself);
 `render_fingerprint` — the reproducible identity of the archived
 capture rendered with its settings, computed from the rendered pixels
 (never the file bytes), with the render's mode, size and applied
-steps.
+steps; and `render_fingerprint_version`, which says how that
+fingerprint was computed. Version 2 fingerprints a 16-bit greyscale
+capture from its real tones, the same picture the Edit pane shows.
+An archive without the field was written by an earlier version
+(version 1), whose fingerprint for a 16-bit greyscale capture is of
+an all-white picture; for every other capture the two versions give
+the same fingerprint. Checking or opening an archive compares only
+the checksums, so archives of either version keep working.
 
 **An archive is never written to.** Export refuses to write into a
 folder that already holds an archive, before anything is copied, and
