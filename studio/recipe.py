@@ -550,26 +550,26 @@ def _is_unreadable(target):
     return unreadable_kind(target) is not None
 
 
+#: The one wording for "written by a newer build" (issues #159, #304). Every
+#: message and label about a newer file is built from these two, so the
+#: sentence never exists in two copies.
+NEWER_MARK = "saved by a newer version"
+NEWER_VERSION = NEWER_MARK + " of Densilume"
+
 #: What the app says when a capture's settings cannot be used, by
 #: :func:`load_sidecar` status. ``{then}`` is the follow-on ("starting
 #: from" in the Edit pane, "using" elsewhere); the toast always ends
 #: "… defaults".
 OPEN_NOTES = {
     "corrupt": "Saved settings for {file} could not be read — {then} defaults",
-    "newer": (
-        "Saved settings for {file} were saved by a newer version of "
-        "Densilume — {then} defaults"
-    ),
+    "newer": "Saved settings for {file} were " + NEWER_VERSION + " — {then} defaults",
 }
 
 #: A save that replaced a sidecar this build could not use: the old file
 #: was kept as ``{backup}``, by what was wrong with it (issue #144, #159).
 KEPT_NOTES = {
     "corrupt": "the settings file this version could not read was kept as {backup}",
-    "newer": (
-        "the settings file saved by a newer version of Densilume was kept "
-        "as {backup}"
-    ),
+    "newer": "the settings file " + NEWER_VERSION + " was kept as {backup}",
 }
 
 #: The end of an Apply-preset batch summary: ``{kept}`` files kept, by kind.
@@ -586,6 +586,12 @@ def unreadable_note(status, file, then="starting from"):
     corrupt). ``file`` is the capture's file name.
     """
     return OPEN_NOTES.get(status, OPEN_NOTES["corrupt"]).format(file=file, then=then)
+
+
+def newer_file_note(file):
+    """The line for a settings file ``file`` that cannot be applied because
+    it was saved by a newer version (the Queue pane's ``Settings File…``)."""
+    return f"{file} was {NEWER_VERSION} — nothing was applied"
 
 
 def kept_note(backup):

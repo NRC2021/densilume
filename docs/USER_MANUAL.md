@@ -1300,6 +1300,26 @@ beside the file: `saved settings: <steps>`, `no saved settings`,
 unreadable — defaults` (see
 [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
+### When a roll's folder is renamed or moved
+
+The archive (`archive.db`, see [Standard install:
+`install.sh`](#standard-install-installsh)) keeps each folder of scans
+as one roll, with every frame's stars, colour label and tags. The app
+does not show the archive yet: the light table, still to come, is where
+you will browse, rate and tag rolls.
+
+The archive knows a roll by its folder. If you rename or move a folder
+that is already in the archive, the folder shows up as a **new roll**,
+starting with no stars, labels or tags, and the old roll's frames read
+as missing once they are checked.
+
+Nothing is lost meanwhile. The old roll and all its ratings, labels and
+tags stay in the archive, and the scans themselves are never changed:
+the archive only reads them. Moving or renaming the folder back to where
+it was brings the old roll back as it was. Re-linking the old roll to
+its new folder, so every frame keeps its stars, label and tags, comes to
+the app with the light table.
+
 ## Choosing the right converter adapter
 
 *Screenshot: Convert pane with adapters checked — TODO (to be captured on a desktop session)*
@@ -1446,7 +1466,10 @@ different things:
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
-  carry.
+  carry. If the file was saved by a newer version of Densilume, the
+  status line says `{file} was saved by a newer version of Densilume —
+  nothing was applied` (GitHub #304); a file that is really broken
+  still shows the reason it could not be read.
 
 Retouch strokes are the one exception to both: they belong to the
 file they were painted on. Each file keeps its own strokes, and the
@@ -1725,6 +1748,22 @@ store.
   and `B/W punchy`) would share one file; saving the second is refused
   with `A preset with a similar name already exists: "{name}"`, and
   the existing preset is left as it was. Pick a different name.
+- A preset **saved by a newer version of Densilume** — one that uses a
+  tool, or a version of a tool, this version does not have — is not
+  hidden (GitHub #304). The `Presets` menu, the `Apply Preset to All
+  Files…` list, the `Delete Preset…` list and the Queue's preset
+  dropdown list it as `{name} (saved by a newer version)`. This
+  version cannot apply it: choosing it says `Preset "{name}" was saved
+  by a newer version of Densilume — it is kept, but this version cannot
+  apply it`, and nothing changes. Updating Densilume makes it work
+  again. If you save a preset under the same name, the newer file is
+  kept first, byte for byte, as `<file>.newer-<n>.json.bak` in the
+  presets folder (`-1`, or the next free number: an earlier kept file
+  is never replaced), and the confirmation names it: `Saved preset
+  "{name}" — the preset saved by a newer version of Densilume was kept
+  as <file>`. To get it back, rename the kept file to end in `.json`.
+  If the copy cannot be kept, nothing is saved. A preset file that is
+  really broken is still left out of the lists, as before.
 
 ### Apply a preset to every open file
 
@@ -1938,13 +1977,20 @@ fails with `Cannot archive {file}: its settings belong to the capture
 {capture}, which is missing.` and writes nothing. Any other file with
 no saved settings is archived as it is.
 
-The manifest records the usual archive fields and adds three of its
+The manifest records the usual archive fields and adds four of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
-archived file (the manifest cannot hash itself); and
+archived file (the manifest cannot hash itself);
 `render_fingerprint` — the reproducible identity of the archived
 capture rendered with its settings, computed from the rendered pixels
 (never the file bytes), with the render's mode, size and applied
-steps.
+steps; and `render_fingerprint_version`, which says how that
+fingerprint was computed. Version 2 fingerprints a 16-bit greyscale
+capture from its real tones, the same picture the Edit pane shows.
+An archive without the field was written by an earlier version
+(version 1), whose fingerprint for a 16-bit greyscale capture is of
+an all-white picture; for every other capture the two versions give
+the same fingerprint. Checking or opening an archive compares only
+the checksums, so archives of either version keep working.
 
 **An archive is never written to.** Export refuses to write into a
 folder that already holds an archive, before anything is copied, and
@@ -1983,11 +2029,19 @@ Opened the untouched capture from the archive; no saved settings were archived.
 An archive with no archived settings opens with default settings,
 exactly like a TIFF without a sidecar.
 
+An archive whose settings were **saved by a newer version of
+Densilume** is not damaged (GitHub #304). It opens the untouched capture
+with default settings and says what the Edit pane says for any file
+saved by a newer version: `Saved settings for {folder} were saved by a
+newer version of Densilume — starting from defaults`. The archive is
+not changed; saving renders a new copy beside it, as always.
+
 **The checksum check.** Before an archive opens, every file listed in
 the manifest's `checksums` is re-hashed: every archived file must
 exist and match its recorded SHA-256, the manifest must name the
 archived capture, and the archived settings (when present) must still
-load. An archive that fails any of this does not open; the pane says
+load. (Settings saved by a newer version of Densilume are not a
+failure; see above.) An archive that fails any of this does not open; the pane says
 what is wrong with:
 
 ```
