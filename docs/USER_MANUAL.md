@@ -1374,7 +1374,10 @@ tags stay in the archive, and the scans themselves are never changed:
 the archive only reads them. Moving or renaming the folder back to where
 it was brings the old roll back as it was. Re-linking the old roll to
 its new folder, so every frame keeps its stars, label and tags, comes to
-the app with the light table.
+the app with the light table. So does folding a new roll that was already
+made from the renamed or moved folder back into the old roll: you are
+left with one roll on the new folder, with the old roll's stars, labels
+and tags, and anything you gave only the new roll is kept too.
 
 ## Choosing the right converter adapter
 
