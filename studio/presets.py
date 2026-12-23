@@ -5,6 +5,10 @@ file per preset under ``~/.config/densilume/presets/`` (backlog APP-006).
 Applying one merges its ops into the current recipe — plan decision E4:
 a partial paste or preset can add or replace settings, never remove one.
 
+A preset saved by a NEWER version (an op id or op version this build lacks)
+is kept, listed and marked, never applied, and never replaced without a
+backup (issue #304).
+
 Pure stdlib + :mod:`studio.ops` + :mod:`studio.export` (name sanitising)
 — no GTK, no ``studio.ui``. The directory is always passed in first so
 tests use a temp dir and never touch the real ``~/.config``. Writes are
@@ -22,6 +26,7 @@ import os
 from pathlib import Path
 
 from . import ops as oplib
+from . import recipe as recipes
 from .export import sanitize_batch_name
 
 #: Preset file schema id.
@@ -69,8 +74,32 @@ def _validate_name(name) -> str:
     return cleaned
 
 
-def _validate_payload(payload) -> dict:
-    """Validated ``{"name", "ops"}`` from one parsed preset payload."""
+def newer_preset_note(name) -> str:
+    """The message for a preset this version cannot apply (issue #304)."""
+    return (
+        f'Preset "{name}" was {recipes.NEWER_VERSION} — '
+        "it is kept, but this version cannot apply it"
+    )
+
+
+def preset_label(entry) -> str:
+    """The text a menu or list shows for one :func:`list_preset_entries` entry.
+
+    A preset saved by a newer version carries the mark; any other shows its
+    bare name.
+    """
+    if entry["newer"]:
+        return f"{entry['name']} ({recipes.NEWER_MARK})"
+    return entry["name"]
+
+
+def _read_payload(payload):
+    """``(name, ops, newer)`` from one parsed preset payload.
+
+    ``newer`` is True when the only problem is an op id or op version this
+    build lacks (``ops`` is then None). Anything else wrong raises
+    ``ValueError``: a broken op outranks a newer one, as in a recipe.
+    """
     if not isinstance(payload, dict):
         raise ValueError("preset payload must be a JSON object")
     schema = payload.get("schema")
@@ -79,11 +108,25 @@ def _validate_payload(payload) -> dict:
             f"unsupported preset schema {schema!r} (expected {SCHEMA!r})"
         )
     name = _validate_name(payload.get("name"))
-    ops = payload.get("ops")
-    checked = oplib.validate_ops(ops)
+    try:
+        checked = oplib.validate_ops(payload.get("ops"))
+    except oplib.NewerOpError:
+        return name, None, True
     if not checked:
         raise ValueError(f"preset {name!r} contains no ops")
-    return {"name": name, "ops": checked}
+    return name, checked, False
+
+
+def _validate_payload(payload) -> dict:
+    """Validated ``{"name", "ops"}`` from one parsed preset payload.
+
+    Raises :class:`studio.recipe.NewerRecipeError` (a ``ValueError``) for
+    a preset saved by a newer version.
+    """
+    name, ops, newer = _read_payload(payload)
+    if newer:
+        raise recipes.NewerRecipeError(newer_preset_note(name))
+    return {"name": name, "ops": ops}
 
 
 def _write_payload(path, payload):
@@ -104,18 +147,46 @@ def _write_payload(path, payload):
             tmp.unlink()
 
 
-def _existing_name(path):
-    """Display name of the valid preset stored at ``path``, else ``None``.
+def _inspect(path):
+    """``{"name", "newer"}`` for the preset stored at ``path``, else ``None``.
 
     A missing, unreadable or corrupt file yields ``None``: it is not a
-    preset the Presets menu shows (``list_presets`` skips it), so saving
-    over it replaces nothing the user can see.
+    preset the Presets menu shows (:func:`list_preset_entries` skips it),
+    so saving over it replaces nothing the user can see. A preset saved by
+    a newer version IS one the menu shows, so it is reported (``newer``).
     """
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return _validate_payload(payload)["name"]
+        name, _ops, newer = _read_payload(payload)
     except (OSError, ValueError):
         return None
+    return {"name": name, "newer": newer}
+
+
+def _keep_backup(path) -> Path:
+    """Keep ``path``'s bytes at the first free ``<stem>.newer-<n>.json.bak``.
+
+    The name does not end in ``.json``, so the backup is never listed as a
+    preset. It is created exclusively, so an earlier backup is never
+    overwritten, and a half-written copy is removed. ``path`` itself is
+    left in place. Raises ``OSError`` when the bytes cannot be kept.
+    """
+    data = path.read_bytes()
+    number = 1
+    while True:
+        backup = path.with_name(f"{path.stem}.newer-{number}.json.bak")
+        try:
+            handle = open(backup, "xb")
+        except FileExistsError:
+            number += 1
+            continue
+        try:
+            with handle:
+                handle.write(data)
+        except BaseException:
+            backup.unlink(missing_ok=True)
+            raise
+        return backup
 
 
 def save_preset(directory, name, ops) -> Path:
@@ -123,12 +194,25 @@ def save_preset(directory, name, ops) -> Path:
 
     ``name`` is the display name (1..NAME_MAX characters);
     ``ops`` must validate to at least one op. The directory is created
-    when missing. Saving again under the same name replaces the file.
+    when missing. Saving again under the same name replaces the file; a
+    preset saved by a newer version is first kept as a backup (see
+    :func:`save_preset_keeping`, which also names it).
 
     Two names can sanitise to one file name ("B&W punchy" and
     "B/W punchy" are both ``B-W-punchy.json``). When that file already
     holds a preset with a *different* name, the save is refused with a
     ``ValueError`` instead of silently replacing it (issue #199).
+    """
+    return save_preset_keeping(directory, name, ops)[0]
+
+
+def save_preset_keeping(directory, name, ops) -> tuple:
+    """:func:`save_preset`, returning ``(path, backup)``.
+
+    ``backup`` is the path of the copy kept of a preset saved by a newer
+    version that this save replaced, else ``None``. The copy is made
+    before the file is replaced; when it cannot be made the save fails
+    (``OSError``) and the newer file stays as it was (issue #304).
     """
     display = _validate_name(name)
     checked = oplib.validate_ops(ops)
@@ -138,13 +222,14 @@ def save_preset(directory, name, ops) -> Path:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / preset_filename(display)
-    existing = _existing_name(path)
-    if existing is not None and existing != display:
+    existing = _inspect(path)
+    if existing is not None and existing["name"] != display:
         raise ValueError(
-            f'A preset with a similar name already exists: "{existing}"'
+            f'A preset with a similar name already exists: "{existing["name"]}"'
         )
+    backup = _keep_backup(path) if existing is not None and existing["newer"] else None
     _write_payload(path, payload)
-    return path
+    return path, backup
 
 
 def load_preset(directory, name) -> dict:
@@ -152,7 +237,9 @@ def load_preset(directory, name) -> dict:
 
     Raises ``ValueError`` when the file is missing, unparseable, of the
     wrong schema or holds bad ops (JSON errors are normalized to
-    ``ValueError``).
+    ``ValueError``). A preset saved by a newer version raises
+    :class:`studio.recipe.NewerRecipeError`, a ``ValueError`` whose message
+    names the preset and says so (issue #304).
     """
     path = Path(directory) / preset_filename(name)
     try:
@@ -168,25 +255,34 @@ def load_preset(directory, name) -> dict:
     return _validate_payload(payload)
 
 
-def list_presets(directory) -> list:
-    """Display names of every readable preset, sorted case-insensitively.
+def list_preset_entries(directory) -> list:
+    """Every readable preset as ``{"name", "newer"}``, sorted by name.
 
-    A corrupt file (bad JSON, wrong schema, bad ops) is silently
-    skipped — it raises ``ValueError`` only when loaded explicitly. A
-    missing directory yields ``[]``.
+    ``newer`` marks a preset saved by a newer version: listed so it is
+    never hidden, but it cannot be applied (:func:`load_preset` says why).
+    A corrupt file (bad JSON, wrong schema, bad ops) is silently skipped,
+    and raises ``ValueError`` only when loaded explicitly. A missing
+    directory yields ``[]``.
     """
     directory = Path(directory)
     if not directory.is_dir():
         return []
-    names = []
+    entries = []
     for path in directory.glob("*.json"):
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            name = _validate_payload(payload)["name"]
-        except (OSError, ValueError):
-            continue
-        names.append(name)
-    return sorted(names, key=str.lower)
+        entry = _inspect(path)
+        if entry is not None:
+            entries.append(entry)
+    return sorted(entries, key=lambda entry: entry["name"].lower())
+
+
+def list_presets(directory) -> list:
+    """Display names of every readable preset, sorted case-insensitively.
+
+    Includes presets saved by a newer version (see
+    :func:`list_preset_entries`). A corrupt file is silently skipped. A
+    missing directory yields ``[]``.
+    """
+    return [entry["name"] for entry in list_preset_entries(directory)]
 
 
 def delete_preset(directory, name) -> bool:

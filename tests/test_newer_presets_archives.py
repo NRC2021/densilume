@@ -1,0 +1,506 @@
+"""Issue #304 — presets and archives saved by a newer version are kept and named.
+
+#159 taught the Edit pane and the Preview window to say "saved by a newer
+version" for a settings file whose only problem is an op this build does not
+have. This module covers the three places #159 left behind:
+
+- presets: a newer preset is listed and marked, never applied, and a save
+  under its name keeps the old file as a backup and names it;
+- raw archives: a newer archived recipe opens with the Edit pane's wording
+  instead of "failed its checksum check";
+- the Queue pane's ``Settings File…``: a newer file gets the same wording.
+
+A recipe that is really damaged keeps today's messages. Every test points the
+presets folder, HOME and XDG_CONFIG_HOME at a scratch folder, and the module
+refuses to run if the real presets folder could be reached.
+
+Issue: https://github.com/NRC2021/densilume/issues/304
+
+Run from the repo root:
+
+    GTK_A11Y=none python3 -m unittest tests.test_newer_presets_archives -v
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from studio import presets  # noqa: E402
+from studio import recipe as recipes  # noqa: E402
+from studio.export import MANIFEST_NAME, compute_checksums  # noqa: E402
+from studio.raw_archive import (  # noqa: E402
+    export_raw_archive,
+    open_archive,
+    verify_archive,
+)
+from tests.test_raw_archive_ui import _GuiMixin, snapshot_tree  # noqa: E402
+
+_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
+GRAIN = {"op": "grain", "v": 1, "strength": 2}
+#: An op a newer build might have, and this one has never heard of.
+FUTURE_OP = {"op": "film_grain_v9", "v": 1, "amount": 3}
+NEWER_TEXT = "saved by a newer version"
+
+_REAL_PRESETS_DIR = Path.home() / ".config" / "densilume" / "presets"
+_ENV_PATCH = None
+_HOME = None
+
+
+def setUpModule():
+    """HOME and XDG_CONFIG_HOME point at a scratch folder for the whole module."""
+    global _ENV_PATCH, _HOME
+    _HOME = Path(tempfile.mkdtemp(prefix="pn-newer-home-", dir=_SCRATCH_BASE)).resolve()
+    _ENV_PATCH = mock.patch.dict(
+        os.environ, {"HOME": str(_HOME), "XDG_CONFIG_HOME": str(_HOME / ".config")}
+    )
+    _ENV_PATCH.start()
+    # The default folder now resolves inside the scratch HOME, never the real one.
+    if presets.default_presets_dir() != _HOME / ".config" / "densilume" / "presets":
+        raise RuntimeError("the presets folder is not isolated from the real HOME")
+
+
+def tearDownModule():
+    _ENV_PATCH.stop()
+    shutil.rmtree(_HOME, ignore_errors=True)
+
+
+def make_scratch_dir() -> Path:
+    return Path(tempfile.mkdtemp(prefix="pn-newer-presets-", dir=_SCRATCH_BASE)).resolve()
+
+
+def write_newer_preset(directory, name="Future Look", ops=None):
+    """A preset file a newer build wrote: valid, but with an op this build lacks."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / presets.preset_filename(name)
+    payload = {
+        "schema": presets.SCHEMA,
+        "name": name,
+        "ops": ops if ops is not None else [LEVELS, FUTURE_OP],
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+class IsolationTests(unittest.TestCase):
+    """The tests in this module can never reach River's real presets."""
+
+    def test_default_presets_dir_is_the_scratch_home(self):
+        default = presets.default_presets_dir()
+        self.assertEqual(default, _HOME / ".config" / "densilume" / "presets")
+        self.assertNotEqual(default, _REAL_PRESETS_DIR)
+
+
+class NewerPresetListTests(unittest.TestCase):
+    """A newer preset is listed and marked, never skipped."""
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_a_newer_preset_is_listed_and_marked(self):
+        presets.save_preset(self.dir, "Warm", [LEVELS])
+        write_newer_preset(self.dir, "Future Look")
+        self.assertEqual(presets.list_presets(self.dir), ["Future Look", "Warm"])
+        entries = presets.list_preset_entries(self.dir)
+        self.assertEqual(
+            [(entry["name"], entry["newer"]) for entry in entries],
+            [("Future Look", True), ("Warm", False)],
+        )
+        self.assertIn(NEWER_TEXT, presets.preset_label(entries[0]))
+        self.assertTrue(presets.preset_label(entries[0]).startswith("Future Look"))
+        self.assertEqual(presets.preset_label(entries[1]), "Warm")
+
+    def test_loading_a_newer_preset_says_so(self):
+        write_newer_preset(self.dir, "Future Look")
+        with self.assertRaises(recipes.NewerRecipeError) as caught:
+            presets.load_preset(self.dir, "Future Look")
+        self.assertIn(NEWER_TEXT, str(caught.exception))
+        self.assertIn("Future Look", str(caught.exception))
+        self.assertNotIn("unknown op", str(caught.exception))
+
+    def test_a_newer_op_version_counts_as_newer_too(self):
+        write_newer_preset(self.dir, "Future Look", ops=[dict(LEVELS, v=99)])
+        self.assertTrue(presets.list_preset_entries(self.dir)[0]["newer"])
+
+    def test_a_damaged_preset_is_still_skipped(self):
+        """Assumption 2: damage keeps today's behaviour."""
+        (self.dir / "broken.json").write_text("{not json", encoding="utf-8")
+        write_newer_preset(
+            self.dir, "Both", ops=[dict(LEVELS, black=-5), FUTURE_OP]
+        )
+        self.assertEqual(presets.list_presets(self.dir), [])
+        self.assertEqual(presets.list_preset_entries(self.dir), [])
+        with self.assertRaises(ValueError) as caught:
+            presets.load_preset(self.dir, "Both")
+        self.assertNotIsInstance(caught.exception, recipes.NewerRecipeError)
+
+
+class NewerPresetSaveTests(unittest.TestCase):
+    """A save never replaces a newer preset without keeping it."""
+
+    def setUp(self):
+        self.dir = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def _others(self, kept):
+        return [p for p in sorted(self.dir.iterdir()) if p != kept]
+
+    def test_saving_under_a_newer_presets_name_keeps_it_as_a_backup(self):
+        original = write_newer_preset(self.dir, "Future Look")
+        original_bytes = original.read_bytes()
+        path = presets.save_preset(self.dir, "Future Look", [GRAIN])
+        self.assertEqual(path, original)
+        self.assertEqual(presets.load_preset(self.dir, "Future Look")["ops"], [GRAIN])
+        backups = self._others(path)
+        self.assertEqual(len(backups), 1, backups)
+        self.assertEqual(backups[0].read_bytes(), original_bytes)
+        self.assertIn("newer", backups[0].name)
+        # The backup is a file, not a preset: the list shows one entry only.
+        self.assertEqual(presets.list_presets(self.dir), ["Future Look"])
+
+    def test_the_backup_is_named_to_the_caller(self):
+        original = write_newer_preset(self.dir, "Future Look")
+        original_bytes = original.read_bytes()
+        path, backup = presets.save_preset_keeping(self.dir, "Future Look", [GRAIN])
+        self.assertEqual(path, original)
+        self.assertEqual(backup.parent, self.dir)
+        self.assertEqual(backup.read_bytes(), original_bytes)
+
+    def test_a_second_newer_save_never_overwrites_the_first_backup(self):
+        original = write_newer_preset(self.dir, "Future Look")
+        first_bytes = original.read_bytes()
+        _path, first = presets.save_preset_keeping(self.dir, "Future Look", [GRAIN])
+        write_newer_preset(self.dir, "Future Look", ops=[GRAIN, FUTURE_OP])
+        second_bytes = (self.dir / "Future-Look.json").read_bytes()
+        _path, second = presets.save_preset_keeping(self.dir, "Future Look", [LEVELS])
+        self.assertNotEqual(first, second)
+        self.assertEqual(first.read_bytes(), first_bytes)
+        self.assertEqual(second.read_bytes(), second_bytes)
+
+    def test_a_save_over_a_normal_preset_makes_no_backup(self):
+        presets.save_preset(self.dir, "Warm", [LEVELS])
+        _path, backup = presets.save_preset_keeping(self.dir, "Warm", [GRAIN])
+        self.assertIsNone(backup)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["Warm.json"])
+
+    def test_a_different_name_for_the_same_file_is_refused(self):
+        """Two names, one file name: refused, the newer file untouched (as #199)."""
+        original = write_newer_preset(self.dir, "B&W punchy")
+        before = original.read_bytes()
+        with self.assertRaises(ValueError) as caught:
+            presets.save_preset(self.dir, "B/W punchy", [GRAIN])
+        self.assertIn("similar name", str(caught.exception))
+        self.assertEqual(original.read_bytes(), before)
+        self.assertEqual([p.name for p in self.dir.iterdir()], [original.name])
+
+    def test_a_failed_backup_leaves_the_newer_file_in_place(self):
+        original = write_newer_preset(self.dir, "Future Look")
+        before = original.read_bytes()
+        with mock.patch.object(presets, "_keep_backup", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                presets.save_preset(self.dir, "Future Look", [GRAIN])
+        self.assertEqual(original.read_bytes(), before)
+
+    def test_a_damaged_preset_is_replaced_as_before(self):
+        """Assumption 2: only the newer kind gets a backup."""
+        path = self.dir / "Same.json"
+        path.write_text("{not json", encoding="utf-8")
+        _path, backup = presets.save_preset_keeping(self.dir, "Same", [GRAIN])
+        self.assertIsNone(backup)
+        self.assertEqual(presets.load_preset(self.dir, "Same")["ops"], [GRAIN])
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["Same.json"])
+
+
+class _ToolbarCase(_GuiMixin, unittest.TestCase):
+    def setUp(self):
+        from studio.recipe_edit import RecipeClipboard
+        from studio.ui.recipe_toolbar import RecipeToolbar
+
+        self.tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.presets_dir = self.tmp / "presets"
+        self.holder = {"recipe": recipes.Recipe(ops=[LEVELS])}
+        self.messages = []
+        self.toolbar = RecipeToolbar(
+            get_recipe=lambda: self.holder["recipe"],
+            set_recipe=lambda recipe: self.holder.update(recipe=recipe),
+            notify=self.messages.append,
+            clipboard=RecipeClipboard(),
+            presets_dir=self.presets_dir,
+        )
+
+
+class ToolbarNewerPresetTests(_ToolbarCase):
+    """The Presets menu in the Edit pane and the Preview window."""
+
+    def test_the_menu_lists_a_newer_preset_with_its_mark(self):
+        presets.save_preset(self.presets_dir, "Warm", [LEVELS])
+        write_newer_preset(self.presets_dir, "Future Look")
+        self.toolbar.refresh_presets()
+        labels = [button.get_label() for button in self.toolbar._preset_buttons]
+        self.assertEqual(len(labels), 2)
+        self.assertTrue(labels[0].startswith("Future Look"), labels)
+        self.assertIn(NEWER_TEXT, labels[0])
+        self.assertEqual(labels[1], "Warm")
+
+    def test_clicking_a_newer_preset_says_why_it_cannot_apply(self):
+        write_newer_preset(self.presets_dir, "Future Look")
+        self.toolbar.refresh_presets()
+        before = self.holder["recipe"]
+        self.toolbar._preset_buttons[0].emit("clicked")
+        self.assertIs(self.holder["recipe"], before)
+        self.assertIn(NEWER_TEXT, self.messages[-1])
+        self.assertIn("Future Look", self.messages[-1])
+
+    def test_saving_over_a_newer_preset_names_the_backup(self):
+        original = write_newer_preset(self.presets_dir, "Future Look")
+        original_bytes = original.read_bytes()
+        self.toolbar.save_preset_button.emit("clicked")
+        dialog = self.toolbar._dialog
+        dialog.get_extra_child().set_text("Future Look")
+        dialog.emit("response", "save")
+        backups = [p for p in self.presets_dir.iterdir() if p != original]
+        self.assertEqual(len(backups), 1, backups)
+        self.assertEqual(backups[0].read_bytes(), original_bytes)
+        self.assertIn('Saved preset "Future Look"', self.messages[-1])
+        self.assertIn(NEWER_TEXT, self.messages[-1])
+        self.assertIn(backups[0].name, self.messages[-1])
+
+    def test_a_plain_save_keeps_its_old_message(self):
+        self.toolbar.save_preset_button.emit("clicked")
+        dialog = self.toolbar._dialog
+        dialog.get_extra_child().set_text("Cool")
+        dialog.emit("response", "save")
+        self.assertEqual(self.messages[-1], 'Saved preset "Cool"')
+
+
+class QueueNewerTests(_GuiMixin, unittest.TestCase):
+    """The Queue pane: the preset picker and ``Settings File…``."""
+
+    def setUp(self):
+        from PIL import Image
+
+        import studio.ui.queue_page as queue_module
+        from studio import startup
+        from studio.settings import Settings
+        from tests.test_queue_page import fake_adapters, stub_scanner_probes
+
+        self.tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.preset_dir = self.tmp / "presets"
+        self.preset_dir.mkdir()
+        self.src = self.tmp / "a.tiff"
+        Image.new("RGB", (32, 24), (120, 90, 60)).save(self.src)
+        self.src_bytes = self.src.read_bytes()
+        patches = [
+            mock.patch.object(queue_module, "get_all_adapters", fake_adapters),
+            mock.patch("studio.presets.default_presets_dir", lambda: self.preset_dir),
+            mock.patch("studio.render.render_proxy", side_effect=lambda i, r: i),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        stub_scanner_probes(self)
+        self.page = queue_module.QueuePage(settings=Settings(path=self.tmp / "s.json"))
+        self.page.apply_adapter_availability(
+            startup.check_converter_availability(self.page.get_adapters())
+        )
+        self.page.set_mode("preset")
+
+    def tearDown(self):
+        self.assertEqual(self.src.read_bytes(), self.src_bytes)
+
+    def _summary(self):
+        return self.page._preset_summary_label.get_text()
+
+    def test_the_dropdown_lists_a_newer_preset_with_its_mark(self):
+        presets.save_preset(self.preset_dir, "Warm", [LEVELS])
+        write_newer_preset(self.preset_dir, "Future Look")
+        self.page._refresh_preset_choices()
+        model = self.page._preset_dropdown.get_model()
+        labels = [model.get_string(i) for i in range(model.get_n_items())]
+        self.assertEqual(len(labels), 2)
+        self.assertTrue(labels[0].startswith("Future Look"), labels)
+        self.assertIn(NEWER_TEXT, labels[0])
+        self.assertEqual(labels[1], "Warm")
+
+    def test_applying_a_newer_preset_says_so_and_changes_nothing(self):
+        write_newer_preset(self.preset_dir, "Future Look")
+        self.page._refresh_preset_choices()
+        self.page._add_preset_file(str(self.src))
+        self.page._preset_dropdown.set_selected(0)
+        self.page._preset_apply_button.emit("clicked")
+        self.assertIn(NEWER_TEXT, self._summary())
+        self.assertIn("Future Look", self._summary())
+        self.assertFalse(recipes.sidecar_path(self.src).exists())
+
+    def test_settings_file_with_a_newer_recipe_says_newer(self):
+        newer = self.tmp / "future_recipe.json"
+        newer.write_text(
+            json.dumps(
+                {
+                    "schema": "densilume.recipe/1",
+                    "source": None,
+                    "ops": [LEVELS, FUTURE_OP],
+                    "output": {"depth": "8", "icc": None, "size": None},
+                }
+            ),
+            encoding="utf-8",
+        )
+        newer_bytes = newer.read_bytes()
+        self.page._add_preset_file(str(self.src))
+        self._choose_settings_file(newer)
+        self.assertIn(NEWER_TEXT, self._summary())
+        self.assertIn("future_recipe.json", self._summary())
+        self.assertNotIn("unknown op", self._summary())
+        self.assertEqual(newer.read_bytes(), newer_bytes)
+        self.assertFalse(recipes.sidecar_path(self.src).exists())
+
+    def test_settings_file_that_is_damaged_keeps_its_message(self):
+        broken = self.tmp / "broken.json"
+        broken.write_text("{not json", encoding="utf-8")
+        self.page._add_preset_file(str(self.src))
+        self._choose_settings_file(broken)
+        self.assertNotIn(NEWER_TEXT, self._summary())
+        self.assertTrue(self._summary())
+
+    def _choose_settings_file(self, path):
+        """Answer the file chooser the way GTK does: its ``response`` handler."""
+        Gtk = self.Gtk
+
+        class Chooser:
+            def get_file(self_inner):
+                return mock.Mock(get_path=lambda: str(path))
+
+            def destroy(self_inner):
+                pass
+
+        self.page._on_settings_file_chosen(Chooser(), Gtk.ResponseType.ACCEPT)
+
+
+def make_newer_archive(tmp):
+    """A raw archive whose archived recipe was written by a newer build.
+
+    Archives a capture normally, then swaps the archived settings for a
+    file with an op this build lacks and re-records every checksum, so the
+    ONLY thing wrong with the archive is that its recipe is newer.
+    """
+    from PIL import Image
+
+    scan = tmp / "scan.tiff"
+    Image.new("RGB", (32, 24), (120, 90, 60)).save(scan, format="TIFF")
+    recipe = recipes.exposure_to_recipe(
+        {"levels": (10, 1.2, 240)}, source=recipes.source_from_file(scan)
+    )
+    recipes.save_sidecar(recipe, scan)
+    archive = tmp / "roll_01"
+    result = export_raw_archive(str(scan), str(archive))
+    if not result["ok"]:
+        raise AssertionError(f"raw archive export failed: {result['message']}")
+    sidecar = archive / recipes.sidecar_path(scan).name
+    data = json.loads(sidecar.read_text(encoding="utf-8"))
+    data["ops"].append(FUTURE_OP)
+    sidecar.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    manifest_path = archive / MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    checksums = compute_checksums(str(archive))
+    checksums.pop(MANIFEST_NAME, None)
+    manifest["checksums"] = checksums
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return scan, archive
+
+
+class NewerArchiveTests(unittest.TestCase):
+    """verify_archive / open_archive with a recipe from a newer version."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.scan, self.archive = make_newer_archive(self.tmp)
+        self.archive_bytes = snapshot_tree(self.archive)
+
+    def tearDown(self):
+        self.assertEqual(snapshot_tree(self.archive), self.archive_bytes)
+
+    def test_verify_reports_the_recipe_as_newer_not_as_a_failure(self):
+        verified = verify_archive(self.archive)
+        self.assertTrue(verified["ok"], verified["errors"])
+        self.assertEqual(verified["recipe_status"], "newer")
+        self.assertIsNone(verified["recipe"])
+        self.assertTrue(verified["capture"])
+
+    def test_open_archive_opens_the_capture_with_the_newer_note(self):
+        capture, recipe, note = open_archive(self.archive)
+        self.assertEqual(capture, str(self.archive / "scan.tiff"))
+        self.assertEqual(recipe.ops, [])
+        self.assertEqual(
+            note, recipes.unreadable_note("newer", "roll_01", then="starting from")
+        )
+        self.assertIn(NEWER_TEXT, note)
+
+    def test_a_damaged_recipe_still_fails_the_check(self):
+        """Assumption 2: damage keeps today's wording."""
+        sidecar = next(self.archive.glob("*.densilume.json"))
+        sidecar.write_text("{not json", encoding="utf-8")
+        manifest_path = self.archive / MANIFEST_NAME
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        checksums = compute_checksums(str(self.archive))
+        checksums.pop(MANIFEST_NAME, None)
+        manifest["checksums"] = checksums
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        self.archive_bytes = snapshot_tree(self.archive)
+        verified = verify_archive(self.archive)
+        self.assertFalse(verified["ok"])
+        self.assertEqual(verified["recipe_status"], "corrupt")
+        self.assertTrue(
+            any("Archived settings unreadable" in e for e in verified["errors"])
+        )
+        with self.assertRaises(ValueError):
+            open_archive(self.archive)
+
+
+class NewerArchiveEditPaneTests(_GuiMixin, unittest.TestCase):
+    """Opening a newer-recipe archive in the Edit pane."""
+
+    def setUp(self):
+        from studio.ui.edit_page import EditPage
+
+        self.tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.scan, self.archive = make_newer_archive(self.tmp)
+        self.archive_bytes = snapshot_tree(self.archive)
+        patch = mock.patch(
+            "studio.render.render_proxy", side_effect=lambda image, recipe: image
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.page = EditPage(presets_dir=self.tmp / "presets")
+
+    def tearDown(self):
+        self.assertEqual(snapshot_tree(self.archive), self.archive_bytes)
+
+    def test_the_toast_says_newer_never_checksum(self):
+        toasts = []
+        self.page._toast = lambda message: toasts.append(str(message))
+        self.assertEqual(self.page.open_files([str(self.archive)]), 1)
+        self.assertEqual(len(toasts), 1, toasts)
+        self.assertIn(NEWER_TEXT, toasts[0])
+        self.assertNotIn("checksum", toasts[0])
+        target = self.page._docs[str(self.archive)]["target"]
+        self.assertEqual(target.kind, "archive")
+
+
+if __name__ == "__main__":
+    unittest.main()

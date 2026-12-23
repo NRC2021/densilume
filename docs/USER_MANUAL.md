@@ -1446,7 +1446,10 @@ different things:
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
-  carry.
+  carry. If the file was saved by a newer version of Densilume, the
+  status line says `{file} was saved by a newer version of Densilume —
+  nothing was applied` (GitHub #304); a file that is really broken
+  still shows the reason it could not be read.
 
 Retouch strokes are the one exception to both: they belong to the
 file they were painted on. Each file keeps its own strokes, and the
@@ -1725,6 +1728,22 @@ store.
   and `B/W punchy`) would share one file; saving the second is refused
   with `A preset with a similar name already exists: "{name}"`, and
   the existing preset is left as it was. Pick a different name.
+- A preset **saved by a newer version of Densilume** — one that uses a
+  tool, or a version of a tool, this version does not have — is not
+  hidden (GitHub #304). The `Presets` menu, the `Apply Preset to All
+  Files…` list, the `Delete Preset…` list and the Queue's preset
+  dropdown list it as `{name} (saved by a newer version)`. This
+  version cannot apply it: choosing it says `Preset "{name}" was saved
+  by a newer version of Densilume — it is kept, but this version cannot
+  apply it`, and nothing changes. Updating Densilume makes it work
+  again. If you save a preset under the same name, the newer file is
+  kept first, byte for byte, as `<file>.newer-<n>.json.bak` in the
+  presets folder (`-1`, or the next free number: an earlier kept file
+  is never replaced), and the confirmation names it: `Saved preset
+  "{name}" — the preset saved by a newer version of Densilume was kept
+  as <file>`. To get it back, rename the kept file to end in `.json`.
+  If the copy cannot be kept, nothing is saved. A preset file that is
+  really broken is still left out of the lists, as before.
 
 ### Apply a preset to every open file
 
@@ -1983,11 +2002,19 @@ Opened the untouched capture from the archive; no saved settings were archived.
 An archive with no archived settings opens with default settings,
 exactly like a TIFF without a sidecar.
 
+An archive whose settings were **saved by a newer version of
+Densilume** is not damaged (GitHub #304). It opens the untouched capture
+with default settings and says what the Edit pane says for any file
+saved by a newer version: `Saved settings for {folder} were saved by a
+newer version of Densilume — starting from defaults`. The archive is
+not changed; saving renders a new copy beside it, as always.
+
 **The checksum check.** Before an archive opens, every file listed in
 the manifest's `checksums` is re-hashed: every archived file must
 exist and match its recorded SHA-256, the manifest must name the
 archived capture, and the archived settings (when present) must still
-load. An archive that fails any of this does not open; the pane says
+load. (Settings saved by a newer version of Densilume are not a
+failure; see above.) An archive that fails any of this does not open; the pane says
 what is wrong with:
 
 ```

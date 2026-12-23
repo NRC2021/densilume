@@ -906,14 +906,18 @@ class EditPage(Gtk.Box):
 
     def _on_apply_all_clicked(self, _button):
         try:
-            names = presets.list_presets(self._presets_dir)
+            entries = presets.list_preset_entries(self._presets_dir)
         except (ValueError, OSError):
-            names = []
+            entries = []
+        names = [entry["name"] for entry in entries]
         if not names:
             self._set_status(NO_PRESETS_TEXT)
             return
         dialog = Adw.AlertDialog(heading=BATCH_DIALOG_HEADING)
-        dropdown = Gtk.DropDown.new_from_strings(list(names))
+        # A preset saved by a newer version is listed with its mark (#304).
+        dropdown = Gtk.DropDown.new_from_strings(
+            [presets.preset_label(entry) for entry in entries]
+        )
         dialog.set_extra_child(dropdown)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("apply", APPLY_LABEL)

@@ -31,6 +31,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import ops as oplib  # noqa: E402
 from .. import presets  # noqa: E402
+from .. import recipe as recipes  # noqa: E402
 from ..recipe_edit import CLIPBOARD, merge_transferable_ops, pick_ops  # noqa: E402
 
 #: Toolbar button labels (plan §3, used verbatim).
@@ -89,6 +90,7 @@ class RecipeToolbar(Gtk.Box):
         )
         self._copy_checks = []
         self._preset_buttons = []
+        self._preset_labels = []
         self._build_buttons()
         self.refresh_presets()
 
@@ -210,12 +212,17 @@ class RecipeToolbar(Gtk.Box):
         """Save the chosen ops (default: all) as the named preset."""
         try:
             ops = pick_ops(self._get_recipe(), op_ids)
-            path = presets.save_preset(self._presets_dir, name, ops)
+            path, backup = presets.save_preset_keeping(self._presets_dir, name, ops)
         except (ValueError, OSError) as exc:
             self._notify(str(exc))
             return None
         self.refresh_presets()
-        self._notify(f'Saved preset "{str(name).strip()}"')
+        message = f'Saved preset "{str(name).strip()}"'
+        if backup is not None:
+            message += (
+                f" — the preset {recipes.NEWER_VERSION} was kept as {backup.name}"
+            )
+        self._notify(message)
         return path
 
     def delete_preset(self, name) -> bool:
@@ -235,14 +242,16 @@ class RecipeToolbar(Gtk.Box):
     def refresh_presets(self) -> list:
         """Rebuild the Presets menu from disk; return the display names."""
         try:
-            names = presets.list_presets(self._presets_dir)
+            entries = presets.list_preset_entries(self._presets_dir)
         except (ValueError, OSError):
-            names = []
+            entries = []
+        names = [entry["name"] for entry in entries]
+        self._preset_labels = [presets.preset_label(entry) for entry in entries]
         for button in self._preset_buttons:
             self._preset_box.remove(button)
         self._preset_buttons = []
-        for name in names:
-            button = Gtk.Button(label=name)
+        for name, label in zip(names, self._preset_labels):
+            button = Gtk.Button(label=label)
             button.set_halign(Gtk.Align.FILL)
             button.connect("clicked", self._on_preset_clicked, name)
             self._preset_box.append(button)
@@ -323,7 +332,7 @@ class RecipeToolbar(Gtk.Box):
             self._notify("There are no presets to delete")
             return
         dialog = Adw.AlertDialog(heading=f'Delete preset "{names[0]}"?')
-        dropdown = Gtk.DropDown.new_from_strings(list(names))
+        dropdown = Gtk.DropDown.new_from_strings(list(self._preset_labels))
         dialog.set_extra_child(dropdown)
         dialog.add_response("cancel", CANCEL_LABEL)
         dialog.add_response("delete", DELETE_LABEL)

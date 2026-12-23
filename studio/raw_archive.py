@@ -400,9 +400,19 @@ def verify_archive(path) -> dict:
     manifest (``None`` when it could not be read); ``capture`` is the
     archived capture's path (a ``str``); ``recipe`` the archived
     :class:`studio.recipe.Recipe` (``None`` when the archive holds no
-    readable settings).
+    readable settings); ``recipe_status`` is ``"none"`` (no settings
+    archived), ``"loaded"``, ``"newer"`` (the archived settings were
+    saved by a newer version: not a failure, issue #304) or ``"corrupt"``
+    (also reported in ``errors``).
     """
-    result = {"ok": False, "errors": [], "manifest": None, "capture": None, "recipe": None}
+    result = {
+        "ok": False,
+        "errors": [],
+        "manifest": None,
+        "capture": None,
+        "recipe": None,
+        "recipe_status": "none",
+    }
     errors = result["errors"]
     try:
         if not path:
@@ -463,11 +473,18 @@ def verify_archive(path) -> dict:
             side_name = str(entry["archived_as"])
             side_path = root / side_name
             if not side_path.is_file():
+                result["recipe_status"] = "corrupt"
                 errors.append(f"Archived settings missing: {side_name}")
             else:
                 try:
                     result["recipe"] = recipes.load(side_path)
+                    result["recipe_status"] = "loaded"
+                except recipes.NewerRecipeError:
+                    # Valid, but written by a newer version: the archive is
+                    # intact, so this is not a failure (issue #304).
+                    result["recipe_status"] = "newer"
                 except (OSError, ValueError, TypeError) as exc:
+                    result["recipe_status"] = "corrupt"
                     errors.append(f"Archived settings unreadable: {exc}")
     except Exception as exc:  # verify_archive never raises
         errors.append(f"Archive verification failed: {exc}")
@@ -485,6 +502,11 @@ def open_archive(path) -> tuple:
     (:data:`OPENED_NOTE` or :data:`NO_SETTINGS_NOTE`). Raises
     ``ValueError`` when the archive does not verify, with the
     verification errors in the message. Nothing is ever written.
+
+    Archived settings saved by a newer version (issue #304) are not a
+    verification failure: the capture opens with default settings and the
+    note is the Edit pane's own newer-version wording
+    (:func:`studio.recipe.unreadable_note`), naming the archive folder.
     """
     verified = verify_archive(path)
     if not verified["ok"]:
@@ -497,6 +519,10 @@ def open_archive(path) -> tuple:
         default = Recipe(ops=[], source=recipes.source_from_file(capture))
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError(f"cannot read the archived capture {capture}: {exc}") from None
+    if verified["recipe_status"] == "newer":
+        target = Path(path)
+        folder = target if target.is_dir() else target.parent
+        return capture, default, recipes.unreadable_note("newer", folder.name)
     return capture, default, NO_SETTINGS_NOTE
 
 
