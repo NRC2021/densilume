@@ -71,6 +71,7 @@ from . import (
     color_balance,
     curves,
     defect_repair,
+    descreen,
     film_look,
     grain,
     invert,
@@ -87,13 +88,16 @@ from . import (
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
 #: strokes run right after defect repair (decision D1, issue #96), so
-#: they act on raw scan pixels, before inversion and tone. The single
+#: they act on raw scan pixels, before inversion and tone. Descreen
+#: runs before both (issue #99): Smart Heal would take a print's
+#: halftone dots for dust. The single
 #: "color" slot of the first round is split into the colour group
 #: (balance -> selective -> to grey -> saturation) for the tone/colour
 #: milestone, and "densitometer" is measurement-only (PAR-14): its op
 #: never renders. Slots without a module yet stay reserved.
 CANONICAL_ORDER = (
     "geometry",
+    "descreen",
     "defect_repair",
     "retouch",
     "invert",
@@ -117,6 +121,7 @@ CANONICAL_ORDER = (
 REGISTRY = {
     module.ID: module
     for module in (
+        descreen,
         defect_repair,
         retouch,
         invert,
