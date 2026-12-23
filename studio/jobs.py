@@ -290,7 +290,10 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
     ``run_jobs``' batch, the preview worker's session — instead of
     taking and releasing it per exposure). Never raises — every
     failure becomes ``result["error"]`` and one exposure's failure
-    never stops the rest.
+    never stops the rest. A multi-sampled exposure with no software
+    adjustments and a deeper output gets its deep file averaged from
+    the passes (``hdr.average_passes_deep``, issue #336); when that
+    can't run, it gets the depth conversion as before.
     """
     result = _exposure_result()
     try:
@@ -446,7 +449,19 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
 
         output_path = pipeline_input
         if depth_id != "8":
-            conversion = depth.convert_depth(pipeline_input, final_path, depth_id)
+            conversion = None
+            if (
+                multisample is not None
+                and not steps
+                and depth_id in hdr.DEEP_DEPTHS
+            ):
+                # Issue #336: the deep output keeps the precision the
+                # average measured, made from the passes themselves.
+                # Adjusted exposures, and any run where that can't be
+                # done (no venv), get today's upconversion below.
+                conversion = hdr.average_passes_deep(scanned, final_path, depth_id)
+            if not (conversion or {}).get("success"):
+                conversion = depth.convert_depth(pipeline_input, final_path, depth_id)
             if not conversion.get("success"):
                 result["error"] = (
                     f"depth conversion failed: "

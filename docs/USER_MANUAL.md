@@ -275,6 +275,35 @@ preserved at <capture path> (<size> MiB in <seconds>s)` for a
 48-bit RGB output. Every converted file also carries the
 upconversion note in its TIFF description tag.
 
+**Noise reduction by averaging keeps its precision.** One case is not
+an upconversion: an exposure scanned with `Noise reduction by
+averaging` (`2 passes`, `4 passes` or `8 passes`) in the preview
+window or a scan job, with no software adjustments, and a 16-, 48- or
+64-bit output. Its deep file is made from the passes themselves, not
+from the 8-bit average. Averaging N passes measures tones that fall
+between the 8-bit levels; each 16-bit value is the mean of the aligned
+passes × 257, rounded, so those in-between tones survive (in an
+upconversion every value is a multiple of 257). A tone every pass
+agrees on lands exactly where the upconversion would put it, and
+`16-bit grayscale` averages each pass's grey value. The 8-bit average
+beside it (`*_capture8.tiff`) is exactly the file it always was. The
+deep file's TIFF description tag says what it is, with the real pass
+count: `Averaged from 4 aligned 8-bit passes (mean, Densilume Studio).
+Capture is 8-bit (verified V550/epkowa limit); the extra precision
+comes from averaging the passes after the scan.` Capture is still
+8-bit; nothing here is a 16-bit capture. Measured on real V550 passes
+at 1600 dpi (2026-12-21): 49% of the 16-bit values fall between the
+8-bit levels with 2 passes, 75% with 4 and 87% with 8.
+
+- An exposure **with software adjustments** keeps the upconversion:
+  the adjustments still run in 8 bits, so its deep file is widened
+  from the 8-bit `_adjusted` file and labelled as an upconversion,
+  until 16-bit processing exists.
+- **Without the FilmScanKit venv** (it does the alignment), the deep
+  file is made and labelled as an upconversion, exactly as before. The
+  same happens if averaging into the deep file fails for any other
+  reason.
+
 ### Running a scan
 
 Click `Start Scan`. The button disables, the status reads `Scanning…`,
@@ -532,7 +561,11 @@ written to NEW files at scan time — originals are never modified:
   it costs N scanner passes of scan time. Capture stays 8-bit; the
   align and average are software.` The pass files (`_p1` … `_pN`) are
   kept on disk like multi-pass's, and the status summarizes what ran
-  (per exposure: `noise reduction: averaged 4 passes`). Measured on
+  (per exposure: `noise reduction: averaged 4 passes`). With a 16-,
+  48- or 64-bit `Output Bit Depth` and no software adjustments, the
+  deep file keeps the finer tones the averaging measured instead of
+  being upconverted from the 8-bit average (see [Output bit
+  depth](#output-bit-depth)). Measured on
   the V550 (2026-12-01): the random noise fell by 2.4× at 4 passes
   (the √N law says 2), while the scanner's fixed pattern — mat
   texture and fixed-pattern response, which is identical in every
@@ -1201,7 +1234,28 @@ The `Saved settings` row in the settings group holds the two buttons:
   The rest of the settings still load. Neutral-point markers belong to
   one photo, so they come back only from this exposure's own capture;
   another capture's settings bring their white-balance gains without
-  the markers. A capture with
+  the markers. If you moved or resized the exposure box since its
+  settings were saved, each marker comes back on the spot of film it
+  was picked from, as when you move a box: a marker the box no longer
+  covers is left out, the status line says `Removed N neutral point(s)
+  now outside the exposure box — white-balance gains unchanged: R … ·
+  G … · B ….`, and the white balance is exactly the saved one. Settings
+  saved by an earlier version bring the markers back at the same
+  places inside the box as before.
+  This window applies a film
+  profile at full strength only, so a profile saved below full
+  strength (for example by a preset in the `Edit` pane) loads at full
+  strength, every other setting still loads, and the confirmation says
+  so, for example
+  `Settings loaded from <name> — film profile Portra 400 loaded at full strength (saved at 50%)`
+  (after the `not applied in this window` part when strokes were left
+  out too). The settings file itself is not changed: if you then
+  `Save Settings to Capture` beside that same capture without
+  choosing another film profile, the file keeps its own strength, and
+  the confirmation names it:
+  `Settings saved beside <name> — kept from the existing settings: film profile strength 50%`.
+  Choose another profile, `None`, or paste settings, and the save
+  writes the profile at full strength, as the window shows it. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`. Settings saved by a
   newer version of Densilume give `Saved settings for <name> were saved
@@ -1270,7 +1324,9 @@ The same honesty as everywhere else in the app:
   this scanner path, not a setting; the owner declined the
   2026-11-29 re-test, so ADR-0006's verdict stands as final. The
   16/48/64-bit `Output Bit Depth` options are upconversions, and
-  the UI and the converted files say so.
+  the UI and the converted files say so. The one exception is a deep
+  file averaged from several 8-bit passes (`Noise reduction by
+  averaging`), and its description tag says exactly that.
 - **No infrared / hardware Digital ICE.** The epkowa option list
   exposes no IR/ICE option (probed 2026-11-29). Hardware ICE is
   unreachable on this path; dust handling stays software-only —
@@ -1469,7 +1525,10 @@ different things:
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
-  carry.
+  carry. If the file was saved by a newer version of Densilume, the
+  status line says `{file} was saved by a newer version of Densilume —
+  nothing was applied` (GitHub #304); a file that is really broken
+  still shows the reason it could not be read.
 
 Retouch strokes are the one exception to both: they belong to the
 file they were painted on. Each file keeps its own strokes, and the
@@ -1748,6 +1807,22 @@ store.
   and `B/W punchy`) would share one file; saving the second is refused
   with `A preset with a similar name already exists: "{name}"`, and
   the existing preset is left as it was. Pick a different name.
+- A preset **saved by a newer version of Densilume** — one that uses a
+  tool, or a version of a tool, this version does not have — is not
+  hidden (GitHub #304). The `Presets` menu, the `Apply Preset to All
+  Files…` list, the `Delete Preset…` list and the Queue's preset
+  dropdown list it as `{name} (saved by a newer version)`. This
+  version cannot apply it: choosing it says `Preset "{name}" was saved
+  by a newer version of Densilume — it is kept, but this version cannot
+  apply it`, and nothing changes. Updating Densilume makes it work
+  again. If you save a preset under the same name, the newer file is
+  kept first, byte for byte, as `<file>.newer-<n>.json.bak` in the
+  presets folder (`-1`, or the next free number: an earlier kept file
+  is never replaced), and the confirmation names it: `Saved preset
+  "{name}" — the preset saved by a newer version of Densilume was kept
+  as <file>`. To get it back, rename the kept file to end in `.json`.
+  If the copy cannot be kept, nothing is saved. A preset file that is
+  really broken is still left out of the lists, as before.
 
 ### Apply a preset to every open file
 
@@ -2013,11 +2088,19 @@ Opened the untouched capture from the archive; no saved settings were archived.
 An archive with no archived settings opens with default settings,
 exactly like a TIFF without a sidecar.
 
+An archive whose settings were **saved by a newer version of
+Densilume** is not damaged (GitHub #304). It opens the untouched capture
+with default settings and says what the Edit pane says for any file
+saved by a newer version: `Saved settings for {folder} were saved by a
+newer version of Densilume — starting from defaults`. The archive is
+not changed; saving renders a new copy beside it, as always.
+
 **The checksum check.** Before an archive opens, every file listed in
 the manifest's `checksums` is re-hashed: every archived file must
 exist and match its recorded SHA-256, the manifest must name the
 archived capture, and the archived settings (when present) must still
-load. An archive that fails any of this does not open; the pane says
+load. (Settings saved by a newer version of Densilume are not a
+failure; see above.) An archive that fails any of this does not open; the pane says
 what is wrong with:
 
 ```
@@ -2041,8 +2124,9 @@ scanner path produced it, so two hardware limits shape what is in it
   — the app cannot recover what was never captured.
 - **There is no 48-bit capture.** Capture is 8-bit. The 16/48/64-bit
   output files the app can write are upconversions made after the
-  scan (`studio/depth.py`) and are labelled as such — they are never
-  deeper captured data. (The 2026-11-29 re-test was declined; the
+  scan (`studio/depth.py`), or averages of several 8-bit passes
+  (`Noise reduction by averaging`), and are labelled as such — they
+  are never deeper captured data. (The 2026-11-29 re-test was declined; the
   verdict is final.)
 
 These are verified hardware limits, not bugs.

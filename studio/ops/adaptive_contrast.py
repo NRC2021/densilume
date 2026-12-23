@@ -39,6 +39,16 @@ cover a five times larger share of the picture in the preview than in
 the saved file. The same rule as Retouch's normalised strokes (decision
 D2): one recipe, the same look at every size.
 
+**Memory (issue #315).** The blurs read a neighbourhood, so they run on
+the whole image. The fallback's per-pixel float work after its blur
+(about a dozen 32-bit planes, 1.2 GB at 24 MP) runs over strips of
+``_rows.STRIP_ROWS`` rows: the whole-image blurred luma travels as an
+extra band of the image the strip helper crops (:func:`_with_mask`), so
+each strip gets its own rows of it, and the output is byte-identical.
+The tone stage stays whole-image: its planes are all 8-bit, and strips
+would cost the live preview time. The venv engine works in strips of its
+own (``studio/venv_worker_script.py``).
+
 Issue: https://github.com/NRC2021/densilume/issues/85
 """
 
@@ -50,6 +60,7 @@ from PIL import Image, ImageChops, ImageFilter, ImageMath
 
 from .. import adjust
 from ._engines import record_engine
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "adaptive_contrast"
@@ -222,6 +233,31 @@ def _tone(image, p):
     return Image.merge("RGB", channels)
 
 
+def _with_mask(image, mask):
+    """``image`` ("L" or "RGB") with ``mask`` as one more band, as one image.
+
+    The row-strip helper crops one image per strip, so the whole-image
+    blurred luma travels as the last band ("LA" or "RGBA") and every
+    strip gets its pixels and their blurred rows together (issue #315).
+    """
+    packed = image.convert("LA" if image.mode == "L" else "RGBA")
+    packed.putalpha(mask)
+    return packed
+
+
+def _unpack(packed):
+    """A :func:`_with_mask` strip as ``(bands, luma, mask)``.
+
+    ``bands`` are the strip's own channels (one for "L", three for
+    "RGB"). Pillow's "RGBA" to "L" conversion uses the same ITU-R 601
+    weights as "RGB" to "L" and ignores the alpha band, so ``luma`` is
+    exactly the strip's luma.
+    """
+    bands = packed.split()
+    luma = bands[0] if len(bands) == 2 else packed.convert("L")
+    return bands[:-1], luma, bands[-1]
+
+
 def _pil_local_contrast(image, p):
     """Labelled in-process fallback: a large-radius unsharp on luminance,
     easing off near black and white.
@@ -268,16 +304,24 @@ def _pil_local_contrast(image, p):
     radius = mask_radius_px(image.size, p["mask_size"])
     amount = _FALLBACK_AMOUNT * strength
     work = image if image.mode in ("L", "RGB") else image.convert("RGB")
-    if work.mode == "L":
-        luma = work
-        bands = [work]
-        top = bottom = work
+    luma = work if work.mode == "L" else work.convert("L")
+    blurred = luma.filter(ImageFilter.GaussianBlur(radius=radius))
+    del luma
+    # The blur ran on the whole image; the float planes are per pixel, so
+    # they are only ever built one strip of rows at a time (issue #315).
+    return apply_in_row_strips(
+        _local_contrast_strip, _with_mask(work, blurred), amount
+    )
+
+
+def _local_contrast_strip(packed, amount):
+    """:func:`_pil_local_contrast`'s per-pixel part on one strip."""
+    bands, luma, blurred = _unpack(packed)
+    if len(bands) == 1:
+        top = bottom = luma
     else:
-        luma = work.convert("L")
-        bands = list(work.split())
         top = ImageChops.lighter(ImageChops.lighter(bands[0], bands[1]), bands[2])
         bottom = ImageChops.darker(ImageChops.darker(bands[0], bands[1]), bands[2])
-    blurred = luma.filter(ImageFilter.GaussianBlur(radius=radius))
     detail = ImageMath.lambda_eval(
         lambda a: amount * (a["y"] - a["m"]),
         y=luma.convert("F"),
@@ -312,7 +356,7 @@ def _pil_local_contrast(image, p):
         .convert("L")
         for band in bands
     ]
-    if work.mode == "L":
+    if len(out) == 1:
         return out[0]
     return Image.merge("RGB", out)
 

@@ -16,7 +16,13 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from ... import denoise  # noqa: E402
 from ...ops import noise_reduction  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 #: The note under the rows (docs/USER_MANUAL.md quotes it verbatim).
 NOISE_REDUCTION_NOTE = (
@@ -80,7 +86,7 @@ class NoiseReductionTool(Tool):
         self._update_sensitivity()
 
     def _is_on(self):
-        return self.luminance_row.get_value() > 0 or self.color_row.get_value() > 0
+        return spin_value(self.luminance_row) > 0 or spin_value(self.color_row) > 0
 
     def _update_sensitivity(self):
         on = self._is_on()
@@ -97,6 +103,8 @@ class NoiseReductionTool(Tool):
         self._show_engine_note(engines, ENGINE_LIVE_NOTES)
 
     def _on_value(self, row, param):
+        if self._loading or not spin_edited(row):
+            return
         self._update_sensitivity()
         self._emit()
 
@@ -104,9 +112,9 @@ class NoiseReductionTool(Tool):
         self._loading = True
         try:
             params = params or {}
-            self.luminance_row.set_value(float(params.get("luminance", 0.0)))
-            self.color_row.set_value(float(params.get("color", 0.0)))
-            self.detail_row.set_value(float(params.get("detail", 50.0)))
+            load_spin(self.luminance_row, float(params.get("luminance", 0.0)))
+            load_spin(self.color_row, float(params.get("color", 0.0)))
+            load_spin(self.detail_row, float(params.get("detail", 50.0)))
             self._update_sensitivity()
         finally:
             self._loading = False
@@ -115,7 +123,7 @@ class NoiseReductionTool(Tool):
         if not self._is_on():
             return None
         return {
-            "luminance": float(self.luminance_row.get_value()),
-            "color": float(self.color_row.get_value()),
-            "detail": float(self.detail_row.get_value()),
+            "luminance": spin_value(self.luminance_row),
+            "color": spin_value(self.color_row),
+            "detail": spin_value(self.detail_row),
         }
