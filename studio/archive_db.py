@@ -467,6 +467,22 @@ def _look_for_relink(path):
     return {"stat": stat, "sha": sha, "recipe_hash": _recipe_hash(path)}
 
 
+def _still_as_looked(present, looks):
+    """True when every file :func:`_look_for_relink` read (``looks``, by
+    name; paths in ``present``) still has the size and modification time
+    it was read with. A file that could not be read is not checked."""
+    for name, look in looks.items():
+        if look is None:
+            continue
+        try:
+            stat = os.stat(present[name])
+        except OSError:
+            return False
+        if (stat.st_size, stat.st_mtime_ns) != (look["stat"].st_size, look["stat"].st_mtime_ns):
+            return False
+    return True
+
+
 def _check_name(kind, name):
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"{kind} name must be a non-empty string, got {name!r}")
@@ -1012,7 +1028,11 @@ class ArchiveDB:
         it over; most likely the two rolls were given the wrong way round),
         and two rolls that share no frame file name (their frames don't
         match; a roll with no frames matches none). Files are hashed with
-        no lock held; then ONE transaction makes every change, or none.
+        no lock held; then ONE transaction makes every change, or none. If
+        the accidental roll changed while its files were being hashed (it
+        was re-linked to another folder, an image file came or went in its
+        folder, or a hashed file's size or modification time changed), the
+        fold is refused with ValueError, writing nothing: call it again.
 
         Returns ``{"roll_id", "folded_roll_id", "folder", "old_folder",
         "merged", "moved", "ok", "changed", "missing", "unreadable",
@@ -1031,8 +1051,8 @@ class ArchiveDB:
         if roll_id == into_roll_id:
             raise ValueError(f"cannot fold roll {roll_id} into itself")
         # Fail fast, before any file is hashed; checked again under the lock.
-        folder = self._fold_pair(roll_id, into_roll_id)["folder"]
-        files = _image_files(folder)
+        hashed_folder = self._fold_pair(roll_id, into_roll_id)["folder"]
+        files = _image_files(hashed_folder)
         present = {entry.name: str(entry) for entry in files}
         names = {Path(frame["path"]).name for frame in self.frames(into_roll_id)}
         looks = {name: _look_for_relink(present[name]) for name in sorted(names & set(present))}
@@ -1040,6 +1060,19 @@ class ArchiveDB:
         with self._transaction() as conn:
             pair = self._fold_pair(roll_id, into_roll_id)
             folder, ours, theirs = pair["folder"], pair["ours"], pair["theirs"]
+            # What was read with no lock held must still be what is there:
+            # the same folder, the same image files, each file read with
+            # the size and modification time it had. Otherwise another
+            # connection or program changed the roll meanwhile.
+            if (
+                folder != hashed_folder
+                or _image_files(folder) != files
+                or not _still_as_looked(present, looks)
+            ):
+                raise ValueError(
+                    f"roll {roll_id} changed while its files were being checked; "
+                    "nothing was folded, try again"
+                )
             for name in ours:
                 path = str(folder / name)
                 clash = conn.execute(

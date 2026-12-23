@@ -19,7 +19,8 @@ labels and tags. The acceptance list of #335, one test each in
 Plus, in ``FoldEdgeTests``: changed, missing and unread files (reported,
 recorded checksums kept), the retired roll's record in ``folded_rolls``,
 a call with the two rolls swapped, the all-or-nothing transaction,
-hashing with no lock held, folding twice, and the ValueError contract.
+hashing with no lock held, a fold refused when the new roll changes
+while its files are hashed, folding twice, and the ValueError contract.
 ``FoldMigrationTests``: a version-2 archive opens as version 3 with every
 row intact. Every archive and config path points into a scratch folder.
 Headless: no GTK, no scanner.
@@ -456,6 +457,89 @@ class FoldEdgeTests(_FoldCase):
         self.assertTrue(seen)
         # The tag given meanwhile, on the new roll's frame, was folded in.
         self.assertEqual(self.db.tags(self.ids["f03.png"]), ["picked"])
+
+    def fold_racing(self, race, on_name=None):
+        """Fold the new roll into the original while ``race()`` runs from
+        inside the unlocked hashing, on the first file hashed (or the first
+        named ``on_name``). The fold must be refused, writing nothing: the
+        archive stays exactly as ``race`` left it."""
+        real_sha256 = archive_db.file_sha256
+        after_race = []
+
+        def hashing(path):
+            if not after_race and (on_name is None or Path(path).name == on_name):
+                after_race.append(None)
+                race()
+                after_race[0] = dump(self.db_path)
+            return real_sha256(path)
+
+        with mock.patch.object(archive_db, "file_sha256", side_effect=hashing):
+            with self.assertRaisesRegex(ValueError, "changed while its files were being checked"):
+                self.db.fold_roll(self.accidental_id, self.roll_id)
+        self.assertTrue(after_race)
+        self.assertFalse(self.db._conn.in_transaction)
+        self.assertEqual(dump(self.db_path), after_race[0])
+
+    def other_connection(self):
+        other = self.open()
+        other._conn.execute("PRAGMA busy_timeout = 100")  # fails if the fold holds the lock
+        return other
+
+    def test_a_roll_re_linked_while_its_files_are_hashed_is_refused(self):
+        self.make_accidental_roll()
+        # Another connection moves the new roll to a third folder mid-hash.
+        # Its f01 holds other bytes and the rest are absent, so recording
+        # the hashes of the first folder there would call them ok.
+        moved = self.tmp / "roll1-moved-again"
+        moved.mkdir()
+        make_image(moved / "f01.tiff", (200, 0, 0))
+        other = self.other_connection()
+
+        self.fold_racing(lambda: other.relink_roll(self.accidental_id, moved))
+
+        # Tried again, the fold checks the folder the roll has now: the
+        # changed file is reported, never accepted.
+        report = self.db.fold_roll(self.accidental_id, self.roll_id)
+        self.assertEqual(report["folder"], str(moved))
+        self.assertEqual(report["ok"], [])
+        self.assertEqual(report["changed"], [str(moved / "f01.tiff")])
+        self.assertEqual(self.frame_by_name("f01.tiff")["sha256"], self.sha["f01.tiff"])
+        recorded = {f["path"]: f["status"] for f in self.db.frames(self.roll_id)}
+        checked = {r["path"]: r["status"] for r in self.db.verify_roll(self.roll_id)}
+        self.assertEqual(recorded, checked)
+
+    def test_a_file_ingested_into_the_roll_while_its_files_are_hashed_is_refused(self):
+        # f05 was away when the new folder was ingested; another connection
+        # puts it back and ingests it into the new roll mid-hash.
+        saved = self.tmp / "f05-saved.tiff"
+        new = self.make_accidental_roll(
+            before_ingest=lambda new: os.rename(new / "f05.tiff", saved)
+        )
+        other = self.other_connection()
+
+        def ingest_meanwhile():
+            os.rename(saved, new / "f05.tiff")
+            other.ingest_folder(new)
+
+        self.fold_racing(ingest_meanwhile)
+
+        report = self.db.fold_roll(self.accidental_id, self.roll_id)
+        self.assertIn(str(new / "f05.tiff"), report["merged"])
+        self.assertIn(str(new / "f05.tiff"), report["ok"])
+        self.assertEqual(report["missing"], [])
+        self.assertEqual(self.frame_by_name("f05.tiff")["status"], "ok")
+
+    def test_a_file_changed_after_it_was_hashed_is_refused(self):
+        new = self.make_accidental_roll()
+        # f01 is hashed first; it grows while f02 is being hashed.
+        self.fold_racing(
+            lambda: (new / "f01.tiff").write_bytes((new / "f01.tiff").read_bytes() + b"\0"),
+            on_name="f02.tif",
+        )
+
+        report = self.db.fold_roll(self.accidental_id, self.roll_id)
+        self.assertEqual(report["changed"], [str(new / "f01.tiff")])
+        self.assertEqual(self.frame_by_name("f01.tiff")["sha256"], self.sha["f01.tiff"])
 
     def test_a_roll_can_take_over_twice_and_then_be_folded_itself(self):
         new = self.make_accidental_roll()
