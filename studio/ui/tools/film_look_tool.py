@@ -18,7 +18,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from ... import filmprofiles  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 
 #: The strength row (issue #87), documented verbatim in the user manual.
@@ -65,7 +71,7 @@ class FilmLookTool(Tool):
         self.strength_row.set_subtitle(STRENGTH_SUBTITLE)
         self.strength_row.set_tooltip_text("Film profile strength, 0 to 1")
         set_accessible_label(self.strength_row, "Film profile strength")
-        self.strength_row.connect("notify::value", lambda row, param: self._emit())
+        self.strength_row.connect("notify::value", self._on_strength)
         self.rows = [self.row, self.strength_row]
         #: False in the Preview window: its scans apply a profile at full
         #: strength only, so it does not offer the row (River, 2026-12-07).
@@ -102,10 +108,17 @@ class FilmLookTool(Tool):
             # Under the loading guard: the choice stays ONE change.
             self._loading = True
             try:
-                self.strength_row.set_value(DEFAULT_STRENGTH)
+                load_spin(self.strength_row, DEFAULT_STRENGTH)
             finally:
                 self._loading = False
         self._update_sensitivity()
+        self._emit()
+
+    def _on_strength(self, row, _pspec):
+        # GTK writes the rounded display back on focus-out: a loaded 0.333
+        # must stay 0.333, with no change (Luz, PR #166 review; issue #296).
+        if self._loading or not spin_edited(row):
+            return
         self._emit()
 
     def set_params(self, params):
@@ -117,8 +130,9 @@ class FilmLookTool(Tool):
             except ValueError:
                 selected = 0
             self.dropdown.set_selected(selected)
-            self.strength_row.set_value(
-                float((params or {}).get("strength", DEFAULT_STRENGTH))
+            load_spin(
+                self.strength_row,
+                float((params or {}).get("strength", DEFAULT_STRENGTH)),
             )
             self._update_sensitivity()
         finally:
@@ -130,5 +144,5 @@ class FilmLookTool(Tool):
             return None
         return {
             "profile": self.profile_ids[selected],
-            "strength": float(self.strength_row.get_value()),
+            "strength": spin_value(self.strength_row),
         }

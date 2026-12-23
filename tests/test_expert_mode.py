@@ -65,6 +65,12 @@ if GTK_AVAILABLE:
     from studio.ui import preview_window as preview_window_module
     from studio.ui.adjust_panel import AdjustmentPanel
     from studio.ui.tools import _common as tools_common
+    from studio.ui.tools.film_look_tool import FilmLookTool
+    from studio.ui.tools.neutral_tool import NeutralTool
+    from studio.ui.tools.saturation_panel import SaturationTool
+    from tests.test_number_fields_exact import _FocusBase
+else:  # keeps the class statements below importable without GTK
+    _FocusBase = unittest.TestCase
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -645,6 +651,66 @@ class FilmStrengthTests(_DisplayTestCase):
         self.assertFalse(tool.strength_row.get_visible())
         self.assertEqual(tool.get_op()["strength"], 1.0)
         self.assertTrue(self.panel.tools["film_look"].strength_row.get_visible())
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class FocusOutTests(_FocusBase):
+    """Luz's PR #166 review, point 1: a number row that only loses focus
+    keeps a loaded fractional value. GTK writes the rounded display back
+    on focus-out ("1.1724137" shown as 1.17); that must add no change and
+    leave the exact value in ``get_op()`` (issue #296's helpers).
+    """
+
+    def make(self, tool_class):
+        tool = tool_class(lambda: self.changes.append(1))
+        tool.setup_expert_controls()
+        return tool
+
+    def test_a_typed_in_gain_survives_focus_out(self):
+        tool = self.make(NeutralTool)
+        tool.set_gains([1.1724137, 1.0, 1.0])
+        red = tool.numeric_controls()["gains"][0]
+        self.assert_kept_on_focus_out(
+            red, lambda: tool.get_op()["gains"], [1.1724137, 1.0, 1.0]
+        )
+
+    def test_a_loaded_profile_strength_survives_focus_out(self):
+        tool = self.make(FilmLookTool)
+        tool.load_params(
+            {"profile": filmprofiles.PROFILES[0]["id"], "strength": 0.333}
+        )
+        self.assert_kept_on_focus_out(
+            tool.strength_row, lambda: tool.get_op()["strength"], 0.333
+        )
+
+    def test_a_loaded_automatic_saturation_row_survives_focus_out(self):
+        tool = self.make(SaturationTool)
+        tool.load_params({"saturation": 0.255, "vibrance": 0.0})
+        row = tool.numeric_controls()["saturation"][0]
+        self.assert_kept_on_focus_out(
+            row, lambda: tool.get_op()["saturation"], 0.255
+        )
+
+    def test_typing_in_an_automatic_row_still_stores_the_shown_value(self):
+        tool = self.make(SaturationTool)
+        tool.load_params({"saturation": 0.255, "vibrance": 0.0})
+        row = tool.numeric_controls()["saturation"][0]
+        self.changes.clear()
+        self.focus_out(row, text="0.4")
+        self.assertEqual(self.changes, [1])
+        self.assertEqual(tool.get_op()["saturation"], 0.4)
+
+    def test_reset_moves_a_loaded_value_that_only_looks_like_the_default(self):
+        # 0.9996 shows as "1.00", the default: the reset button must still
+        # put the exact default back, as one change.
+        tool = self.make(FilmLookTool)
+        tool.load_params(
+            {"profile": filmprofiles.PROFILES[0]["id"], "strength": 0.9996}
+        )
+        self.changes.clear()
+        tool.control_reset_buttons[tool.strength_row].emit("clicked")
+        self.assertEqual(self.changes, [1])
+        self.assertEqual(tool.get_op()["strength"], 1.0)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

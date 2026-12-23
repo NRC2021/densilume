@@ -201,6 +201,18 @@ def load_spin(spin, value, sender=None):
     spin.set_value(value)
 
 
+def forget_loaded(spin):
+    """Drop the loaded value :func:`load_spin` remembered for ``spin``.
+
+    For a programmatic edit that must count as one, such as a reset
+    button putting the field back to its default (issue #87): without
+    this, a loaded 1.0004 shown as "1.00" would look as if it were
+    already at the default 1.00, and :func:`spin_edited` would swallow
+    the reset as GTK's rounding write-back.
+    """
+    setattr(spin, _LOADED, None)
+
+
 def spin_edited(spin):
     """True when the user changed ``spin``; False for GTK's rounding write-back.
 
@@ -533,8 +545,14 @@ class Tool:
             return module.validate({})
         return {key: value for key, value in op.items() if key not in ("op", "v")}
 
-    def _sync_auto_rows(self):
-        """Show the current params in the automatic rows (never emits)."""
+    def _sync_auto_rows(self, sender=None):
+        """Show the current params in the automatic rows (never emits).
+
+        Loaded through :func:`load_spin`, so a row that only loses focus
+        keeps the exact value instead of the rounded one it shows (Luz,
+        PR #166 review). ``sender`` is the row whose own handler is
+        running (see :func:`load_spin`).
+        """
         if not self._auto_rows:
             return
         values = self._current_params()
@@ -546,15 +564,15 @@ class Tool:
                 if index is not None and value is not None:
                     value = value[index]
                 if value is not None:
-                    row.set_value(float(value))
+                    load_spin(row, float(value), sender)
         finally:
             self._loading = was_loading
 
     def _on_auto_row_changed(self, row, _pspec, param, index):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
         params = self._current_params()
-        value = row.get_value()
+        value = spin_value(row)
         value = int(round(value)) if param.kind == "int" else float(value)
         if index is None:
             params[param.name] = value
@@ -565,14 +583,15 @@ class Tool:
         try:
             params = ops.get(self.OP_ID).validate(params)
         except ValueError:
-            self._sync_auto_rows()   # out of the op's contract: show it back
+            self._sync_auto_rows(sender=row)   # out of the op's contract: show it back
             return
         self._loading = True
         try:
             self.set_params(params)
+            self._sync_auto_rows(sender=row)
         finally:
             self._loading = False
-        self._emit()
+        self._on_changed()
 
     def _add_control_reset(self, row, action=None):
         """Add ``row``'s reset button (issue #87).
@@ -589,11 +608,16 @@ class Tool:
         button.set_tooltip_text(CONTROL_RESET_TOOLTIP)
         set_accessible_label(button, f"Reset {row.get_title()} to default")
         if action is None:
-            button.connect("clicked", lambda _button: row.set_value(default))
+            button.connect("clicked", lambda _button: self._reset_control(row, default))
         else:
             button.connect("clicked", action)
         row.add_suffix(button)
         self.control_reset_buttons[row] = button
+
+    def _reset_control(self, row, default):
+        """Put ``row`` back to ``default``: a real edit, even from a loaded value."""
+        forget_loaded(row)
+        row.set_value(default)
 
     def _add_tool_reset(self):
         if self.RESET_BUTTON is not None:
