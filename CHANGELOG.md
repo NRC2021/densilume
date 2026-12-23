@@ -861,6 +861,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colour in its settings** (GitHub #350), as it already did with colour
   balance and saturation (#290).
 
+- **A pipette pick in the Edit pane no longer freezes the window**
+  (GitHub #298). On a big scan with `Smart Heal` on, a pick could hold
+  the window for more than ten seconds. The spot is now read in the
+  background while the status line says `Reading the picked spot…`. The
+  pick itself takes about as long as before.
+
 ### Governance
 
 - **M0 implementation plans merged** (2026-12-02): three work-block
