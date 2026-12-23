@@ -1300,6 +1300,26 @@ beside the file: `saved settings: <steps>`, `no saved settings`,
 unreadable — defaults` (see
 [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
+### When a roll's folder is renamed or moved
+
+The archive (`archive.db`, see [Standard install:
+`install.sh`](#standard-install-installsh)) keeps each folder of scans
+as one roll, with every frame's stars, colour label and tags. The app
+does not show the archive yet: the light table, still to come, is where
+you will browse, rate and tag rolls.
+
+The archive knows a roll by its folder. If you rename or move a folder
+that is already in the archive, the folder shows up as a **new roll**,
+starting with no stars, labels or tags, and the old roll's frames read
+as missing once they are checked.
+
+Nothing is lost meanwhile. The old roll and all its ratings, labels and
+tags stay in the archive, and the scans themselves are never changed:
+the archive only reads them. Moving or renaming the folder back to where
+it was brings the old roll back as it was. Re-linking the old roll to
+its new folder, so every frame keeps its stars, label and tags, comes to
+the app with the light table.
+
 ## Choosing the right converter adapter
 
 *Screenshot: Convert pane with adapters checked — TODO (to be captured on a desktop session)*
