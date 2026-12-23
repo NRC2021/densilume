@@ -171,7 +171,10 @@ These are **not bugs** — they are documented in ADR-0006:
 - **16-bit acquisition fails** on the V550 via `epkowa` (bulk-write timeout,
   `Epson (unknown model)`). Use 8-bit only. The owner declined the
   2026-11-29 re-test; ADR-0006's verdict is final. 16/48/64-bit OUTPUT
-  files are upconversions (`studio/depth.py`).
+  files are upconversions (`studio/depth.py`), except one averaged from
+  several 8-bit passes (`hdr.average_passes_deep`, #336). That one is
+  labelled "Averaged from N aligned 8-bit passes" and still says that
+  capture is 8-bit.
 - **No ICE/IR channel** is exposed by SANE (probed 2026-11-29; no IR
   option in the epkowa list). Software dust only. Hardware ICE is
   parked as a future feature (see `backlog/implementation_backlog.md`).
