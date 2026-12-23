@@ -57,6 +57,7 @@ Run from the repo root:
     python3 -m unittest tests.test_preview_window -v
 """
 
+import copy
 import os
 import threading
 from pathlib import Path
@@ -72,7 +73,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
+from .. import acquire, adjust, depth, framedetect, jobs, layouts, pipettes, presets, recipe
 from .. import filmprofiles, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
@@ -87,6 +88,7 @@ from ..export import (
 )
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
+from .pipette_controller import PipetteController
 from .plain_text import plain_row
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
@@ -96,6 +98,7 @@ from .preview_canvas import (
     format_exposure_label,
     mm_to_scan_area_v2,
     pil_to_texture,
+    px_to_mm_v2,
 )
 from .tools.neutral_tool import format_gains
 
@@ -181,6 +184,14 @@ LIVE_PREVIEW_DESCRIPTION = (
     "them to a NEW file. Originals are never modified."
 )
 LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
+
+#: Issue #80 (River, 2026-12-21): neutral-point markers stay on their
+#: spot of film when an exposure box is moved or resized; the ones the
+#: box no longer covers are removed and the gains stay as they were.
+MARKERS_DROPPED_TEXT = (
+    "Removed {count} neutral point(s) now outside the exposure box — "
+    "white-balance gains unchanged: {gains}."
+)
 
 #: Load Settings from Capture (issue #141): a sidecar holding tools that
 #: never travel to another image (retouch strokes, decision D4) still
@@ -620,6 +631,22 @@ def _with_kept_ops(new_recipe, existing_recipe, shown):
     )
 
 
+def _is_own_sidecar(exposure, loaded):
+    """True when ``loaded`` (a ``load_sidecar`` result) is ``exposure``'s own.
+
+    That is the sidecar of the capture this exposure was scanned to
+    (``capture_path``). Never raises: anything unknown is not its own.
+    """
+    capture = exposure.get("capture_path")
+    found = loaded.get("path")
+    if not capture or found is None:
+        return False
+    try:
+        return Path(found).resolve() == recipe.sidecar_path(capture).resolve()
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def _existing_sidecar_recipe(capture):
     """The Recipe in ``capture``'s own sidecar, or None. Never raises.
 
@@ -680,6 +707,7 @@ class PreviewWindow(Adw.Window):
         self._syncing_tools = False
         self._pulse_source = None
         self._picked = None          # last picked (r, g, b) sample
+        self._picked_at = None       # its preview-px point (issue #80)
         self._default_wb_gains = None  # pipette default for new exposures
         self._test_window = None     # keep the Test Scan result alive
         # Batch counter fallback when no Settings is wired (issue #105).
@@ -766,6 +794,7 @@ class PreviewWindow(Adw.Window):
         self._canvas.on_selection_changed = self._on_canvas_selection_changed
         self._canvas.on_pick = self._on_pick
         self._canvas.on_motion = self._on_canvas_motion
+        self._canvas.on_box_edited = self._on_canvas_box_edited  # issue #80
         self._canvas.default_multipass = self._default_multipass()
         self._scrolled.set_child(self._canvas)
         main.append(self._scrolled)
@@ -1100,6 +1129,17 @@ class PreviewWindow(Adw.Window):
         )
         self._adjust_panel.tools["neutral"].on_reset = lambda: self.set_status(
             "White balance removed from the selected exposure."
+        )
+        # Issue #80: the panel's pipettes pick inside the selected
+        # exposure's box, sampling its preview crop where each op acts.
+        self._pipettes = PipetteController(
+            self._canvas,
+            self._adjust_panel,
+            get_image=self._pipette_image,
+            get_box=self._pipette_box,
+            set_status=self.set_status,
+            set_tool=self._select_canvas_tool,
+            get_marker_box=self._marker_box,
         )
 
         # --- copy/paste/presets of exposure settings (issue #75) --------
@@ -1441,6 +1481,10 @@ class PreviewWindow(Adw.Window):
                 return
             if button.get_active():
                 self._canvas.set_tool(tool)
+                if tool != "pick" and getattr(self, "_pipettes", None) is not None:
+                    # Issue #80: choosing another tool cancels a waiting
+                    # pipette, so a later Pick Color click only reads.
+                    self._pipettes.disarm()
                 self._syncing_tools = True
                 try:
                     for name, other in self._tool_buttons.items():
@@ -1974,6 +2018,8 @@ class PreviewWindow(Adw.Window):
         self._settings_group.set_sensitive(exposure is not None)
         self._recipe_toolbar.set_sensitive(exposure is not None)  # issue #75
         if exposure is None:
+            if getattr(self, "_pipettes", None) is not None:
+                self._pipettes.disarm()  # issue #80: nothing left to pick in
             self._settings_group.set_description(
                 "Select an exposure (or add one) to adjust its settings."
             )
@@ -2048,6 +2094,102 @@ class PreviewWindow(Adw.Window):
             if x1 > x0 and y1 > y0:
                 crop = self._preview_image.crop((x0, y0, x1, y1))
         return crop
+
+    # --- pipettes (issue #80) --------------------------------------------
+
+    def _pipette_image(self):
+        """The image the selected exposure's recipe acts on: its preview crop."""
+        exposure = self._selected_exposure()
+        return self._selected_crop(exposure) if exposure is not None else None
+
+    @staticmethod
+    def _crop_box(px):
+        """``(x0, y0, w, h)`` of the crop a px box gives (whole px, as ``_selected_crop``)."""
+        if px is None:
+            return None
+        x0, y0, x1, y1 = (int(v) for v in px)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return (x0, y0, x1 - x0, y1 - y0)
+
+    def _crop_mm(self, px):
+        """``(left, top, width, height)`` in mm of the crop a px box gives, or None."""
+        box = self._crop_box(px)
+        if box is None:
+            return None
+        x0, y0, width, height = box
+        dpi_x, dpi_y = self._canvas.get_dpi()
+        return px_to_mm_v2((x0, y0, x0 + width, y0 + height), dpi_x, dpi_y)
+
+    def _pipette_box(self):
+        """The selected crop's place on the canvas, ``(x0, y0, w, h)`` preview px."""
+        exposure = self._selected_exposure()
+        if exposure is None or self._preview_image is None:
+            return None
+        return self._crop_box(exposure.get("px"))
+
+    def _marker_box(self):
+        """Where the selected exposure's markers are drawn (issue #80).
+
+        Its crop box, except while that box is being moved or resized:
+        then the box the drag started from. The stored points stay
+        fractions of that box until the drag ends and
+        ``_on_canvas_box_edited`` remaps them once, so meanwhile the
+        markers stay on their spot of film instead of riding along.
+        """
+        box = self._pipette_box()
+        held = self._canvas.box_drag_start()
+        if box is not None and held is not None and held[0] == self._canvas.get_selected_index():
+            return self._crop_box(held[1])
+        return box
+
+    def _on_canvas_box_edited(self, index, old_px, new_px):
+        """An exposure box was moved or resized: markers stay on the film (issue #80).
+
+        River's decision (2026-12-21): each neutral point keeps the
+        spot of film it was picked from. Its fraction of the old box
+        becomes a position in mm on the scanner bed, then a fraction of
+        the new box (:func:`studio.pipettes.remap_points`); a point the
+        new box no longer covers is removed. Nothing is re-sampled and
+        the gains are NOT changed, not even when every point is removed:
+        the exposure then keeps plain gains, as after ``Use as white
+        balance`` outside a box. The next add, move or removal of a
+        point re-fits the gains from the points left. The canvas calls
+        this once per move or resize drag, at its end, never on a
+        motion step.
+        """
+        exposures = self._canvas.exposures
+        if not 0 <= index < len(exposures):
+            return
+        exposure = exposures[index]
+        points = exposure.get("wb_points")
+        if not points:
+            return
+        old_mm = self._crop_mm(old_px)
+        new_mm = self._crop_mm(new_px)
+        try:
+            if old_mm is None or new_mm is None:
+                raise ValueError("the box has no area")
+            kept = pipettes.remap_points(points, old_mm, new_mm)
+        except ValueError:
+            kept = []  # a marker that cannot be placed is removed
+        exposure["wb_points"] = kept or None
+        if index == self._canvas.get_selected_index():
+            self._update_exposure_settings()  # the point rows and markers follow
+        dropped = len(points) - len(kept)
+        gains = exposure.get("wb_gains")
+        if dropped and gains:
+            self.set_status(
+                MARKERS_DROPPED_TEXT.format(count=dropped, gains=format_gains(gains))
+            )
+
+    def _select_canvas_tool(self, tool):
+        """Switch the canvas tool through its toggle, so the buttons follow."""
+        button = self._tool_buttons.get(tool)
+        if button is not None:
+            button.set_active(True)
+        else:
+            self._canvas.set_tool(tool)
 
     def _on_brightness_changed(self, row, param):
         if self._loading:
@@ -2249,6 +2391,18 @@ class PreviewWindow(Adw.Window):
             values = dict(recipe.EXPOSURE_DEFAULTS)
             extra_ops = []
             partial_look = None
+        if _is_own_sidecar(exposure, loaded):
+            # Issue #80: merge_transferable_ops drops the neutral op's
+            # points (recipe_edit.NON_TRANSFERABLE_PARAMS), but the
+            # exposure's OWN capture brings its markers back.
+            for op in loaded["recipe"].ops:
+                if op["op"] == "neutral":
+                    values["wb_points"] = copy.deepcopy(op.get("points"))
+        else:
+            # Issue #80: neutral points mark spots in ONE image
+            # (recipe_edit.NON_TRANSFERABLE_PARAMS), so another
+            # capture's settings bring their white-balance gains only.
+            values["wb_points"] = None
         exposure.update(values)
         exposure["extra_ops"] = extra_ops
         if partial_look is not None:
@@ -2388,10 +2542,12 @@ class PreviewWindow(Adw.Window):
         self._update_readout(px_x, px_y)
         if sample is None:
             self._picked = None
+            self._picked_at = None
             self._use_wb_button.set_sensitive(False)
             self.set_status("No preview pixel under that click.")
             return
         self._picked = sample
+        self._picked_at = (float(px_x), float(px_y))
         self._use_wb_button.set_sensitive(True)
         r, g, b = sample
         self.set_status(
@@ -2400,6 +2556,17 @@ class PreviewWindow(Adw.Window):
         )
 
     def _on_use_wb(self, button):
+        """Store white balance from the last pick (issues #55, #80).
+
+        Inside the selected exposure's box the pick REPLACES every
+        neutral point with this one (a numbered marker): the pixel is
+        re-read from the crop as the white-balance step sees it (after
+        defect repair), and one point gives exactly
+        ``adjust.white_balance_gains`` of it — today's result whenever
+        no op runs before white balance. Outside the box (or with no
+        selection) it stores plain gains from the picked preview pixel,
+        with no marker, exactly as before.
+        """
         if self._picked is None:
             return
         try:
@@ -2409,9 +2576,23 @@ class PreviewWindow(Adw.Window):
             return
         exposure = self._selected_exposure()
         if exposure is not None:
-            # Emits "changed": the window writes the gains to the
-            # exposure and requests a live render (issue #73).
-            self._adjust_panel.tools["neutral"].set_gains(gains)
+            neutral = self._adjust_panel.tools["neutral"]
+            point = None
+            if self._picked_at is not None:
+                try:
+                    point = self._pipettes.neutral_point_at(
+                        *self._picked_at, radius=0
+                    )
+                except ValueError as exc:
+                    self.set_status(f"Could not compute white balance: {exc}")
+                    return
+            # Either call emits "changed" ONCE: the window writes the
+            # gains to the exposure and requests a live render (#73).
+            if point is not None:
+                neutral.replace_points([point])
+                gains = neutral.get_op()["gains"]
+            else:
+                neutral.set_gains(gains)
             where = (
                 f"Exposure {self._canvas.get_selected_index() + 1}"
             )
