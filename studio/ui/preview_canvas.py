@@ -47,6 +47,8 @@ tests/test_preview_canvas_seams.py):
 
 Issue: https://github.com/NRC2021/densilume/issues/46
 Issue: https://github.com/NRC2021/densilume/issues/75
+Issue: https://github.com/NRC2021/densilume/issues/81 (densitometer
+points: ``set_measure_points``, a separate layer drawn above the marks)
 
 Run from the repo root:
 
@@ -389,7 +391,9 @@ class PreviewCanvas(Gtk.Widget):
       GTK emits drag-end for every press, a click with no movement
       included, and runs the drag gesture before the click gesture, so
       drag-end normally comes before ``released``: both deliver the
-      pick through ``_finish_pick``, and the first one wins.
+      pick through ``_finish_pick``, and the first one wins. While
+      ``on_pick`` runs, ``pick_state`` holds the modifier keys the
+      press carried (issue #81).
     - custom tool (issue #75): the primary button drives the handler
       installed with ``set_custom_handler`` — ``press(x, y, state)``,
       ``drag(x, y)`` and ``release(x, y)``, all PREVIEW-px — and
@@ -416,7 +420,9 @@ class PreviewCanvas(Gtk.Widget):
     ``on_selection_changed`` — plain Python callables called with no
     arguments whenever the respective state changes. ``on_pick`` is
     called with the picked preview-px point and ``on_motion`` with the
-    cursor's preview-px point on every move (or None).
+    cursor's preview-px point on every move (or None). ``on_leave`` is
+    called with no arguments when the pointer leaves the canvas
+    (issue #81).
 
     Rendering is GTK4-native ``do_snapshot`` (no cairo — see the
     module docstring): image, the live overlay, the tool marks
@@ -471,6 +477,11 @@ class PreviewCanvas(Gtk.Widget):
         self.on_selection_changed = None
         self.on_pick = None
         self.on_motion = None
+        self.on_leave = None  # issue #81
+        #: issue #81: the modifier keys the latest primary press carried.
+        #: ``on_pick`` fires when the button comes up, by which time a key
+        #: may already be let go, so a pick handler reads this instead.
+        self.pick_state = 0
         #: issue #80: called as ``on_pin_moved(index, x, y)`` (preview
         #: px) once at the end of a pin drag.
         self.on_pin_moved = None
@@ -505,6 +516,7 @@ class PreviewCanvas(Gtk.Widget):
         motion = Gtk.EventControllerMotion()
         motion.connect("enter", self._on_motion)
         motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
         self.add_controller(motion)
 
         keys = Gtk.EventControllerKey()
@@ -603,6 +615,7 @@ class PreviewCanvas(Gtk.Widget):
         # live overlay, one rounded-rect border per mark (never cairo).
         for mark in self._marks:
             self._stroke_mark(snapshot, mark, zoom, pan)
+        self._draw_measure_points(snapshot, zoom, pan)  # issue #81
 
         # Draw order: unselected boxes, then the selected box (with
         # fill and corner handles), then the rubber band on top.
@@ -1211,6 +1224,11 @@ class PreviewCanvas(Gtk.Widget):
         if self.on_motion is not None:
             self.on_motion(*self._to_preview(x, y))
 
+    def _on_leave(self, controller):
+        """The pointer left the canvas: tell ``on_leave`` (issue #81)."""
+        if self.on_leave is not None:
+            self.on_leave()
+
     def _on_scroll(self, controller, dx, dy):
         if not self._preview_px_size:
             return False
@@ -1225,6 +1243,12 @@ class PreviewCanvas(Gtk.Widget):
 
     def _on_pressed(self, gesture, n_press, x, y):
         self.grab_focus()
+        # Issue #81: the keys held for THIS press, recorded before any
+        # branch, so every pick (a click on a pin included) reads the
+        # press that made it, not the keyboard at the release.
+        self.pick_state = (
+            (gesture.get_current_event_state() or 0) if gesture is not None else 0
+        )
         if self._tool == "custom":
             # Custom tool (issue #75): the press goes to the installed
             # handler in preview px and NOTHING else happens — no
@@ -1485,3 +1509,81 @@ class PreviewCanvas(Gtk.Widget):
         if callback is None or tuple(old_px) == tuple(new_px):
             return
         callback(index, tuple(old_px), tuple(new_px))
+
+    # --- densitometer points (issue #81) ---------------------------------
+    #
+    # A separate layer from the tool marks, so the densitometer and the
+    # other canvas tools never overwrite each other's marks.
+
+    #: Pinned points in preview px (empty until set_measure_points).
+    _measure_points = ()
+
+    #: Outline colour of a pinned point (magenta, distinct from the
+    #: accent-blue and amber tool marks) and its label's backdrop.
+    MEASURE_POINT_COLOR = (0.88, 0.11, 0.55, 1.0)
+    MEASURE_LABEL_BACKDROP = (0.0, 0.0, 0.0, 0.6)
+    #: Smallest drawn square, in WIDGET px, so a 1 px sample stays visible.
+    MEASURE_MIN_PX = 9.0
+
+    def set_measure_points(self, points):
+        """Show densitometer points, replacing any previous ones (issue #81).
+
+        Each point is ``{"x", "y", "size", "label"}``: the centre and the
+        sampled box's side in PREVIEW px, and a short text (the point's
+        number). They draw as squares with their label, above the tool
+        marks. Raises ValueError on a malformed point; an empty list
+        clears them.
+        """
+        checked = []
+        for point in points:
+            if not isinstance(point, dict):
+                raise ValueError(f"each measure point must be a dict, got {point!r}")
+            missing = [key for key in ("x", "y", "size", "label") if key not in point]
+            if missing:
+                raise ValueError(f"measure point is missing {missing}: {point!r}")
+            size = float(point["size"])
+            if size <= 0:
+                raise ValueError(
+                    f"measure point size must be positive, got {point['size']!r}"
+                )
+            checked.append({
+                "x": float(point["x"]),
+                "y": float(point["y"]),
+                "size": size,
+                "label": str(point["label"]),
+            })
+        self._measure_points = tuple(checked)
+        self.queue_draw()
+
+    def get_measure_points(self):
+        return [dict(point) for point in self._measure_points]
+
+    def _draw_measure_points(self, snapshot, zoom, pan):
+        """Squares + labels for the densitometer points (never cairo)."""
+        rgba = Gdk.RGBA(*self.MEASURE_POINT_COLOR)
+        for point in self._measure_points:
+            cx, cy = preview_to_widget((point["x"], point["y"]), zoom, pan)
+            side = max(point["size"] * zoom, self.MEASURE_MIN_PX)
+            rect = Graphene.Rect().init(cx - side / 2.0, cy - side / 2.0, side, side)
+            outline = Gsk.RoundedRect()
+            outline.init_from_rect(rect, 0.0)
+            snapshot.append_border(outline, [MARK_LINE_PX] * 4, [rgba] * 4)
+            try:
+                layout = self.create_pango_layout(point["label"])
+                width, height = layout.get_pixel_size()
+                x = cx + side / 2.0 + 2.0
+                y = cy - side / 2.0 - height
+                snapshot.append_color(
+                    Gdk.RGBA(*self.MEASURE_LABEL_BACKDROP),
+                    Graphene.Rect().init(x - 1.0, y, width + 2.0, height),
+                )
+                # Restored in a finally, so a failed label can never leave
+                # the translation applied to everything drawn after it.
+                snapshot.save()
+                try:
+                    snapshot.translate(Graphene.Point().init(x, y))
+                    snapshot.append_layout(layout, Gdk.RGBA(1.0, 1.0, 1.0, 1.0))
+                finally:
+                    snapshot.restore()
+            except Exception:
+                pass  # a label must never break the canvas drawing

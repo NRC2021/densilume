@@ -70,7 +70,10 @@ test may ever touch the real V550):
     (batch + legacy seams), ``hdr.average_passes`` merging into the
     session's target, the merge report surfaced per exposure in the
     session info, multi-pass superseded (controls greyed, stale values
-    hard-ignored), the ``Off`` path byte-identical to before.
+    hard-ignored), the ``Off`` path byte-identical to before. Issue
+    #336: with a deeper output the deep file is averaged from the
+    passes (``hdr.average_passes_deep``), and when that can't run
+    (no venv) the session falls back to today's depth conversion.
 
 13. ``LayoutsWiringTests`` — issue #102 saved frame layouts: the
     toolbar's ``Layouts`` controls wired onto ``studio/layouts.py`` —
@@ -127,6 +130,7 @@ from studio.export import (  # noqa: E402
 )
 
 # The pure mm -> px mapping (issue #107) is headless the same way.
+from studio import depth as studio_depth  # noqa: E402
 from studio.framedetect import mm_box_to_px  # noqa: E402
 
 # The recipe sidecar API (issue #74) is headless the same way.
@@ -300,7 +304,7 @@ def default_exposure(**overrides):
     return exposure
 
 
-def write_marker_tiff(path, size) -> Path:
+def write_marker_tiff(path, size, dpi=None) -> Path:
     """A synthetic capture whose every pixel encodes its own (x, y).
 
     RGBA: R/G hold x big-endian 16-bit, B/A hold y likewise. The
@@ -318,7 +322,8 @@ def write_marker_tiff(path, size) -> Path:
             for x in range(width)
         ]
     )
-    im.save(path, format="TIFF")
+    extra = {"dpi": dpi} if dpi else {}
+    im.save(path, format="TIFF", **extra)
     return path
 
 
@@ -1595,6 +1600,8 @@ class MultiSampleSessionTests(_DisplayTestCase):
         self.scan_frames_calls = []
         self.merge_calls = []
         self.average_calls = []
+        self.deep_calls = []
+        self.deep_succeeds = False
         self.convert_calls = []
         self.routed = []
         self.session_info = []
@@ -1755,6 +1762,37 @@ class MultiSampleSessionTests(_DisplayTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+        # Issue #336: the deep output made from the passes. By default
+        # it answers as it does without the venv (CI), so the session
+        # falls back to today's depth conversion.
+        def fake_average_passes_deep(input_paths, output_path, depth):
+            inputs = list(input_paths)
+            self.deep_calls.append((inputs, str(output_path), depth))
+            if not self.deep_succeeds:
+                return {
+                    "success": False,
+                    "error": "needs the filmscan venv (stubbed)",
+                    "method": None,
+                    "depth": depth,
+                    "output_path": None,
+                    "report": {},
+                }
+            shutil.copyfile(inputs[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "depth": depth,
+                "output_path": str(output_path),
+                "report": {"depth": depth, "pass_count": len(inputs)},
+            }
+
+        patcher = mock.patch.object(
+            hdr_module, "average_passes_deep", fake_average_passes_deep
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def install_convert_stub(self):
         def fake_convert_depth(input_path, output_path, depth_id):
             self.convert_calls.append((str(input_path), str(output_path), depth_id))
@@ -1900,9 +1938,37 @@ class MultiSampleSessionTests(_DisplayTestCase):
             [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}_capture8.tiff", "mean")],
         )
         self.assertEqual(
+            self.deep_calls,
+            [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}.tiff", "16-gray")],
+        )
+        self.assertEqual(
             self.convert_calls,
             [(f"{stem}_capture8.tiff", f"{stem}.tiff", "16-gray")],
         )
+        self.assertIn("capture8", window._status_label.get_text())
+
+    def test_multisample_plus_depth_writes_the_deep_output_from_the_passes(self):
+        # Issue #336: with the venv, the 16-bit output is averaged from
+        # the passes themselves; today's upconversion is not run.
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        self.install_convert_stub()
+        self.deep_succeeds = True
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "48-rgb"})
+        self.add_exposure(window, (0, 0, 100, 100), multisample=4)
+
+        self.run_session(window)
+
+        stem = self.tmp / "roll_exposure01"
+        passes = [f"{stem}_p{n}.tiff" for n in range(1, 5)]
+        self.assertEqual(
+            self.average_calls, [(passes, f"{stem}_capture8.tiff", "mean")]
+        )
+        self.assertEqual(self.deep_calls, [(passes, f"{stem}.tiff", "48-rgb")])
+        self.assertEqual(self.convert_calls, [])
+        self.assertTrue(Path(f"{stem}.tiff").is_file())
+        self.assertTrue(Path(f"{stem}_capture8.tiff").is_file())
         self.assertIn("capture8", window._status_label.get_text())
 
     def test_multisample_passes_keep_the_exposure_capture_settings(self):
@@ -3242,8 +3308,14 @@ class SplitScanSessionTests(_DisplayTestCase):
 
     # -- stubs ------------------------------------------------------------
 
-    def install_scan_stub(self, window=None, stop_during_capture=False):
-        """A recording fake whose capture encodes pixel coordinates."""
+    def install_scan_stub(
+        self, window=None, stop_during_capture=False, dpi=None
+    ):
+        """A recording fake whose capture encodes pixel coordinates.
+
+        ``dpi`` (issue #334) is the resolution the fake capture records,
+        as scanimage's TIFF does; None records none.
+        """
 
         def fake_scan_frame(
             output_path,
@@ -3273,7 +3345,7 @@ class SplitScanSessionTests(_DisplayTestCase):
                 int(round(float(width) * resolution / 25.4)),
                 int(round(float(height) * resolution / 25.4)),
             )
-            write_marker_tiff(output_path, size)
+            write_marker_tiff(output_path, size, dpi=dpi)
             self.scan_calls[-1]["md5"] = hashlib.md5(
                 Path(output_path).read_bytes()
             ).hexdigest()
@@ -3490,6 +3562,96 @@ class SplitScanSessionTests(_DisplayTestCase):
         status = window._status_label.get_text()
         self.assertIn("one capture was split into 3 files", status)
         self.assertIn("multi-pass were not applied", status)
+
+    # -- issue #334: the crops keep the scan's dpi -----------------------
+
+    SCAN_DPI = (254.0, 254.0)
+
+    def run_dpi_session(self, depth_id, dpi):
+        """A split of two exposures (the first adjusted); real depth code."""
+        self.install_scan_stub(dpi=dpi)
+        window = self.make_window()
+        window.set_scan_config({"depth_id": depth_id})
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        window._canvas.exposures[0]["levels"] = (0, 0.5, 255)
+        self.run_session(window)
+        return window
+
+    def assert_split_files(self, expected, deep=True):
+        """Every file of both exposures records ``expected`` (or none).
+
+        ``deep=False`` leaves out the final 16/48/64-bit files: a source
+        with no resolution gives those the converter's own default,
+        which is not this issue's to change.
+        """
+        out = self.tmp
+        names = [
+            "roll_exposure01_splitsource.tiff",
+            "roll_exposure01_capture8.tiff",
+            "roll_exposure01_adjusted.tiff",
+            "roll_exposure02_capture8.tiff",
+        ]
+        if deep:
+            names += ["roll_exposure01.tiff", "roll_exposure02.tiff"]
+        for name in names:
+            self.assertTrue((out / name).is_file(), name)
+            self.assertEqual(depth_module.recorded_dpi(out / name), expected, name)
+        self.assertFalse((out / "roll_exposure02_adjusted.tiff").exists())
+
+    def test_split_crops_adjusted_and_16_bit_files_record_the_scans_dpi(self):
+        self.run_dpi_session("16-gray", self.SCAN_DPI)
+        self.assertEqual(self.scan_calls[0]["resolution"], 254)
+        self.assert_split_files(self.SCAN_DPI)
+
+    @unittest.skipUnless(
+        studio_depth.venv_available(), "filmscan venv (tifffile/numpy) not available"
+    )
+    def test_split_48_and_64_bit_outputs_record_the_scans_dpi(self):
+        for depth_id in ("48-rgb", "64-rgba"):
+            with self.subTest(depth=depth_id):
+                for leftover in self.tmp.glob("roll_*"):
+                    leftover.unlink()
+                self.scan_calls.clear()
+                self.run_dpi_session(depth_id, self.SCAN_DPI)
+                self.assert_split_files(self.SCAN_DPI)
+
+    def test_split_8_bit_crops_and_adjusted_file_record_the_scans_dpi(self):
+        self.run_dpi_session("8", self.SCAN_DPI)
+        out = self.tmp
+        for name in (
+            "roll_exposure01_splitsource.tiff",
+            "roll_exposure01.tiff",
+            "roll_exposure01_adjusted.tiff",
+            "roll_exposure02.tiff",
+        ):
+            self.assertEqual(
+                depth_module.recorded_dpi(out / name), self.SCAN_DPI, name
+            )
+
+    def test_a_capture_without_a_resolution_gives_files_without_one(self):
+        self.run_dpi_session("16-gray", None)
+        self.assert_split_files(None, deep=False)
+
+    def test_crop_pixels_are_unchanged_and_the_capture_is_byte_identical(self):
+        """Only the tags change: the same split without a dpi has the same pixels."""
+        self.run_dpi_session("8", self.SCAN_DPI)
+        splitsource = self.tmp / "roll_exposure01_splitsource.tiff"
+        self.assertEqual(
+            hashlib.md5(splitsource.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+        with_dpi = {}
+        for name in ("roll_exposure01.tiff", "roll_exposure02.tiff"):
+            with Image.open(self.tmp / name) as im:
+                with_dpi[name] = (im.size, im.tobytes())
+        for leftover in self.tmp.glob("roll_*"):
+            leftover.unlink()
+        self.scan_calls.clear()
+        self.run_dpi_session("8", None)
+        for name, (size, pixels) in with_dpi.items():
+            with Image.open(self.tmp / name) as im:
+                self.assertEqual((im.size, im.tobytes()), (size, pixels), name)
 
     def test_crops_match_their_mm_boxes_within_one_pixel(self):
         self.install_scan_stub()

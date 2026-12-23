@@ -44,7 +44,8 @@ def render(image, recipe, upto=None):
     """Render a recipe in canonical order; return ``(image, step_labels)``.
 
     ``upto=0`` applies no ops (the before image), while ``upto=N`` applies
-    exactly the first N ops. Every op is validated before anything runs. The
+    exactly the first N ops. Measurement-only ops (the densitometer,
+    issue #81) count towards ``upto`` but never run or report a step. Every op is validated before anything runs. The
     input is never mutated or closed; when no op runs it is returned itself,
     matching ``studio.ops.apply_ops``. Invalid images, recipes, op parameters,
     or ``upto`` values raise ValueError.
@@ -80,9 +81,13 @@ def render(image, recipe, upto=None):
 
     for op in checked[:count]:
         module = oplib.get(op["op"])
+        if oplib.is_measurement_only(module.ID):
+            # Measurement-only ops (the densitometer, issue #81) never
+            # render: no step, no pixels, and no break in a LUT run.
+            continue
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         steps.append(module.LABEL)
-        if callable(getattr(module, "lut", None)):
+        if _has_lut(module, params):
             lut_run.append((module, params))
         else:
             flush_lut_run()
@@ -96,11 +101,36 @@ def render(image, recipe, upto=None):
 PROXY_MAX_EDGE = 1200
 
 
+def _has_lut(module, params):
+    """True when ``module`` renders ``params`` as per-channel float LUTs.
+
+    An op whose settings are only sometimes 1-D says so with an optional
+    ``has_lut(params)``: the black-and-white negative conversion mixes
+    the channels to grey first (issue #92), so it runs on its own,
+    outside a fused LUT run.
+    """
+    if not callable(getattr(module, "lut", None)):
+        return False
+    check = getattr(module, "has_lut", None)
+    return bool(check(params)) if callable(check) else True
+
+
 def render_proxy(image, recipe, max_edge=PROXY_MAX_EDGE):
     """Render a live-preview image bounded to ``max_edge`` pixels.
 
     The image is only reduced, never enlarged. Reduction happens on a new
     image before the recipe runs, so the source remains untouched.
+    """
+    return render(proxy_image(image, max_edge), recipe)[0]
+
+
+def proxy_image(image, max_edge=1200):
+    """The unrendered preview-size image :func:`render_proxy` starts from.
+
+    ``image`` itself when it already fits, otherwise a NEW copy reduced
+    to ``max_edge`` pixels on its long edge (never enlarged). The
+    densitometer (issue #81) reads its "before" values from this, so
+    they sit on the same pixel grid as the live render.
     """
     if not isinstance(image, Image.Image):
         raise ValueError(f"render_proxy needs a PIL image, got {image!r}")
@@ -110,7 +140,30 @@ def render_proxy(image, recipe, max_edge=PROXY_MAX_EDGE):
     if max(image.size) > max_edge:
         preview = image.copy()
         preview.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
-    return render(preview, recipe)[0]
+        _scale_dpi(preview, image)
+    return preview
+
+
+def _scale_dpi(reduced, original):
+    """Give ``reduced`` the resolution it has as a copy of ``original``.
+
+    A thumbnail keeps the original's ``dpi`` tag, but a 4800 px scan at
+    1200 dpi reduced to 1200 px is 300 dpi. An op that works in physical
+    units (``descreen``) reads the tag, so the preview must carry the
+    scaled value to match the saved file (#99). No tag, no change.
+    """
+    dpi = original.info.get("dpi")
+    if not dpi or not original.size[0] or not original.size[1]:
+        return
+    sx = reduced.size[0] / original.size[0]
+    sy = reduced.size[1] / original.size[1]
+    try:
+        if isinstance(dpi, (tuple, list)) and len(dpi) == 2:
+            reduced.info["dpi"] = (float(dpi[0]) * sx, float(dpi[1]) * sy)
+        else:
+            reduced.info["dpi"] = (float(dpi) * sx, float(dpi) * sy)
+    except (TypeError, ValueError):
+        reduced.info.pop("dpi", None)
 
 
 def _fused_luts(recipe, grey_source=False):
@@ -158,6 +211,8 @@ def _lut_ops(recipe, grey_source=False):
     pairs = []
     for op in oplib.validate_ops(recipe.ops):
         module = oplib.get(op["op"])
+        if oplib.is_measurement_only(module.ID):
+            continue  # never renders (issue #81), so nothing to carry
         if grey_source and getattr(module, "LEAVES_GREY_UNCHANGED", False) is True:
             continue
         if not callable(getattr(module, "lut", None)):

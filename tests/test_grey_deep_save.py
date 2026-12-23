@@ -1,6 +1,6 @@
 """Issue #290 — a colour op on a grey file no longer forces a 16-bit save down to 8-bit.
 
-Colour balance and saturation (with vibrance) leave a one-channel grey
+Colour balance, saturation (with vibrance) and selective colour (#350) leave a one-channel grey
 (``L``) image unchanged, and their panels lock on a grey file, but they
 can still reach its settings through a paste, a preset or Apply Preset to
 All Files. Before the fix, a 16/48-bit save of such a file refused them
@@ -15,7 +15,11 @@ The headless tests stub the venv worker; the ``@NEEDS_VENV`` ones write
 real 16-bit files through it and skip without the filmscan venv. No
 scanner and no installed tool is ever touched.
 
-Issue: https://github.com/NRC2021/densilume/issues/290
+Issue #350 adds selective colour to the same list: it returns a grey
+image unchanged too (its first step), so it declares the same attribute.
+
+Issues: https://github.com/NRC2021/densilume/issues/290
+        https://github.com/NRC2021/densilume/issues/350
 
 Run from the repo root:
 
@@ -57,6 +61,13 @@ COLOUR_BALANCE = {
     "preserve_luminosity": False,
 }
 SATURATION = {"op": "saturation", "v": 1, "saturation": 0.6, "vibrance": 0.8}
+SELECTIVE = {
+    "op": "selective_color",
+    "v": 1,
+    "red_hue": 30.0,
+    "red_saturation": 0.5,
+    "blue_lightness": -0.4,
+}
 #: Changes grey pixels and has no 16-bit path (no ``lut``).
 SHARPEN = {"op": "sharpen", "v": 1, "amount": 2.0}
 
@@ -149,7 +160,7 @@ class GreyDeepSaveTests(unittest.TestCase):
         rgb = self.tmp / "colour.tiff"
         with Image.open(self.source8) as grey:
             Image.merge("RGB", (grey, grey.rotate(90), grey.rotate(180))).save(rgb)
-        for op in (COLOUR_BALANCE, SATURATION):
+        for op in (COLOUR_BALANCE, SATURATION, SELECTIVE):
             with self.subTest(op=op["op"]):
                 result, seen = self._requests(deep_recipe([LEVELS, op]), "16-gray", rgb)
                 self.assertEqual(seen, {}, "the worker must not be asked")
@@ -158,9 +169,24 @@ class GreyDeepSaveTests(unittest.TestCase):
                 self.assertIn(repr(op["op"]), result["error"])
                 self.assertIn("8-bit", result["error"])
 
+    def test_selective_colour_on_grey_sends_levels_alone(self):
+        """Issue #350. Fails before the fix: 8-bit fallback and a depth note."""
+        for render_depth in ("16-gray", "48-rgb"):
+            with self.subTest(depth=render_depth):
+                result, seen = self._requests(
+                    deep_recipe([LEVELS, SELECTIVE]), render_depth
+                )
+                _, levels_only = self._requests(deep_recipe([LEVELS]), render_depth)
+                self.assertTrue(result["success"], result)
+                self.assertIsNone(result["error"])
+                self.assertEqual(result["backend"], "venv")
+                self.assertEqual(result["bits_per_sample"], 16)
+                self.assertEqual(seen["luts"], levels_only["luts"])
+                self.assertEqual(result["steps"], ["levels", "selective colour"])
+
     def test_grey_op_that_changes_pixels_still_falls_back_with_its_note(self):
         """An op with no 16-bit path that DOES change grey pixels: 8 bits, noted."""
-        recipe = deep_recipe([LEVELS, COLOUR_BALANCE, SATURATION, SHARPEN])
+        recipe = deep_recipe([LEVELS, COLOUR_BALANCE, SELECTIVE, SATURATION, SHARPEN])
         result = save_edit(str(self.source16), recipe)
         self.assertTrue(result["ok"], result["message"])
         self.assertIn("'sharpen'", result["message"])
@@ -177,7 +203,7 @@ class GreyDeepSaveTests(unittest.TestCase):
         """The colour ops stay in the saved sidecar (issue Assumption 2)."""
         from studio.recipe import load_sidecar
 
-        recipe = deep_recipe([LEVELS, COLOUR_BALANCE, SATURATION])
+        recipe = deep_recipe([LEVELS, COLOUR_BALANCE, SELECTIVE, SATURATION])
         with mock.patch.object(
             venv_worker, "request", return_value={"bits_per_sample": 16}
         ):
@@ -189,7 +215,7 @@ class GreyDeepSaveTests(unittest.TestCase):
         self.assertEqual(sidecar["recipe"].ops, recipe.ops)
         self.assertEqual(
             [op["op"] for op in sidecar["recipe"].ops],
-            ["levels", "color_balance", "saturation"],
+            ["levels", "color_balance", "selective_color", "saturation"],
         )
 
     # --- the ops' own declaration ----------------------------------------
@@ -200,7 +226,7 @@ class GreyDeepSaveTests(unittest.TestCase):
             for op_id, module in oplib.REGISTRY.items()
             if getattr(module, "LEAVES_GREY_UNCHANGED", False) is True
         )
-        self.assertEqual(declared, ["color_balance", "saturation"])
+        self.assertEqual(declared, ["color_balance", "saturation", "selective_color"])
 
     def test_the_declaration_is_true_for_their_strongest_settings(self):
         with Image.open(self.source8) as grey:
@@ -218,6 +244,39 @@ class GreyDeepSaveTests(unittest.TestCase):
                     self.assertEqual(out.mode, "L")
                     self.assertEqual(out.tobytes(), grey.tobytes())
 
+    def test_selective_colour_leaves_grey_unchanged_at_every_setting(self):
+        """Issue #350: the promise behind the declaration, at the extremes."""
+        from studio.ops import selective_color as sc
+
+        def every(value):
+            return {
+                f"{name}_{adj}": value * (180.0 if adj == "hue" else 1.0)
+                for name in sc.RANGES
+                for adj in sc.ADJUSTMENTS
+            }
+
+        settings = [
+            {},
+            every(1.0),
+            every(-1.0),
+            {"custom1_center": 0.0, "custom2_center": 360.0, "width": 10.0,
+             **every(1.0)},
+            {"custom1_center": 123.0, "custom2_center": 301.0, "width": 180.0,
+             **every(-1.0)},
+        ]
+        for name in sc.RANGES:
+            for adj in sc.ADJUSTMENTS:
+                for value in (1.0, -1.0):
+                    scale = 180.0 if adj == "hue" else 1.0
+                    settings.append({f"{name}_{adj}": value * scale})
+        with Image.open(self.source8) as grey:
+            grey.load()
+            for params in settings:
+                out = sc.apply_pil(grey, params)
+                self.assertEqual(out.mode, "L", params)
+                self.assertEqual(out.tobytes(), grey.tobytes(), params)
+                self.assertIsNot(out, grey)
+
     # --- real 16-bit files through the filmscan venv ---------------------
 
     def _save_deep(self, ops):
@@ -231,7 +290,12 @@ class GreyDeepSaveTests(unittest.TestCase):
         """Acceptance: 16 bits, same pixels as levels alone (colour balance, saturation)."""
         _, levels_mode, levels_bytes = self._save_deep([LEVELS])
         self.assertEqual(levels_mode, "I;16")
-        for extra in ([COLOUR_BALANCE], [SATURATION], [COLOUR_BALANCE, SATURATION]):
+        for extra in (
+            [COLOUR_BALANCE],
+            [SATURATION],
+            [SELECTIVE],
+            [COLOUR_BALANCE, SELECTIVE, SATURATION],
+        ):
             with self.subTest(ops=[op["op"] for op in extra]):
                 result, mode, data = self._save_deep([LEVELS, *extra])
                 self.assertEqual(result["message"], "")

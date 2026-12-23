@@ -113,12 +113,14 @@ Implementation
 Cross-channel by design, so the op declares NO ``lut()``: it breaks a
 LUT run in :mod:`studio.render` and runs through ``apply_pil``; a
 16/48-bit render refuses it by name. The arithmetic runs per band
-through ``PIL.ImageMath`` in 32-bit float, in-process at 8-bit; ranges
-whose weight is 0 are skipped, so the neutral preset never builds the
-hue planes. ``"L"`` input is already grey and comes back as an equal
-``"L"`` copy whatever ``output`` says (the render engine keeps a
-one-channel file one channel); other non-RGB modes convert to
-``"RGB"`` first, as the other ops do.
+through ``PIL.ImageMath`` in 32-bit float, in-process at 8-bit, over
+strips of ``_rows.STRIP_ROWS`` rows (the conversion works pixel by
+pixel, so strips give the whole image's bytes with a fraction of the
+memory; issue #351); ranges whose weight is 0 are skipped, so the
+neutral preset never builds the hue planes. ``"L"`` input is already
+grey and comes back as an equal ``"L"`` copy whatever ``output`` says
+(the render engine keeps a one-channel file one channel); other
+non-RGB modes convert to ``"RGB"`` first, as the other ops do.
 
 Issue: https://github.com/NRC2021/densilume/issues/84
 """
@@ -126,6 +128,7 @@ Issue: https://github.com/NRC2021/densilume/issues/84
 from PIL import Image, ImageMath
 
 from . import selective_color as sc
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "to_grey"
@@ -222,7 +225,9 @@ def apply_pil(image, params):
     if image.mode == "L":
         return image.copy()
     rgb = image if image.mode == "RGB" else image.convert("RGB")
-    grey = _grey(rgb, p)
+    # Per pixel, so strips of rows give the same bytes with a fraction
+    # of the memory (issue #351).
+    grey = apply_in_row_strips(_grey, rgb, p)
     if p["output"] == "l":
         return grey
     return Image.merge("RGB", (grey, grey, grey))

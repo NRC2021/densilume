@@ -43,12 +43,15 @@ HISTORY_LIMIT = 100
 #: :class:`RecipeClipboard` and every preset saved through it — leaves
 #: them out, and :func:`merge_transferable_ops` (every paste, preset and
 #: settings-file apply, issue #165) never applies them to another recipe.
-NON_TRANSFERABLE_OPS = ("retouch",)
+#: The densitometer's pinned points (issue #81) name positions in one
+#: image too, so they stay with it.
+NON_TRANSFERABLE_OPS = ("retouch", "densitometer")
 
 #: Params that stay behind when their op travels (issue #80, the same
 #: reasoning as decision D4): the ``neutral`` op's ``points`` mark spots
-#: in ONE image, so a copied white balance carries its gains only.
-NON_TRANSFERABLE_PARAMS = {"neutral": ("points",)}
+#: in ONE image, and ``points_box_mm`` is the box they belong to (issue
+#: #318), so a copied white balance carries its gains only.
+NON_TRANSFERABLE_PARAMS = {"neutral": ("points", "points_box_mm")}
 
 
 def _transferable(op):

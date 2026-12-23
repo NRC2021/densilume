@@ -11,6 +11,10 @@ Every edit is an *op*: a module in this package that declares
   touches its input;
 - optionally ``lut(params)``, per-channel float LUTs for later fusion
   (PAR-02);
+- optionally ``MEASUREMENT_ONLY = True`` for an op that only stores
+  data and never renders (the ``densitometer``, issue #81):
+  :func:`apply_ops`, :func:`step_labels` and :mod:`studio.render` skip
+  it, so it is never a processing step (:func:`is_measurement_only`).
 - optionally ``LEAVES_GREY_UNCHANGED = True``, a promise that the op
   returns a single-band ``"L"`` image unchanged at every setting. A
   16/48-bit render of a one-channel file skips such an op instead of
@@ -31,11 +35,31 @@ Version 1 of each op wraps the pre-recipe ``studio/adjust.py`` and
 test (``tests/test_exposure_golden.py``) pins the output bytes. The one
 recorded exception is issue #209 (River's decision, 2026-12-14), which
 corrected the ``defect_repair``, ``grain`` and ``film_look`` v1 ops in
-place as a one-off; the rule otherwise stands. The ops
-call those functions through the module attribute at call time, so
+place as a one-off; the rule otherwise stands.
+
+Adding a parameter (issue #305). An OPTIONAL parameter that is absent by
+default keeps the op at version 1: ``validate_op`` rejects every version
+but ``VERSION``, so a bump would stop all saved recipes loading (issue
+#98's precedent). Any change to an op's existing output still needs a
+new version. What an older build then does: a recipe that carries the
+new parameter fails the older build's ``check_params`` with "unknown
+parameter", a plain ``ValueError``, so the user sees "could not be read",
+not "saved by a newer version". Only an op id or op version this build
+lacks raises :class:`NewerOpError` (issue #159); an unknown parameter
+never does. Recipes that leave the parameter out load everywhere. To add
+one: leave it out of :data:`PARAMS`, have the op's ``validate`` take it
+out of ``params`` before ``check_params``, check it only when present,
+and keep it out of the result when absent (or default), as
+``neutral.points`` does. Declared in ``PARAMS`` it would be written into
+EVERY saved recipe, and older builds would reject them all. Declare it
+only when that is wanted (it needs a default, and ``tests/test_ops.py``
+then derives its invalid cases).
+
+The ops call those functions through the module attribute at call time, so
 tests can patch ``studio.adjust.X`` as before. The ``retouch`` op
 (issue #96) has no pre-recipe function: it is a native op with a
-custom ``validate`` (see ``studio/ops/retouch.py``).
+custom ``validate`` (see ``studio/ops/retouch.py``). The
+``densitometer`` op (issue #81) is measurement-only.
 
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
@@ -52,6 +76,8 @@ from . import (
     color_balance,
     curves,
     defect_repair,
+    descreen,
+    densitometer,
     film_look,
     grain,
     invert,
@@ -68,13 +94,16 @@ from . import (
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
 #: strokes run right after defect repair (decision D1, issue #96), so
-#: they act on raw scan pixels, before inversion and tone. The single
+#: they act on raw scan pixels, before inversion and tone. Descreen
+#: runs before both (issue #99): Smart Heal would take a print's
+#: halftone dots for dust. The single
 #: "color" slot of the first round is split into the colour group
 #: (balance -> selective -> to grey -> saturation) for the tone/colour
 #: milestone, and "densitometer" is measurement-only (PAR-14): its op
 #: never renders. Slots without a module yet stay reserved.
 CANONICAL_ORDER = (
     "geometry",
+    "descreen",
     "defect_repair",
     "retouch",
     "invert",
@@ -98,6 +127,7 @@ CANONICAL_ORDER = (
 REGISTRY = {
     module.ID: module
     for module in (
+        descreen,
         defect_repair,
         retouch,
         invert,
@@ -113,6 +143,7 @@ REGISTRY = {
         grain,
         noise_reduction,
         sharpen,
+        densitometer,
     )
 }
 
@@ -142,6 +173,16 @@ def get(op_id):
     if isinstance(op_id, str) and op_id:
         raise NewerOpError(f"unknown op {op_id!r}")
     raise ValueError(f"unknown op {op_id!r}")
+
+
+def is_measurement_only(op_id):
+    """True when ``op_id``'s op never renders (``MEASUREMENT_ONLY``, issue #81).
+
+    Such an op only stores data in the recipe (the densitometer's pinned
+    points): it is skipped by :func:`apply_ops`, :func:`step_labels` and
+    :mod:`studio.render`. Raises ValueError for an unknown or reserved id.
+    """
+    return bool(getattr(get(op_id), "MEASUREMENT_ONLY", False))
 
 
 def validate_op(op):
@@ -223,8 +264,16 @@ def validate_ops(ops):
 
 
 def step_labels(ops):
-    """The step names ``ops`` would report, in order; raises ValueError."""
-    return [get(op["op"]).LABEL for op in validate_ops(ops)]
+    """The step names ``ops`` would report, in order; raises ValueError.
+
+    Measurement-only ops (issue #81) are not processing steps and are
+    left out.
+    """
+    return [
+        get(op["op"]).LABEL
+        for op in validate_ops(ops)
+        if not is_measurement_only(op["op"])
+    ]
 
 
 def apply_ops(image, ops):
@@ -234,12 +283,16 @@ def apply_ops(image, ops):
     image; the input is never mutated or closed. Everything is
     validated before the first op runs. With no ops the input image
     itself is returned with ``[]``, so callers write no file.
+    Measurement-only ops (issue #81) are validated but skipped: they
+    never run and report no step.
     """
     checked = validate_ops(ops)
     current = image
     steps = []
     for op in checked:
         module = get(op["op"])
+        if is_measurement_only(module.ID):
+            continue
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         current = module.apply_pil(current, params)
         steps.append(module.LABEL)

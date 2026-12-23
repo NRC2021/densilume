@@ -20,7 +20,13 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from ...ops import sharpen as sharpen_op  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 #: The mode a fresh (off) tool starts in (River, 2026-12-21).
 NEW_EDIT_MODE = sharpen_op.MODE_LUMINANCE
@@ -105,7 +111,7 @@ class SharpenTool(Tool):
         self.note_label.set_halign(Gtk.Align.START)
 
         for row in (self.row, self.radius_row, self.threshold_row):
-            row.connect("notify::value", self._on_value_changed)
+            row.connect("notify::value", self._on_spin_changed)
         self.luminance_switch.connect("notify::active", self._on_value_changed)
         self.preset_row.connect("notify::selected", self._on_preset_selected)
 
@@ -124,11 +130,12 @@ class SharpenTool(Tool):
     def _current(self):
         """Every setting the rows show, as op params (amount included)."""
         return {
-            "amount": float(self.row.get_value()),
-            # 6 places: removes the drift of 0.1 steps (0.7999…) and
-            # keeps any radius a settings file holds.
-            "radius": round(float(self.radius_row.get_value()), 6),
-            "threshold": int(round(self.threshold_row.get_value())),
+            # The exact loaded values until the user edits a field, then
+            # the shown digits (issue #296): no 0.1-step drift, and a
+            # radius a settings file holds is kept.
+            "amount": spin_value(self.row),
+            "radius": spin_value(self.radius_row),
+            "threshold": int(round(spin_value(self.threshold_row))),
             "mode": (
                 sharpen_op.MODE_LUMINANCE
                 if self.luminance_switch.get_active()
@@ -156,6 +163,12 @@ class SharpenTool(Tool):
             finally:
                 self._loading = previous
 
+    def _on_spin_changed(self, row, _pspec):
+        # GTK's rounding write-back on focus-out is not an edit (#296).
+        if self._loading or not spin_edited(row):
+            return
+        self._on_value_changed()
+
     def _on_value_changed(self, *_args):
         if self._loading:
             return
@@ -179,9 +192,9 @@ class SharpenTool(Tool):
 
     def _show(self, params):
         d = sharpen_op.detail(params)
-        self.row.set_value(float(params.get("amount", 0.0)))
-        self.radius_row.set_value(d["radius"])
-        self.threshold_row.set_value(d["threshold"])
+        load_spin(self.row, float(params.get("amount", 0.0)))
+        load_spin(self.radius_row, d["radius"])
+        load_spin(self.threshold_row, d["threshold"])
         self.luminance_switch.set_active(d["mode"] == sharpen_op.MODE_LUMINANCE)
 
     # --- Tool interface ----------------------------------------------------

@@ -277,6 +277,7 @@ class RegistryTests(unittest.TestCase):
             ops.CANONICAL_ORDER,
             (
                 "geometry",
+                "descreen",
                 "defect_repair",
                 "retouch",
                 "invert",
