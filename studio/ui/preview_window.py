@@ -2363,13 +2363,20 @@ class PreviewWindow(Adw.Window):
         if box != self._live_box:
             self._canvas.clear_overlay()   # never show a result in the wrong place
         self._live_box = box
-        self._live.request(self._selected_crop(exposure), self._adjust_panel.get_recipe())
+        panel_recipe = self._adjust_panel.get_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(
+            self._selected_crop(exposure),
+            panel_recipe,
+            view=self._adjust_panel.live_view(panel_recipe),
+        )
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         if image is None or self._live_box is None:
             self._canvas.clear_overlay()
         else:
-            shown = self._adjust_panel.decorate_live_result(image)
+            shown = self._adjust_panel.decorate_live_result(image, shown)
             self._canvas.set_overlay(pil_to_texture(shown), self._live_box)
 
     def _on_live_error(self, message):

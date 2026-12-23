@@ -41,6 +41,16 @@ class LivePreviewController:
     ``on_result(image_or_None)`` and ``on_error(message)`` are always called
     on the main thread (through ``post_to_main``). ``image_or_None`` is None
     when there is nothing to show (no source image, or a recipe with no ops).
+
+    A request may carry a ``view``: a callable the worker runs on the
+    rendered image, right after the render, to draw what the page shows
+    instead of it (Selective colour's affected-area mask, Show clipping;
+    issue #295). Such a result is delivered as ``on_result(image, shown)``,
+    so the main thread only makes the texture. ``view`` must touch no
+    widget: build it on the main thread from a snapshot of the settings
+    (``AdjustmentPanel.live_view``). A view that raises is reported through
+    ``on_error`` like a failed render, and a view's drawing for an older
+    request is dropped with that request's preview.
     """
 
     def __init__(self, on_result, on_error, render_fn=None, schedule=None,
@@ -69,14 +79,18 @@ class LivePreviewController:
         #: How many finished renders were dropped as stale (for tests).
         self.dropped = 0
 
-    def request(self, image, recipe):
-        """Schedule a render of ``recipe`` on ``image`` after the debounce."""
+    def request(self, image, recipe, view=None):
+        """Schedule a render of ``recipe`` on ``image`` after the debounce.
+
+        ``view`` (optional) runs on the worker after the render; see the
+        class docstring (issue #295).
+        """
         from ..recipe import Recipe
 
         self.generation += 1
         self._stop_timer()
         snapshot = Recipe.from_dict(recipe.to_dict())  # later edits never leak in
-        self._pending = (image, snapshot)
+        self._pending = (image, snapshot, view)
         self._timer = self._schedule(self._debounce_ms, self._fire)
 
     def cancel(self):
@@ -95,28 +109,36 @@ class LivePreviewController:
         pending, self._pending = self._pending, None
         if pending is None:
             return False
-        image, recipe = pending
+        image, recipe, view = pending
         if image is None or not recipe.ops:
             self._on_result(None)
             return False
         generation = self.generation
-        self._start_worker(lambda: self._work(generation, image, recipe))
+        self._start_worker(lambda: self._work(generation, image, recipe, view))
         return False  # one-shot GLib timeout
 
-    def _work(self, generation, image, recipe):
+    def _work(self, generation, image, recipe, view=None):
+        shown = None
         try:
             result = _first_image(self._render(image, recipe))
+            if view is not None and generation == self.generation:
+                # Drawn here, never on the main thread (issue #295). A
+                # request that is already stale skips the drawing; its
+                # result is dropped on delivery either way.
+                shown = view(result)
         except Exception as exc:  # reported on the main thread, never raised
             self._post(self._deliver, generation, None, str(exc))
             return
-        self._post(self._deliver, generation, result, None)
+        self._post(self._deliver, generation, result, None, shown)
 
-    def _deliver(self, generation, image, error):
+    def _deliver(self, generation, image, error, shown=None):
         if generation != self.generation:
             self.dropped += 1
             return False
         if error is not None:
             self._on_error(error)
+        elif shown is not None:
+            self._on_result(image, shown)
         else:
             self._on_result(image)
         return False

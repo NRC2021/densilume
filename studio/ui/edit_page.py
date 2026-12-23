@@ -730,15 +730,18 @@ class EditPage(Gtk.Box):
         # A grey file renders as "L", exactly as its saved file does
         # (studio.render); the RGB base is for display only (PR #153 probe).
         render_base = doc.get("render_base") or doc["base"]
-        self._live.request(render_base, self._get_panel_recipe())
+        recipe = self._get_panel_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(render_base, recipe, view=self._panel.live_view(recipe))
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
             self._canvas.clear_overlay()
             return
         width, height = doc["base"].size
-        shown = self._panel.decorate_live_result(image)
+        shown = self._panel.decorate_live_result(image, shown)
         self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
 
     def _on_live_error(self, message):
