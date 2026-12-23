@@ -209,19 +209,12 @@ SETTINGS_SAVED = "Settings saved beside {name}"
 SAVED_KEPT_PART = "kept from the existing settings: {tools}"
 SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
 
-#: Save Settings to Capture over a sidecar this build cannot read (e.g.
-#: one written by a newer version, issue #144): the old file is kept
-#: under a new name, never overwritten, and the toast names that file.
-SAVED_UNREADABLE_PART = (
-    "the settings file this version could not read was kept as {backup}"
-)
-
 
 def _saved_message(name, kept, backup=None):
     """The Save Settings to Capture toast: the base line plus any parts."""
     parts = [SETTINGS_SAVED.format(name=name)]
     if backup:
-        parts.append(SAVED_UNREADABLE_PART.format(backup=backup))
+        parts.append(recipe.kept_note(backup))
     if kept:
         parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
     return " — ".join(parts)
@@ -2225,7 +2218,7 @@ class PreviewWindow(Adw.Window):
                 kept = _kept_labels(rec, existing, shown)
                 rec = _with_kept_ops(rec, existing, shown)
             _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
-            backup = kept_as.name if kept_as is not None else None
+            backup = kept_as
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
@@ -2320,7 +2313,7 @@ class PreviewWindow(Adw.Window):
         elif loaded["status"] == "missing":
             self._toast(f"No saved settings for {name} — using defaults")
         else:
-            self._toast(f"Saved settings for {name} could not be read — using defaults")
+            self._toast(recipe.unreadable_note(loaded["status"], name, then="using"))
 
     # --- live preview (issue #73) ----------------------------------------
 
@@ -2370,13 +2363,20 @@ class PreviewWindow(Adw.Window):
         if box != self._live_box:
             self._canvas.clear_overlay()   # never show a result in the wrong place
         self._live_box = box
-        self._live.request(self._selected_crop(exposure), self._adjust_panel.get_recipe())
+        panel_recipe = self._adjust_panel.get_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(
+            self._selected_crop(exposure),
+            panel_recipe,
+            view=self._adjust_panel.live_view(panel_recipe),
+        )
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         if image is None or self._live_box is None:
             self._canvas.clear_overlay()
         else:
-            shown = self._adjust_panel.decorate_live_result(image)
+            shown = self._adjust_panel.decorate_live_result(image, shown)
             self._canvas.set_overlay(pil_to_texture(shown), self._live_box)
 
     def _on_live_error(self, message):
@@ -3395,7 +3395,8 @@ class PreviewWindow(Adw.Window):
         """Ask the running session to stop (Stop / Escape).
 
         Honest like the Convert page's Escape: the flag is consulted
-        between passes/exposures, so the scan in progress finishes.
+        between exposures, so the exposure in progress finishes — all
+        its passes included (issue #313).
         """
         self._stop_requested = True
         if self._session_running:
