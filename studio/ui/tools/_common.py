@@ -101,6 +101,20 @@ class Tool:
         if not self._loading:
             self._on_changed()
 
+    def _set_lock_tooltips(self, locked, tooltip):
+        """Swap every row's tooltip for ``tooltip`` while ``locked``.
+
+        Unlocking restores the tooltip each row had before the first
+        lock. Sensitivity is left to the caller: a tool whose rows lock
+        all together uses :meth:`_lock_rows`; one that keeps some row
+        usable (the negative conversion's switch, PR #155 review) calls
+        this and sets sensitivity itself.
+        """
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_tooltip_text(tooltip if locked else row._densilume_tooltip)
+
     def _emit_view_changed(self):
         """Tell the page to redraw the live result: a view-only change.
 
@@ -122,7 +136,5 @@ class Tool:
         """
         single_band = bool(single_band)
         for row in self.rows:
-            if not hasattr(row, "_densilume_tooltip"):
-                row._densilume_tooltip = row.get_tooltip_text()
             row.set_sensitive(not single_band)
-            row.set_tooltip_text(tooltip if single_band else row._densilume_tooltip)
+        self._set_lock_tooltips(single_band, tooltip)

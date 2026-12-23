@@ -92,6 +92,13 @@ class AdjustmentPanel(Gtk.Box):
             else:
                 raise ValueError(f"no AdjustmentPanel tool for op {op['op']!r}")
         self._source = recipe.source
+        kind = (recipe.source or {}).get("kind")
+        for tool in self.tools.values():
+            # Tools whose starting values depend on the source kind
+            # (the negative conversion, issue #88); never emits.
+            set_kind = getattr(tool, "set_source_kind", None)
+            if callable(set_kind):
+                set_kind(kind)
         self._output = dict(recipe.output)
         self._passthrough = passthrough
         present = {op["op"]: op for op in recipe.ops}

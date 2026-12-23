@@ -133,18 +133,26 @@ class GuideTests(unittest.TestCase):
             self.assertEqual(self.guide._title_label.get_text(), STEPS[1].title)
             self.assertFalse(self.guide._fallback_label.get_visible())
             self.guide._next_button.emit("clicked")
+            # The negative step has a tool since issue #88.
             self.assertEqual(self.guide._title_label.get_text(), STEPS[2].title)
+            self.assertFalse(self.guide._fallback_label.get_visible())
+            # The last step (Output) still has none: the fallback returns.
+            for _ in range(len(STEPS) - 3):
+                self.guide._next_button.emit("clicked")
+            self.assertEqual(self.guide._title_label.get_text(), STEPS[-1].title)
+            self.assertEqual(STEPS[-1].op_ids, ())
             self.assertTrue(self.guide._fallback_label.get_visible())
         self.assertEqual(
-            [call.args[0] for call in focus.call_args_list], ["defect_repair"]
+            [call.args[0] for call in focus.call_args_list][:2],
+            ["defect_repair", "invert"],
         )
 
     def test_each_step_focuses_its_first_tool(self):
         """focus_tool gets each step's FIRST op that has a panel tool."""
         # The colour step has real tools since issue #82, local contrast
-        # since issue #85.
+        # since issue #85, the negative step since issue #88.
         expected = [
-            "defect_repair", "neutral", "levels", "color_balance",
+            "defect_repair", "invert", "neutral", "levels", "color_balance",
             "adaptive_contrast", "grain", "sharpen",
         ]
         with mock.patch.object(self.page, "focus_tool") as focus:

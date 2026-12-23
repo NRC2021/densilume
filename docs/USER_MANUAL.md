@@ -540,11 +540,12 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the eleven SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Selective colour`, `Film profile`, the three
-`Colour balance` cards, `Saturation` and `Vibrance`, `Adaptive
-contrast`, `Sharpen`, `Grain reduction`, `Smart Heal` (with `Heal
-sensitivity`) and `White balance` — in the order listed below.
+`Adjustments` holds the twelve SOFTWARE adjustments — `Negative
+conversion`, the `Levels` card, the `Curves` card, `Selective colour`,
+`Film profile`, the three `Colour balance` cards, `Saturation` and
+`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
+Heal` (with `Heal sensitivity`) and `White balance` — in the order
+listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -567,6 +568,55 @@ a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
+- `Negative conversion` — Densilume's own conversion of a scanned
+  colour negative into a positive. Its subtitle says what it is: `In-house
+  conversion of a colour negative — no film manufacturer data`. It does
+  not imitate any film stock or any of the external converters on the
+  Convert page. The first time you switch it on it measures the frame
+  at once (as `Auto` does), or, with no frame to measure, starts from
+  generic values. Switching it off and on again keeps your values, so
+  you can compare before and after without losing edits; press `Auto`
+  to measure again. The rows below the switch:
+  - `Auto` (`Measure this frame's film base and density range`) measures
+    the clearest film in the frame as the film base (the orange mask)
+    and the frame's density range, per channel, and writes the numbers
+    into the rows below; afterwards its subtitle reads, for example,
+    `Clip 0.5% — wrote explicit values`. Change any value by hand and
+    the subtitle reads `Edited by hand — values below are not from
+    Auto` instead, and reloading those settings keeps that text.
+    Nothing is measured when the file is rendered: the numbers you see
+    are what is saved. `Auto` skips a dark border along the frame's
+    edges, such as the film holder's edge or the scanner lid's shadow,
+    so that it is not counted as the densest film and does not darken
+    the picture. From each edge it skips the rows and columns that are
+    mostly far denser than anything in the middle of the picture, plus
+    a margin of 2% of the frame's short side. A frame without such a
+    border is measured whole. A border wider than about a tenth of the
+    frame's side is not recognised: draw the box closer to the picture,
+    or set the densities by hand. `Auto` ignores only the brightest 0.5% of the
+    frame, so if more of it than that is sprocket holes or bare scanner
+    bed, it takes that light for the film base: the orange mask is not
+    removed and the picture keeps a strong blue-cyan cast. Scan with the
+    box inside the film's edges, or set `Film base` by hand.
+  - `Film base` (R, G, B, 1–255) — the scanner value of clear film.
+  - `Black density` and `White density` (R, G, B) — the film density
+    above the base that becomes black and white in the positive.
+    Setting them per channel is what removes the orange cast. White
+    density always stays a little above black density.
+  - `Output gamma` (0.2–5, `1 = linear in density; higher brightens the
+    midtones`).
+
+  How it works: for each channel, the scanner value is divided by the
+  film base, turned into density (`D = −log10 T`, the photographic
+  definition of density), and stretched so the black and white densities
+  become 0 and 255. It is a straightforward per-channel method, not a
+  calibrated film profile — fine-tune the result with `Levels`, `Curves`
+  and `Colour balance`, which come after it. On a greyscale file in the
+  Edit pane it is greyed out (`This file has one grey channel; colour
+  negative conversion needs a colour scan`); black-and-white negatives
+  are a separate, later feature. If pasted, preset or saved settings
+  switch it on for a greyscale file, its values stay greyed out but the
+  switch still works, so you can switch it off; once off it stays off.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not
@@ -1415,8 +1465,9 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
-the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Colour balance`, `Saturation` and
+the same `Adjustments` cards as in the Preview window — `Negative
+conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
+`Saturation` and
 `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
 Heal` and `White balance` — and every one of them, curves and colour
 included, is
