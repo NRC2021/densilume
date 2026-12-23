@@ -428,7 +428,11 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
         output_path = pipeline_input
         if depth_id != "8":
             conversion = None
-            if multisample is not None and not steps:
+            if (
+                multisample is not None
+                and not steps
+                and depth_id in hdr.DEEP_DEPTHS
+            ):
                 # Issue #336: the deep output keeps the precision the
                 # average measured, made from the passes themselves.
                 # Adjusted exposures, and any run where that can't be

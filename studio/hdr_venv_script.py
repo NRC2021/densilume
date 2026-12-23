@@ -607,11 +607,10 @@ def luma8(rgb):
 def deep_from_sum(total, count):
     """16-bit values ``round(total × 257 / count)``, half to even.
 
-    Exact integer arithmetic (``total × 257`` stays below 2³² for any
-    pass count the sum's dtype allows), worked in blocks of
-    ``DEEP_ROW_BLOCK`` rows so the temporaries stay small. A pixel all
-    passes agree on (``total == count × v``) becomes exactly
-    ``v × 257``.
+    Exact 64-bit integer arithmetic, worked in blocks of
+    ``DEEP_ROW_BLOCK`` rows so the temporaries stay small, then clamped
+    to 0..65535. A pixel all passes agree on (``total == count × v``)
+    becomes exactly ``v × 257``.
     """
     deep = np.empty(total.shape, dtype=np.uint16)
     for start in range(0, total.shape[0], DEEP_ROW_BLOCK):
@@ -620,7 +619,7 @@ def deep_from_sum(total, count):
         quotient, remainder = np.divmod(block, count)
         twice = remainder * 2
         quotient += (twice > count) | ((twice == count) & (quotient % 2 == 1))
-        deep[start:start + DEEP_ROW_BLOCK] = np.minimum(quotient, ALPHA_OPAQUE)
+        deep[start:start + DEEP_ROW_BLOCK] = np.minimum(quotient, 65535)
     return deep
 
 

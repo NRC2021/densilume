@@ -21,12 +21,15 @@ synthetic passes and the real ``acquire.scan_frames`` drives it):
    one ``hdr.average_passes`` writes and to a run with an 8-bit output;
    a failed precision run falls back to today's upconversion.
 2. ``TodaysBehaviourTests``: an exposure with software adjustments,
-   and any run with the venv probes stubbed off, make the output and
-   its label exactly as before (issue Assumptions 2 and 3).
+   any run with the venv probes stubbed off, an 8-bit output and an
+   unknown depth make the output (or the error) and its label exactly
+   as before (issue Assumptions 2 and 3).
 3. ``AveragePassesDeepContractTests``: the ``average_passes_deep``
    contract: unknown depth raises ``ValueError``; too few passes, an
    output that is an input, mismatched sizes, a missing venv and a
-   failed venv run are failure results that leave no file behind.
+   failed venv run are failure results that leave no file behind; the
+   venv script rounds every possible sum half to even and puts a level
+   every pass agrees on at exactly ``v x 257``.
 
 Issue: https://github.com/NRC2021/densilume/issues/336
 
@@ -427,6 +430,17 @@ class TodaysBehaviourTests(_MultisampleCase):
         )
         self.assert_todays_16bit_grey(out_dir)
 
+    def test_an_unknown_depth_fails_exactly_as_before(self):
+        out_dir = self.tmp / "odd"
+        out_dir.mkdir()
+        result = jobs.run_exposure(
+            make_exposure(multisample=2), str(out_dir), "roll_exposure01",
+            {"depth": "32-float"},
+        )
+        self.assertFalse(result["ok"])
+        self.assertIn("depth conversion failed: unknown depth '32-float'",
+                      result["error"])
+
     def test_an_8bit_output_never_asks_for_the_precision_path(self):
         with mock.patch.object(
             hdr_module, "average_passes_deep",
@@ -512,6 +526,36 @@ class AveragePassesDeepContractTests(unittest.TestCase):
         self.assertEqual(
             [a["method"] for a in report["alignments"]], ["reference", "venv-ecc"]
         )
+
+    @unittest.skipUnless(
+        hdr_module.venv_available(), "filmscan venv (cv2/numpy/tifffile) not available"
+    )
+    def test_every_sum_rounds_half_to_even_and_agreeing_passes_land_on_v_x_257(self):
+        check = r"""
+import importlib.util, sys
+from fractions import Fraction
+import numpy as np
+spec = importlib.util.spec_from_file_location("hdr_script", sys.argv[1])
+script = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(script)
+for count in (2, 3, 4, 8):
+    sums = np.arange(count * 255 + 1, dtype=np.uint16).reshape(-1, 1)
+    deep = script.deep_from_sum(sums, count)
+    assert deep.dtype == np.uint16, deep.dtype
+    for total, value in zip(sums[:, 0].tolist(), deep[:, 0].tolist()):
+        assert value == round(Fraction(total * 257, count)), (count, total, value)
+    for level in range(256):
+        assert deep[level * count, 0] == level * 257
+print("ok")
+"""
+        completed = subprocess.run(
+            [str(hdr_module.VENV_PYTHON), "-c", check, str(hdr_module.SCRIPT_PATH)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(completed.stdout.strip(), "ok")
 
     def test_the_script_description_matches_the_module(self):
         script = (REPO_ROOT / "studio" / "hdr_venv_script.py").read_text()
