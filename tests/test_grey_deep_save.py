@@ -17,9 +17,12 @@ scanner and no installed tool is ever touched.
 
 Issue #350 adds selective colour to the same list: it returns a grey
 image unchanged too (its first step), so it declares the same attribute.
+Issue #359 adds ``Convert to black and white`` (``to_grey``): an ``L`` image
+comes back as an equal copy whatever its ``output`` says.
 
 Issues: https://github.com/NRC2021/densilume/issues/290
         https://github.com/NRC2021/densilume/issues/350
+        https://github.com/NRC2021/densilume/issues/359
 
 Run from the repo root:
 
@@ -68,6 +71,7 @@ SELECTIVE = {
     "red_saturation": 0.5,
     "blue_lightness": -0.4,
 }
+TO_GREY = {"op": "to_grey", "v": 1, "red": 0.6, "blue": -0.5, "output": "rgb"}
 #: Changes grey pixels and has no 16-bit path (no ``lut``).
 SHARPEN = {"op": "sharpen", "v": 1, "amount": 2.0}
 
@@ -160,7 +164,7 @@ class GreyDeepSaveTests(unittest.TestCase):
         rgb = self.tmp / "colour.tiff"
         with Image.open(self.source8) as grey:
             Image.merge("RGB", (grey, grey.rotate(90), grey.rotate(180))).save(rgb)
-        for op in (COLOUR_BALANCE, SATURATION, SELECTIVE):
+        for op in (COLOUR_BALANCE, SATURATION, SELECTIVE, TO_GREY):
             with self.subTest(op=op["op"]):
                 result, seen = self._requests(deep_recipe([LEVELS, op]), "16-gray", rgb)
                 self.assertEqual(seen, {}, "the worker must not be asked")
@@ -184,9 +188,32 @@ class GreyDeepSaveTests(unittest.TestCase):
                 self.assertEqual(seen["luts"], levels_only["luts"])
                 self.assertEqual(result["steps"], ["levels", "selective colour"])
 
+    def test_convert_to_black_and_white_on_grey_sends_levels_alone(self):
+        """Issue #359. Fails before the fix: 8-bit fallback and a depth note."""
+        for render_depth in ("16-gray", "48-rgb"):
+            for output in oplib.get("to_grey").OUTPUTS:
+                with self.subTest(depth=render_depth, output=output):
+                    op = {**TO_GREY, "output": output}
+                    result, seen = self._requests(
+                        deep_recipe([LEVELS, op]), render_depth
+                    )
+                    _, levels_only = self._requests(
+                        deep_recipe([LEVELS]), render_depth
+                    )
+                    self.assertTrue(result["success"], result)
+                    self.assertIsNone(result["error"])
+                    self.assertEqual(result["backend"], "venv")
+                    self.assertEqual(result["bits_per_sample"], 16)
+                    self.assertEqual(seen["luts"], levels_only["luts"])
+                    self.assertEqual(
+                        result["steps"], ["levels", "colour to grey"]
+                    )
+
     def test_grey_op_that_changes_pixels_still_falls_back_with_its_note(self):
         """An op with no 16-bit path that DOES change grey pixels: 8 bits, noted."""
-        recipe = deep_recipe([LEVELS, COLOUR_BALANCE, SELECTIVE, SATURATION, SHARPEN])
+        recipe = deep_recipe(
+            [LEVELS, COLOUR_BALANCE, SELECTIVE, TO_GREY, SATURATION, SHARPEN]
+        )
         result = save_edit(str(self.source16), recipe)
         self.assertTrue(result["ok"], result["message"])
         self.assertIn("'sharpen'", result["message"])
@@ -203,7 +230,7 @@ class GreyDeepSaveTests(unittest.TestCase):
         """The colour ops stay in the saved sidecar (issue Assumption 2)."""
         from studio.recipe import load_sidecar
 
-        recipe = deep_recipe([LEVELS, COLOUR_BALANCE, SELECTIVE, SATURATION])
+        recipe = deep_recipe([LEVELS, COLOUR_BALANCE, SELECTIVE, TO_GREY, SATURATION])
         with mock.patch.object(
             venv_worker, "request", return_value={"bits_per_sample": 16}
         ):
@@ -215,7 +242,7 @@ class GreyDeepSaveTests(unittest.TestCase):
         self.assertEqual(sidecar["recipe"].ops, recipe.ops)
         self.assertEqual(
             [op["op"] for op in sidecar["recipe"].ops],
-            ["levels", "color_balance", "selective_color", "saturation"],
+            ["levels", "color_balance", "selective_color", "to_grey", "saturation"],
         )
 
     # --- the ops' own declaration ----------------------------------------
@@ -226,7 +253,9 @@ class GreyDeepSaveTests(unittest.TestCase):
             for op_id, module in oplib.REGISTRY.items()
             if getattr(module, "LEAVES_GREY_UNCHANGED", False) is True
         )
-        self.assertEqual(declared, ["color_balance", "saturation", "selective_color"])
+        self.assertEqual(
+            declared, ["color_balance", "saturation", "selective_color", "to_grey"]
+        )
 
     def test_the_declaration_is_true_for_their_strongest_settings(self):
         with Image.open(self.source8) as grey:
@@ -277,6 +306,28 @@ class GreyDeepSaveTests(unittest.TestCase):
                 self.assertEqual(out.tobytes(), grey.tobytes(), params)
                 self.assertIsNot(out, grey)
 
+    def test_to_grey_leaves_grey_unchanged_at_every_setting(self):
+        """Issue #359: the promise behind the declaration, at the extremes."""
+        from studio.ops import to_grey
+
+        settings = []
+        for output in to_grey.OUTPUTS:
+            settings.append({"output": output})
+            for name in to_grey.PRESETS:
+                settings.append({**to_grey.preset(name), "output": output})
+            for name in to_grey.RANGES:
+                for value in (1.0, -1.0):
+                    settings.append({name: value, "output": output})
+            settings.append({name: 1.0 for name in to_grey.RANGES} | {"output": output})
+            settings.append({name: -1.0 for name in to_grey.RANGES} | {"output": output})
+        with Image.open(self.source8) as grey:
+            grey.load()
+            for params in settings:
+                out = to_grey.apply_pil(grey, params)
+                self.assertEqual(out.mode, "L", params)
+                self.assertEqual(out.tobytes(), grey.tobytes(), params)
+                self.assertIsNot(out, grey)
+
     # --- real 16-bit files through the filmscan venv ---------------------
 
     def _save_deep(self, ops):
@@ -294,7 +345,8 @@ class GreyDeepSaveTests(unittest.TestCase):
             [COLOUR_BALANCE],
             [SATURATION],
             [SELECTIVE],
-            [COLOUR_BALANCE, SELECTIVE, SATURATION],
+            [TO_GREY],
+            [COLOUR_BALANCE, SELECTIVE, TO_GREY, SATURATION],
         ):
             with self.subTest(ops=[op["op"] for op in extra]):
                 result, mode, data = self._save_deep([LEVELS, *extra])
