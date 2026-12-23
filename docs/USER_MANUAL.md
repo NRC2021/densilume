@@ -132,7 +132,7 @@ sidebar; Scan is selected. The header-bar menu (top right) has
 
 While the app starts, a dark overlay covers the sidebar and the panes.
 In front of it, a card shows a spinner, the heading `Starting
-Densilume Studio…` and a list of what the app is checking. The three
+Densilume Studio…` and a list of what the app is checking. The four
 checks run at the same time, and each adds a line when it starts and
 another when it finishes:
 
@@ -141,10 +141,11 @@ another when it finishes:
 | The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see the Scan pane` or `No scanner detected` |
 | The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
 | 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
+| Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
 
 A check that goes wrong adds a warning line instead, such as
 `Scanner check failed: no answer after 45 s`, and the app carries on
-without that answer. The overlay disappears once all three checks have
+without that answer. The overlay disappears once all four checks have
 finished, usually within a few seconds; the slowest case is about 30
 seconds, when the scanner does not answer. Until then the panes and
 the keyboard shortcuts do not respond. The header bar stays usable, so
@@ -295,6 +296,12 @@ capture takes the same number (`densilume_scan_002_capture8.tiff`), so
 a deep file and its capture always come from the same scan. The
 completion status names the file actually written, and that file is
 the one handed to Convert. Nothing already on disk is overwritten.
+On a drive that ignores letter case (a USB stick or memory card
+formatted exFAT or FAT, for example), a file whose name differs
+only in case is the same file, so it counts as taken: scanning
+`roll.tiff` beside an earlier `Roll.tiff` saves `roll_002.tiff`. On a
+drive that keeps case apart, `roll.tiff` and `Roll.tiff` stay two
+different files, as before.
 With a batch name, scans are numbered inside the batch folder instead
 (see [Named batches](#named-batches)).
 
@@ -540,12 +547,12 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the twelve SOFTWARE adjustments — `Negative
+`Adjustments` holds the fourteen SOFTWARE adjustments — `Negative
 conversion`, the `Levels` card, the `Curves` card, `Selective colour`,
-`Film profile`, the three `Colour balance` cards, `Saturation` and
-`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
-Heal` (with `Heal sensitivity`) and `White balance` — in the order
-listed below.
+`Convert to black and white`, `Film profile`, the three `Colour balance`
+cards, `Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`,
+`Grain reduction`, `Noise reduction`, `Smart Heal` (with `Heal
+sensitivity`) and `White balance` — in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -733,6 +740,63 @@ unaffected.
   tooltip reads `This file has one grey channel, so there is no colour
   to select`. The custom hue is set with `Custom hue`; this build has
   no pick-from-image for it.
+- `Convert to black and white` (`Colour to grey: choose how bright
+  each colour turns`) — a switch that turns the picture into black and
+  white, with control over how light or dark each colour comes out.
+  Off (the default), the picture keeps its colour. On, every pixel
+  becomes one grey value: its ordinary brightness (the same weighting
+  as a standard greyscale conversion, to within one level), made
+  lighter or darker by the rows below according to how much of each
+  colour the pixel holds. While the switch is off the other rows are
+  greyed out; the switch alone decides whether the picture turns grey,
+  so it is grey even with every row at 0.
+  - `Filter preset` (`Inspired by coloured filters on black-and-white
+    film, not manufacturer data`) sets all six colour rows at once.
+    A coloured filter on black-and-white film passes its own colour,
+    which prints lighter, and holds back the opposite colour, which
+    prints darker; the presets imitate that behaviour. They are not
+    measured from any manufacturer's filter:
+
+    | Preset          | Reds | Yellows | Greens | Cyans | Blues | Magentas |
+    |-----------------|-----:|--------:|-------:|------:|------:|---------:|
+    | `Neutral`       |    0 |       0 |      0 |     0 |     0 |        0 |
+    | `Red filter`    |   60 |      30 |    −30 |   −50 |   −60 |       20 |
+    | `Yellow filter` |   20 |      30 |     10 |   −10 |   −30 |      −10 |
+    | `Green filter`  |  −30 |      10 |     40 |    10 |   −20 |      −40 |
+    | `Orange filter` |   40 |      30 |    −10 |   −30 |   −50 |       10 |
+
+    `Neutral` is the ordinary greyscale conversion. `Yellow filter`,
+    `Orange filter` and `Red filter` darken a blue sky progressively
+    more; `Green filter` lightens foliage and darkens reds and skin
+    tones. Once you change a row the preset shows `Custom`; choosing
+    `Custom` changes nothing by itself.
+  - `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues` and `Magentas`
+    (`Percent; lighter or darker in grey`), −100 to 100: how much
+    lighter (positive) or darker (negative) that colour turns in the
+    grey picture. +100 lifts a fully saturated colour up to the
+    brightness of its own strongest channel: a pure, full-strength
+    colour goes all the way to white, while a darker shade of it stays
+    darker, so the shading inside a coloured area survives (with `Red
+    filter`, a dark red and a bright red still come out clearly
+    different greys). −100 darkens a colour toward the brightness of
+    its own weakest channel, never past it: a pure, full-strength
+    colour goes all the way to black, while a pale colour, which holds
+    plenty of every channel, stays fairly light (with `Red filter`, a
+    pale hazy sky comes out only slightly darker than with `Neutral`,
+    while a deep blue sky still turns clearly darker).
+    The colours are the same six ranges as
+    `Selective colour` at its default `Range width` of 60 degrees, so
+    `Reds` reaches orange but not yellow, and neighbouring colours blend
+    without a seam. Neutral greys, whites and blacks never change, and
+    nearly grey pixels change only a little.
+  - `Grey output` picks how the grey picture is stored: `RGB (three
+    equal channels)` (the default) or `Greyscale (one channel)`, a
+    smaller single-channel file.
+
+  It runs after `Selective colour`, so a colour you change there feeds
+  the grey mix. In the Edit pane a greyscale file is already black and
+  white, so every row is greyed out and the switch's tooltip reads
+  `This file has one grey channel: it is already black and white`.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -826,6 +890,36 @@ unaffected.
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
   filter, 0–7. It softens fine detail along with the grain.
+- `Noise reduction` — grain and noise reduction that keeps edges
+  sharp. Three rows, 0–100 in steps of 5: `Luminance noise`
+  (`Brightness grain and noise (0 = off)`), `Colour noise` (`Colour
+  speckle and blotches (0 = off)`) and `Noise reduction detail` (`How
+  much edge detail to keep`, default 50; it greys out while both
+  strengths are 0). With either strength above 0, a note under the
+  rows reads `Keeps edges sharp when the filmscan venv can run it;
+  otherwise the median filter runs instead and softens fine detail.`
+  It runs as non-local means, an edge-preserving filter from OpenCV,
+  in the filmscan venv (`~/.venvs/filmscan`), never inside the app
+  itself. The app checks once at start-up whether that works (the
+  `Noise reduction` line on the loading screen). If it does not — no
+  venv, or OpenCV there cannot run the filter — or a run fails, the
+  same `Grain reduction` median filter runs instead, at a strength
+  set by the larger of the two noise settings, and the detail setting
+  has no effect. A run that fails or does not finish in time falls
+  back for that preview or save only. Before the first preview the
+  note is the general one above; after each preview it names the
+  method that preview really used: `Noise reduction runs as
+  edge-preserving non-local means in the filmscan venv.` or `Noise
+  reduction: median-filter fallback — non-local means in the filmscan
+  venv did not run.` The loading screen's `Noise reduction` line says
+  why the fallback runs (`the filmscan venv is not installed` or
+  `OpenCV denoising could not run in the filmscan venv`). A save that
+  ran the fallback still happens and says so with the same fallback
+  sentence. A saved file — an Edit pane save, or the `_adjusted` file a
+  scan writes — records the method in its TIFF description
+  (`engines noise_reduction=cv2-nlmeans` or `…=pil-median`), and a raw
+  archive records it in its fingerprint. It runs after grain reduction
+  and before sharpening. It is not AI.
 - `Smart Heal` — software dust & scratch detection and repair, with
   `Heal sensitivity` (0–100). Honest limit: it is software defect
   removal only — the V550 exposes no infrared channel, so this is
@@ -1015,7 +1109,10 @@ scan never overwrites an earlier one: scanning the next strip into
 the same folder and name carries on from the first free number
 (`<stem>_exposure03.tiff`, … after `01` and `02`), and a named batch
 carries on after the highest `<name>_NNN` already in its folder,
-the same rule Scan Jobs follows. The
+the same rule Scan Jobs follows. On a drive that ignores letter case,
+names that differ only in case count as the same name: scanning `roll`
+beside `Roll_exposure01.tiff` takes `roll_exposure02.tiff`, and batch
+`gig` beside `Gig_001.tiff` carries on at `gig_002.tiff`. The
 completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, `multi-pass exposures were
@@ -1027,7 +1124,8 @@ is handed to the Convert pane exactly like a completed `Start Scan`;
 the right home for a batch of exposures.
 
 **Stop is honest.** `Stop` (or `Escape`) ends the session after the
-exposure in progress: `Stopping — the scan in progress will finish,
+exposure in progress, all its passes included when it is multi-pass or
+noise reduction: `Stopping — the scan in progress will finish,
 then the session ends.`, closing with `stopped early — the scan in
 progress was allowed to finish`. While a preview or exposure session
 runs, the scan buttons on both windows stay disabled and each side
@@ -1087,7 +1185,10 @@ The `Saved settings` row in the settings group holds the two buttons:
   newer version of Densilume, or edited by hand), they are **kept**,
   not overwritten — see
   [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
-  and the confirmation says so:
+  and the confirmation says so. For settings saved by a newer version
+  of Densilume it reads
+  `— the settings file saved by a newer version of Densilume was kept as <file>`;
+  for a file that is broken it reads
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
@@ -1102,8 +1203,10 @@ The `Saved settings` row in the settings group holds the two buttons:
   another capture's settings bring their white-balance gains without
   the markers. A capture with
   no sidecar falls back to defaults with
-  `No saved settings for <name> — using defaults`; an unreadable one
-  gives `Saved settings for <name> could not be read — using
+  `No saved settings for <name> — using defaults`. Settings saved by a
+  newer version of Densilume give `Saved settings for <name> were saved
+  by a newer version of Densilume — using defaults`; a broken settings
+  file gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
 
 ##### Settings files this version cannot read
@@ -1112,12 +1215,41 @@ A settings file can hold a tool, or a newer version of a tool, that
 this version of Densilume does not have — for example one saved by a
 newer version on another computer — or it may have been edited by
 hand. This version cannot read it, so it opens the capture with
-default settings. It never throws that file away (GitHub #144): when
+default settings.
+
+Densilume tells the two cases apart (GitHub #159), so you know whether
+to update it or to repair the file:
+
+- **Saved by a newer version.** The file is fine; its only problem is a
+  tool, or a version of a tool, this version does not have. The messages
+  say `were saved by a newer version of Densilume`: updating Densilume
+  brings the settings back. The Edit pane says `Saved settings for
+  <file> were saved by a newer version of Densilume — starting from
+  defaults`; the Preview window and the Convert pane say `Saved settings
+  for <file> were saved by a newer version of Densilume — using
+  defaults`. The Convert pane's `Saved settings` row reads `Saved by a
+  newer version — defaults`, and the Library's status line reads
+  `saved settings are from a newer version — defaults`.
+- **Unreadable.** Anything else wrong with the file — it is not valid
+  JSON, it has the wrong format, or a tool's values are out of range —
+  keeps the earlier wording: `Saved settings for <file> could not be
+  read — starting from defaults` (`— using defaults` in the Preview
+  window and the Convert pane), `Unreadable — defaults` on the Convert
+  pane's row and `saved settings unreadable — defaults` in the Library.
+
+A file with a newer tool is called "saved by a newer version" only when
+that is the only thing wrong with it; if it also has a broken value, it
+is reported as unreadable.
+
+Either way, Densilume never throws that file away (GitHub #144): when
 a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
 `Apply Preset to All Files…` or a scan), the file is kept, byte for
 byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
 (`-1`, or the next free number: an earlier kept file is never
-replaced), and the save's confirmation names the kept file. The old
+replaced), and the save's confirmation names the kept file: `the settings
+file saved by a newer version of Densilume was kept as <file>` for the
+first case, `the settings file this version could not read was kept as
+<file>` for the second. The old
 file is only replaced once the new settings have been written; if the
 save fails, the old file stays exactly where it was and no kept copy
 is left behind. To go back to the old settings, open
@@ -1127,7 +1259,8 @@ back to `<capture>.densilume.json`. If the old file cannot be kept
 reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
 the Queue's `Apply Preset` mode) counts the kept files at the end of
 its summary: `; {kept} settings file(s) this version could not read
-kept`.
+kept`, and `; {kept} settings file(s) saved by a newer version kept`
+for files saved by a newer version (each is counted in its own part).
 
 ### Scanning limitations
 
@@ -1161,6 +1294,31 @@ or `Refresh` to rescan it. Every image file (`.tiff`, `.tif`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`) appears as a thumbnail card with its name and
 size. Double-click a file to send it to the Convert pane — exactly as
 if you had just scanned it, so Export will treat it as the original.
+The status line then reads `Selected: <path> — ` and what is saved
+beside the file: `saved settings: <steps>`, `no saved settings`,
+`saved settings are from a newer version — defaults` or `saved settings
+unreadable — defaults` (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+
+### When a roll's folder is renamed or moved
+
+The archive (`archive.db`, see [Standard install:
+`install.sh`](#standard-install-installsh)) keeps each folder of scans
+as one roll, with every frame's stars, colour label and tags. The app
+does not show the archive yet: the light table, still to come, is where
+you will browse, rate and tag rolls.
+
+The archive knows a roll by its folder. If you rename or move a folder
+that is already in the archive, the folder shows up as a **new roll**,
+starting with no stars, labels or tags, and the old roll's frames read
+as missing once they are checked.
+
+Nothing is lost meanwhile. The old roll and all its ratings, labels and
+tags stay in the archive, and the scans themselves are never changed:
+the archive only reads them. Moving or renaming the folder back to where
+it was brings the old roll back as it was. Re-linking the old roll to
+its new folder, so every frame keeps its stars, label and tags, comes to
+the app with the light table.
 
 ## Choosing the right converter adapter
 
@@ -1175,9 +1333,11 @@ like and compare.
 Below the input, the `Saved settings` row shows the recipe saved
 beside the input capture (its `<capture>.densilume.json` sidecar,
 issue #74): `None saved — defaults` when there is none, the saved
-steps with a short recipe hash when there is one, or
-`Unreadable — defaults` (with a toast) when the sidecar cannot be
-read. The settings are **shown, not applied** — adapters always
+steps with a short recipe hash when there is one,
+`Saved by a newer version — defaults` (with the toast `Saved settings for
+<file> were saved by a newer version of Densilume — using defaults`) when
+a newer version wrote it, or `Unreadable — defaults` (with a toast) when
+the sidecar cannot be read. The settings are **shown, not applied** — adapters always
 receive the untouched file. The row behaves the same whether the file
 was chosen here, handed over by "Open With", or double-clicked in the
 Library (whose status line summarises the saved settings too).
@@ -1328,7 +1488,8 @@ run that stops early reports `Stopped — {ok} of {total} files saved;
 the file already running finished` instead. A stop must say it
 stopped. Either summary ends with `; {kept} settings file(s) this version
 could not read kept` when some files had settings this version could
-not read (see
+not read, and with `; {kept} settings file(s) saved by a newer version
+kept` when some had settings saved by a newer version (see
 [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### Queued scan jobs (the job manager)
@@ -1361,19 +1522,16 @@ untouched; the original scans are never modified.
 **Stop is honest.** `Stop` (tooltip `Stop after the exposure in
 progress (it finishes honestly)`; screen-reader label `Stop scan
 jobs`) — like `Escape` — lands between exposures: the exposure in
-progress finishes and its files are written. With multi-pass, Stop
-lands between the passes of the exposure in progress: its second pass
-is not scanned, that exposure is not finished, and the pass already
-scanned stays on disk. The progress line counts `{done} of {total}
+progress finishes and its files are written. A multi-pass or
+noise-reduction exposure finishes all its passes and is merged before
+the run stops. The progress line counts `{done} of {total}
 exposures processed` (failed ones included), and the summary reports
 what happened: `Scan jobs finished — {ok} of {total} exposures
 scanned`, `Scan jobs stopped — {ok} of {total} exposures scanned`
 when your Stop left exposures unscanned, or `Scan jobs failed —
 {error}`. A Stop pressed during the last exposure lets the run finish,
-so it says `finished` — unless that exposure is multi-pass, when
-the Stop lands between its passes and the summary says `stopped`.
-Either summary adds `, {failed} failed — {job}, exposure {n}:
-{error}` when some failed, naming the first failure. One exposure's
+so it says `finished`. Either summary adds `, {failed} failed —
+{job}, exposure {n}: {error}` when some failed, naming the first failure. One exposure's
 failure is recorded and the rest continue. A job whose output folder
 cannot be created, read or written (its drive was unplugged, or the
 folder or its parent is read-only) counts each of its exposures as
@@ -1440,7 +1598,10 @@ Four routes lead in:
 that routing is unchanged — and `Open in Edit` there moves it to
 Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
-defaults` and shows the file with default settings.
+defaults` and shows the file with default settings. When they were saved
+by a newer version of Densilume, it toasts `Saved settings for {file}
+were saved by a newer version of Densilume — starting from defaults`
+instead.
 
 A file opens looking exactly as it does on disk. The pane loads only
 the settings saved for that file itself (its own
@@ -1467,10 +1628,9 @@ The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Negative
 conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
-`Saturation` and
-`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
-Heal` and `White balance` — and every one of them, curves and colour
-included, is
+`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
+reduction`, `Noise reduction`, `Smart Heal` and `White balance` — and
+every one of them, curves, colour and noise reduction included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
@@ -1502,12 +1662,15 @@ that goes wrong is reported as `Could not save: {message}`. A save
 that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
-as <file>`, the note that a deeper render was not available and
-the 8-bit file was written instead, `Local contrast: PIL fallback —
-CLAHE in the filmscan venv did not run.` when local contrast had to
-run as the fallback (the save still happens, and says so rather than
-refusing), or that an archive re-render used
-a different engine than the archived render.
+as <file>` (or `the settings file saved by a newer version of
+Densilume was kept as <file>`), the note that a deeper render was not
+available and the 8-bit file was written instead, `Local contrast: PIL
+fallback — CLAHE in the filmscan venv did not run.` when local contrast
+had to run as the fallback, `Noise reduction: median-filter fallback —
+non-local means in the filmscan venv did not run.` when noise reduction
+did (either way the save still happens, and says so rather than
+refusing), or that an archive re-render used a different engine than
+the archived render.
 
 ### Undo and redo
 
@@ -1594,8 +1757,9 @@ pane shows afterwards. The status line counts the work as
 honestly — the file already running finishes — with `Stopped — {ok} of
 {total} files saved; the file already running finished`. Either
 summary ends with `; {kept} settings file(s) this version could not
-read kept` when some files had settings this version could not read
-(see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+read kept` when some files had settings this version could not read,
+and with `; {kept} settings file(s) saved by a newer version kept` when
+some had settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### The guided workflow (`Guide`)
 
@@ -1727,7 +1891,10 @@ such as a 16-bit or JPEG positive, or a colour-space mismatch — or
 `embed_error` if the rewrite itself failed); the **other
 adapters** (status, duration, warnings); the **recipe** (issue #74 —
 `status` (`archived`, or `unreadable` for a sidecar that could not be
-read), `schema`, `sha256` (the canonical recipe hash), `steps`,
+read — its `note` says `The settings sidecar was saved by a newer
+version of Densilume (<reason>); it was not archived.` when a newer
+version wrote it, or `The settings sidecar could not be read (<reason>);
+it was not archived.` otherwise), `schema`, `sha256` (the canonical recipe hash), `steps`,
 `archived_as`, `file_sha256`; `null` when the capture has no sidecar,
 and an unreadable sidecar is noted but not archived); the
 **environment** (scanner
@@ -1791,13 +1958,20 @@ fails with `Cannot archive {file}: its settings belong to the capture
 {capture}, which is missing.` and writes nothing. Any other file with
 no saved settings is archived as it is.
 
-The manifest records the usual archive fields and adds three of its
+The manifest records the usual archive fields and adds four of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
-archived file (the manifest cannot hash itself); and
+archived file (the manifest cannot hash itself);
 `render_fingerprint` — the reproducible identity of the archived
 capture rendered with its settings, computed from the rendered pixels
 (never the file bytes), with the render's mode, size and applied
-steps.
+steps; and `render_fingerprint_version`, which says how that
+fingerprint was computed. Version 2 fingerprints a 16-bit greyscale
+capture from its real tones, the same picture the Edit pane shows.
+An archive without the field was written by an earlier version
+(version 1), whose fingerprint for a 16-bit greyscale capture is of
+an all-white picture; for every other capture the two versions give
+the same fingerprint. Checking or opening an archive compares only
+the checksums, so archives of either version keep working.
 
 **An archive is never written to.** Export refuses to write into a
 folder that already holds an archive, before anything is copied, and
