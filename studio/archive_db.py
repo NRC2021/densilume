@@ -70,11 +70,22 @@ large roll, others can read, rate, tag and verify. Checking a single frame
 writes only when its status changed; :meth:`ArchiveDB.verify_roll` writes
 the whole roll's results in one transaction.
 
-Issue: https://github.com/NRC2021/densilume/issues/114
+Re-linking (#316)
+-----------------
+A roll IS its folder, so a renamed or moved folder ingests as a new roll.
+:meth:`ArchiveDB.relink_roll` tells the store instead that an existing roll
+now lives in another folder: frames are matched by file name and checked
+against their recorded checksums, and the roll keeps its id, name and
+project while its frames keep their ids, ratings, labels and tags. It
+needs no schema change: only ``rolls.folder`` and ``frames.path`` (with
+the status columns) are rewritten, in one transaction.
+
+Issues: https://github.com/NRC2021/densilume/issues/114 and
+https://github.com/NRC2021/densilume/issues/316
 
 Run its tests from the repo root:
 
-    python3 -m unittest tests.test_archive_db -v
+    python3 -m unittest tests.test_archive_db tests.test_archive_relink -v
 """
 
 import functools
@@ -395,6 +406,30 @@ def _resolve_folder(folder):
     return resolved
 
 
+def _image_files(resolved):
+    """The image files directly in folder ``resolved``, sorted. Raises
+    ValueError when the folder cannot be listed."""
+    try:
+        return sorted(
+            entry for entry in resolved.iterdir()
+            if entry.suffix.lower() in IMAGE_EXTENSIONS and entry.is_file()
+        )
+    except OSError as exc:
+        raise ValueError(f"cannot read folder {resolved}: {exc}") from None
+
+
+def _look_for_relink(path):
+    """What a re-link needs from ``path``, read with no lock held:
+    ``{"stat", "sha", "recipe_hash"}``, or None when the file cannot be
+    read. The file is only read."""
+    try:
+        stat = os.stat(path)
+        sha = file_sha256(path)
+    except OSError:
+        return None
+    return {"stat": stat, "sha": sha, "recipe_hash": _recipe_hash(path)}
+
+
 def _check_name(kind, name):
     if not isinstance(name, str) or not name.strip():
         raise ValueError(f"{kind} name must be a non-empty string, got {name!r}")
@@ -629,8 +664,8 @@ class ArchiveDB:
         A roll IS its folder (one roll per folder). A folder that was
         renamed or moved is ingested as a NEW roll, without the old roll's
         ratings, labels and tags; the old roll's frames read ``missing``
-        once they are verified. Re-linking a roll to its new folder is
-        issue #316.
+        once they are verified. :meth:`relink_roll` instead moves the old
+        roll, with its ratings, labels and tags, to the new folder (#316).
 
         Returns ``{"roll_id", "added", "unchanged", "changed", "missing",
         "unreadable"}``: ``unchanged`` is a count, the others are lists of
@@ -643,13 +678,7 @@ class ArchiveDB:
         if project is not None:
             project = _check_name("project", project)
 
-        try:
-            files = sorted(
-                entry for entry in resolved.iterdir()
-                if entry.suffix.lower() in IMAGE_EXTENSIONS and entry.is_file()
-            )
-        except OSError as exc:
-            raise ValueError(f"cannot read folder {resolved}: {exc}") from None
+        files = _image_files(resolved)
         report = {
             "roll_id": None, "added": [], "unchanged": 0,
             "changed": [], "missing": [], "unreadable": [],
@@ -762,6 +791,127 @@ class ArchiveDB:
             conn.execute(
                 "UPDATE frames SET recipe_hash = ? WHERE id = ?", (current, frame["id"])
             )
+
+    # re-linking a renamed or moved folder (#316)
+
+    def relink_roll(self, roll_id, folder):
+        """Tell the store that roll ``roll_id`` now lives in ``folder``.
+
+        For a roll whose folder was renamed or moved. The roll keeps its
+        id, name and project, and its frames keep their ids, so every
+        frame's stars, colour label and tags stay with it. Nothing is
+        added, deleted or merged, and files are only read.
+
+        Each frame is matched by its file name in ``folder``, and the file
+        is hashed and compared with the frame's recorded checksum:
+
+        - same bytes: the frame points at the new file, ``ok``;
+        - different bytes: it points at the new file and is marked
+          ``changed``; its recorded ``sha256`` is kept (only
+          :meth:`accept_current_checksum` replaces it);
+        - no file of that name: it points where the roll now expects it
+          (``folder``/its name) and is marked ``missing``, so an ingest
+          finds it if the file comes back; its row, rating and tags stay;
+        - a file of that name that cannot be read: as missing, but
+          reported as ``unreadable``.
+
+        A file is matched by name only: a file renamed during the move is
+        not matched by its checksum, and reads as one missing frame plus
+        one new file. Image files in ``folder`` that the roll never had are
+        reported as ``new`` and NOT added; :meth:`ingest_folder` on the
+        folder adds them to this roll. Every frame's ``verified_at`` is
+        set, as a whole-roll check sets it.
+
+        Refused with ValueError, writing nothing: a folder that is already
+        a roll (this one or another: one roll per folder), and a folder
+        holding none of the roll's file names (most likely the wrong
+        folder). Files are hashed with no lock held; then ONE transaction
+        moves the roll and all its frames, or nothing at all. Re-linking
+        back to the old folder undoes it.
+
+        Returns ``{"roll_id", "folder", "old_folder", "ok", "changed",
+        "missing", "unreadable", "new"}``: the folders as strings, the
+        rest lists of the frames' (or new files') paths in ``folder``.
+        """
+        _check_id("roll", roll_id)
+        resolved = _resolve_folder(folder)
+        # Fail fast, before any file is hashed; checked again under the lock.
+        self._relink_target(roll_id, resolved)
+        files = _image_files(resolved)
+        present = {entry.name: str(entry) for entry in files}
+        names = {Path(frame["path"]).name for frame in self.frames(roll_id)}
+        looks = {name: _look_for_relink(present[name]) for name in sorted(names & set(present))}
+
+        with self._transaction() as conn:
+            old_folder = self._relink_target(roll_id, resolved)
+            frames = sorted(self._known_frames(roll_id).values(), key=lambda f: f["path"])
+            by_name = {Path(frame["path"]).name: frame for frame in frames}
+            if by_name and not set(by_name) & set(present):
+                raise ValueError(
+                    f"{resolved} holds none of the files of roll {roll_id} "
+                    f"(in {old_folder}); not re-linked"
+                )
+            for name in by_name:
+                path = str(resolved / name)
+                clash = conn.execute(
+                    "SELECT roll_id FROM frames WHERE path = ? AND roll_id != ?", (path, roll_id)
+                ).fetchone()
+                if clash is not None:
+                    raise ValueError(f"{path} is already a frame of roll {clash['roll_id']}")
+
+            report = {
+                "roll_id": roll_id, "folder": str(resolved), "old_folder": old_folder,
+                "ok": [], "changed": [], "missing": [], "unreadable": [],
+                "new": sorted(path for name, path in present.items() if name not in by_name),
+            }
+            when = _now()
+            conn.execute("UPDATE rolls SET folder = ? WHERE id = ?", (str(resolved), roll_id))
+            for name, frame in by_name.items():
+                path = str(resolved / name)
+                if name not in present:
+                    report["missing"].append(path)
+                    status = "missing"
+                else:
+                    # A frame recorded since the look (another connection
+                    # ingested meanwhile) is read now, under the lock.
+                    look = looks[name] if name in looks else _look_for_relink(path)
+                    if look is None:
+                        report["unreadable"].append(path)
+                        status = "missing"
+                    elif look["sha"] == frame["sha256"]:
+                        report["ok"].append(path)
+                        conn.execute(
+                            "UPDATE frames SET path = ?, size = ?, mtime_ns = ?, status = 'ok', "
+                            "recipe_hash = ?, verified_at = ? WHERE id = ?",
+                            (path, look["stat"].st_size, look["stat"].st_mtime_ns,
+                             look["recipe_hash"], when, frame["id"]),
+                        )
+                        continue
+                    else:
+                        report["changed"].append(path)
+                        status = "changed"
+                conn.execute(
+                    "UPDATE frames SET path = ?, status = ?, verified_at = ? WHERE id = ?",
+                    (path, status, when, frame["id"]),
+                )
+        return report
+
+    def _relink_target(self, roll_id, resolved):
+        """Roll ``roll_id``'s current folder; ValueError when there is no such
+        roll or ``resolved`` is already a roll's folder."""
+        roll = self._conn.execute("SELECT folder FROM rolls WHERE id = ?", (roll_id,)).fetchone()
+        if roll is None:
+            raise ValueError(f"no roll with id {roll_id}")
+        owner = self._conn.execute(
+            "SELECT id FROM rolls WHERE folder = ?", (str(resolved),)
+        ).fetchone()
+        if owner is not None:
+            if owner["id"] == roll_id:
+                raise ValueError(f"{resolved} is already the folder of roll {roll_id}")
+            raise ValueError(
+                f"{resolved} is already the folder of roll {owner['id']} (one roll per folder)"
+            )
+        return roll["folder"]
 
     # decisions: ratings, labels, tags
 

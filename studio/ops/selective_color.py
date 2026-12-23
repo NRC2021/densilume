@@ -106,7 +106,9 @@ Cross-channel by design, so the op declares NO ``lut()``: it breaks a
 LUT run in :mod:`studio.render` and runs through ``apply_pil``; a
 16/48-bit render refuses it by name. The arithmetic runs per band
 through ``PIL.ImageMath`` in 32-bit float (as ``studio/hdr.py`` does),
-in-process at 8-bit -- ImageMath has no
+in-process at 8-bit, over strips of ``_rows.STRIP_ROWS`` rows (the op
+and its mask work pixel by pixel, so strips give the whole image's
+bytes with a fraction of the memory; issue #297) -- ImageMath has no
 trigonometry, so the raised cosine is evaluated with an odd Taylor
 polynomial of ``sin`` on ``[−π/2, π/2]`` whose truncation error is
 below 1e-7, far under one 8-bit level. ``"L"`` input has no colour to
@@ -116,9 +118,9 @@ naming ``selective_color.<param>``.
 
 The weighting is a public API: :func:`hue_weight`, :func:`rgb_hue`,
 :func:`chroma_factor`, :func:`pixel_weight` (pure Python) and their
-image forms :func:`weight_image` / :func:`weight_mask`. Colour to grey
-(issue #84) reuses them. :func:`hue_shift_cap` is public too (the
-panel's ``Hue shift`` bounds).
+image forms :class:`HuePlanes`, :func:`weight_image` /
+:func:`weight_mask`. Colour to grey (issue #84) reuses them.
+:func:`hue_shift_cap` is public too (the panel's ``Hue shift`` bounds).
 
 Issue: https://github.com/NRC2021/densilume/issues/83
 """
@@ -128,11 +130,17 @@ import math
 from PIL import Image, ImageChops, ImageMath
 
 from .. import adjust
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "selective_color"
 VERSION = 1
 LABEL = "selective colour"
+
+#: An ``"L"`` input comes back unchanged at every setting (see
+#: :func:`apply_pil`), so a 16/48-bit render of a one-channel file skips
+#: this op rather than falling back to 8 bits (issues #290, #350).
+LEAVES_GREY_UNCHANGED = True
 
 #: The six fixed ranges and their centre hues in degrees.
 FIXED_CENTERS = (
@@ -318,8 +326,17 @@ _IS_ZERO = [1] + [0] * 255
 _NON_ZERO = [0] + [255] * 255
 
 
-class _Planes:
-    """Float planes of one RGB image: channels, max, chroma, hue, chroma factor."""
+class HuePlanes:
+    """Float planes of one RGB image: channels, max, chroma, hue, chroma factor.
+
+    Public (issue #84): build it once from an ``"RGB"`` image, then
+    call :meth:`weight` for each range -- the hue and chroma planes are
+    shared, so several ranges cost one hue pass. Attributes are ``"F"``
+    images the size of ``rgb``: ``r``, ``g``, ``b`` (the channels),
+    ``high`` (max), ``chroma`` (max − min), ``hue`` (degrees, 0 for a
+    grey, as :func:`rgb_hue`) and ``chroma_factor`` (as
+    :func:`chroma_factor`). The input image is untouched.
+    """
 
     def __init__(self, rgb):
         r8, g8, b8 = rgb.split()
@@ -398,7 +415,7 @@ def weight_image(image, center_deg, width_deg=DEFAULT_WIDTH):
     width = adjust._number(width_deg, "width_deg", 10.0, 180.0)
     if image.mode == "L":
         return Image.new("F", image.size, 0.0)
-    return _Planes(_rgb(image)).weight(center, width)
+    return HuePlanes(_rgb(image)).weight(center, width)
 
 
 def _mask_from(total):
@@ -430,10 +447,17 @@ def weight_mask(image, params, ranges=None):
             range_center(p, name)  # raises on an unknown name
     if image.mode == "L" or not names:
         return Image.new("L", image.size, 0)
-    planes = _Planes(_rgb(image))
+    centers = [range_center(p, name) % 360.0 for name in names]
+    # Per pixel, so strips of rows give the same bytes (issue #297).
+    return apply_in_row_strips(_weight_mask_strip, _rgb(image), centers, p["width"])
+
+
+def _weight_mask_strip(rgb, centers, width):
+    """:func:`weight_mask`'s "L" mask of one RGB strip."""
+    planes = HuePlanes(rgb)
     total = None
-    for name in names:
-        plane = planes.weight(range_center(p, name) % 360.0, p["width"])
+    for center in centers:
+        plane = planes.weight(center, width)
         total = plane if total is None else ImageMath.lambda_eval(
             lambda a: a["t"] + a["w"], t=total, w=plane
         )
@@ -468,7 +492,9 @@ def apply_pil(image, params):
     if not names:
         # Identity: the same mode as an active render (RGBA comes back RGB).
         return rgb.copy() if rgb is image else rgb
-    return _selective(rgb, p, names)
+    # Per pixel, so strips of rows give the same bytes with a fraction
+    # of the memory (issue #297).
+    return apply_in_row_strips(_selective, rgb, p, names)
 
 
 def _accumulate(total, plane, factor):
@@ -480,7 +506,7 @@ def _accumulate(total, plane, factor):
 
 def _selective(rgb, p, names):
     """See the module docstring; pixels with total weight 0 stay byte-identical."""
-    planes = _Planes(rgb)
+    planes = HuePlanes(rgb)
     width = p["width"]
     cap = hue_shift_cap(width)
     total = shift = sat = light = None
