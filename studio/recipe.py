@@ -51,6 +51,11 @@ SCHEMA = "densilume.recipe/1"
 #: What the source image holds.
 SOURCE_KINDS = ("unknown", "positive", "negative-color", "negative-bw")
 
+#: The Scan page's Film Type -> the source kind a capture records
+#: (issue #92). The scanner offers only these two, so a black-and-white
+#: negative is picked by hand in the negative conversion tool.
+FILM_TYPE_KINDS = {"Negative Film": "negative-color", "Positive Film": "positive"}
+
 #: Output settings when a recipe does not give them.
 DEFAULT_OUTPUT = {"depth": "8", "icc": None, "size": None}
 
@@ -150,6 +155,13 @@ def _check_output(output):
     }
 
 
+#: Raised, in place of a plain ``ValueError``, when the ONLY problem with a
+#: recipe is an op id or op version this build does not implement: the file
+#: is valid and was saved by a newer version (issue #159). A ``ValueError``,
+#: so ``except ValueError`` callers keep working.
+NewerRecipeError = oplib.NewerOpError
+
+
 @dataclass
 class Recipe:
     """One validated, normalised recipe. Construction raises ValueError."""
@@ -160,11 +172,19 @@ class Recipe:
     app: str = None
 
     def __post_init__(self):
-        self.ops = oplib.validate_ops(self.ops)
+        # A newer op is reported only once everything else has checked
+        # out: a broken source or output block outranks it (issue #159).
+        newer = None
+        try:
+            self.ops = oplib.validate_ops(self.ops)
+        except NewerRecipeError as exc:
+            newer = exc
         self.source = _check_source(self.source)
         self.output = _check_output(self.output)
         if self.app is not None and not isinstance(self.app, str):
             raise ValueError(f"app must be a string, got {self.app!r}")
+        if newer is not None:
+            raise newer
 
     @classmethod
     def from_dict(cls, data):
@@ -228,6 +248,18 @@ def save(recipe, path):
     return target
 
 
+def source_kind_for_film_type(film_type):
+    """The source kind a capture scanned with ``film_type`` records (issue #92).
+
+    ``"Positive Film"`` -> ``"positive"``, ``"Negative Film"`` ->
+    ``"negative-color"``; anything else (``None`` for a flatbed scan) ->
+    ``"unknown"``. Never raises.
+    """
+    if not isinstance(film_type, str):
+        return "unknown"
+    return FILM_TYPE_KINDS.get(film_type, "unknown")
+
+
 def source_from_file(path, kind="unknown"):
     """A ``source`` block for an image file, read-only.
 
@@ -251,6 +283,21 @@ def source_from_file(path, kind="unknown"):
     )
 
 
+def _points_box(mm):
+    """An exposure's ``mm`` box as a ``neutral.points_box_mm`` list, or None.
+
+    None when the exposure has no box or one without an area (the
+    points are then saved without a box and load as they did before
+    issue #318).
+    """
+    if mm is None:
+        return None
+    try:
+        return list(oplib.neutral.check_box(mm, "mm"))
+    except ValueError:
+        return None
+
+
 def exposure_to_recipe(exposure, source=None):
     """Translate a preview-window exposure dict into a :class:`Recipe`.
 
@@ -259,7 +306,11 @@ def exposure_to_recipe(exposure, source=None):
     output bytes and step names do not change:
 
     - ``heal`` truthy: ``defect_repair`` at ``heal_sensitivity`` (default 50);
-    - ``wb_gains`` truthy: ``neutral`` with those gains;
+    - ``wb_gains`` truthy: ``neutral`` with those gains (plus the
+      ``wb_points`` neutral-point markers as its ``points``, when the
+      exposure has any — issue #80 — and the exposure's ``mm`` box they
+      belong to as ``points_box_mm``, when it has one with an area —
+      issue #318; neither ever changes pixels);
     - ``profile`` truthy: ``film_look`` at strength 1.0;
     - ``levels`` after ``adjust.clamp_levels``, when not ``(0, 1.0, 255)``;
     - ``int(grain) > 0``: ``grain``;
@@ -275,7 +326,18 @@ def exposure_to_recipe(exposure, source=None):
         )
     gains = exposure.get("wb_gains")
     if gains:
-        ops.append({"op": "neutral", "v": 1, "gains": gains})
+        neutral = {"op": "neutral", "v": 1, "gains": gains}
+        points = exposure.get("wb_points")
+        if points:
+            # Issue #80: the markers' positions travel with the gains;
+            # they never change pixels.
+            neutral["points"] = copy.deepcopy(list(points))
+            box = _points_box(exposure.get("mm"))
+            if box is not None:
+                # Issue #318: the box the points are fractions of, so a
+                # reload after the box moved puts them back on the film.
+                neutral[oplib.neutral.POINTS_BOX_PARAM] = box
+        ops.append(neutral)
     profile = exposure.get("profile")
     if profile:
         ops.append({"op": "film_look", "v": 1, "profile": profile, "strength": 1.0})
@@ -296,7 +358,8 @@ def exposure_settings_from_recipe(recipe):
 
     Returns a NEW dict with exactly the keys heal, wb_gains, profile, levels,
     grain and sharpen, plus heal_sensitivity only when the recipe has a
-    defect_repair op. Absent ops give the "off" value: heal False,
+    defect_repair op and wb_points (the neutral-point markers, or None;
+    issue #80) only when it has a neutral op. Absent ops give the "off" value: heal False,
     wb_gains None, profile None, levels (0, 1.0, 255), grain 0, sharpen 0.0.
     Raises ValueError when the exposure dict cannot express the recipe:
     a film_look whose strength is not 1.0, or an op other than the six.
@@ -316,6 +379,7 @@ def exposure_settings_from_recipe(recipe):
             values["heal_sensitivity"] = op["sensitivity"]
         elif op_id == "neutral":
             values["wb_gains"] = list(op["gains"])
+            values["wb_points"] = copy.deepcopy(op.get("points"))
         elif op_id == "film_look":
             strength = op["strength"]
             if strength != 1.0:
@@ -499,15 +563,96 @@ def unreadable_backup_path(capture_path):
         n += 1
 
 
+def unreadable_kind(path):
+    """Why :func:`load` rejects the file at ``path``. NEVER raises.
+
+    ``None`` when ``path`` is not a file or loads fine; ``"newer"`` when
+    the only problem is an op id or op version this build does not
+    implement (saved by a newer version, issue #159); ``"corrupt"`` for
+    anything else (invalid JSON, a wrong schema, bad parameters, a file
+    that cannot be read).
+    """
+    target = Path(path)
+    try:
+        if not target.is_file():
+            return None
+        load(target)
+        return None
+    except NewerRecipeError:
+        return "newer"
+    except (OSError, ValueError, TypeError):
+        return "corrupt"
+
+
 def _is_unreadable(target):
     """True when ``target`` is an existing file :func:`load` rejects."""
-    if not target.is_file():
-        return False
-    try:
-        load(target)
-        return False
-    except (OSError, ValueError, TypeError):
-        return True
+    return unreadable_kind(target) is not None
+
+
+#: The one wording for "written by a newer build" (issues #159, #304). Every
+#: message and label about a newer file is built from these two, so the
+#: sentence never exists in two copies.
+NEWER_MARK = "saved by a newer version"
+NEWER_VERSION = NEWER_MARK + " of Densilume"
+
+#: What the app says when a capture's settings cannot be used, by
+#: :func:`load_sidecar` status. ``{then}`` is the follow-on ("starting
+#: from" in the Edit pane, "using" elsewhere); the toast always ends
+#: "… defaults".
+OPEN_NOTES = {
+    "corrupt": "Saved settings for {file} could not be read — {then} defaults",
+    "newer": "Saved settings for {file} were " + NEWER_VERSION + " — {then} defaults",
+}
+
+#: A save that replaced a sidecar this build could not use: the old file
+#: was kept as ``{backup}``, by what was wrong with it (issue #144, #159).
+KEPT_NOTES = {
+    "corrupt": "the settings file this version could not read was kept as {backup}",
+    "newer": "the settings file " + NEWER_VERSION + " was kept as {backup}",
+}
+
+#: The end of an Apply-preset batch summary: ``{kept}`` files kept, by kind.
+BATCH_KEPT_PARTS = {
+    "corrupt": "; {kept} settings file(s) this version could not read kept",
+    "newer": "; {kept} settings file(s) saved by a newer version kept",
+}
+
+
+def unreadable_note(status, file, then="starting from"):
+    """The line for a capture whose settings ``status`` says cannot be used.
+
+    ``status`` is ``"newer"`` or ``"corrupt"`` (anything else is worded as
+    corrupt). ``file`` is the capture's file name.
+    """
+    return OPEN_NOTES.get(status, OPEN_NOTES["corrupt"]).format(file=file, then=then)
+
+
+def newer_file_note(file):
+    """The line for a settings file ``file`` that cannot be applied because
+    it was saved by a newer version (the Queue pane's ``Settings File…``)."""
+    return f"{file} was {NEWER_VERSION} — nothing was applied"
+
+
+def kept_note(backup):
+    """The note for a save that kept the unreadable settings file ``backup``.
+
+    ``backup`` is the kept file's path; its contents say whether it was
+    saved by a newer version or is broken. Its name is what the note shows.
+    """
+    kind = unreadable_kind(backup)
+    return KEPT_NOTES.get(kind, KEPT_NOTES["corrupt"]).format(backup=Path(backup).name)
+
+
+def batch_kept_part(backups):
+    """The summary part for the kept files in ``backups`` (paths); ``""`` if none."""
+    counts = {"corrupt": 0, "newer": 0}
+    for backup in backups:
+        counts[unreadable_kind(backup) or "corrupt"] += 1
+    return "".join(
+        BATCH_KEPT_PARTS[kind].format(kept=count)
+        for kind, count in counts.items()
+        if count
+    )
 
 
 def _copy_to_backup(target, capture_path):
@@ -593,11 +738,13 @@ def load_sidecar(image_path):
     """Load ``image_path``'s sidecar recipe. NEVER raises.
 
     Returns a dict:
-    ``status`` is ``"loaded"``, ``"missing"`` or ``"corrupt"``;
+    ``status`` is ``"loaded"``, ``"missing"``, ``"newer"`` (valid, but
+    saved by a newer version: an op id or op version this build does not
+    implement, issue #159) or ``"corrupt"`` (anything else wrong);
     ``recipe`` (the default ``Recipe()`` unless loaded);
     ``path`` (the sidecar Path, or None when missing);
     ``hash`` (``recipe_hash`` of ``recipe``);
-    ``message`` (why a corrupt sidecar was rejected, else None).
+    ``message`` (why a newer or corrupt sidecar was rejected, else None).
     """
     try:
         found = find_sidecar(image_path) if image_path else None
@@ -620,6 +767,9 @@ def load_sidecar_at(sidecar):
     try:
         found = Path(sidecar)
         loaded = load(found)
+    except NewerRecipeError as exc:
+        # Valid, but saved by a newer version (issue #159).
+        return _sidecar_result("newer", None, found, str(exc))
     except (OSError, ValueError, TypeError) as exc:
         return _sidecar_result("corrupt", None, found, str(exc))
     return _sidecar_result("loaded", loaded, found, None)
@@ -655,6 +805,7 @@ def recipe_to_exposure(recipe):
             values["heal_sensitivity"] = op["sensitivity"]
         elif name == "neutral":
             values["wb_gains"] = tuple(op["gains"])
+            values["wb_points"] = copy.deepcopy(op.get("points"))
         elif name == "film_look":
             if op["strength"] != 1.0:
                 raise ValueError(

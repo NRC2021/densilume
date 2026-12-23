@@ -305,8 +305,9 @@ def export_scan(
     Returns:
         dict with keys: success, manifest_path, original_path,
         positive_path, recipe_path: archived sidecar path or None,
-        errors. Never raises on missing files — problems are reported
-        in ``errors``.
+        icc_skip_reason: the plain-language reason the profile was left
+        out of the positive, or None (issue #284), and errors. Never
+        raises on missing files — problems are reported in ``errors``.
 
     When the original has a recipe sidecar (``<capture>.densilume.json``,
     issue #74), it is copied into the archive and the manifest's
@@ -319,6 +320,9 @@ def export_scan(
         "original_path": None,
         "positive_path": None,
         "recipe_path": None,
+        # Issue #284: why the ICC profile was left out of the positive
+        # (the manifest's ``embed_skip_reason``), so the page can say so.
+        "icc_skip_reason": None,
         "errors": errors,
     }
 
@@ -387,7 +391,7 @@ def export_scan(
             "archived_as": sidecar_dest.name,
             "file_sha256": sidecar_file_hash,
         }
-    elif loaded["status"] == "corrupt":
+    elif loaded["status"] in ("corrupt", "newer"):
         recipe_entry = {
             "status": "unreadable",
             "schema": None,
@@ -397,7 +401,10 @@ def export_scan(
             "archived_as": None,
             "file_sha256": None,
             "note": (
-                f"The settings sidecar could not be read ({loaded['message']}); "
+                f"The settings sidecar was {recipes.NEWER_VERSION} "
+                f"({loaded['message']}); it was not archived."
+                if loaded["status"] == "newer"
+                else f"The settings sidecar could not be read ({loaded['message']}); "
                 "it was not archived."
             ),
         }
@@ -420,6 +427,7 @@ def export_scan(
                 # changing the positive, so its copy stays byte-identical.
                 icc_entry["embedded"] = False
                 icc_entry["embed_skip_reason"] = embed["skip_reason"]
+                result["icc_skip_reason"] = embed["skip_reason"]
             else:
                 icc_entry["embedded"] = False
                 icc_entry["embed_error"] = embed["error"]

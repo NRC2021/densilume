@@ -338,6 +338,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   15 new tests (`test_raw_archive`, `test_raw_archive_ui`); suite
   865 OK. (#112)
 
+- **Global colour balance, saturation and vibrance** (GitHub #82).
+  Three `Colour balance` cards — shadows, midtones, highlights — each with
+  `Cyan–Red`, `Magenta–Green` and `Yellow–Blue` sliders, whose ranges
+  overlap smoothly by brightness so correcting shadows never tints the
+  brightest highlights; `Preserve luminosity` (on by default) keeps each
+  pixel's brightness while its colour moves, keeps each slider's own
+  hue, and leaves pure black and white exactly as they are.
+  `Saturation` scales every colour's saturation at constant brightness,
+  and `Vibrance` boosts muted colours more than saturated ones
+  (weight `1 − S` per pixel). Both keep hue and brightness, and neutral
+  greys stay grey. In the Edit pane and the Preview window.
+
+- **Selective colour with an affected-area mask** (GitHub #83). The
+  `selective_colour` op adjusts six hue planes (reds through magentas),
+  each with amount, width and feather, and brightness for that plane —
+  with an affected-area mask, so only the chosen colours move.
+  Untouched planes keep their saturation. Its Edit-pane tool shows the
+  mask.
+
+- **Multiple neutral points and black/white-point pipettes**
+  (GitHub #80). Several `Use as white balance` points can be pinned,
+  each with a before → after readout; the gains fit all of them.
+  `Pick Black Point` and `Pick White Point` set each channel's
+  endpoints from one click. Markers stay on their spot of film when an
+  exposure box is moved or resized, and load only from their own
+  capture — another capture's settings bring the gains, not the
+  markers.
+
+- **An index of projects, rolls and frames** (GitHub #114).
+  `studio/archive_db.py` keeps a SQLite index of ingested folders that
+  notices changed files by checksum, with ratings, five colour labels
+  and tags. Updating or uninstalling the app keeps the archive
+  (`install.sh` replaces only `studio/`), readers and ratings are never
+  blocked while a roll ingests, and database failures surface as honest
+  `ArchiveDatabaseError` messages.
+
+- **GUI redesign decision record and wireframes** (GitHub #252,
+  GitHub #253). ADR-0012 — the four workspaces, the Jobs drawer,
+  shareable themes with safe import rules — accepted with both
+  sign-offs recorded, plus the workspace and label maps dated by
+  commit. Twenty wireframe drawings of the redesigned screens and the
+  Film Gate look board, with River's look approval recorded. Nothing
+  changes in the app yet.
+
+- **ArgyllCMS IT8 licence audit** (GitHub #110). Whether Densilume may
+  offer IT8 scanner profiling through ArgyllCMS: either co-owner may
+  decide; the conditions on unchanged and changed copies are quoted
+  from upstream's licence and Debian's copyright file. Docs only.
+
+- **Next-release guide** (GitHub #181). `docs/plans/next-release.md`
+  lists every open issue and the order to work them. Docs only.
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
@@ -470,6 +522,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `heal_sensitivity`, because the inverse writes it only when the op
   is present.
 
+- **Preview-window scans apply every tool the preview shows**
+  (GitHub #158). `Test Scan`, `Scan Selected Exposures…` and
+  `Add to Scan Jobs` render the exposure's whole recipe — curves,
+  per-channel levels and every panel tool, not just the six legacy
+  settings — and the scan's sidecar records them. The old
+  "not applied to scans from this window" limitations are gone, and
+  `Save Settings to Capture` never deletes a tool the window did not
+  show (it names what it kept instead).
+
 ### Fixed
 
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
@@ -600,6 +661,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the golden test are untouched; 23 new tests
   (`tests/test_preview_seam.py`), suite 1037 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
+
+- **Scanning the next strip never overwrites the previous one**
+  (GitHub #193), **Start Scan never overwrites the previous scan when
+  there is no batch name** (GitHub #286) and **a repeat scan saves
+  under the next free name** — every scan path takes a free name
+  instead of replacing a file on disk.
+
+- **A file opens in Edit looking exactly as it does on disk**
+  (GitHub #194). The Edit pane renders a file exactly as saved; the
+  re-edit/raw-archive seam no longer re-applies stale state.
+
+- **darktable converts scans whose names contain spaces, brackets or
+  quotes** (GitHub #210). The adapter quotes the file names it passes
+  on the command line.
+
+- **One bad batch folder no longer stops a Scan Jobs run, and the
+  summary reports Stop honestly** (GitHub #216). A failed folder is
+  recorded and the run continues; Stop lands between exposures and the
+  summary says so.
+
+- **Multi-sampling, dust detection, grain reduction and film looks do
+  what they promise** (GitHub #209). The probe round closed the gap
+  between each promised effect and its implementation.
+
+- **A film look at partial strength keeps its strength when saved**
+  (GitHub #202). A look loaded at partial strength (settings file or
+  preset) opens and saves at that strength; every look picked from the
+  list now starts at full strength so no hidden strength carries over;
+  undo brings the loaded look back.
+
+- **Adjusted and multi-pass exposures keep the scan's dpi in their
+  16-, 48- and 64-bit outputs** (GitHub #283). Adjusted, merged,
+  averaged and aligned files carry the capture's resolution tags, so a
+  2400 dpi scan prints and imports at its real size. Pixels unchanged.
+
+- **Scan & Archive keeps each scan's minilab and Negative Vibes
+  positive** (GitHub #287), and **Export stops offering the previous
+  scan after a conversion that produced nothing** (GitHub #288).
+
+- **A raw archive of a Preview-window scan keeps the untouched
+  capture** (GitHub #195).
+
+- **Export says when it leaves the ICC profile out of a positive, and
+  why** (GitHub #284). The skipped-profile reason reaches the Export
+  page's status line, toast and Color Profile text.
 
 ### Governance
 

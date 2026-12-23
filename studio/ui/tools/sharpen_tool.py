@@ -6,7 +6,13 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 
 class SharpenTool(Tool):
@@ -28,16 +34,21 @@ class SharpenTool(Tool):
         self.row.set_subtitle("Unsharp-mask amount (0 = off)")
         self.row.set_tooltip_text("Sharpening amount, 0 to 10")
         set_accessible_label(self.row, "Sharpen amount")
-        self.row.connect("notify::value", lambda row, param: self._emit())
+        self.row.connect("notify::value", self._on_value)
         self.rows = [self.row]
+
+    def _on_value(self, row, _pspec):
+        if self._loading or not spin_edited(row):
+            return
+        self._emit()
 
     def set_params(self, params):
         self._loading = True
         try:
-            self.row.set_value(float((params or {}).get("amount", 0.0)))
+            load_spin(self.row, float((params or {}).get("amount", 0.0)))
         finally:
             self._loading = False
 
     def _params(self):
-        amount = float(self.row.get_value())
+        amount = spin_value(self.row)
         return {"amount": amount} if amount > 0 else None

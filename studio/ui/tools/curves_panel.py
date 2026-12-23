@@ -35,7 +35,12 @@ from gi.repository import Gdk, Graphene, Gtk  # noqa: E402
 
 from ... import adjust  # noqa: E402
 from ...ops.curves import CHANNELS, DEFAULT_POINTS, sample_curve  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+)
 
 #: Widget size request (the plot fills whatever it is given).
 CURVES_WIDTH = 256
@@ -626,7 +631,7 @@ class CurvesTool(Tool):
         self._emit()
 
     def _on_in_changed(self, spin):
-        if self._loading:
+        if self._loading or not spin_edited(spin):
             return
         index = self.widget.get_selected()
         if index is None:
@@ -634,11 +639,11 @@ class CurvesTool(Tool):
         _x, y = self.widget.get_selected_point()
         if self.widget.move_point(index, round(spin.get_value()), y):
             self.widget.queue_draw()
-            self._sync_spins()   # reflect any clamping
+            self._sync_spins(sender=spin)   # reflect any clamping
             self._emit()
 
     def _on_out_changed(self, spin):
-        if self._loading:
+        if self._loading or not spin_edited(spin):
             return
         index = self.widget.get_selected()
         if index is None:
@@ -646,23 +651,28 @@ class CurvesTool(Tool):
         x, _y = self.widget.get_selected_point()
         if self.widget.move_point(index, x, round(spin.get_value())):
             self.widget.queue_draw()
-            self._sync_spins()
+            self._sync_spins(sender=spin)
             self._emit()
 
-    def _sync_spins(self):
-        """Point the in/out entry at the selected point (no emit)."""
+    def _sync_spins(self, sender=None):
+        """Point the in/out entry at the selected point (no emit).
+
+        ``sender`` is the box whose own handler is running: it is not
+        written back when it already shows the point's value
+        (:func:`load_spin`).
+        """
         self._loading = True
         try:
             point = self.widget.get_selected_point()
             if point is None:
                 self.in_spin.set_sensitive(False)
                 self.out_spin.set_sensitive(False)
-                self.in_spin.set_value(0)
-                self.out_spin.set_value(0)
+                load_spin(self.in_spin, 0)
+                load_spin(self.out_spin, 0)
             else:
                 self.in_spin.set_sensitive(True)
                 self.out_spin.set_sensitive(True)
-                self.in_spin.set_value(point[0])
-                self.out_spin.set_value(point[1])
+                load_spin(self.in_spin, point[0], sender)
+                load_spin(self.out_spin, point[1], sender)
         finally:
             self._loading = False

@@ -16,6 +16,11 @@ The Levels card of the reusable AdjustmentPanel:
   the master values, and so does each row's ``Reset to default`` button
   (issue #87).
 
+- ``Pick Black Point`` / ``Pick White Point`` (issue #80) are pipettes:
+  the page samples the clicked spot where ``levels`` acts and calls
+  :meth:`LevelsTool.apply_pick`, which sets every channel's own black
+  (or white) point — ordinary ``r``/``g``/``b`` overrides, ONE change.
+
 Every edit path funnels through ``_params()``: the master triple plus
 any explicit ``r``/``g``/``b`` overrides, or ``None`` when nothing is
 set — so an untouched tool contributes no levels op at all.
@@ -30,9 +35,16 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
+from ... import pipettes  # noqa: E402
 from ...adjust import clamp_levels  # noqa: E402
 from ..histogram_widget import CHANNEL_VIEWS, HistogramWidget  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 #: ``Channel:`` dropdown items, in ``CHANNEL_VIEWS`` order (issue #77).
 CHANNEL_LABELS = ("RGB", "R", "G", "B", "Luma")
@@ -57,6 +69,19 @@ CHANNEL_SINGLE_BAND_TOOLTIP = (
 #: The clipping-overlay toggle (issue #77), documented verbatim in
 #: the user manual.
 CLIPPING_LABEL = "Show clipping"
+#: The black/white-point pipettes (issue #80), documented verbatim in
+#: the user manual.
+PICK_BLACK_LABEL = "Pick Black Point"
+PICK_WHITE_LABEL = "Pick White Point"
+PICK_BLACK_TOOLTIP = (
+    "Click the darkest spot that should be black: its red, green and blue "
+    "become each channel's black point"
+)
+PICK_WHITE_TOOLTIP = (
+    "Click the brightest spot that should be white: its red, green and blue "
+    "become each channel's white point"
+)
+
 CLIPPING_TOOLTIP = (
     "Mark the pixels the live preview clips: red where a channel is at 0, "
     "blue where a channel is at 255. View only — saved files never carry it"
@@ -79,6 +104,9 @@ class LevelsTool(Tool):
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
+        #: True on a grey file (``set_single_band``): only the master
+        #: levels apply, so the pipettes set those (issue #80).
+        self._single_band = False
         self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.card.add_css_class("card")
         self.card.add_css_class("levels-card")
@@ -128,6 +156,18 @@ class LevelsTool(Tool):
         set_accessible_label(self.histogram, "Histogram with level markers")
         self.histogram.on_levels_changed = self._on_levels
         self.card.append(self.histogram)
+
+        # --- black/white-point pipettes (issue #80, PAR-13) ---------------
+        pipette_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.black_pipette = self._make_pipette(
+            "black", PICK_BLACK_LABEL, PICK_BLACK_TOOLTIP, "Pick the black point"
+        )
+        self.white_pipette = self._make_pipette(
+            "white", PICK_WHITE_LABEL, PICK_WHITE_TOOLTIP, "Pick the white point"
+        )
+        pipette_row.append(self.black_pipette)
+        pipette_row.append(self.white_pipette)
+        self.card.append(pipette_row)
 
         # --- numeric master rows (issue #77) ------------------------------
         self.black_row = self._spin_row(
@@ -203,6 +243,7 @@ class LevelsTool(Tool):
 
     def set_single_band(self, single_band):
         """Lock the view to RGB on a grey file (no per-channel rows); never emits."""
+        self._single_band = bool(single_band)
         self._loading = True
         try:
             if single_band:
@@ -249,6 +290,24 @@ class LevelsTool(Tool):
             self._sync_rows()
         finally:
             self._loading = False
+
+    def apply_pick(self, kind, rgb):
+        """A black (``kind="black"``) or white pipette pick; emits ONCE.
+
+        ``rgb`` is the colour sampled where ``levels`` acts (the page
+        renders the ops before it). Each channel's own black (or white)
+        point becomes that channel's value
+        (:func:`studio.pipettes.levels_with_pick`), so the picked spot
+        renders to 0 (or 255) on R, G and B. The result is ordinary
+        per-channel levels, visible in the R/G/B rows. On a grey file
+        (``set_single_band``) the pick sets the master black (or white)
+        point instead: that file shows only the master rows.
+        """
+        params = pipettes.levels_with_pick(
+            self._params(), kind, rgb, single_band=self._single_band
+        )
+        self.set_params(params)
+        self._emit()
 
     def _params(self):
         black, mid, white = clamp_levels(*self.histogram.get_levels())
@@ -316,22 +375,27 @@ class LevelsTool(Tool):
 
     # --- row <-> widget sync ---------------------------------------------
 
-    def _sync_rows(self):
-        """Push the histogram's state into every row (no emit)."""
+    def _sync_rows(self, sender=None):
+        """Push the histogram's state into every row (no emit).
+
+        ``sender`` is the row whose own handler is running: it is not
+        written back when it already shows its stored value
+        (:func:`load_spin`).
+        """
         was_loading = self._loading
         self._loading = True
         try:
             black, mid, white = self.histogram.get_levels()
-            self.black_row.set_value(black)
-            self.mid_row.set_value(mid)
-            self.white_row.set_value(white)
+            load_spin(self.black_row, black, sender)
+            load_spin(self.mid_row, mid, sender)
+            load_spin(self.white_row, white, sender)
             channel_levels = self.histogram.get_channel_levels()
             for view, entry in self.channel_rows.items():
                 triple = channel_levels.get(view)
                 shown = triple if triple is not None else (black, mid, white)
-                entry["black"].set_value(shown[0])
-                entry["mid"].set_value(shown[1])
-                entry["white"].set_value(shown[2])
+                load_spin(entry["black"], shown[0], sender)
+                load_spin(entry["mid"], shown[1], sender)
+                load_spin(entry["white"], shown[2], sender)
                 entry["use_master"].set_active(triple is None)
         finally:
             self._loading = was_loading
@@ -386,32 +450,32 @@ class LevelsTool(Tool):
         # View-only: no _emit() — the recipe is unchanged.
 
     def _on_master_row_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
         self.histogram.set_levels(
-            int(round(self.black_row.get_value())),
-            float(self.mid_row.get_value()),
-            int(round(self.white_row.get_value())),
+            int(round(spin_value(self.black_row))),
+            spin_value(self.mid_row),
+            int(round(spin_value(self.white_row))),
         )
-        self._sync_rows()
+        self._sync_rows(sender=row)
         self._emit()
 
     def _make_channel_row_handler(self, view):
         def handler(row, _pspec):
-            if self._loading:
+            if self._loading or not spin_edited(row):
                 return
             entry = self.channel_rows[view]
             levels = self.histogram.get_channel_levels()
             levels[view] = (
-                int(round(entry["black"].get_value())),
-                float(entry["mid"].get_value()),
-                int(round(entry["white"].get_value())),
+                int(round(spin_value(entry["black"]))),
+                spin_value(entry["mid"]),
+                int(round(spin_value(entry["white"]))),
             )
             # Editing a channel row materialises the override even when
             # "Use master levels" was still ticked; _sync_rows unticks
             # it under the loading guard, so this stays ONE change.
             self.histogram.set_channel_levels(levels)
-            self._sync_rows()
+            self._sync_rows(sender=row)
             self._emit()
 
         return handler
@@ -426,10 +490,11 @@ class LevelsTool(Tool):
             else:
                 # Materialise from what the rows currently show (the
                 # master values unless the rows were already edited).
+                entry = self.channel_rows[view]
                 levels[view] = (
-                    int(round(self.channel_rows[view]["black"].get_value())),
-                    float(self.channel_rows[view]["mid"].get_value()),
-                    int(round(self.channel_rows[view]["white"].get_value())),
+                    int(round(spin_value(entry["black"]))),
+                    spin_value(entry["mid"]),
+                    int(round(spin_value(entry["white"]))),
                 )
             self.histogram.set_channel_levels(levels)
             self._sync_rows()
