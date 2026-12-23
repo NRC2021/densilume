@@ -195,11 +195,13 @@ class AdaptiveContrastTool(Tool):
         without local contrast records nothing for this op and leaves the
         note as it was.
         """
-        engine = (engines or {}).get(adaptive_contrast.ID)
-        if engine == adaptive_contrast.ENGINE_CLAHE:
-            self.note_label.set_label(VENV_NOTE)
-        elif engine == adaptive_contrast.ENGINE_FALLBACK:
-            self.note_label.set_label(FALLBACK_NOTE)
+        self._show_engine_note(
+            engines,
+            {
+                adaptive_contrast.ENGINE_CLAHE: VENV_NOTE,
+                adaptive_contrast.ENGINE_FALLBACK: FALLBACK_NOTE,
+            },
+        )
 
     def _on_local_changed(self, row, param):
         self.note_label.set_visible(float(row.get_value()) > 0.0)

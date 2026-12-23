@@ -52,6 +52,7 @@ from . import (
     invert,
     levels,
     neutral,
+    noise_reduction,
     retouch,
     saturation,
     selective_color,
@@ -82,6 +83,7 @@ CANONICAL_ORDER = (
     "saturation",
     "adaptive_contrast",
     "grain",
+    "noise_reduction",
     "sharpen",
     "densitometer",
 )
@@ -104,6 +106,7 @@ REGISTRY = {
         saturation,
         adaptive_contrast,
         grain,
+        noise_reduction,
         sharpen,
     )
 }

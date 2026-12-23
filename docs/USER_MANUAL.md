@@ -132,7 +132,7 @@ sidebar; Scan is selected. The header-bar menu (top right) has
 
 While the app starts, a dark overlay covers the sidebar and the panes.
 In front of it, a card shows a spinner, the heading `Starting
-Densilume Studio…` and a list of what the app is checking. The three
+Densilume Studio…` and a list of what the app is checking. The four
 checks run at the same time, and each adds a line when it starts and
 another when it finishes:
 
@@ -141,10 +141,11 @@ another when it finishes:
 | The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see the Scan pane` or `No scanner detected` |
 | The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
 | 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
+| Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
 
 A check that goes wrong adds a warning line instead, such as
 `Scanner check failed: no answer after 45 s`, and the app carries on
-without that answer. The overlay disappears once all three checks have
+without that answer. The overlay disappears once all four checks have
 finished, usually within a few seconds; the slowest case is about 30
 seconds, when the scanner does not answer. Until then the panes and
 the keyboard shortcuts do not respond. The header bar stays usable, so
@@ -540,12 +541,12 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the thirteen SOFTWARE adjustments — `Negative
+`Adjustments` holds the fourteen SOFTWARE adjustments — `Negative
 conversion`, the `Levels` card, the `Curves` card, `Selective colour`,
 `Convert to black and white`, `Film profile`, the three `Colour balance`
 cards, `Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`,
-`Grain reduction`, `Smart Heal` (with `Heal sensitivity`) and `White
-balance` — in the order listed below.
+`Grain reduction`, `Noise reduction`, `Smart Heal` (with `Heal
+sensitivity`) and `White balance` — in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -883,6 +884,36 @@ unaffected.
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
   filter, 0–7. It softens fine detail along with the grain.
+- `Noise reduction` — grain and noise reduction that keeps edges
+  sharp. Three rows, 0–100 in steps of 5: `Luminance noise`
+  (`Brightness grain and noise (0 = off)`), `Colour noise` (`Colour
+  speckle and blotches (0 = off)`) and `Noise reduction detail` (`How
+  much edge detail to keep`, default 50; it greys out while both
+  strengths are 0). With either strength above 0, a note under the
+  rows reads `Keeps edges sharp when the filmscan venv can run it;
+  otherwise the median filter runs instead and softens fine detail.`
+  It runs as non-local means, an edge-preserving filter from OpenCV,
+  in the filmscan venv (`~/.venvs/filmscan`), never inside the app
+  itself. The app checks once at start-up whether that works (the
+  `Noise reduction` line on the loading screen). If it does not — no
+  venv, or OpenCV there cannot run the filter — or a run fails, the
+  same `Grain reduction` median filter runs instead, at a strength
+  set by the larger of the two noise settings, and the detail setting
+  has no effect. A run that fails or does not finish in time falls
+  back for that preview or save only. Before the first preview the
+  note is the general one above; after each preview it names the
+  method that preview really used: `Noise reduction runs as
+  edge-preserving non-local means in the filmscan venv.` or `Noise
+  reduction: median-filter fallback — non-local means in the filmscan
+  venv did not run.` The loading screen's `Noise reduction` line says
+  why the fallback runs (`the filmscan venv is not installed` or
+  `OpenCV denoising could not run in the filmscan venv`). A save that
+  ran the fallback still happens and says so with the same fallback
+  sentence. A saved file — an Edit pane save, or the `_adjusted` file a
+  scan writes — records the method in its TIFF description
+  (`engines noise_reduction=cv2-nlmeans` or `…=pil-median`), and a raw
+  archive records it in its fingerprint. It runs after grain reduction
+  and before sharpening. It is not AI.
 - `Smart Heal` — software dust & scratch detection and repair, with
   `Heal sensitivity` (0–100). Honest limit: it is software defect
   removal only — the V550 exposes no infrared channel, so this is
@@ -1570,10 +1601,9 @@ The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Negative
 conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
-`Saturation` and
-`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Smart
-Heal` and `White balance` — and every one of them, curves and colour
-included, is
+`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
+reduction`, `Noise reduction`, `Smart Heal` and `White balance` — and
+every one of them, curves, colour and noise reduction included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
@@ -1609,9 +1639,11 @@ as <file>` (or `the settings file saved by a newer version of
 Densilume was kept as <file>`), the note that a deeper render was not
 available and the 8-bit file was written instead, `Local contrast: PIL
 fallback — CLAHE in the filmscan venv did not run.` when local contrast
-had to run as the fallback (the save still happens, and says so rather
-than refusing), or that an archive re-render used a different engine
-than the archived render.
+had to run as the fallback, `Noise reduction: median-filter fallback —
+non-local means in the filmscan venv did not run.` when noise reduction
+did (either way the save still happens, and says so rather than
+refusing), or that an archive re-render used a different engine than
+the archived render.
 
 ### Undo and redo
 

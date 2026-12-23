@@ -117,6 +117,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
 | `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
+| `denoise.py` / `denoise_venv_script.py` | `noise_reduction` op engine: OpenCV non-local means in the venv with an edge-detail blend; cached, off-GTK-thread `check()` probe that runs the real calls (a fourth startup check); labelled median-filter fallback with a reason (#97) |
 | `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
 | `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (#96) |
