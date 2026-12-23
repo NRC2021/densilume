@@ -206,6 +206,11 @@ def file_target(src) -> EditTarget:
     return EditTarget(image_path=str(src), recipe=recipe, note=note)
 
 
+def _source_kind(recipe) -> str:
+    """``recipe``'s ``source.kind``, or ``"unknown"`` without a source (#92)."""
+    return (recipe.source or {}).get("kind", "unknown")
+
+
 def save_edit(src, recipe, render_file=None) -> dict:
     """Render ``recipe`` for ``src`` into a NEW file + its sidecar.
 
@@ -214,7 +219,8 @@ def save_edit(src, recipe, render_file=None) -> dict:
     tests can pass a stub). Steps:
 
     1. build ``saved`` — the recipe's ops/output/app with a FRESH source
-       block for ``src`` (the file it now describes);
+       block for ``src`` (the file it now describes), keeping the
+       recipe's ``source.kind`` (the scan's Film Type, issue #92);
     2. ``out = edited_output_path(src)`` (never an existing file);
     3. ``render_file(src, saved, out, depth=saved.output["depth"])``;
     4. only when the render succeeded, write the sidecar
@@ -248,7 +254,8 @@ def save_edit(src, recipe, render_file=None) -> dict:
     try:
         saved = Recipe(
             ops=list(recipe.ops),
-            source=source_from_file(src),
+            # The kind the scan recorded (its Film Type) stays (#92).
+            source=source_from_file(src, kind=_source_kind(recipe)),
             output=recipe.output,
             app=recipe.app,
         )
