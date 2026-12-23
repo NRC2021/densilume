@@ -265,13 +265,16 @@ class EditPage(Gtk.Box):
 
         self._build_ui()
         # Issue #80: the panel's pipettes (neutral points, black/white
-        # points) pick on this canvas; preview px == base px here.
+        # points) pick on this canvas; preview px == base px here. The
+        # base is the full-size file, so a sample that needs a render
+        # (Smart Heal, retouch) is read off the window thread (#298).
         self._pipettes = PipetteController(
             self._canvas,
             self._panel,
             get_image=self.get_current_base,
             get_box=self._pipette_box,
             set_status=self._set_status,
+            background=True,
         )
         self._load_extensions()
 
