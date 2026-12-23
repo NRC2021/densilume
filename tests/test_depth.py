@@ -25,6 +25,9 @@ system python3 and the filmscan venv's pytest.
 Issue #208: the 16/48/64-bit outputs keep the capture's dpi (they
 said 1 dpi with no unit, or nothing at all).
 
+Issue #349: every 16/48/64-bit output carries exactly one
+ImageDescription, the upconversion note (no tifffile JSON second tag).
+
 Issues: https://github.com/NRC2021/densilume/issues/32
         https://github.com/NRC2021/densilume/issues/208
 
@@ -139,6 +142,28 @@ if arr.ndim == 3 and arr.shape[-1] == 4:
     info["alpha_max"] = int(arr[..., 3].max())
 print(json.dumps(info))
 """
+
+
+#: Run BY the venv python: every ImageDescription (tag 270) in page 0.
+_VENV_DESCRIPTIONS = """
+import json, sys, tifffile
+with tifffile.TiffFile(sys.argv[1]) as tif:
+    tags = tif.pages[0].tags
+    print(json.dumps([t.value for t in tags if t.code == 270]))
+"""
+
+
+def descriptions_via_venv(path) -> list:
+    """Every ImageDescription value in a TIFF's first page (venv tifffile)."""
+    completed = subprocess.run(
+        [str(depth.VENV_PYTHON), "-c", _VENV_DESCRIPTIONS, str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(f"venv readback failed: {completed.stderr}")
+    return json.loads(completed.stdout.strip().splitlines()[-1])
 
 
 def readback_via_venv(path) -> dict:
@@ -347,6 +372,23 @@ class VenvDepthTests(unittest.TestCase):
                 out = self.tmp / f"capture_{depth_id}.tiff"
                 result = depth.convert_depth(str(source), str(out), depth_id)
                 self.assertTrue(result["success"], result)
+                self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))
+        self.assertEqual(_sha256(source), before)
+
+    def test_deep_outputs_carry_only_the_upconversion_note(self):
+        """#349: one ImageDescription, the note, for 16/48/64-bit."""
+        source = build_dpi_tiff(self.tmp / "capture.tiff")
+        before = _sha256(source)
+        for depth_id in ("16-gray", "48-rgb", "64-rgba"):
+            with self.subTest(depth=depth_id):
+                out = self.tmp / f"capture_{depth_id}.tiff"
+                result = depth.convert_depth(str(source), str(out), depth_id)
+                self.assertTrue(result["success"], result)
+                self.assertEqual(
+                    descriptions_via_venv(out), [depth.DEPTH_NOTE]
+                )
+                with Image.open(out) as im:
+                    self.assertEqual(im.tag_v2[270], depth.DEPTH_NOTE)
                 self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))
         self.assertEqual(_sha256(source), before)
 

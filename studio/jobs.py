@@ -294,7 +294,10 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
     ``run_jobs``' batch, the preview worker's session — instead of
     taking and releasing it per exposure). Never raises — every
     failure becomes ``result["error"]`` and one exposure's failure
-    never stops the rest.
+    never stops the rest. A multi-sampled exposure with no software
+    adjustments and a deeper output gets its deep file averaged from
+    the passes (``hdr.average_passes_deep``, issue #336); when that
+    can't run, it gets the depth conversion as before.
     """
     result = _exposure_result()
     try:
@@ -392,11 +395,13 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
                 pass_paths = (target_path,)
                 pass_settings = ((brightness, contrast),)
 
+            # Honest stop (issue #313): Stop is checked once, before the
+            # first pass (above). Once an exposure has started, every
+            # pass is scanned and merged; the stop lands before the
+            # NEXT exposure, exactly as for single-pass and
+            # multi-sampled exposures.
             scanned = []
             for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
-                if stopped_now():
-                    result["stopped"] = True
-                    return result
                 status(f"Scanning exposure {index} of {total}…")
                 acquire.scan_frame(
                     pass_path,
@@ -449,7 +454,19 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
 
         output_path = pipeline_input
         if depth_id != "8":
-            conversion = depth.convert_depth(pipeline_input, final_path, depth_id)
+            conversion = None
+            if (
+                multisample is not None
+                and not steps
+                and depth_id in hdr.DEEP_DEPTHS
+            ):
+                # Issue #336: the deep output keeps the precision the
+                # average measured, made from the passes themselves.
+                # Adjusted exposures, and any run where that can't be
+                # done (no venv), get today's upconversion below.
+                conversion = hdr.average_passes_deep(scanned, final_path, depth_id)
+            if not (conversion or {}).get("success"):
+                conversion = depth.convert_depth(pipeline_input, final_path, depth_id)
             if not conversion.get("success"):
                 result["error"] = (
                     f"depth conversion failed: "
@@ -490,10 +507,12 @@ def run_exposure(exposure, out_dir, base_name, options, stop_check=None, on_stat
     brightness/contrast, multi-pass / multi-sampling, adjustments) and
     is never mutated; ``options`` carries ``"depth"``, ``"resolution"``,
     ``"source"``, ``"film_type"`` and the optional narration counters
-    ``"index"`` / ``"total"``. ``stop_check`` is honest: the scan in
-    progress finishes, the stop lands between passes and before the
-    first one — a file being written is never cut. ``on_status`` gets
-    the plain narration strings.
+    ``"index"`` / ``"total"``. ``stop_check`` is honest: it is checked
+    once, before the first pass; once the exposure has started, all its
+    passes are scanned and merged (multi-pass and multi-sampling alike,
+    issue #313) — an exposure is never left half-done and a file being
+    written is never cut. ``on_status`` gets the plain narration
+    strings.
 
     Takes :data:`SCANNER_LOCK` for the single exposure — one-shot
     callers get mutual exclusion for free. A caller that already runs

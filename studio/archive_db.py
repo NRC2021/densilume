@@ -49,6 +49,19 @@ Version 2, decisions and verification (ARCH-002):
 - Indexes on ``frames.sha256`` (exact duplicates, #117) and
   ``frame_tags.tag_id``.
 
+Version 3, folded rolls (#335):
+
+- ``folded_rolls``: one row per roll retired by :meth:`ArchiveDB.fold_roll`.
+  ``id``, ``roll_id`` (the retired roll's id when it was folded; its row
+  is gone from ``rolls``, and SQLite may give the id to a later roll),
+  ``into_roll_id`` (the roll it was folded into; not a
+  foreign key, so a roll that took over others can itself be folded),
+  ``folded_at``, and ``record``: JSON holding the retired roll's row,
+  every one of its frames' rows with their rating and tags, the folder the
+  surviving roll left, and the values the surviving roll's won over. No
+  rating, label or tag is ever lost without a trace.
+- An index on ``folded_rolls.into_roll_id``.
+
 A frame's recorded ``sha256`` is never replaced on its own: a file whose
 bytes changed is marked ``changed`` and reported, and only
 :meth:`ArchiveDB.accept_current_checksum` (a deliberate decision) records
@@ -70,11 +83,36 @@ large roll, others can read, rate, tag and verify. Checking a single frame
 writes only when its status changed; :meth:`ArchiveDB.verify_roll` writes
 the whole roll's results in one transaction.
 
-Issue: https://github.com/NRC2021/densilume/issues/114
+Re-linking (#316)
+-----------------
+A roll IS its folder, so a renamed or moved folder ingests as a new roll.
+:meth:`ArchiveDB.relink_roll` tells the store instead that an existing roll
+now lives in another folder: frames are matched by file name and checked
+against their recorded checksums, and the roll keeps its id, name and
+project while its frames keep their ids, ratings, labels and tags. It
+needs no schema change: only ``rolls.folder`` and ``frames.path`` (with
+the status columns) are rewritten, in one transaction.
+
+Folding (#335)
+--------------
+If the renamed folder was ingested before the old roll was re-linked, it
+is already a second, accidental roll, and the re-link is refused (one roll
+per folder). :meth:`ArchiveDB.fold_roll` folds that accidental roll into
+the original: the original takes over the folder and the accidental roll's
+frames, keeps its id, name, project and frames, and wins wherever both
+hold a rating or label for the same frame (or a project); values only the
+accidental roll holds are kept, and tags are combined. The accidental roll is
+retired: its row and the records of the frames it shared with the
+original leave the index, and ``folded_rolls`` keeps all of it. Only the
+index changes; files are only read.
+
+Issues: https://github.com/NRC2021/densilume/issues/114,
+https://github.com/NRC2021/densilume/issues/316 and
+https://github.com/NRC2021/densilume/issues/335
 
 Run its tests from the repo root:
 
-    python3 -m unittest tests.test_archive_db -v
+    python3 -m unittest tests.test_archive_db tests.test_archive_relink tests.test_archive_fold -v
 """
 
 import functools
@@ -210,6 +248,16 @@ MIGRATIONS = {
         )""",
         "CREATE INDEX frames_sha256 ON frames(sha256)",
         "CREATE INDEX frame_tags_tag ON frame_tags(tag_id)",
+    ),
+    3: (
+        """CREATE TABLE folded_rolls (
+            id INTEGER PRIMARY KEY,
+            roll_id INTEGER NOT NULL,
+            into_roll_id INTEGER NOT NULL,
+            folded_at TEXT NOT NULL,
+            record TEXT NOT NULL
+        )""",
+        "CREATE INDEX folded_rolls_into ON folded_rolls(into_roll_id)",
     ),
 }
 
@@ -393,6 +441,46 @@ def _resolve_folder(folder):
     if not resolved.is_dir():
         raise ValueError(f"not a folder: {resolved}")
     return resolved
+
+
+def _image_files(resolved):
+    """The image files directly in folder ``resolved``, sorted. Raises
+    ValueError when the folder cannot be listed."""
+    try:
+        return sorted(
+            entry for entry in resolved.iterdir()
+            if entry.suffix.lower() in IMAGE_EXTENSIONS and entry.is_file()
+        )
+    except OSError as exc:
+        raise ValueError(f"cannot read folder {resolved}: {exc}") from None
+
+
+def _look_for_relink(path):
+    """What a re-link needs from ``path``, read with no lock held:
+    ``{"stat", "sha", "recipe_hash"}``, or None when the file cannot be
+    read. The file is only read."""
+    try:
+        stat = os.stat(path)
+        sha = file_sha256(path)
+    except OSError:
+        return None
+    return {"stat": stat, "sha": sha, "recipe_hash": _recipe_hash(path)}
+
+
+def _still_as_looked(present, looks):
+    """True when every file :func:`_look_for_relink` read (``looks``, by
+    name; paths in ``present``) still has the size and modification time
+    it was read with. A file that could not be read is not checked."""
+    for name, look in looks.items():
+        if look is None:
+            continue
+        try:
+            stat = os.stat(present[name])
+        except OSError:
+            return False
+        if (stat.st_size, stat.st_mtime_ns) != (look["stat"].st_size, look["stat"].st_mtime_ns):
+            return False
+    return True
 
 
 def _check_name(kind, name):
@@ -629,8 +717,10 @@ class ArchiveDB:
         A roll IS its folder (one roll per folder). A folder that was
         renamed or moved is ingested as a NEW roll, without the old roll's
         ratings, labels and tags; the old roll's frames read ``missing``
-        once they are verified. Re-linking a roll to its new folder is
-        issue #316.
+        once they are verified. :meth:`relink_roll` instead moves the old
+        roll, with its ratings, labels and tags, to the new folder (#316);
+        once the new folder has been ingested, :meth:`fold_roll` folds the
+        new roll back into the old one (#335).
 
         Returns ``{"roll_id", "added", "unchanged", "changed", "missing",
         "unreadable"}``: ``unchanged`` is a count, the others are lists of
@@ -643,13 +733,7 @@ class ArchiveDB:
         if project is not None:
             project = _check_name("project", project)
 
-        try:
-            files = sorted(
-                entry for entry in resolved.iterdir()
-                if entry.suffix.lower() in IMAGE_EXTENSIONS and entry.is_file()
-            )
-        except OSError as exc:
-            raise ValueError(f"cannot read folder {resolved}: {exc}") from None
+        files = _image_files(resolved)
         report = {
             "roll_id": None, "added": [], "unchanged": 0,
             "changed": [], "missing": [], "unreadable": [],
@@ -762,6 +846,386 @@ class ArchiveDB:
             conn.execute(
                 "UPDATE frames SET recipe_hash = ? WHERE id = ?", (current, frame["id"])
             )
+
+    # re-linking a renamed or moved folder (#316)
+
+    def relink_roll(self, roll_id, folder):
+        """Tell the store that roll ``roll_id`` now lives in ``folder``.
+
+        For a roll whose folder was renamed or moved. The roll keeps its
+        id, name and project, and its frames keep their ids, so every
+        frame's stars, colour label and tags stay with it. Nothing is
+        added, deleted or merged, and files are only read.
+
+        Each frame is matched by its file name in ``folder``, and the file
+        is hashed and compared with the frame's recorded checksum:
+
+        - same bytes: the frame points at the new file, ``ok``;
+        - different bytes: it points at the new file and is marked
+          ``changed``; its recorded ``sha256`` is kept (only
+          :meth:`accept_current_checksum` replaces it);
+        - no file of that name: it points where the roll now expects it
+          (``folder``/its name) and is marked ``missing``, so an ingest
+          finds it if the file comes back; its row, rating and tags stay;
+        - a file of that name that cannot be read: as missing, but
+          reported as ``unreadable``.
+
+        A file is matched by name only: a file renamed during the move is
+        not matched by its checksum, and reads as one missing frame plus
+        one new file. Image files in ``folder`` that the roll never had are
+        reported as ``new`` and NOT added; :meth:`ingest_folder` on the
+        folder adds them to this roll. Every frame's ``verified_at`` is
+        set, as a whole-roll check sets it.
+
+        Refused with ValueError, writing nothing: a folder that is already
+        a roll (this one or another: one roll per folder), and a folder
+        holding none of the roll's file names (most likely the wrong
+        folder). Files are hashed with no lock held; then ONE transaction
+        moves the roll and all its frames, or nothing at all. Re-linking
+        back to the old folder undoes it.
+
+        Returns ``{"roll_id", "folder", "old_folder", "ok", "changed",
+        "missing", "unreadable", "new"}``: the folders as strings, the
+        rest lists of the frames' (or new files') paths in ``folder``.
+        """
+        _check_id("roll", roll_id)
+        resolved = _resolve_folder(folder)
+        # Fail fast, before any file is hashed; checked again under the lock.
+        self._relink_target(roll_id, resolved)
+        files = _image_files(resolved)
+        present = {entry.name: str(entry) for entry in files}
+        names = {Path(frame["path"]).name for frame in self.frames(roll_id)}
+        looks = {name: _look_for_relink(present[name]) for name in sorted(names & set(present))}
+
+        with self._transaction() as conn:
+            old_folder = self._relink_target(roll_id, resolved)
+            frames = sorted(self._known_frames(roll_id).values(), key=lambda f: f["path"])
+            by_name = {Path(frame["path"]).name: frame for frame in frames}
+            if by_name and not set(by_name) & set(present):
+                raise ValueError(
+                    f"{resolved} holds none of the files of roll {roll_id} "
+                    f"(in {old_folder}); not re-linked"
+                )
+            for name in by_name:
+                path = str(resolved / name)
+                clash = conn.execute(
+                    "SELECT roll_id FROM frames WHERE path = ? AND roll_id != ?", (path, roll_id)
+                ).fetchone()
+                if clash is not None:
+                    raise ValueError(f"{path} is already a frame of roll {clash['roll_id']}")
+
+            report = {
+                "roll_id": roll_id, "folder": str(resolved), "old_folder": old_folder,
+                "ok": [], "changed": [], "missing": [], "unreadable": [],
+                "new": sorted(path for name, path in present.items() if name not in by_name),
+            }
+            conn.execute("UPDATE rolls SET folder = ? WHERE id = ?", (str(resolved), roll_id))
+            self._repoint_frames(conn, by_name, resolved, present, looks, report)
+        return report
+
+    @staticmethod
+    def _repoint_frames(conn, by_name, resolved, present, looks, report):
+        """Point each frame of ``by_name`` (file name -> row) at its name in
+        folder ``resolved``, recording what its file there holds, and add
+        its new path to ``report``'s ``ok``, ``changed``, ``missing`` or
+        ``unreadable``. ``present`` maps the image file names found in the
+        folder to their paths and ``looks`` what :func:`_look_for_relink`
+        read from them with no lock held. Runs under the write lock; the
+        recorded ``sha256`` is never replaced."""
+        when = _now()
+        for name, frame in by_name.items():
+            path = str(resolved / name)
+            if name not in present:
+                report["missing"].append(path)
+                status = "missing"
+            else:
+                # A frame recorded since the look (another connection
+                # ingested meanwhile) is read now, under the lock.
+                look = looks[name] if name in looks else _look_for_relink(path)
+                if look is None:
+                    report["unreadable"].append(path)
+                    status = "missing"
+                elif look["sha"] == frame["sha256"]:
+                    report["ok"].append(path)
+                    conn.execute(
+                        "UPDATE frames SET path = ?, size = ?, mtime_ns = ?, status = 'ok', "
+                        "recipe_hash = ?, verified_at = ? WHERE id = ?",
+                        (path, look["stat"].st_size, look["stat"].st_mtime_ns,
+                         look["recipe_hash"], when, frame["id"]),
+                    )
+                    continue
+                else:
+                    report["changed"].append(path)
+                    status = "changed"
+            conn.execute(
+                "UPDATE frames SET path = ?, status = ?, verified_at = ? WHERE id = ?",
+                (path, status, when, frame["id"]),
+            )
+
+    def _relink_target(self, roll_id, resolved):
+        """Roll ``roll_id``'s current folder; ValueError when there is no such
+        roll or ``resolved`` is already a roll's folder."""
+        roll = self._conn.execute("SELECT folder FROM rolls WHERE id = ?", (roll_id,)).fetchone()
+        if roll is None:
+            raise ValueError(f"no roll with id {roll_id}")
+        owner = self._conn.execute(
+            "SELECT id FROM rolls WHERE folder = ?", (str(resolved),)
+        ).fetchone()
+        if owner is not None:
+            if owner["id"] == roll_id:
+                raise ValueError(f"{resolved} is already the folder of roll {roll_id}")
+            raise ValueError(
+                f"{resolved} is already the folder of roll {owner['id']} (one roll per folder)"
+            )
+        return roll["folder"]
+
+    # folding an accidentally created roll into the roll it came from (#335)
+
+    def fold_roll(self, roll_id, into_roll_id):
+        """Fold roll ``roll_id`` into roll ``into_roll_id`` and retire it.
+
+        For a renamed or moved folder that was ingested as a new roll
+        (``roll_id``, the accidental one) before the roll it came from
+        (``into_roll_id``, the original) was re-linked to it. The original
+        takes over the accidental roll's folder and frames and keeps its
+        own id, name, project and frames, with their ids, so their stars,
+        colour labels and tags stay with them. Only the index changes:
+        files are only read, never written, moved or deleted.
+
+        Frames are matched by file name only, as :meth:`relink_roll`
+        matches them (a checksum match could pair the wrong frame where a
+        roll holds two identical files). For each file name both rolls
+        hold, the original's frame stays and the accidental roll's record
+        of it is retired, after its decisions are folded in:
+
+        - stars: the original's, unless it has none (0 stars), then the
+          accidental roll's;
+        - colour label: the original's, unless it has none, then the
+          accidental roll's;
+        - tags: both rolls' tags, combined.
+
+        Where both hold stars or a label and they differ, the original's
+        is kept and the pair is reported under ``conflicts``. The roll's
+        project follows the same rule: an original in no project takes the
+        accidental roll's; two different projects keep the original's, and
+        that is reported as a conflict too. The original keeps its name. A frame only
+        the accidental roll has moves to the original roll as it is, with
+        its id, file record and decisions. Each of the original's frames
+        is then pointed at its name in the folder and checked against its
+        recorded checksum, exactly as :meth:`relink_roll` does: ``ok``,
+        ``changed`` (recorded ``sha256`` kept; only
+        :meth:`accept_current_checksum` replaces it), ``missing`` (row,
+        rating and tags kept) or ``unreadable``.
+
+        The accidental roll is retired: its row and the records of the
+        frames it shared with the original leave the index, and a
+        ``folded_rolls`` row keeps everything they held, including every
+        value the original's won over (:meth:`folded_rolls`).
+
+        Refused with ValueError, writing nothing: bad ids, a roll that
+        does not exist, a roll folded into itself, an accidental roll whose
+        folder is no longer a folder on disk (the original could not take
+        it over; most likely the two rolls were given the wrong way round),
+        and two rolls that share no frame file name (their frames don't
+        match; a roll with no frames matches none). Files are hashed with
+        no lock held; then ONE transaction makes every change, or none. If
+        the accidental roll changed while its files were being hashed (it
+        was re-linked to another folder, an image file came or went in its
+        folder, or a hashed file's size or modification time changed), the
+        fold is refused with ValueError, writing nothing: call it again.
+
+        Returns ``{"roll_id", "folded_roll_id", "folder", "old_folder",
+        "merged", "moved", "ok", "changed", "missing", "unreadable",
+        "conflicts"}``: ``folder`` is the folder the original now has and
+        ``old_folder`` the one it had; ``merged`` lists the paths of the
+        frames both rolls held, ``moved`` those only the accidental roll
+        held; ``ok``, ``changed``, ``missing`` and ``unreadable`` list the
+        original's frames by their new paths, as :meth:`relink_roll`
+        reports them; ``conflicts`` lists ``{"frame_id", "path", "field",
+        "kept", "dropped"}``, ``field`` being ``"stars"`` or ``"label"``
+        (or ``"project"``, with ``frame_id`` None, ``path`` the folder and
+        the two project ids).
+        """
+        _check_id("roll", roll_id)
+        _check_id("roll", into_roll_id)
+        if roll_id == into_roll_id:
+            raise ValueError(f"cannot fold roll {roll_id} into itself")
+        # Fail fast, before any file is hashed; checked again under the lock.
+        hashed_folder = self._fold_pair(roll_id, into_roll_id)["folder"]
+        files = _image_files(hashed_folder)
+        present = {entry.name: str(entry) for entry in files}
+        names = {Path(frame["path"]).name for frame in self.frames(into_roll_id)}
+        looks = {name: _look_for_relink(present[name]) for name in sorted(names & set(present))}
+
+        with self._transaction() as conn:
+            pair = self._fold_pair(roll_id, into_roll_id)
+            folder, ours, theirs = pair["folder"], pair["ours"], pair["theirs"]
+            # What was read with no lock held must still be what is there:
+            # the same folder, the same image files, each file read with
+            # the size and modification time it had. Otherwise another
+            # connection or program changed the roll meanwhile.
+            if (
+                folder != hashed_folder
+                or _image_files(folder) != files
+                or not _still_as_looked(present, looks)
+            ):
+                raise ValueError(
+                    f"roll {roll_id} changed while its files were being checked; "
+                    "nothing was folded, try again"
+                )
+            for name in ours:
+                path = str(folder / name)
+                clash = conn.execute(
+                    "SELECT roll_id FROM frames WHERE path = ? AND roll_id NOT IN (?, ?)",
+                    (path, roll_id, into_roll_id),
+                ).fetchone()
+                if clash is not None:
+                    raise ValueError(f"{path} is already a frame of roll {clash['roll_id']}")
+
+            report = {
+                "roll_id": into_roll_id, "folded_roll_id": roll_id,
+                "folder": str(folder), "old_folder": pair["into"]["folder"],
+                "merged": [], "moved": [], "ok": [], "changed": [], "missing": [],
+                "unreadable": [], "conflicts": [],
+            }
+            record = {
+                "roll": dict(pair["folded"]), "old_folder": pair["into"]["folder"],
+                "frames": [], "conflicts": report["conflicts"],
+            }
+            for name in sorted(theirs):
+                frame = theirs[name]
+                kept = dict(frame)
+                rating = conn.execute(
+                    "SELECT stars, label, updated_at FROM ratings WHERE frame_id = ?",
+                    (frame["id"],),
+                ).fetchone()
+                kept["rating"] = dict(rating) if rating is not None else None
+                kept["tags"] = self.tags(frame["id"])
+                if name in ours:
+                    target = ours[name]
+                    path = str(folder / name)
+                    self._fold_decisions(conn, frame["id"], target["id"], path, report)
+                    conn.execute("DELETE FROM frame_tags WHERE frame_id = ?", (frame["id"],))
+                    conn.execute("DELETE FROM ratings WHERE frame_id = ?", (frame["id"],))
+                    conn.execute("DELETE FROM frames WHERE id = ?", (frame["id"],))
+                    kept["outcome"], kept["into_frame_id"] = "merged", target["id"]
+                    report["merged"].append(path)
+                else:
+                    conn.execute(
+                        "UPDATE frames SET roll_id = ? WHERE id = ?", (into_roll_id, frame["id"])
+                    )
+                    kept["outcome"], kept["into_frame_id"] = "moved", frame["id"]
+                    report["moved"].append(frame["path"])
+                record["frames"].append(kept)
+            project_id = pair["into"]["project_id"]
+            other_project = pair["folded"]["project_id"]
+            if project_id is None:
+                project_id = other_project
+            elif other_project not in (None, project_id):
+                report["conflicts"].append({
+                    "frame_id": None, "path": str(folder), "field": "project",
+                    "kept": project_id, "dropped": other_project,
+                })
+            conn.execute("DELETE FROM rolls WHERE id = ?", (roll_id,))
+            conn.execute(
+                "UPDATE rolls SET folder = ?, project_id = ? WHERE id = ?",
+                (str(folder), project_id, into_roll_id),
+            )
+            self._repoint_frames(
+                conn, {name: ours[name] for name in sorted(ours)}, folder, present, looks, report
+            )
+            conn.execute(
+                "INSERT INTO folded_rolls (roll_id, into_roll_id, folded_at, record) "
+                "VALUES (?, ?, ?, ?)",
+                (roll_id, into_roll_id, _now(), json.dumps(record, sort_keys=True)),
+            )
+        return report
+
+    def _fold_pair(self, roll_id, into_roll_id):
+        """What :meth:`fold_roll` needs to know about its two rolls:
+        ``{"folded", "into"}`` (their rows), ``{"theirs", "ours"}`` (their
+        frames by file name) and ``folder`` (the folded roll's folder, a
+        Path). ValueError when the fold is refused."""
+        rolls = {}
+        for key, row_id in (("folded", roll_id), ("into", into_roll_id)):
+            row = self._conn.execute("SELECT * FROM rolls WHERE id = ?", (row_id,)).fetchone()
+            if row is None:
+                raise ValueError(f"no roll with id {row_id}")
+            rolls[key] = row
+        folder = Path(rolls["folded"]["folder"])
+        if not folder.is_dir():
+            raise ValueError(
+                f"the folder of roll {roll_id} is no longer a folder: {folder}; roll "
+                f"{into_roll_id} cannot take it over (are the two rolls the wrong way round?)"
+            )
+        frames = {}
+        for key, row_id in (("theirs", roll_id), ("ours", into_roll_id)):
+            rows = self._known_frames(row_id).values()
+            frames[key] = {Path(frame["path"]).name: frame for frame in rows}
+            if len(frames[key]) != len(rows):
+                raise ValueError(f"roll {row_id} holds two frames of the same file name")
+        if not set(frames["theirs"]) & set(frames["ours"]):
+            raise ValueError(
+                f"rolls {roll_id} and {into_roll_id} share no frame file name; "
+                f"their frames don't match, so roll {roll_id} was not folded"
+            )
+        return {**rolls, **frames, "folder": folder}
+
+    def _fold_decisions(self, conn, from_id, to_id, path, report):
+        """Fold frame ``from_id``'s stars, label and tags into frame
+        ``to_id`` (at ``path``): ``to_id``'s own values win, values only
+        ``from_id`` holds are kept, and every value that lost is added to
+        ``report["conflicts"]``. Runs under the write lock."""
+        theirs = conn.execute(
+            "SELECT stars, label, updated_at FROM ratings WHERE frame_id = ?", (from_id,)
+        ).fetchone()
+        if theirs is not None:
+            ours = conn.execute(
+                "SELECT stars, label FROM ratings WHERE frame_id = ?", (to_id,)
+            ).fetchone()
+            if ours is None:
+                conn.execute(
+                    "INSERT INTO ratings (frame_id, stars, label, updated_at) VALUES (?, ?, ?, ?)",
+                    (to_id, theirs["stars"], theirs["label"], theirs["updated_at"]),
+                )
+            else:
+                merged = {}
+                for field, empty in (("stars", 0), ("label", None)):
+                    kept, other = ours[field], theirs[field]
+                    if kept == empty:
+                        kept = other
+                    elif other not in (empty, kept):
+                        report["conflicts"].append({
+                            "frame_id": to_id, "path": path, "field": field,
+                            "kept": kept, "dropped": other,
+                        })
+                    merged[field] = kept
+                if (merged["stars"], merged["label"]) != (ours["stars"], ours["label"]):
+                    conn.execute(
+                        "UPDATE ratings SET stars = ?, label = ?, updated_at = ? WHERE frame_id = ?",
+                        (merged["stars"], merged["label"], _now(), to_id),
+                    )
+        conn.execute(
+            "INSERT OR IGNORE INTO frame_tags (frame_id, tag_id) "
+            "SELECT ?, tag_id FROM frame_tags WHERE frame_id = ?",
+            (to_id, from_id),
+        )
+
+    def folded_rolls(self, roll_id=None):
+        """Every roll retired by :meth:`fold_roll` (or only those folded
+        into roll ``roll_id``), oldest first: ``{"id", "roll_id",
+        "into_roll_id", "folded_at", "record"}``, ``record`` decoded (the
+        retired roll's row, its frames' rows with ``rating``, ``tags``,
+        ``outcome`` (``"merged"`` or ``"moved"``) and ``into_frame_id``,
+        ``old_folder`` and ``conflicts``)."""
+        if roll_id is None:
+            rows = self._conn.execute("SELECT * FROM folded_rolls ORDER BY id")
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM folded_rolls WHERE into_roll_id = ? ORDER BY id",
+                (_check_id("roll", roll_id),),
+            )
+        return [{**dict(row), "record": json.loads(row["record"])} for row in rows]
 
     # decisions: ratings, labels, tags
 

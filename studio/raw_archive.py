@@ -43,14 +43,16 @@ from PIL import Image
 
 from . import recipe as recipes
 from .adapters.base import sha256_file
+from .depth import narrow_to_8bit
 from .export import MANIFEST_NAME, compute_checksums, export_scan
 from .recipe import Recipe
 from . import ops as oplib
 from .render import render_recording
 
 #: PIL modes whose ``tobytes()`` are raw 8 bits per channel (decision
-#: D8's "raw 8-bit pixel bytes"); anything else is converted to RGB
-#: before the render, so a fingerprint is always 8-bit.
+#: D8's "raw 8-bit pixel bytes"). A 16-bit grey image is narrowed to
+#: ``"L"`` first (issue #289); anything else is converted to RGB before
+#: the render, so a fingerprint is always 8-bit.
 _EIGHT_BIT_MODES = ("L", "LA", "P", "PA", "RGB", "RGBA", "CMYK", "YCbCr", "LAB", "HSV")
 
 #: Shown when an archive opens cleanly with its archived settings.
@@ -60,6 +62,21 @@ OPENED_NOTE = "Opened the untouched capture and its saved settings from the arch
 NO_SETTINGS_NOTE = (
     "Opened the untouched capture from the archive; no saved settings were archived."
 )
+
+#: The manifest key that records how ``render_fingerprint`` was computed
+#: (issue #289). A manifest without it was written before #289: version 1.
+FINGERPRINT_VERSION_KEY = "render_fingerprint_version"
+
+#: The fingerprint version :func:`export_raw_archive` writes now.
+#:
+#: - 1 (no key): a 16-bit grey capture was converted with Pillow's
+#:   ``convert("RGB")``, which clips every tone above 255 to white, so
+#:   its fingerprint was of an all-white picture.
+#: - 2 (issue #289): a 16-bit grey capture is narrowed to 8-bit grey
+#:   (:func:`studio.depth.narrow_to_8bit`) exactly as
+#:   :func:`studio.render.render_file` does. Every other input gives the
+#:   same fingerprint as version 1.
+FINGERPRINT_VERSION = 2
 
 
 # ---------------------------------------------------------------------------
@@ -72,11 +89,14 @@ def render_fingerprint(image_path, recipe) -> dict:
     Decision D8: this is a PIXEL fingerprint, never the TIFF file
     bytes. Those embed ``recipe_hash``, which includes the source path,
     so two copies of one archive in different folders would differ; the
-    pixels do not. The capture is rendered IN MEMORY exactly like the
-    8-bit path of :func:`studio.render.render_file` (an image whose
-    mode is not 8 bits per channel is converted to RGB first) and the
-    fingerprint is the SHA-256 of ``<mode>:<width>x<height>:`` followed
-    by the raw pixel bytes.
+    pixels do not. The capture is rendered IN MEMORY like the 8-bit
+    path of :func:`studio.render.render_file`: a 16-bit (or 32-bit
+    integer) grey image is narrowed to 8-bit grey by
+    :func:`studio.depth.narrow_to_8bit`, just as ``render_file`` does
+    (issue #289, :data:`FINGERPRINT_VERSION` 2), and any other mode that
+    is not 8 bits per channel is converted to RGB. The fingerprint is
+    the SHA-256 of ``<mode>:<width>x<height>:`` followed by the raw
+    pixel bytes.
 
     Returns ``{"sha256", "mode", "size", "steps", "engines"}``: ``size``
     is ``[width, height]``, ``steps`` the op labels the render applied and
@@ -102,8 +122,9 @@ def render_fingerprint(image_path, recipe) -> dict:
             f"render_fingerprint needs a readable image file, got {image_path!r}"
         )
     try:
-        with Image.open(str(path)) as image:
-            image.load()
+        with Image.open(str(path)) as opened:
+            opened.load()
+            image = narrow_to_8bit(opened)  # 16-bit grey: scaled, never clipped (#289)
             source = image if image.mode in _EIGHT_BIT_MODES else image.convert("RGB")
             rendered, steps, engines = render_recording(source, recipe)
             mode = rendered.mode
@@ -169,10 +190,11 @@ def export_raw_archive(original_path, output_dir) -> dict:
     its sidecar into ``output_dir`` (verified SHA-256 copies; the
     originals are only ever read), then rewrites the manifest ATOMICALLY
     (temporary file + ``os.replace``), adding ``"mode": "raw-archive"``,
-    ``"checksums"`` — the SHA-256 of every archived file — and
+    ``"checksums"`` (the SHA-256 of every archived file),
     ``"render_fingerprint"`` (decision D8) for the archived capture
-    rendered with its settings. The manifest's own checksum is not
-    stored: a file cannot hash itself.
+    rendered with its settings, and :data:`FINGERPRINT_VERSION_KEY`, the
+    version of that fingerprint (issue #289). The manifest's own
+    checksum is not stored: a file cannot hash itself.
 
     Given a scan's ``_adjusted`` copy or deep output, it archives the
     capture whose settings sit beside it instead (:func:`_capture_for`,
@@ -266,6 +288,7 @@ def export_raw_archive(original_path, output_dir) -> dict:
         checksums.pop(MANIFEST_NAME, None)
         manifest["checksums"] = checksums
         manifest["render_fingerprint"] = fingerprint
+        manifest[FINGERPRINT_VERSION_KEY] = FINGERPRINT_VERSION
         _write_json_atomic(manifest_path, manifest)
     except (OSError, ValueError, TypeError) as exc:
         errors.append(f"Failed to rewrite manifest {manifest_path}: {exc}")
@@ -387,6 +410,29 @@ def _write_json_atomic(path: Path, data: dict) -> Path:
 # verify_archive / open_archive
 # ---------------------------------------------------------------------------
 
+def fingerprint_version(manifest):
+    """The fingerprint version a raw-archive manifest records (issue #289).
+
+    ``manifest`` is the parsed manifest (``verify_archive``'s
+    ``"manifest"``). Returns :data:`FINGERPRINT_VERSION_KEY`'s value
+    when it is a positive ``int``, and ``1`` when the key is absent: an
+    archive written before #289. Returns ``None`` when ``manifest`` is
+    not a dict or the value is anything else. Never raises.
+
+    Only a reader of ``render_fingerprint`` needs this:
+    :func:`verify_archive` checks checksums, never the fingerprint, so
+    an archive of either version verifies the same way.
+    """
+    if not isinstance(manifest, dict):
+        return None
+    if FINGERPRINT_VERSION_KEY not in manifest:
+        return 1
+    value = manifest[FINGERPRINT_VERSION_KEY]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
+
+
 def verify_archive(path) -> dict:
     """Check every checksum a raw archive's manifest records.
 
@@ -400,9 +446,19 @@ def verify_archive(path) -> dict:
     manifest (``None`` when it could not be read); ``capture`` is the
     archived capture's path (a ``str``); ``recipe`` the archived
     :class:`studio.recipe.Recipe` (``None`` when the archive holds no
-    readable settings).
+    readable settings); ``recipe_status`` is ``"none"`` (no settings
+    archived), ``"loaded"``, ``"newer"`` (the archived settings were
+    saved by a newer version: not a failure, issue #304) or ``"corrupt"``
+    (also reported in ``errors``).
     """
-    result = {"ok": False, "errors": [], "manifest": None, "capture": None, "recipe": None}
+    result = {
+        "ok": False,
+        "errors": [],
+        "manifest": None,
+        "capture": None,
+        "recipe": None,
+        "recipe_status": "none",
+    }
     errors = result["errors"]
     try:
         if not path:
@@ -463,11 +519,18 @@ def verify_archive(path) -> dict:
             side_name = str(entry["archived_as"])
             side_path = root / side_name
             if not side_path.is_file():
+                result["recipe_status"] = "corrupt"
                 errors.append(f"Archived settings missing: {side_name}")
             else:
                 try:
                     result["recipe"] = recipes.load(side_path)
+                    result["recipe_status"] = "loaded"
+                except recipes.NewerRecipeError:
+                    # Valid, but written by a newer version: the archive is
+                    # intact, so this is not a failure (issue #304).
+                    result["recipe_status"] = "newer"
                 except (OSError, ValueError, TypeError) as exc:
+                    result["recipe_status"] = "corrupt"
                     errors.append(f"Archived settings unreadable: {exc}")
     except Exception as exc:  # verify_archive never raises
         errors.append(f"Archive verification failed: {exc}")
@@ -485,6 +548,11 @@ def open_archive(path) -> tuple:
     (:data:`OPENED_NOTE` or :data:`NO_SETTINGS_NOTE`). Raises
     ``ValueError`` when the archive does not verify, with the
     verification errors in the message. Nothing is ever written.
+
+    Archived settings saved by a newer version (issue #304) are not a
+    verification failure: the capture opens with default settings and the
+    note is the Edit pane's own newer-version wording
+    (:func:`studio.recipe.unreadable_note`), naming the archive folder.
     """
     verified = verify_archive(path)
     if not verified["ok"]:
@@ -497,6 +565,10 @@ def open_archive(path) -> tuple:
         default = Recipe(ops=[], source=recipes.source_from_file(capture))
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError(f"cannot read the archived capture {capture}: {exc}") from None
+    if verified["recipe_status"] == "newer":
+        target = Path(path)
+        folder = target if target.is_dir() else target.parent
+        return capture, default, recipes.unreadable_note("newer", folder.name)
     return capture, default, NO_SETTINGS_NOTE
 
 

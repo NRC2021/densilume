@@ -25,7 +25,11 @@ The ``Selective colour`` rows of the reusable AdjustmentPanel:
 
 The mask is computed on the image the op actually receives: the live
 crop rendered through the recipe's ops that run BEFORE
-``selective_color`` (cached until that crop or those ops change).
+``selective_color`` (cached until that crop or those ops change). That
+render can take most of a second (Smart Heal), so it runs on the
+live-preview worker, never on the GTK thread: ``affected_area_view``
+snapshots the settings on the GTK thread and returns the drawing for the
+worker (issue #295).
 
 Issue: https://github.com/NRC2021/densilume/issues/83
 """
@@ -41,7 +45,14 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from ... import ops, render  # noqa: E402
 from ...ops import selective_color as sc  # noqa: E402
 from ...recipe import Recipe  # noqa: E402
-from ._common import Tool, set_accessible_label, spin_row  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_row,
+    spin_value,
+)
 
 #: The group heading row's title.
 TITLE = "Selective colour"
@@ -73,6 +84,29 @@ MASK_TOOLTIP = (
 CUSTOM_RANGES = tuple(name for name, _ in sc.CUSTOM_DEFAULTS)
 
 
+class _UpstreamCache:
+    """One crop's render through the ops before ``selective_color`` (issue #295).
+
+    Live-preview workers read and fill it. The ``(key, image)`` pair is
+    replaced as one tuple, so a reader never pairs one key with another
+    key's image; two workers that both miss just render twice. Cached
+    until those ops change; ``set_source_image`` starts a new cache.
+    """
+
+    def __init__(self):
+        self.entry = None
+
+    def render(self, source, upstream):
+        """``source`` rendered through the ``upstream`` ops (proxy size)."""
+        key = json.dumps(upstream, sort_keys=True)
+        entry = self.entry
+        if entry is not None and entry[0] == key:
+            return entry[1]
+        image = render.render_proxy(source, Recipe(ops=upstream))
+        self.entry = (key, image)
+        return image
+
+
 class SelectiveColorTool(Tool):
     OP_ID = sc.ID
 
@@ -82,8 +116,7 @@ class SelectiveColorTool(Tool):
         self._values = sc.validate({})
         #: The live crop the panel was fed and the cached pre-op render.
         self._source = None
-        self._cache_key = None
-        self._cache_image = None
+        self._upstream_cache = _UpstreamCache()
 
         self.range_row = Adw.ComboRow(title=TITLE)
         self.range_row.set_subtitle("Colour range")
@@ -173,8 +206,13 @@ class SelectiveColorTool(Tool):
             index = 0
         return sc.RANGES[index]
 
-    def _sync_rows(self):
-        """Show the selected range's values in the rows (never emits)."""
+    def _sync_rows(self, sender=None):
+        """Show the selected range's values in the rows (never emits).
+
+        ``sender`` is the row whose own handler is running: it is not
+        written back when it already shows its stored value
+        (:func:`load_spin`).
+        """
         was_loading = self._loading
         self._loading = True
         try:
@@ -184,14 +222,14 @@ class SelectiveColorTool(Tool):
             # stays stored as it is: loading never rewrites a recipe.
             cap = sc.hue_shift_cap(self._values["width"])
             self.hue_row.set_range(-cap, cap)
-            self.hue_row.set_value(max(-cap, min(cap, self._values[f"{name}_hue"])))
-            self.saturation_row.set_value(self._values[f"{name}_saturation"] * 100.0)
-            self.lightness_row.set_value(self._values[f"{name}_lightness"] * 100.0)
+            load_spin(self.hue_row, max(-cap, min(cap, self._values[f"{name}_hue"])))
+            load_spin(self.saturation_row, self._values[f"{name}_saturation"] * 100.0)
+            load_spin(self.lightness_row, self._values[f"{name}_lightness"] * 100.0)
             custom = name in CUSTOM_RANGES
             self.center_row.set_visible(custom)
             if custom:
-                self.center_row.set_value(self._values[f"{name}_center"] % 360.0)
-            self.width_row.set_value(self._values["width"])
+                load_spin(self.center_row, self._values[f"{name}_center"] % 360.0)
+            load_spin(self.width_row, self._values["width"], sender)
         finally:
             self._loading = was_loading
 
@@ -236,42 +274,46 @@ class SelectiveColorTool(Tool):
     def set_source_image(self, image):
         """The live crop (a PIL image or None); never emits."""
         self._source = image
-        self._cache_key = None
-        self._cache_image = None
+        # A new cache: a worker still drawing the old crop fills only the old one.
+        self._upstream_cache = _UpstreamCache()
 
     def show_affected_area(self):
         """True while ``Show affected area`` is on (view only)."""
         return bool(self.mask_row.get_active())
 
-    def _upstream_image(self, image, recipe):
-        """The live crop rendered through the ops before ``selective_color``.
+    def affected_area_view(self, recipe):
+        """The mask drawing for a live result, safe to run on a worker thread.
 
-        Falls back to ``image`` (the live result) when the panel has no
-        crop. Cached until the crop or those ops change.
+        Called on the GTK thread: it snapshots the crop, the op's values,
+        the selected range and the ops before ``selective_color`` in
+        ``recipe`` (the panel's recipe), and returns ``draw(image)``, which
+        gives a NEW RGB image: the selected range's weight mask at
+        ``image``'s size, ``image`` being the live result. ``draw`` reads
+        no widget and no later edit, so the live-preview worker runs it
+        (issue #295). With no crop, ``image`` itself is weighed. Display
+        only — the recipe and every saved file are unaffected.
         """
-        if self._source is None:
-            return image
+        source = self._source
+        cache = self._upstream_cache
+        values = dict(self._values)
+        ranges = (self.selected_range(),)
         position = ops.CANONICAL_ORDER.index(self.OP_ID)
         upstream = [
             op for op in recipe.ops if ops.CANONICAL_ORDER.index(op["op"]) < position
         ]
-        key = json.dumps(upstream, sort_keys=True)
-        if key != self._cache_key or self._cache_image is None:
-            self._cache_image = render.render_proxy(self._source, Recipe(ops=upstream))
-            self._cache_key = key
-        return self._cache_image
+
+        def draw(image):
+            base = image if source is None else cache.render(source, upstream)
+            shown = sc.mask_preview(base, values, ranges=ranges)
+            if shown.size != image.size:
+                shown = shown.resize(image.size)
+            return shown
+
+        return draw
 
     def affected_area_preview(self, image, recipe):
-        """A NEW RGB image: the selected range's weight mask at ``image``'s size.
-
-        ``image`` is the live result; ``recipe`` the panel's recipe.
-        Display only — the recipe and every saved file are unaffected.
-        """
-        base = self._upstream_image(image, recipe)
-        shown = sc.mask_preview(base, self._values, ranges=(self.selected_range(),))
-        if shown.size != image.size:
-            shown = shown.resize(image.size)
-        return shown
+        """:meth:`affected_area_view` drawn at once, on the calling thread."""
+        return self.affected_area_view(recipe)(image)
 
     # --- handlers ---------------------------------------------------------
 
@@ -287,27 +329,27 @@ class SelectiveColorTool(Tool):
         scale = 1.0 if key == "hue" else 100.0
 
         def handler(row, _pspec):
-            if self._loading:
+            if self._loading or not spin_edited(row):
                 return
             name = self.selected_range()
-            self._values[f"{name}_{key}"] = float(row.get_value()) / scale
+            self._values[f"{name}_{key}"] = spin_value(row) / scale
             self._emit()
 
         return handler
 
     def _on_center_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
         name = self.selected_range()
         if name not in CUSTOM_RANGES:
             return
-        self._values[f"{name}_center"] = float(row.get_value())
+        self._values[f"{name}_center"] = spin_value(row)
         self._emit()
 
     def _on_width_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
-        width = float(row.get_value())
+        width = spin_value(row)
         self._values["width"] = width
         # A narrower width lowers every range's hue cap: clamp the stored
         # shifts with it, so this stays ONE change (_sync_rows moves the
@@ -316,7 +358,7 @@ class SelectiveColorTool(Tool):
         for name in sc.RANGES:
             key = f"{name}_hue"
             self._values[key] = max(-cap, min(cap, self._values[key]))
-        self._sync_rows()
+        self._sync_rows(sender=row)
         self._emit()
 
     def _on_mask_toggled(self, _row, _pspec):

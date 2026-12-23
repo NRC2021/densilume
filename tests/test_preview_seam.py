@@ -654,8 +654,13 @@ class SidecarSeamTests(_SidecarWindowCase):
         self.assertEqual(window._canvas.exposures[0]["sharpen"], 0.0)
         self.assertIn("could not be read — using defaults", toasts[0])
 
-    def test_film_look_at_partial_strength_still_falls_back(self):
-        """The tolerance is narrow: only ops outside the six are dropped."""
+    def test_film_look_at_partial_strength_loads_at_full_strength(self):
+        """Issue #300: a look below full strength no longer drops the file.
+
+        An exposure holds a look at full strength only, so it loads at
+        full strength and the toast says so (River, 2026-12-21).
+        ``tests/test_load_partial_film_look.py`` covers the rest.
+        """
         capture = write_capture(self.tmp / "saved.tiff")
         recipe_module.save_sidecar(
             recipe_module.Recipe(
@@ -674,8 +679,17 @@ class SidecarSeamTests(_SidecarWindowCase):
 
         toasts = self.apply(window, capture)
 
-        self.assertIsNone(window._canvas.exposures[0]["profile"])
-        self.assertIn("could not be read — using defaults", toasts[0])
+        self.assertEqual(
+            window._canvas.exposures[0]["profile"], filmprofiles.PROFILES[0]["id"]
+        )
+        self.assertEqual(
+            toasts,
+            [
+                "Settings loaded from saved.tiff — film profile "
+                f"{filmprofiles.PROFILES[0]['name']} loaded at full strength "
+                "(saved at 50%)"
+            ],
+        )
 
     def test_legacy_only_sidecar_loads_as_before(self):
         capture = write_capture(self.tmp / "saved.tiff")
