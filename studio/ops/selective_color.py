@@ -106,7 +106,9 @@ Cross-channel by design, so the op declares NO ``lut()``: it breaks a
 LUT run in :mod:`studio.render` and runs through ``apply_pil``; a
 16/48-bit render refuses it by name. The arithmetic runs per band
 through ``PIL.ImageMath`` in 32-bit float (as ``studio/hdr.py`` does),
-in-process at 8-bit -- ImageMath has no
+in-process at 8-bit, over strips of ``_rows.STRIP_ROWS`` rows (the op
+and its mask work pixel by pixel, so strips give the whole image's
+bytes with a fraction of the memory; issue #297) -- ImageMath has no
 trigonometry, so the raised cosine is evaluated with an odd Taylor
 polynomial of ``sin`` on ``[−π/2, π/2]`` whose truncation error is
 below 1e-7, far under one 8-bit level. ``"L"`` input has no colour to
@@ -128,6 +130,7 @@ import math
 from PIL import Image, ImageChops, ImageMath
 
 from .. import adjust
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "selective_color"
@@ -439,10 +442,17 @@ def weight_mask(image, params, ranges=None):
             range_center(p, name)  # raises on an unknown name
     if image.mode == "L" or not names:
         return Image.new("L", image.size, 0)
-    planes = HuePlanes(_rgb(image))
+    centers = [range_center(p, name) % 360.0 for name in names]
+    # Per pixel, so strips of rows give the same bytes (issue #297).
+    return apply_in_row_strips(_weight_mask_strip, _rgb(image), centers, p["width"])
+
+
+def _weight_mask_strip(rgb, centers, width):
+    """:func:`weight_mask`'s "L" mask of one RGB strip."""
+    planes = HuePlanes(rgb)
     total = None
-    for name in names:
-        plane = planes.weight(range_center(p, name) % 360.0, p["width"])
+    for center in centers:
+        plane = planes.weight(center, width)
         total = plane if total is None else ImageMath.lambda_eval(
             lambda a: a["t"] + a["w"], t=total, w=plane
         )
@@ -477,7 +487,9 @@ def apply_pil(image, params):
     if not names:
         # Identity: the same mode as an active render (RGBA comes back RGB).
         return rgb.copy() if rgb is image else rgb
-    return _selective(rgb, p, names)
+    # Per pixel, so strips of rows give the same bytes with a fraction
+    # of the memory (issue #297).
+    return apply_in_row_strips(_selective, rgb, p, names)
 
 
 def _accumulate(total, plane, factor):
