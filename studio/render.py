@@ -87,13 +87,27 @@ def render(image, recipe, upto=None):
             continue
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         steps.append(module.LABEL)
-        if callable(getattr(module, "lut", None)):
+        if _has_lut(module, params):
             lut_run.append((module, params))
         else:
             flush_lut_run()
             current = module.apply_pil(current, params)
     flush_lut_run()
     return current, steps
+
+
+def _has_lut(module, params):
+    """True when ``module`` renders ``params`` as per-channel float LUTs.
+
+    An op whose settings are only sometimes 1-D says so with an optional
+    ``has_lut(params)``: the black-and-white negative conversion mixes
+    the channels to grey first (issue #92), so it runs on its own,
+    outside a fused LUT run.
+    """
+    if not callable(getattr(module, "lut", None)):
+        return False
+    check = getattr(module, "has_lut", None)
+    return bool(check(params)) if callable(check) else True
 
 
 def render_proxy(image, recipe, max_edge=1200):
@@ -121,7 +135,30 @@ def proxy_image(image, max_edge=1200):
     if max(image.size) > max_edge:
         preview = image.copy()
         preview.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
+        _scale_dpi(preview, image)
     return preview
+
+
+def _scale_dpi(reduced, original):
+    """Give ``reduced`` the resolution it has as a copy of ``original``.
+
+    A thumbnail keeps the original's ``dpi`` tag, but a 4800 px scan at
+    1200 dpi reduced to 1200 px is 300 dpi. An op that works in physical
+    units (``descreen``) reads the tag, so the preview must carry the
+    scaled value to match the saved file (#99). No tag, no change.
+    """
+    dpi = original.info.get("dpi")
+    if not dpi or not original.size[0] or not original.size[1]:
+        return
+    sx = reduced.size[0] / original.size[0]
+    sy = reduced.size[1] / original.size[1]
+    try:
+        if isinstance(dpi, (tuple, list)) and len(dpi) == 2:
+            reduced.info["dpi"] = (float(dpi[0]) * sx, float(dpi[1]) * sy)
+        else:
+            reduced.info["dpi"] = (float(dpi) * sx, float(dpi) * sy)
+    except (TypeError, ValueError):
+        reduced.info.pop("dpi", None)
 
 
 def _fused_luts(recipe, grey_source=False):

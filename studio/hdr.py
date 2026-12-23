@@ -66,6 +66,11 @@ Conventions shared with ``hdr_venv_script.py`` and asserted by
   translation column reports the same quantity directly.
 - ``rotated`` is ``abs(alpha) > 0.0005`` radians (~0.03°).
 
+Issue #336 adds :func:`average_passes_deep`: the same aligned passes
+averaged straight into a 16-, 48- or 64-bit output, so the precision
+the mean measured survives (venv only; without the venv the caller
+keeps today's 8-bit average and upconversion).
+
 Inputs are only ever read and results go to NEW files — the
 project's originals-are-sacred rule holds by construction and is
 enforced: an output path equal to an input is rejected.
@@ -138,6 +143,20 @@ AVERAGED_DESCRIPTION = (
 
 #: Averaging modes ``average_passes`` accepts (issue #106).
 AVERAGE_MODES = ("mean", "median")
+
+#: Output depths :func:`average_passes_deep` writes (issue #336) — the
+#: ``studio.depth`` ids of the deeper outputs.
+DEEP_DEPTHS = ("16-gray", "48-rgb", "64-rgba")
+
+#: TIFF ImageDescription stamped onto an :func:`average_passes_deep`
+#: output (issue #336). Honest labelling (ADR-0006): it was averaged
+#: from N 8-bit passes and never claims a 16-bit capture. Must stay in
+#: sync with ``hdr_venv_script.AVERAGED_DEEP_DESCRIPTION``.
+AVERAGED_DEEP_DESCRIPTION = (
+    "Averaged from {count} aligned 8-bit passes (mean, Densilume "
+    "Studio). Capture is 8-bit (verified V550/epkowa limit); the extra "
+    "precision comes from averaging the passes after the scan."
+)
 
 #: Module-level cache for :func:`venv_available`.
 _VENV_CACHE = None
@@ -297,6 +316,93 @@ def average_passes(input_paths, output_path, mode="mean"):
             "method": "venv" if venv_available() else "pil",
             "report": {},
         }
+
+
+def average_passes_deep(input_paths, output_path, depth):
+    """Average N passes straight into a 16-bit output (issue #336).
+
+    Noise reduction by averaging measures finer tones than 8 bits hold,
+    but :func:`average_passes` writes an 8-bit file and
+    ``studio.depth`` only widens that (every value a multiple of 257).
+    This writes the 16-, 48- or 64-bit output from the passes
+    themselves: the same alignment as :func:`average_passes`'s venv
+    path, then each value ``round(mean × 257)`` (half to even, clamped
+    to 0..65535), so a pixel every pass agrees on lands exactly where
+    the upconversion puts it and the rest keep the mean's precision.
+    ``depth`` is a :data:`DEEP_DEPTHS` id: ``"16-gray"`` averages each
+    pass's grey value (Pillow's ``convert("L")``), ``"48-rgb"`` keeps
+    RGB and ``"64-rgba"`` adds an opaque alpha. The file records the
+    reference pass's dpi (issue #283) and the description
+    :data:`AVERAGED_DEEP_DESCRIPTION`.
+
+    Venv only: with no filmscan venv this writes nothing and returns a
+    failure whose ``error`` says so, so the caller makes the output the
+    way it always has. Returns ``{"success": bool, "error": None|str,
+    "method": "venv"|None, "depth": depth, "output_path": str|None,
+    "report": dict}``. An unknown ``depth`` raises ``ValueError`` (the
+    pure parameter contract, like ``mode`` in :func:`average_passes`);
+    nothing else raises. Inputs are only ever read; the output must be a
+    new file, and a failed run leaves no partial file behind.
+    """
+    if depth not in DEEP_DEPTHS:
+        raise ValueError(
+            f"average_passes_deep depth must be one of {DEEP_DEPTHS}, "
+            f"got {depth!r}"
+        )
+    result = {
+        "success": False,
+        "error": None,
+        "method": None,
+        "depth": depth,
+        "output_path": None,
+        "report": {},
+    }
+    existed = None
+    try:
+        paths = [str(p) for p in input_paths]
+        if len(paths) < 2:
+            raise ValueError(
+                "average_passes_deep needs at least two input passes, got "
+                f"{len(paths)}"
+            )
+        for index, path in enumerate(paths):
+            _require_readable(path, f"input pass {index}")
+        _require_new_output(output_path, paths)
+        if not venv_available():
+            result["error"] = (
+                "averaging into a 16-bit output needs the filmscan venv "
+                f"({VENV_PYTHON}), which is not available"
+            )
+            return result
+        _require_matching_sizes(paths)
+        _ensure_parent(output_path)
+        existed = os.path.exists(str(output_path))
+        result["method"] = "venv"
+        outcome = _run_venv(
+            ["average-deep", str(output_path), "--depth", depth, "--ref", "0"]
+            + paths
+        )
+        if outcome["error"] is not None:
+            result["error"] = outcome["error"]
+        elif not os.path.isfile(str(output_path)):
+            result["error"] = "venv backend reported success but wrote no output"
+        else:
+            result.update(
+                success=True,
+                output_path=str(output_path),
+                report=outcome["report"],
+            )
+    except Exception as e:
+        result["error"] = str(e)
+    finally:
+        if not result["success"] and existed is False:
+            # A failed run leaves no partial file for the caller's
+            # fallback to trip over.
+            try:
+                os.remove(str(output_path))
+            except OSError:
+                pass
+    return result
 
 
 # --- venv backend -------------------------------------------------------

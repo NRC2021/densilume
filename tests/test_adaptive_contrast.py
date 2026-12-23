@@ -26,6 +26,15 @@ defined in ``newly_clipped_fraction``. It must still visibly work: at
 local contrast 1 its mean change per channel sample is at least
 ``FALLBACK_MIN_MEAN_CHANGE`` (5 levels) on the same two pictures.
 
+Memory, issue #315: ``RowStripTests`` (headless) shows the fallback's
+float planes are built one strip of 512 rows at a time, with the whole
+image's bytes on a fixture taller than two strips with a ragged last
+strip, at blur radii that reach across a strip boundary (and that a
+strip blurred on its own would get wrong). ``VenvRowStripTests`` (venv
+only) shows the same byte match for the venv engine's 128-row strips,
+pins its mask blur to the three whole-array box blurs it replaced, and
+bounds numpy's traced peak (``tracemalloc``) per pixel.
+
 Run from the repo root:
 
     python3 -m unittest tests.test_adaptive_contrast -v
@@ -41,7 +50,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from PIL import Image, ImageChops, ImageDraw, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -1107,6 +1116,321 @@ if GTK_AVAILABLE:
         VENV_NOTE,
         AdaptiveContrastTool,
     )
+
+
+def tall_strip_scene(width=48, height=2 * 512 + 77, seed=315):
+    """A scene taller than two row strips, with a ragged last strip.
+
+    1101 = 2 x 512 + 77 rows (``_rows.STRIP_ROWS`` is 512). Seeded
+    colour noise, with dark and bright bands that straddle the strip
+    boundaries at rows 512 and 1024, saturated colour blocks and grey
+    ramps, so the blurred masks change sharply right where a strip
+    ends: a mask blurred strip by strip could not match the whole
+    image's mask there.
+    """
+    rng = random.Random(seed)
+    image = Image.new("RGB", (width, height))
+    image.putdata(
+        [
+            (rng.randrange(256), rng.randrange(256), rng.randrange(256))
+            for _ in range(width * height)
+        ]
+    )
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 440, width - 1, 560], fill=(12, 16, 20))
+    draw.rectangle([0, 990, width - 1, 1050], fill=(240, 236, 230))
+    draw.rectangle([4, 500, 20, 530], fill=(248, 8, 30))
+    draw.rectangle([24, 1010, 40, 1040], fill=(255, 250, 12))
+    for top in range(30, height, 131):
+        for x in range(width):
+            value = 10 + (235 * x) // (width - 1)
+            draw.point((x, top), fill=(value, value, value))
+    return image
+
+
+class RowStripTests(unittest.TestCase):
+    """Issue #315: the fallback's float planes are built strip by strip.
+
+    The blurs read a neighbourhood, so they still run on the whole
+    image. The fallback's per-pixel float work after its blur (about a
+    dozen 32-bit planes) runs over strips of ``_rows.STRIP_ROWS`` rows,
+    which gives the whole image's bytes with a fraction of the memory.
+    The tone stage stays whole-image: its planes are all 8-bit. The
+    fixture is taller than two strips with a ragged last strip, and the
+    mask sizes give blur radii (55 and 275 px) that reach well across a
+    strip boundary.
+    """
+
+    #: Tone only, the fallback with all three controls, each control on
+    #: its own, at a normal and the largest mask size. The venv engine's
+    #: test runs them all; this engine strips only the local contrast.
+    CASES = (
+        dict(ACTIVE, mask_size=5.0),
+        dict(ACTIVE, mask_size=25.0),
+        {"shadow_lift": 1.0, "mask_size": 5.0},
+        {"highlight_comp": 1.0, "mask_size": 12.0},
+        {"local_contrast": 1.0, "mask_size": 5.0},
+        dict(ACTIVE, mask_size=5.0, local_contrast=0.6),
+        dict(ACTIVE, mask_size=25.0, local_contrast=1.0),
+    )
+
+    def setUp(self):
+        # The fallback engine: the venv path is a separate test below.
+        patcher = mock.patch.object(ac, "_venv_apply", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def whole_and_strips(self, image, params):
+        from studio.ops import _rows
+
+        self.assertEqual(_rows.STRIP_ROWS, 512)
+        before = image.tobytes()
+        with mock.patch.object(_rows, "STRIP_ROWS", 10**6):
+            whole = ac.apply_pil(image, params)
+        strips = ac.apply_pil(image, params)
+        self.assertEqual(image.tobytes(), before)  # the input is untouched
+        return whole, strips
+
+    def test_strips_give_the_whole_image_bytes(self):
+        for mode in ("RGB", "L"):
+            scene = tall_strip_scene().convert(mode)
+            for params in self.CASES:
+                if not params.get("local_contrast"):
+                    continue  # tone only: no strips in this engine
+                with self.subTest(mode=mode, params=sorted(params.items())):
+                    whole, strips = self.whole_and_strips(scene, params)
+                    self.assertEqual(
+                        (strips.mode, strips.size), (whole.mode, whole.size)
+                    )
+                    self.assertEqual(whole.mode, mode)
+                    self.assertEqual(strips.tobytes(), whole.tobytes())
+                    self.assertNotEqual(whole.tobytes(), scene.tobytes())
+
+    def test_the_blur_reaches_across_a_strip_boundary(self):
+        """The fixture has teeth: blurring each strip on its own (the
+        same pixel radius, no rows from its neighbours) gives different
+        bytes, so the byte match above holds only because the blur saw
+        the whole image."""
+        scene = tall_strip_scene()
+        for params in (self.CASES[4], self.CASES[6]):
+            with self.subTest(params=sorted(params.items())):
+                p = ac.validate(params)
+                radius = ac.mask_radius_px(scene.size, p["mask_size"])
+                self.assertGreater(radius, 50)
+                toned = ac._tone(scene, p)
+                whole = ac._pil_local_contrast(toned, p)
+                amount = ac._FALLBACK_AMOUNT * p["local_contrast"]
+                naive = Image.new("RGB", scene.size)
+                for top in range(0, scene.size[1], 512):
+                    box = (0, top, scene.size[0], min(top + 512, scene.size[1]))
+                    piece = toned.crop(box)
+                    alone = piece.convert("L").filter(
+                        ImageFilter.GaussianBlur(radius=radius)
+                    )
+                    naive.paste(
+                        ac._local_contrast_strip(ac._with_mask(piece, alone), amount),
+                        box[:2],
+                    )
+                self.assertNotEqual(naive.tobytes(), whole.tobytes())
+
+    def _sizes(self, target, name, params, scene):
+        """The sizes of the images ``target.name`` was called with."""
+        original = getattr(target, name)
+        seen = []
+
+        def spy(*args, **kwargs):
+            images = [a for a in args if isinstance(a, Image.Image)]
+            images += [v for v in kwargs.values() if isinstance(v, Image.Image)]
+            seen.append(images[0].size)
+            return original(*args, **kwargs)
+
+        with mock.patch.object(target, name, side_effect=spy, autospec=True):
+            ac.apply_pil(scene, params)
+        return seen
+
+    def test_the_float_planes_are_built_one_strip_at_a_time(self):
+        scene = tall_strip_scene()
+        for mode, per_strip in (("RGB", 5), ("L", 3)):
+            with self.subTest(mode=mode):
+                # detail, eased, then one clamp per band, in each strip.
+                sizes = self._sizes(
+                    ac.ImageMath, "lambda_eval", self.CASES[5], scene.convert(mode)
+                )
+                heights = [h for _, h in sizes]
+                self.assertEqual(
+                    heights, [512] * (2 * per_strip) + [77] * per_strip
+                )
+
+    def test_the_blurs_still_see_the_whole_image(self):
+        scene = tall_strip_scene()
+        sizes = self._sizes(Image.Image, "filter", self.CASES[5], scene)
+        # One mask blur for the tone stage, one for the fallback.
+        self.assertEqual(sizes, [scene.size, scene.size])
+
+    def test_a_packed_strip_gives_back_its_pixels_luma_and_mask(self):
+        scene = tall_strip_scene()
+        mask = scene.convert("L").filter(ImageFilter.GaussianBlur(radius=9))
+        for image in (scene, scene.convert("L")):
+            with self.subTest(mode=image.mode):
+                bands, luma, back = ac._unpack(ac._with_mask(image, mask))
+                self.assertEqual(
+                    [band.tobytes() for band in bands],
+                    [band.tobytes() for band in image.split()],
+                )
+                self.assertEqual(luma.tobytes(), image.convert("L").tobytes())
+                self.assertEqual(back.tobytes(), mask.tobytes())
+
+    def test_an_image_one_strip_tall_runs_in_one_piece(self):
+        scene = tall_strip_scene(height=512)
+        sizes = self._sizes(ac.ImageMath, "lambda_eval", self.CASES[4], scene)
+        self.assertEqual([h for _, h in sizes], [512] * 5)
+
+
+#: Runs ``studio/venv_worker_script.py``'s adaptive_contrast directly in
+#: the filmscan venv, once in strips (the default) and once with one
+#: strip, and reports the bytes' hashes and numpy's traced peak.
+_VENV_STRIP_DRIVER = r"""
+import hashlib, importlib.util, json, sys, tracemalloc
+script, source, params = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+spec = importlib.util.spec_from_file_location("densilume_worker", script)
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+import numpy, tifffile
+
+def run(name):
+    target = source + "." + name + ".tiff"
+    request = dict(params, id=1, op="adaptive_contrast", input=source, output=target)
+    tracemalloc.start()
+    result = worker._handle(request, numpy, tifffile)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    data = tifffile.imread(target)
+    return {"result": result, "sha": hashlib.sha256(data.tobytes()).hexdigest(),
+            "shape": list(data.shape), "peak": peak}
+
+strips = run("strips")
+worker._STRIP_ROWS = 10 ** 6
+whole = run("whole")
+print(json.dumps({"strips": strips, "whole": whole}))
+"""
+
+
+#: Compares the worker's ``_mask_blur`` with the three whole-array
+#: ``_box_blur`` calls it was before issue #315, byte for byte.
+_VENV_BLUR_DRIVER = r"""
+import importlib.util, json, math, sys
+spec = importlib.util.spec_from_file_location("densilume_worker", sys.argv[1])
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+import numpy
+
+rng = numpy.random.default_rng(315)
+same = []
+for shape, sigma in (((1101, 48), 55.05), ((1101, 48), 275.25), ((300, 700), 35.0),
+                     ((97, 61), 1.0), ((640, 129), 12.5)):
+    luma = rng.integers(0, 256, shape).astype(numpy.uint8)
+    window = int(round(math.sqrt(4.0 * sigma * sigma + 1.0)))
+    if window % 2 == 0:
+        window += 1
+    radius = (window - 1) // 2
+    old = luma.astype(numpy.float64)
+    for _ in range(3):
+        old = worker._box_blur(old, numpy, radius)
+    new = worker._mask_blur(luma, sigma, numpy)
+    same.append(new.dtype == old.dtype and new.tobytes() == old.tobytes())
+print(json.dumps(same))
+"""
+
+
+@NEEDS_VENV
+class VenvRowStripTests(unittest.TestCase):
+    """Issue #315: the venv engine works in strips of rows too.
+
+    Its mask blur and CLAHE still see the whole image; the float64 work
+    around them runs over strips of the worker's ``_STRIP_ROWS`` (128)
+    rows, with the same bytes as one whole-image pass. On the 1101-row
+    fixture that is eight full strips and a ragged one of 77 rows.
+    numpy's allocations are traced by ``tracemalloc``, so the peak is
+    measured exactly, not as RSS.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ac-venv-strips-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def drive(self, image, params):
+        import json
+        import subprocess
+
+        source = self.tmp / f"in-{image.mode}-{image.size[0]}x{image.size[1]}.tiff"
+        image.save(source, format="TIFF")
+        request = {
+            "shadow_lift": params.get("shadow_lift", 0.0),
+            "highlight_comp": params.get("highlight_comp", 0.0),
+            "local_contrast": params.get("local_contrast", 0.0),
+            "mask_radius": ac.mask_radius_px(image.size, params["mask_size"]),
+        }
+        done = subprocess.run(
+            [
+                str(venv_worker.VENV_PYTHON),
+                "-I",
+                "-c",
+                _VENV_STRIP_DRIVER,
+                str(venv_worker.VENV_SCRIPT),
+                str(source),
+                json.dumps(request),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_strips_give_the_whole_image_bytes(self):
+        for mode in ("RGB", "L"):
+            scene = tall_strip_scene().convert(mode)
+            for params in RowStripTests.CASES:
+                with self.subTest(mode=mode, params=sorted(params.items())):
+                    report = self.drive(scene, params)
+                    strips, whole = report["strips"], report["whole"]
+                    self.assertEqual(strips["shape"][:2], [1101, 48])
+                    self.assertEqual(strips["result"], whole["result"])
+                    self.assertEqual(strips["sha"], whole["sha"])
+
+    def test_the_mask_blur_matches_three_box_blurs(self):
+        """The mask blur now runs in one buffer and in strips; its
+        values are the three whole-array box blurs' to the last bit,
+        including a radius wider than the image (275 px on 48 columns)."""
+        import json
+        import subprocess
+
+        done = subprocess.run(
+            [
+                str(venv_worker.VENV_PYTHON),
+                "-I",
+                "-c",
+                _VENV_BLUR_DRIVER,
+                str(venv_worker.VENV_SCRIPT),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), [True] * 5)
+
+    def test_peak_memory_stays_a_few_planes_deep(self):
+        """At 1.4 MP (all three controls) numpy's traced peak stays
+        under 40 bytes a pixel (measured: 28.5). Before #315 it was
+        171.5; the same code with one strip for the whole image takes
+        151."""
+        scene = tall_strip_scene(width=1100, height=1300)
+        report = self.drive(scene, dict(ACTIVE, mask_size=5.0, local_contrast=0.6))
+        pixels = 1100 * 1300
+        per_pixel = report["strips"]["peak"] / pixels
+        self.assertEqual(report["strips"]["sha"], report["whole"]["sha"])
+        self.assertLess(per_pixel, 40.0, f"{per_pixel:.1f} bytes a pixel")
 
 
 class _DisplayTestCase(unittest.TestCase):

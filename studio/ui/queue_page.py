@@ -127,6 +127,7 @@ class QueuePage(Gtk.Box):
         # Apply Preset mode (issue #103).
         self._preset_queue = []  # list of {"path", "tiff", "row"}
         self._preset_names = []
+        self._preset_files = []  # each dropdown entry's own file (#304)
         self._scan_jobs_view = None
         self._job_queue = job_queue
 
@@ -540,12 +541,14 @@ class QueuePage(Gtk.Box):
     def _refresh_preset_choices(self):
         """Rebuild the preset dropdown from ``presets.list_presets``."""
         try:
-            names = presets.list_presets(self._preset_directory())
+            entries = presets.list_preset_entries(self._preset_directory())
         except (ValueError, OSError):
-            names = []
-        self._preset_names = list(names)
+            entries = []
+        self._preset_names = [entry["name"] for entry in entries]
+        self._preset_files = [entry["file"] for entry in entries]
+        # A preset saved by a newer version is listed with its mark (#304).
         self._preset_dropdown.set_model(
-            Gtk.StringList.new(self._preset_names)
+            Gtk.StringList.new([presets.preset_label(entry) for entry in entries])
         )
         self._update_preset_controls()
 
@@ -582,7 +585,9 @@ class QueuePage(Gtk.Box):
         """``Apply Preset``: merge the selected preset (decision D7)."""
         index = self._preset_dropdown.get_selected()
         if 0 <= index < len(self._preset_names):
-            self.apply_preset(self._preset_names[index])
+            self.apply_preset(
+                self._preset_names[index], file=self._preset_files[index]
+            )
 
     def _on_preset_stop(self, button):
         self.request_stop()
@@ -599,7 +604,7 @@ class QueuePage(Gtk.Box):
 
     # --- Apply Preset: running ------------------------------------------
 
-    def apply_preset(self, name, run_sync=False) -> list:
+    def apply_preset(self, name, run_sync=False, file=None) -> list:
         """Merge preset ``name`` into every TIFF's saved settings and save.
 
         The preset's ops are MERGED into each file's saved settings
@@ -607,9 +612,12 @@ class QueuePage(Gtk.Box):
         keeps ``replace_all`` off here). With ``run_sync=True`` everything
         runs inline and the result list is returned (tests use this);
         otherwise it runs on a worker thread and ``[]`` is returned.
+        ``file`` is the chosen dropdown entry's own preset file (issue #304).
         """
         try:
-            ops = presets.load_preset(self._preset_directory(), name)["ops"]
+            ops = presets.load_preset(
+                self._preset_directory(), name, file=file
+            )["ops"]
         except (ValueError, OSError) as exc:
             self._set_preset_summary(str(exc))
             return []
@@ -628,6 +636,10 @@ class QueuePage(Gtk.Box):
         """
         try:
             loaded = recipe.load(path)
+        except recipe.NewerRecipeError:
+            # Saved by a newer version: say so, like the Edit pane (#304).
+            self._set_preset_summary(recipe.newer_file_note(Path(path).name))
+            return []
         except (ValueError, OSError) as exc:
             self._set_preset_summary(str(exc))
             return []

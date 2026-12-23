@@ -14,8 +14,13 @@ The tool never samples pixels itself: the page's
 image as the ``neutral`` op sees it and calls :meth:`add_point`,
 :meth:`move_point` or :meth:`replace_points`.
 
+The op's ``points_box_mm`` (issue #318: the box the points belong to)
+has no widget. A loaded one is carried through unchanged while the tool
+has points, so a file re-saved from the ``Edit`` pane keeps it.
+
 Issue: https://github.com/NRC2021/densilume/issues/73
 Issue: https://github.com/NRC2021/densilume/issues/80
+Issue: https://github.com/NRC2021/densilume/issues/318
 """
 
 import copy
@@ -64,6 +69,7 @@ class NeutralTool(Tool):
         super().__init__(on_changed)
         self._gains = None
         self._points = []
+        self._points_box = None  # issue #318: carried through, no widget
         self._default_hint = None
         self.on_reset = None
         #: Issue #80: called with no arguments after every change of
@@ -220,6 +226,8 @@ class NeutralTool(Tool):
             gains = values.get("gains")
             self._gains = list(gains) if gains is not None else None
             self._points = copy.deepcopy(list(values.get("points") or []))
+            box = values.get(neutral_op.POINTS_BOX_PARAM)
+            self._points_box = list(box) if box is not None else None
             self._refresh()
             self._points_changed()
         finally:
@@ -231,4 +239,6 @@ class NeutralTool(Tool):
         params = {"gains": list(self._gains)}
         if self._points:
             params["points"] = copy.deepcopy(self._points)
+            if self._points_box is not None:
+                params[neutral_op.POINTS_BOX_PARAM] = list(self._points_box)
         return params
