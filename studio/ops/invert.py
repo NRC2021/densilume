@@ -1,6 +1,8 @@
-"""Edit op ``invert``: in-house colour-negative conversion (issue #88, PAR-30).
+"""Edit op ``invert``: in-house negative and slide conversion (issues #88, #92).
 
-Turns a scanned colour negative into a positive inside Densilume. This is
+Turns a scanned colour negative into a positive inside Densilume (#88);
+since issue #92 (PAR-34) it also converts a black-and-white negative and
+maps a slide's tones without inverting it (see "Film kinds" below). This is
 an **in-house conversion**: a per-channel density-domain inversion built
 from the photographic definition of density. It uses no film
 manufacturer's data and makes no claim to match any film stock or any
@@ -59,11 +61,54 @@ the recipe; nothing is analysed at render time (RES-03 §4.3, "no hidden
 per-image auto-correction").
 
 The recipe's source kind selects the starting values when no frame has
-been measured: :func:`default_params` (``negative-color`` only).
+been measured: :func:`default_params`.
+
+Film kinds (issue #92)
+----------------------
+
+``kind``
+    Optional, one of :data:`KINDS` — the recipe's source kinds
+    (``studio.recipe.SOURCE_KINDS``) other than ``"unknown"``. It is
+    deliberately NOT declared in :data:`PARAMS` (``tests/test_ops.py``
+    derives invalid cases from ``PARAMS``), as for ``neutral``'s
+    ``points``: an absent ``kind`` means ``"negative-color"``, and an
+    explicit ``"negative-color"`` normalises away, so a colour recipe
+    validates, saves and hashes exactly as before and its output is
+    byte-identical. ``VERSION`` therefore stays **1**: ``validate_op``
+    rejects any other version, so a bump would stop saved recipes
+    loading (issue #98's precedent).
+
+``"negative-color"``
+    The conversion above, unchanged.
+
+``"negative-bw"``
+    A black-and-white negative (RES-03 §5.1): one neutral density curve
+    and no orange-mask handling. The scan is first made grey (Pillow's
+    ``convert("L")``, Rec.601 weights), then steps 1–4 run once with the
+    mean of each triple (``base_rgb``, ``density_min``,
+    ``density_max``; the conversion tool keeps the three equal). An RGB
+    input gives a neutral RGB output (R = G = B); an ``"L"`` input stays
+    ``"L"``. Mixing the channels makes it a cross-channel op, so
+    :func:`has_lut` is False and :func:`lut` raises: the render engine
+    runs it on its own, and a 16/48-bit render falls back to 8-bit and
+    says so, as for every op without a LUT.
+
+``"positive"``
+    A slide (RES-03 §6): nothing is inverted, and the mapping from
+    density to output falls monotonically. Per channel, with ``T`` as in
+    step 1: ``n = clamp((T − 10^−density_max) / (10^−density_min −
+    10^−density_max), 0, 1)`` and output ``255 × n ^ (1 / gamma)``.
+    ``density_min`` (the thinnest film) is shown as WHITE and
+    ``density_max`` (the densest) as BLACK: a black/white point per
+    channel in transmittance. The slide starting values
+    (:func:`default_params`) leave the scan exactly as it is; ``Auto``
+    measures the same percentiles as for a negative, so it stretches
+    each channel between the slide's clearest and densest film.
 
 Bad parameters raise ``ValueError`` naming ``invert.<param>``.
 
 Issue: https://github.com/NRC2021/densilume/issues/88
+Issue: https://github.com/NRC2021/densilume/issues/92
 """
 
 import math
@@ -83,6 +128,17 @@ PARAMS = (
     Param("gamma", "number", 0.2, 5.0, 1.0),
     Param("auto_clip_pct", "number", 0.0, 10.0, 0.0),
 )
+
+#: The film kinds the conversion handles (issue #92): the recipe's
+#: source kinds (``studio.recipe.SOURCE_KINDS``) other than "unknown".
+#: Not imported from ``studio.recipe``, which imports this package.
+KINDS = ("negative-color", "negative-bw", "positive")
+
+#: The kind an op without a ``kind`` param converts as (issue #88's).
+DEFAULT_KIND = "negative-color"
+
+#: The optional param naming the kind; absent means :data:`DEFAULT_KIND`.
+KIND_PARAM = "kind"
 
 #: The smallest allowed ``density_max − density_min`` per channel.
 MIN_RANGE = 0.05
@@ -140,18 +196,60 @@ _DEFAULTS_BY_KIND = {
         "density_max": [1.5, 1.5, 1.5],
         "gamma": 1.0,
     },
+    "negative-bw": {
+        "base_rgb": [255.0, 255.0, 255.0],
+        "density_min": [0.0, 0.0, 0.0],
+        "density_max": [1.5, 1.5, 1.5],
+        "gamma": 1.0,
+        "kind": "negative-bw",
+    },
+    # A slide as scanned: white at the base, black at the deepest density
+    # the op allows, so every 8-bit value maps to itself (issue #92).
+    "positive": {
+        "base_rgb": [255.0, 255.0, 255.0],
+        "density_min": [0.0, 0.0, 0.0],
+        "density_max": [4.0, 4.0, 4.0],
+        "gamma": 1.0,
+        "kind": "positive",
+    },
 }
 
 
+def _check_kind(kind):
+    """``kind`` when it is one of :data:`KINDS`; ValueError naming ``invert.kind``."""
+    if not isinstance(kind, str) or kind not in KINDS:
+        raise ValueError(
+            f"{ID}.{KIND_PARAM} must be one of {', '.join(KINDS)}; got {kind!r}"
+        )
+    return kind
+
+
+def kind_of(params):
+    """The film kind normalised ``params`` convert as (:data:`DEFAULT_KIND` if absent)."""
+    return params.get(KIND_PARAM, DEFAULT_KIND)
+
+
 def validate(params):
-    """Normalised params; raises ValueError naming the bad parameter."""
-    p = check_params(ID, params, PARAMS)
+    """Normalised params; raises ValueError naming the bad parameter.
+
+    A present ``kind`` other than :data:`DEFAULT_KIND` is kept; an absent
+    or default one is left out, so a colour op normalises exactly as
+    before issue #92.
+    """
+    if not isinstance(params, dict):
+        raise ValueError(f"{ID} params must be a dict, got {params!r}")
+    rest = {key: value for key, value in params.items() if key != KIND_PARAM}
+    p = check_params(ID, rest, PARAMS)
     for channel, (low, high) in enumerate(zip(p["density_min"], p["density_max"])):
         if high - low < MIN_RANGE - _RANGE_TOLERANCE:
             raise ValueError(
                 f"{ID}.density_max must exceed {ID}.density_min by at least "
                 f"{MIN_RANGE} (channel {'RGB'[channel]}: {low} .. {high})"
             )
+    if KIND_PARAM in params:
+        kind = _check_kind(params[KIND_PARAM])
+        if kind != DEFAULT_KIND:
+            p[KIND_PARAM] = kind
     return p
 
 
@@ -162,10 +260,10 @@ def is_identity(params):
 
 
 def default_params(source_kind):
-    """The starting params for a recipe source kind.
+    """The starting params for a film kind (one of :data:`KINDS`).
 
-    Only ``"negative-color"`` has defaults; any other kind raises
-    ValueError (the op is not a sensible default for it).
+    ``"unknown"`` and anything else raise ValueError: the caller picks
+    the kind (the conversion tool falls back to a colour negative).
     """
     if source_kind not in _DEFAULTS_BY_KIND:
         raise ValueError(f"{ID}: no conversion defaults for source kind {source_kind!r}")
@@ -173,7 +271,7 @@ def default_params(source_kind):
 
 
 def _channel_table(base, low, high, gamma):
-    """One channel's float table, 256 entries in 0..255."""
+    """One channel's float table, 256 entries in 0..255 (a negative)."""
     span = high - low
     exponent = 1.0 / gamma
     table = []
@@ -185,19 +283,70 @@ def _channel_table(base, low, high, gamma):
     return table
 
 
+def _positive_table(base, low, high, gamma):
+    """One channel's float table for a slide (issue #92): nothing inverted.
+
+    ``density_min`` (``low``) is shown as white and ``density_max``
+    (``high``) as black, by transmittance, so the table never falls.
+    """
+    t_white = 10.0 ** -low
+    t_black = 10.0 ** -high
+    span = t_white - t_black
+    exponent = 1.0 / gamma
+    table = []
+    for value in range(256):
+        transmittance = min(1.0, max(_T_FLOOR, max(value, 0.5) / base))
+        normalised = min(1.0, max(0.0, (transmittance - t_black) / span))
+        table.append(255.0 * normalised ** exponent)
+    return table
+
+
+def _rounded(table):
+    return [min(255, max(0, int(round(value)))) for value in table]
+
+
+def has_lut(params):
+    """True when ``params`` render as per-channel 1-D tables (:func:`lut`).
+
+    False for a black-and-white negative, which mixes the channels to
+    grey first (issue #92); the render engine then runs the op on its
+    own instead of fusing it into a LUT run.
+    """
+    return kind_of(validate(params)) != "negative-bw"
+
+
 def lut(params):
     """Per-channel float LUTs ``[r, g, b]``, 256 entries each, in 0..255.
 
     Unrounded, for LUT fusion (PAR-02); rounding each entry gives the
-    integer table :func:`apply_pil` uses.
+    integer table :func:`apply_pil` uses. A black-and-white negative has
+    none (:func:`has_lut`): this raises ValueError for it.
     """
     p = validate(params)
-    return [
-        _channel_table(
-            p["base_rgb"][c], p["density_min"][c], p["density_max"][c], p["gamma"]
+    kind = kind_of(p)
+    if kind == "negative-bw":
+        raise ValueError(
+            f"{ID}: a black-and-white negative is made grey before its density "
+            "curve, so it has no per-channel table"
         )
+    table = _positive_table if kind == "positive" else _channel_table
+    return [
+        table(p["base_rgb"][c], p["density_min"][c], p["density_max"][c], p["gamma"])
         for c in range(3)
     ]
+
+
+def _apply_bw(image, p):
+    """The black-and-white conversion (issue #92) on a NEW image."""
+    base, low, high = (
+        sum(p[key]) / 3.0 for key in ("base_rgb", "density_min", "density_max")
+    )
+    table = _rounded(_channel_table(base, low, high, p["gamma"]))
+    if image.mode == "L":
+        return image.point(table)
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    grey = rgb.convert("L").point(table)
+    return Image.merge("RGB", (grey, grey, grey))
 
 
 def apply_pil(image, params):
@@ -206,12 +355,14 @@ def apply_pil(image, params):
     Non-RGB modes other than ``"L"`` convert to RGB first. A single-band
     ``"L"`` image is converted only when all three channel tables agree
     (the render engine's L-mode rule, as for curves); otherwise this
-    raises ValueError rather than silently using one channel.
+    raises ValueError rather than silently using one channel. A
+    black-and-white negative (issue #92) uses one curve on the grey of
+    the scan: an ``"L"`` image stays ``"L"``, any other gives neutral RGB.
     """
-    tables = [
-        [min(255, max(0, int(round(value)))) for value in channel]
-        for channel in lut(params)
-    ]
+    p = validate(params)
+    if kind_of(p) == "negative-bw":
+        return _apply_bw(image, p)
+    tables = [_rounded(channel) for channel in lut(p)]
     if image.mode == "L":
         if not (tables[0] == tables[1] == tables[2]):
             raise ValueError(
@@ -314,7 +465,7 @@ def picture_box(image):
     return (left, top, width - right, height - bottom)
 
 
-def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
+def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0, kind=DEFAULT_KIND):
     """Explicit params measured from ``image`` (the ``Auto`` button, P3).
 
     The frame is measured inside its dark border (:func:`picture_box`).
@@ -327,9 +478,17 @@ def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
     boxes show, so a spin box's own update (focus-out, Enter) never
     rewrites a measured value (PR #155 review).
 
-    Returns ``base_rgb``, ``density_min``, ``density_max``, ``gamma`` and
-    the informational ``auto_clip_pct``. Raises ValueError on a non-image,
-    an empty image, or a clip percentage outside 0..10.
+    ``kind`` (issue #92, one of :data:`KINDS`) is written into the
+    result when it is not the default. A black-and-white negative is
+    measured on the grey of the scan, so its three values agree. A slide
+    is measured exactly like a colour negative: its clearest film is
+    shown as white and its densest as black (``"positive"`` maps the
+    same numbers the other way round).
+
+    Returns ``base_rgb``, ``density_min``, ``density_max``, ``gamma``,
+    the informational ``auto_clip_pct`` and, for a non-default kind,
+    ``kind``. Raises ValueError on a non-image, an empty image, a clip
+    percentage outside 0..10, or a kind not in :data:`KINDS`.
     """
     if not isinstance(image, Image.Image):
         raise ValueError(f"suggest_params needs a PIL image, got {image!r}")
@@ -340,7 +499,10 @@ def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
         raise ValueError(f"clip_pct must be between 0 and 10, got {clip_pct!r}")
     if image.width == 0 or image.height == 0:
         raise ValueError("suggest_params needs a non-empty image")
+    _check_kind(kind)
     rgb = image if image.mode in ("L", "RGB") else image.convert("RGB")
+    if kind == "negative-bw" and rgb.mode != "L":
+        rgb = rgb.convert("L")
     box = picture_box(rgb)
     if box != (0, 0, rgb.width, rgb.height):
         rgb = rgb.crop(box)
@@ -366,5 +528,6 @@ def suggest_params(image, clip_pct=DEFAULT_CLIP_PCT, gamma=1.0):
             "density_max": high,
             "gamma": gamma,
             "auto_clip_pct": round(clip, 2),
+            KIND_PARAM: kind,
         }
     )

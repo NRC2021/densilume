@@ -29,12 +29,19 @@ window holds the drag-start box there while an exposure box is moved
 or resized, so the markers stay on their spot of film), else in
 ``get_box()``.
 
+A pick also interrupts a canvas tool that owns the canvas through
+``tools._common.claim_canvas`` (the Retouch brush, the densitometer's
+``Pick``, issue #81): arming takes the canvas's ``on_pick`` for the one
+click and gives it back afterwards, unless another canvas tool took the
+canvas while the pipette waited, which is the user's newer choice.
+
 Issue: https://github.com/NRC2021/densilume/issues/80
 """
 
 import json
 
 from .. import pipettes
+from .tools._common import canvas_owner
 from .tools.neutral_tool import format_gains
 
 # --- status wording (issue #80 — quoted verbatim in the user manual) -----
@@ -71,6 +78,10 @@ class PipetteController:
         self._set_tool = set_tool if set_tool is not None else canvas.set_tool
         self._armed = None
         self._restore_tool = None
+        #: Issue #81: the canvas's ``on_pick`` and its canvas-tool owner
+        #: at arming time, handed back when the pick ends.
+        self._restore_pick = None
+        self._restore_owner = None
         #: (key, image, rendered): the last op-input render, so dragging
         #: a pin on a big file does not re-render the ops before it.
         self._cache = None
@@ -102,6 +113,11 @@ class PipetteController:
             return
         if self._armed is None:
             self._restore_tool = self._canvas.get_tool()
+            # Issue #81: the click is this pipette's even when another
+            # canvas tool (the densitometer's Pick) holds ``on_pick``.
+            self._restore_pick = self._canvas.on_pick
+            self._restore_owner = canvas_owner(self._canvas)
+            self._canvas.on_pick = self._on_pick
         self._armed = kind
         if self._canvas.get_tool() != "pick":
             self._set_tool("pick")
@@ -114,15 +130,26 @@ class PipetteController:
 
         Only while the canvas is still on the pick tool this pipette
         switched to: a tool chosen while the pipette waited (the Retouch
-        brush, the Preview window's tool buttons) is the user's newer
-        choice and stays.
+        brush, the densitometer's Pick, the Preview window's tool
+        buttons) is the user's newer choice and stays. The canvas's
+        ``on_pick`` goes back to its holder at arming time on the same
+        terms (issue #81).
         """
         restore = self._restore_tool
+        restore_pick = self._restore_pick
         was_armed = self._armed is not None
+        # Issue #81: a canvas tool that claimed the canvas meanwhile now
+        # owns it, its tool mode and its on_pick: leave them alone.
+        same_owner = canvas_owner(self._canvas) is self._restore_owner
         self._armed = None
         self._restore_tool = None
+        self._restore_pick = None
+        self._restore_owner = None
+        if was_armed and same_owner and self._canvas.on_pick == self._on_pick:
+            self._canvas.on_pick = restore_pick
         if (
             was_armed
+            and same_owner
             and restore is not None
             and self._canvas.get_tool() == "pick"
             and restore != "pick"

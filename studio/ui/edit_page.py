@@ -20,8 +20,9 @@ modules at construction (:data:`EXTENSION_MODULES`; each may define
 ``attach_to_edit_page(page)``) and offers them a small public API —
 ``settings``, ``canvas``, ``get_current_base``, ``commit_recipe``,
 ``focus_tool``, ``add_canvas_tool``, ``add_header_widget``,
-``register_opener`` and ``add_current_changed_callback``. With no
-extension module installed the pane behaves exactly as before.
+``register_opener``, ``add_current_changed_callback`` and (issue #81)
+``add_render_callback``. With no extension module installed the pane
+behaves exactly as before.
 
 Issue: https://github.com/NRC2021/densilume/issues/75
 
@@ -107,6 +108,7 @@ EXTENSION_MODULES = (
     "studio.ui.retouch_brush",
     "studio.ui.guide",
     "studio.raw_archive",
+    "studio.ui.densitometer_view",
 )
 
 #: Fallback preview dpi when the TIFF tag is missing or unusable.
@@ -181,6 +183,8 @@ class EditPage(Gtk.Box):
         self._openers = []
         #: Called with the current path (or None) after every switch.
         self._current_changed = []
+        #: Called with every live render result, or None (issue #81).
+        self._render_callbacks = []
 
         self._canvas = PreviewCanvas()
         self._canvas.set_tool("pan")  # never add exposures (this pane edits files)
@@ -589,6 +593,21 @@ class EditPage(Gtk.Box):
         """Call ``fn(path_or_None)`` after every file switch (or close)."""
         self._current_changed.append(fn)
 
+    def add_render_callback(self, fn):
+        """Call ``fn(image_or_None)`` with every live render result (issue #81).
+
+        ``image`` is the undecorated render of the current file's recipe
+        at preview size (no clipping overlay). None means there is no
+        render to show: the recipe has no ops (so the file shows as it
+        is) or the live preview failed. Every settings change, undo,
+        redo and file switch ends in one of these calls.
+        """
+        self._render_callbacks.append(fn)
+
+    def _emit_render(self, image):
+        for fn in list(self._render_callbacks):
+            fn(image)
+
     def _emit_current_changed(self):
         for fn in list(self._current_changed):
             fn(self._current)
@@ -739,14 +758,17 @@ class EditPage(Gtk.Box):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
             self._canvas.clear_overlay()
+            self._emit_render(None)
             return
         width, height = doc["base"].size
         shown = self._panel.decorate_live_result(image, shown)
         self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
+        self._emit_render(image)
 
     def _on_live_error(self, message):
         self._canvas.clear_overlay()
         self._set_status(LIVE_PREVIEW_FAILED.format(message=message))
+        self._emit_render(None)
 
     # --- base image loading (never in a GTK callback) --------------------
 
@@ -906,36 +928,43 @@ class EditPage(Gtk.Box):
 
     def _on_apply_all_clicked(self, _button):
         try:
-            names = presets.list_presets(self._presets_dir)
+            entries = presets.list_preset_entries(self._presets_dir)
         except (ValueError, OSError):
-            names = []
+            entries = []
+        names = [entry["name"] for entry in entries]
+        # Each entry acts on its own file, even when two share a name (#304).
+        files = [entry["file"] for entry in entries]
         if not names:
             self._set_status(NO_PRESETS_TEXT)
             return
         dialog = Adw.AlertDialog(heading=BATCH_DIALOG_HEADING)
-        dropdown = Gtk.DropDown.new_from_strings(list(names))
+        # A preset saved by a newer version is listed with its mark (#304).
+        dropdown = Gtk.DropDown.new_from_strings(
+            [presets.preset_label(entry) for entry in entries]
+        )
         dialog.set_extra_child(dropdown)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("apply", APPLY_LABEL)
         dialog.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response("apply")
         dialog.set_close_response("cancel")
-        dialog.connect("response", self._on_apply_all_response, dropdown, names)
+        dialog.connect("response", self._on_apply_all_response, dropdown, names, files)
         root = self.get_root()
         if root is not None:
             dialog.present(root)
 
-    def _on_apply_all_response(self, dialog, response, dropdown, names):
+    def _on_apply_all_response(self, dialog, response, dropdown, names, files=None):
         try:
             if response == "apply":
                 index = dropdown.get_selected()
                 if 0 <= index < len(names):
-                    self.apply_preset_to_all(names[index])
+                    file = files[index] if files is not None else None
+                    self.apply_preset_to_all(names[index], file=file)
         finally:
             if dialog.get_root() is not None:
                 dialog.close()
 
-    def apply_preset_to_all(self, name, run_sync=False) -> list:
+    def apply_preset_to_all(self, name, run_sync=False, file=None) -> list:
         """Merge the preset into every open file's settings and save.
 
         Runs ``edit_io.apply_preset_to_files`` over every open file with
@@ -948,11 +977,12 @@ class EditPage(Gtk.Box):
         (tests use this); otherwise it runs on a worker thread and ``[]``
         is returned. Open documents get the same merge applied to their
         session recipe (one undoable step each), so the pane and the
-        sidecar never disagree.
+        sidecar never disagree. ``file`` is the chosen entry's own preset
+        file (issue #304).
         """
         self._flush_pending_edit()
         try:
-            ops = presets.load_preset(self._presets_dir, name)["ops"]
+            ops = presets.load_preset(self._presets_dir, name, file=file)["ops"]
         except (ValueError, OSError) as exc:
             self._set_status(str(exc))
             return []
