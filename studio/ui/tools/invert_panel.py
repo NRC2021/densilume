@@ -74,6 +74,23 @@ WHITE_LOWER = 0.05
 WHITE_UPPER = 4.0
 #: The op params the rows show (``auto_clip_pct`` is not a row).
 _VALUE_KEYS = ("base_rgb", "density_min", "density_max", "gamma")
+#: Float slack when comparing White with its floor (as the op's check).
+_FLOOR_SLACK = 1e-9
+
+
+def _white_density(value, low):
+    """The White density to store: ``value``, or Black + ``MIN_RANGE`` if below.
+
+    ``value`` comes from ``spin_value``, so an untouched loaded White is
+    kept exactly, like Black (issue #296). Only a value under the floor
+    changes: it becomes the floor, rounded to 3 places unless that would
+    put it under the floor (a loaded 4-digit Black).
+    """
+    floor = low + invert.MIN_RANGE
+    if value >= floor - _FLOOR_SLACK:
+        return value
+    rounded = round(floor, 3)
+    return rounded if rounded >= floor - _FLOOR_SLACK else floor
 
 
 def _triple_row(title, subtitle, lower, upper, step, digits):
@@ -377,7 +394,7 @@ class InvertTool(Tool):
             return None
         black = [spin_value(spin, 3) for spin in self.black_spins]
         white = [
-            round(max(spin_value(spin), low + invert.MIN_RANGE), 3)
+            _white_density(spin_value(spin, 3), low)
             for spin, low in zip(self.white_spins, black)
         ]
         params = {

@@ -159,6 +159,24 @@ class _FocusBase(_DisplayTestCase):
         self.assertEqual(self.changes, [])
         self.assertEqual(get_value(), expected)
 
+    def notified_values(self, spin, change):
+        """The values ``spin`` announces (``notify::value``) while ``change()`` runs.
+
+        One user change must announce once: a handler that writes its
+        own box back makes GTK announce twice (Luz's rule from the
+        PR #155 review: never correct a spin button inside its own
+        handler).
+        """
+        seen = []
+        handler = spin.connect(
+            "notify::value", lambda widget, _pspec: seen.append(widget.get_value())
+        )
+        try:
+            change()
+        finally:
+            spin.disconnect(handler)
+        return seen
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class LevelsFocusTests(_FocusBase):
@@ -209,6 +227,44 @@ class LevelsFocusTests(_FocusBase):
         self.assertEqual(self.mid(), 2.0)
         self.focus_out(self.tool.mid_row, text="1.24")
         self.assertEqual(self.mid(), 1.24)
+
+    def test_an_arrow_step_from_a_loaded_midtone_announces_once(self):
+        """The box that changed is never written back from its own handler."""
+        self.tool.set_params({"black": 0, "mid": 1.237, "white": 255})
+        self.changes.clear()
+        row = self.tool.mid_row
+        seen = self.notified_values(
+            row, lambda: row.set_value(row.get_value() + 0.01)   # one Up arrow
+        )
+        self.assertEqual(len(seen), 1, f"notify::value fired {seen}")
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.mid(), 1.25)
+        # GTK's write-back of the shown "1.25" is not another edit.
+        self.assert_kept_on_focus_out(row, self.mid, 1.25)
+
+    def test_a_typed_midtone_announces_once(self):
+        self.tool.set_params({"black": 0, "mid": 1.237, "white": 255})
+        self.changes.clear()
+        row = self.tool.mid_row
+        seen = self.notified_values(row, lambda: row.set_value(1.2349))
+        self.assertEqual(len(seen), 1, f"notify::value fired {seen}")
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.mid(), 1.23)
+
+    def test_a_typed_channel_midtone_announces_once(self):
+        self.tool.set_params(
+            {"black": 0, "mid": 1.0, "white": 255, "r": [0, 1.237, 255]}
+        )
+        self.tool.channel_dropdown.set_selected(1)        # R
+        self.changes.clear()
+        row = self.tool.channel_rows["red"]["mid"]
+        seen = self.notified_values(row, lambda: row.set_value(1.2349))
+        self.assertEqual(len(seen), 1, f"notify::value fired {seen}")
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.tool.get_op()["r"][1], 1.23)
+        self.assert_kept_on_focus_out(
+            row, lambda: self.tool.get_op()["r"][1], 1.23
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -269,6 +325,22 @@ class SelectiveColorFocusTests(_FocusBase):
         self.assertEqual(len(self.changes), 1)
         self.assertEqual(self.tool.get_op()["red_saturation"], -0.333)
         self.assertEqual(self.tool.get_op()["red_lightness"], 0.3)
+
+    def test_an_arrow_step_from_a_loaded_width_announces_once(self):
+        """The width box is never written back from its own handler."""
+        self.tool.set_params({"red_saturation": 0.2, "width": 62.5})
+        self.changes.clear()
+        row = self.tool.width_row
+        seen = self.notified_values(
+            row, lambda: row.set_value(row.get_value() + 5)       # one Up arrow
+        )
+        self.assertEqual(len(seen), 1, f"notify::value fired {seen}")
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.tool.get_op()["width"], 68.0)
+        # GTK's write-back of the shown "68" is not another edit.
+        self.assert_kept_on_focus_out(
+            row, lambda: self.tool.get_op()["width"], 68.0
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -429,6 +501,42 @@ class InvertFocusTests(_FocusBase):
         self.focus_out(self.tool.gamma_row, text="1.5")
         self.assertEqual(self.tool.get_op()["gamma"], 1.5)
 
+    def test_a_loaded_white_density_survives_another_edit(self):
+        """White keeps its loaded digits like Black does."""
+        loaded = invert.validate(
+            {
+                "base_rgb": [200.0, 150.0, 100.0],
+                "density_min": [0.1234, 0.1, 0.1],
+                "density_max": [2.1234, 2.0, 1.9876],
+                "gamma": 1.237,
+            }
+        )
+        self.tool.set_params(loaded)
+        self.assertEqual(self.tool.get_op()["density_max"], [2.1234, 2.0, 1.9876])
+        self.changes.clear()
+        self.tool.gamma_row.set_value(1.5)                # a real edit elsewhere
+        self.assertEqual(len(self.changes), 1)
+        op = self.tool.get_op()
+        self.assertEqual(op["gamma"], 1.5)
+        self.assertEqual(op["density_min"], [0.1234, 0.1, 0.1])
+        self.assertEqual(op["density_max"], [2.1234, 2.0, 1.9876])
+        invert.validate(self.tool._params())   # still a valid recipe
+
+    def test_a_loaded_white_at_its_floor_stays_valid(self):
+        """White exactly MIN_RANGE above a 4-digit Black is still a valid recipe."""
+        loaded = invert.validate(
+            {
+                "base_rgb": [200.0, 150.0, 100.0],
+                "density_min": [0.1234, 0.1, 0.1],
+                "density_max": [0.1734, 2.0, 2.0],
+                "gamma": 1.0,
+            }
+        )
+        self.tool.set_params(loaded)
+        op = self.tool.get_op()
+        self.assertEqual(op["density_max"][0], 0.1734)
+        invert.validate(self.tool._params())   # still a valid recipe
+
     def test_focus_out_keeps_the_auto_record(self):
         self.tool.set_params({**self.loaded, "auto_clip_pct": 0.5})
         self.assertIn("auto_clip_pct", self.tool.get_op())
@@ -466,6 +574,17 @@ class CurvesFocusTests(_FocusBase):
     def test_typing_a_new_point_still_stores_it(self):
         self.focus_out(self.tool.in_spin, text="30")
         self.assertEqual(self.tool.get_op()["master"][1][0], 30.0)
+
+    def test_a_typed_fractional_point_announces_once(self):
+        """The point box is never written back from its own handler."""
+        spin = self.tool.in_spin
+        seen = self.notified_values(spin, lambda: spin.set_value(30.4))
+        self.assertEqual(len(seen), 1, f"notify::value fired {seen}")
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.tool.get_op()["master"][1][0], 30.0)
+        self.assert_kept_on_focus_out(
+            spin, lambda: self.tool.get_op()["master"][1][0], 30.0
+        )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

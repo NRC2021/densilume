@@ -206,8 +206,13 @@ class SelectiveColorTool(Tool):
             index = 0
         return sc.RANGES[index]
 
-    def _sync_rows(self):
-        """Show the selected range's values in the rows (never emits)."""
+    def _sync_rows(self, sender=None):
+        """Show the selected range's values in the rows (never emits).
+
+        ``sender`` is the row whose own handler is running: it is not
+        written back when it already shows its stored value
+        (:func:`load_spin`).
+        """
         was_loading = self._loading
         self._loading = True
         try:
@@ -224,7 +229,7 @@ class SelectiveColorTool(Tool):
             self.center_row.set_visible(custom)
             if custom:
                 load_spin(self.center_row, self._values[f"{name}_center"] % 360.0)
-            load_spin(self.width_row, self._values["width"])
+            load_spin(self.width_row, self._values["width"], sender)
         finally:
             self._loading = was_loading
 
@@ -353,7 +358,7 @@ class SelectiveColorTool(Tool):
         for name in sc.RANGES:
             key = f"{name}_hue"
             self._values[key] = max(-cap, min(cap, self._values[key]))
-        self._sync_rows()
+        self._sync_rows(sender=row)
         self._emit()
 
     def _on_mask_toggled(self, _row, _pspec):

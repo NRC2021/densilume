@@ -307,22 +307,27 @@ class LevelsTool(Tool):
 
     # --- row <-> widget sync ---------------------------------------------
 
-    def _sync_rows(self):
-        """Push the histogram's state into every row (no emit)."""
+    def _sync_rows(self, sender=None):
+        """Push the histogram's state into every row (no emit).
+
+        ``sender`` is the row whose own handler is running: it is not
+        written back when it already shows its stored value
+        (:func:`load_spin`).
+        """
         was_loading = self._loading
         self._loading = True
         try:
             black, mid, white = self.histogram.get_levels()
-            load_spin(self.black_row, black)
-            load_spin(self.mid_row, mid)
-            load_spin(self.white_row, white)
+            load_spin(self.black_row, black, sender)
+            load_spin(self.mid_row, mid, sender)
+            load_spin(self.white_row, white, sender)
             channel_levels = self.histogram.get_channel_levels()
             for view, entry in self.channel_rows.items():
                 triple = channel_levels.get(view)
                 shown = triple if triple is not None else (black, mid, white)
-                load_spin(entry["black"], shown[0])
-                load_spin(entry["mid"], shown[1])
-                load_spin(entry["white"], shown[2])
+                load_spin(entry["black"], shown[0], sender)
+                load_spin(entry["mid"], shown[1], sender)
+                load_spin(entry["white"], shown[2], sender)
                 entry["use_master"].set_active(triple is None)
         finally:
             self._loading = was_loading
@@ -362,7 +367,7 @@ class LevelsTool(Tool):
             spin_value(self.mid_row),
             int(round(spin_value(self.white_row))),
         )
-        self._sync_rows()
+        self._sync_rows(sender=row)
         self._emit()
 
     def _make_channel_row_handler(self, view):
@@ -380,7 +385,7 @@ class LevelsTool(Tool):
             # "Use master levels" was still ticked; _sync_rows unticks
             # it under the loading guard, so this stays ONE change.
             self.histogram.set_channel_levels(levels)
-            self._sync_rows()
+            self._sync_rows(sender=row)
             self._emit()
 
         return handler

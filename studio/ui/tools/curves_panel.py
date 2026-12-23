@@ -633,7 +633,7 @@ class CurvesTool(Tool):
         _x, y = self.widget.get_selected_point()
         if self.widget.move_point(index, round(spin.get_value()), y):
             self.widget.queue_draw()
-            self._sync_spins()   # reflect any clamping
+            self._sync_spins(sender=spin)   # reflect any clamping
             self._emit()
 
     def _on_out_changed(self, spin):
@@ -645,11 +645,16 @@ class CurvesTool(Tool):
         x, _y = self.widget.get_selected_point()
         if self.widget.move_point(index, x, round(spin.get_value())):
             self.widget.queue_draw()
-            self._sync_spins()
+            self._sync_spins(sender=spin)
             self._emit()
 
-    def _sync_spins(self):
-        """Point the in/out entry at the selected point (no emit)."""
+    def _sync_spins(self, sender=None):
+        """Point the in/out entry at the selected point (no emit).
+
+        ``sender`` is the box whose own handler is running: it is not
+        written back when it already shows the point's value
+        (:func:`load_spin`).
+        """
         self._loading = True
         try:
             point = self.widget.get_selected_point()
@@ -661,7 +666,7 @@ class CurvesTool(Tool):
             else:
                 self.in_spin.set_sensitive(True)
                 self.out_spin.set_sensitive(True)
-                load_spin(self.in_spin, point[0])
-                load_spin(self.out_spin, point[1])
+                load_spin(self.in_spin, point[0], sender)
+                load_spin(self.out_spin, point[1], sender)
         finally:
             self._loading = False

@@ -61,7 +61,7 @@ def _shows_loaded(spin, loaded):
     )
 
 
-def load_spin(spin, value):
+def load_spin(spin, value, sender=None):
     """Put a LOADED ``value`` into a number field and remember it exactly.
 
     A ``Gtk.SpinButton`` or ``Adw.SpinRow`` shows its value rounded to
@@ -73,11 +73,26 @@ def load_spin(spin, value):
     A value outside the field's range is shown clamped and not kept, as
     the field always did. Call it inside the tool's ``_loading`` guard
     (it emits ``notify::value`` like ``set_value``).
+
+    ``sender`` is the field whose own ``notify::value`` handler is
+    running, when a handler re-shows stored values. That field is not
+    written back when it already shows ``value`` (only rounding apart,
+    e.g. it holds 1.247 and shows the stored 1.25): writing it from
+    inside its own handler makes GTK announce the change twice (PR #155
+    review). It still remembers ``value``, so GTK's later write-back of
+    the shown text is not taken for an edit. A value the field does
+    not show (a clamp) is still set.
     """
     value = float(value)
     adjustment = spin.get_adjustment()
     held = adjustment.get_lower() <= value <= adjustment.get_upper()
     setattr(spin, _LOADED, value if held else None)
+    if (
+        spin is sender
+        and abs(_shown(spin, value) - _shown(spin, spin.get_value()))
+        < _SHOWN_TOLERANCE
+    ):
+        return
     spin.set_value(value)
 
 
