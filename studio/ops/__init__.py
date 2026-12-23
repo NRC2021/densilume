@@ -31,8 +31,27 @@ Version 1 of each op wraps the pre-recipe ``studio/adjust.py`` and
 test (``tests/test_exposure_golden.py``) pins the output bytes. The one
 recorded exception is issue #209 (River's decision, 2026-12-14), which
 corrected the ``defect_repair``, ``grain`` and ``film_look`` v1 ops in
-place as a one-off; the rule otherwise stands. The ops
-call those functions through the module attribute at call time, so
+place as a one-off; the rule otherwise stands.
+
+Adding a parameter (issue #305). An OPTIONAL parameter that is absent by
+default keeps the op at version 1: ``validate_op`` rejects every version
+but ``VERSION``, so a bump would stop all saved recipes loading (issue
+#98's precedent). Any change to an op's existing output still needs a
+new version. What an older build then does: a recipe that carries the
+new parameter fails the older build's ``check_params`` with "unknown
+parameter", a plain ``ValueError``, so the user sees "could not be read",
+not "saved by a newer version". Only an op id or op version this build
+lacks raises :class:`NewerOpError` (issue #159); an unknown parameter
+never does. Recipes that leave the parameter out load everywhere. To add
+one: leave it out of :data:`PARAMS`, have the op's ``validate`` take it
+out of ``params`` before ``check_params``, check it only when present,
+and keep it out of the result when absent (or default), as
+``neutral.points`` does. Declared in ``PARAMS`` it would be written into
+EVERY saved recipe, and older builds would reject them all. Declare it
+only when that is wanted (it needs a default, and ``tests/test_ops.py``
+then derives its invalid cases).
+
+The ops call those functions through the module attribute at call time, so
 tests can patch ``studio.adjust.X`` as before. The ``retouch`` op
 (issue #96) has no pre-recipe function: it is a native op with a
 custom ``validate`` (see ``studio/ops/retouch.py``).
