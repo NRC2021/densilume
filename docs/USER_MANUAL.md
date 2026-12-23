@@ -1201,7 +1201,20 @@ The `Saved settings` row in the settings group holds the two buttons:
   The rest of the settings still load. Neutral-point markers belong to
   one photo, so they come back only from this exposure's own capture;
   another capture's settings bring their white-balance gains without
-  the markers. A capture with
+  the markers. This window applies a film
+  profile at full strength only, so a profile saved below full
+  strength (for example by a preset in the `Edit` pane) loads at full
+  strength, every other setting still loads, and the confirmation says
+  so, for example
+  `Settings loaded from <name> — film profile Portra 400 loaded at full strength (saved at 50%)`
+  (after the `not applied in this window` part when strokes were left
+  out too). The settings file itself is not changed: if you then
+  `Save Settings to Capture` beside that same capture without
+  choosing another film profile, the file keeps its own strength, and
+  the confirmation names it:
+  `Settings saved beside <name> — kept from the existing settings: film profile strength 50%`.
+  Choose another profile, `None`, or paste settings, and the save
+  writes the profile at full strength, as the window shows it. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`. Settings saved by a
   newer version of Densilume give `Saved settings for <name> were saved
