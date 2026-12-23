@@ -124,7 +124,7 @@ class RawArchiveAcceptanceTests(unittest.TestCase):
         self.assertNotIn(MANIFEST_NAME, manifest["checksums"])
         self.assertEqual(
             set(manifest["render_fingerprint"]),
-            {"sha256", "mode", "size", "steps"},
+            {"sha256", "mode", "size", "steps", "engines"},
         )
 
         verified = verify_archive(str(self.out))

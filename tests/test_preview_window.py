@@ -90,6 +90,7 @@ Issue: https://github.com/NRC2021/densilume/issues/105
 Issue: https://github.com/NRC2021/densilume/issues/107
 Issue: https://github.com/NRC2021/densilume/issues/102
 Issue: https://github.com/NRC2021/densilume/issues/75
+Issue: https://github.com/NRC2021/densilume/issues/285
 
 Run from the repo root:
 
@@ -186,6 +187,29 @@ def stub_scanner_probes(test_case):
         probe = mock.patch.object(scan_module, name, stub)
         probe.start()
         test_case.addCleanup(probe.stop)
+
+
+def stub_folder_case(test_case, ignores_case):
+    """Issue #285: stub whether output folders ignore letter case.
+
+    Mounting a real case-insensitive folder needs root, so the tests
+    use ``jobs._folder_ignores_case``, the seam the naming code reads.
+    """
+    from studio import jobs as jobs_module
+
+    patcher = mock.patch.object(
+        jobs_module, "_folder_ignores_case", return_value=ignores_case
+    )
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
+
+
+def write_earlier_scan(path) -> Path:
+    """An earlier scan whose bytes no stubbed scan writes (issue #285)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"an earlier scan, never overwritten")
+    return path
 
 
 def _gtk_available() -> bool:
@@ -2579,6 +2603,69 @@ class BatchSessionTests(_DisplayTestCase):
         ]
         self.assertEqual(counters, {"Gig": 4})
 
+    def test_batch_continues_past_a_name_differing_only_in_case(self):
+        """Issue #285: on a folder that ignores letter case, batch
+        ``gig`` beside ``Gig_001.tiff`` continues at ``_002`` (the
+        stored counter too) and the earlier file stays byte-identical."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        folder = self.tmp / "gig"
+        earlier = write_earlier_scan(folder / "Gig_001.tiff")
+        before = earlier.read_bytes()
+        window = self.make_window(batch_name="gig")
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_session(window)
+
+        second = str(folder / "gig_002.tiff")
+        self.assertEqual(self.scan_calls[0]["path"], second)
+        self.assertEqual(self.routed, [[second]])
+        self.assertEqual(earlier.read_bytes(), before)
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"gig": 2})
+
+    def test_no_batch_name_skips_a_name_differing_only_in_case(self):
+        """Issue #285: on a folder that ignores letter case, scanning
+        ``roll`` beside ``Roll_exposure01.tiff`` takes the next free
+        name instead of overwriting it."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "Roll_exposure01.tiff")
+        before = earlier.read_bytes()
+        window = self.make_window(batch_name="")
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_session(window)
+
+        second = str(self.tmp / "roll_exposure02.tiff")
+        self.assertEqual(self.scan_calls[0]["path"], second)
+        self.assertEqual(self.routed, [[second]])
+        self.assertEqual(earlier.read_bytes(), before)
+
+    def test_a_case_sensitive_folder_keeps_todays_names(self):
+        """Issue #285, Assumption 1: on a case-sensitive folder ``roll``
+        and ``Roll`` are different files, so the names are today's."""
+        stub_folder_case(self, False)
+        self.install_scan_stub()
+        write_frame_tiff(self.tmp / "Roll_exposure01.tiff")
+        write_frame_tiff(self.tmp / "gig" / "Gig_001.tiff")
+        plain = self.make_window(batch_name="")
+        self.add_exposure(plain, (0, 0, 100, 100))
+        self.run_session(plain)
+        batch = self.make_window(batch_name="gig")
+        self.add_exposure(batch, (0, 0, 100, 100))
+        self.run_session(batch)
+
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls],
+            [
+                str(self.tmp / "roll_exposure01.tiff"),
+                str(self.tmp / "gig" / "gig_001.tiff"),
+            ],
+        )
+
     @unittest.skipIf(os.geteuid() == 0, "root lists any folder")
     def test_unlistable_batch_folder_gives_a_status(self):
         """Issue #193: the counter seed runs in the worker, so a batch
@@ -2994,6 +3081,46 @@ class ScanPageBatchTests(_DisplayTestCase):
                 name,
             )
 
+    def test_single_scan_batch_continues_past_a_name_differing_only_in_case(self):
+        """Issue #285: Start Scan with batch ``gig`` on a folder that
+        ignores letter case continues after ``Gig_001.tiff``."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "gig" / "Gig_001.tiff")
+        before = earlier.read_bytes()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "scan.tiff")
+        page._batch_row.set_text("gig")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        second = self.tmp / "gig" / "gig_002.tiff"
+        self.assertEqual(self.scan_calls[0]["output_path"], str(second))
+        self.assertEqual(root.scan_completes, [str(second)])
+        self.assertEqual(earlier.read_bytes(), before)
+
+    def test_single_scan_skips_a_name_differing_only_in_case(self):
+        """Issue #285: Start Scan without a batch name, ``roll.tiff``
+        chosen beside an earlier ``Roll.tiff`` on a folder that ignores
+        letter case, takes ``roll_002.tiff`` (the #286 rule)."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "Roll.tiff")
+        before = earlier.read_bytes()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "roll.tiff")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        second = self.tmp / "roll_002.tiff"
+        self.assertEqual(self.scan_calls[0]["output_path"], str(second))
+        self.assertEqual(root.scan_completes, [str(second)])
+        self.assertEqual(earlier.read_bytes(), before)
+
     def test_single_scan_depth_keeps_the_batch_capture8_name(self):
         self.install_scan_stub()
         self.install_convert_stub()
@@ -3256,6 +3383,33 @@ class SplitScanSessionTests(_DisplayTestCase):
 
         self.assertIn("session error", window._status_label.get_text())
         self.assertEqual(self.scan_calls, [])
+
+    def test_a_split_session_skips_a_name_differing_only_in_case(self):
+        """Issue #285: a split session named ``roll`` on a folder that
+        ignores letter case never takes ``Roll_exposure01``'s base: its
+        capture and crops take the next free numbers."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "Roll_exposure01.tiff")
+        before = earlier.read_bytes()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        self.run_session(window)
+
+        self.assertEqual(
+            self.scan_calls[0]["path"],
+            str(self.tmp / "roll_exposure02_splitsource.tiff"),
+        )
+        self.assertEqual(
+            self.routed[0],
+            [
+                str(self.tmp / "roll_exposure02.tiff"),
+                str(self.tmp / "roll_exposure03.tiff"),
+            ],
+        )
+        self.assertEqual(earlier.read_bytes(), before)
 
     def test_a_second_split_session_never_overwrites_the_first(self):
         """Issue #193: a second split session into the same folder and
