@@ -834,6 +834,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   file as a backup. A raw archive with newer settings opens with default
   settings and says why, instead of reporting a failed checksum check.
 
+- **A preset with a setting this version doesn't know is kept and named
+  too** (GitHub #358). A newer version can add a setting to a tool you
+  already have. Such a preset used to vanish from the list, and saving
+  over its name replaced it with no backup.
+
 - **Clicking through number fields no longer changes a loaded setting**
   (GitHub #296). A value with more digits than the field shows, such as
   a midtone of 1.237, used to be rounded when the field lost focus, with
