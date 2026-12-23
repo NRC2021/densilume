@@ -867,6 +867,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   background while the status line says `Reading the picked spot…`. The
   pick itself takes about as long as before.
 
+- **A black-and-white scan's 48- and 64-bit files open properly**
+  (GitHub #360). With `Grey output` on `Greyscale (one channel)`, the
+  48-bit file was really a one-channel file and the 64-bit file opened
+  as a stack of thin strips. Both are now normal pictures with three
+  equal channels.
+
 ### Governance
 
 - **M0 implementation plans merged** (2026-12-02): three work-block
