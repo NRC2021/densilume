@@ -1267,11 +1267,12 @@ class PreviewWindowColourTests(_SidecarWindowCase):
         )
         window = self.make_window()
         toasts = self.apply(window, capture)
+        # Since #158 (PR #245) the window holds and applies every tool it
+        # shows, so the toast no longer names tools as not applied.
         self.assertEqual(
             toasts,
             [
-                "Settings loaded from colour.tiff — not applied in this window: "
-                "colour balance, saturation"
+                "Settings loaded from colour.tiff"
             ],
         )
         self.assertEqual(capture.read_bytes(), before)

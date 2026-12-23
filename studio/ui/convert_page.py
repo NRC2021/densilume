@@ -317,11 +317,13 @@ class ConvertPage(Gtk.Box):
                 f"(recipe {loaded['hash'][:12]})"
             )
         else:
-            self._recipe_row.set_subtitle("Unreadable — defaults")
+            newer = loaded["status"] == "newer"
+            self._recipe_row.set_subtitle(
+                "Saved by a newer version — defaults" if newer else "Unreadable — defaults"
+            )
             _notify(
                 self,
-                f"Saved settings for {Path(path).name} could not be read "
-                "— using defaults",
+                recipe.unreadable_note(loaded["status"], Path(path).name, then="using"),
             )
         return loaded
 

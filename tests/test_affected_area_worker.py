@@ -367,6 +367,19 @@ class WorkerMaskTests(_DisplayTestCase):
         self.assertIs(shown, prepared)
         self.assertEqual(recorder.calls, [])
 
+    def test_engine_notes_come_from_the_render_not_from_the_mask(self):
+        """While the mask is shown, the tools' notes still name the engine the
+        render used: its record (#85) is on the live result, never on the
+        worker's drawing."""
+        self.set_up_mask()
+        live = render_module.render_proxy(self.source, self.panel.get_recipe())
+        live.info[ops.ENGINES_INFO_KEY] = {"adaptive_contrast": "pil-usm"}
+        drawing = Image.new("RGB", live.size, (1, 2, 3))
+        tool = self.panel.tools["adaptive_contrast"]
+        with mock.patch.object(tool, "set_live_engines") as report:
+            self.assertIs(self.panel.decorate_live_result(live, drawing), drawing)
+        report.assert_called_once_with({"adaptive_contrast": "pil-usm"})
+
 
 # --- 3. the real pages ------------------------------------------------------
 
