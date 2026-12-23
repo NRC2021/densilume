@@ -1,4 +1,4 @@
-"""Issue #86 (PAR-19): faded-colour restoration (``Restore faded colour``).
+"""Issue #86: faded-colour restoration (``Restore faded colour``).
 
 Headless and scanner-free, except the display-canary GUI classes:
 
@@ -33,7 +33,7 @@ Headless and scanner-free, except the display-canary GUI classes:
   file, the values land in the Curves, Colour balance and Saturation
   tools, exactly one change and one undo step, stale runs dropped, the
   original file untouched; in the Preview window it reaches the live
-  preview with the documented scan limitation;
+  preview and the exposure, so a scan applies it (issue #158);
 - ``ManualStringsTests`` — every new UI string is quoted in
   ``docs/USER_MANUAL.md``.
 
@@ -65,6 +65,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from studio import auto  # noqa: E402
 from studio import ops  # noqa: E402
+from studio import recipe as recipe_module  # noqa: E402
 from studio.ops import color_balance, curves, saturation  # noqa: E402
 from studio.recipe import Recipe  # noqa: E402
 from studio.render import render  # noqa: E402
@@ -620,6 +621,37 @@ class MeasurementTests(unittest.TestCase):
         )
         self.assertEqual(first, again)
 
+    SIX_HUES = ("red", "yellow", "green", "cyan", "blue", "magenta")
+
+    def test_saturation_is_measured_after_selective_colour(self):
+        """Selective colour runs between Colour balance and Saturation.
+
+        The lift is sized on the picture the Saturation tool receives,
+        so a selective-colour boost already in the recipe leaves less to
+        lift. Curves and Colour balance run before it: they are unchanged.
+        """
+        faded = fade(reference_image())
+        boost = {"op": "selective_color", "v": 1}
+        boost.update({f"{hue}_saturation": 1.0 for hue in self.SIX_HUES})
+        plain = auto.restore_faded_for_recipe(faded, Recipe())
+        boosted = auto.restore_faded_for_recipe(faded, Recipe(ops=[boost]))
+        self.assertEqual(boosted["curves"], plain["curves"])
+        self.assertEqual(boosted["color_balance"], plain["color_balance"])
+        self.assertGreater(plain["saturation"]["saturation"], 0.0)
+        self.assertLess(
+            boosted["saturation"]["saturation"], plain["saturation"]["saturation"]
+        )
+
+    def test_no_lift_when_convert_to_black_and_white_is_on(self):
+        """With Convert to black and white on, Saturation sees a grey picture."""
+        faded = fade(reference_image())
+        grey = {"op": "to_grey", "v": 1}
+        result = auto.restore_faded_for_recipe(faded, Recipe(ops=[grey]))
+        self.assertEqual(result["saturation"]["saturation"], 0.0)
+        self.assertEqual(
+            result["curves"], auto.restore_faded_for_recipe(faded, Recipe())["curves"]
+        )
+
     def test_auto_tone_results_still_round_trip(self):
         """to_ops/apply_to_recipe serve both estimators (refactor guard)."""
         faded = fade(reference_image())
@@ -642,6 +674,16 @@ class ContractTests(unittest.TestCase):
         for bad_image in (None, "scan.tif", Image.new("RGB", (0, 0))):
             with self.subTest(image=bad_image), self.assertRaises(ValueError):
                 auto.restore_faded(bad_image)
+        bad_betweens = (
+            "to_grey",
+            [{"op": "levels", "v": 1}],
+            [{"op": "saturation", "v": 1}],
+            [{"op": "to_grey", "v": 2}],
+            [None],
+        )
+        for between in bad_betweens:
+            with self.subTest(between=between), self.assertRaises(ValueError):
+                auto.restore_faded(image, between=between)
         with self.assertRaises(ValueError):
             auto.restore_faded_for_recipe(image, {"ops": []})
         with self.assertRaises(ValueError):
@@ -784,6 +826,31 @@ class RestorePanelTests(_DisplayTestCase):
         self.panel.set_single_band(False)
         self.assertTrue(button.get_sensitive())
         self.assertEqual(self.changes, [])
+
+    def test_the_row_sits_after_levels_and_leaves_auto_tone_in_place(self):
+        # The button carries the row's full name, as Auto tone's does.
+        self.assertEqual(self.panel.restore_button.get_label(), "Restore faded colour")
+        listbox = self.panel.restore_row.get_parent()
+        self.assertIs(listbox, self.panel.auto_row.get_parent())
+        rows = []
+        child = listbox.get_first_child()
+        while child is not None:
+            rows.append(child)
+            child = child.get_next_sibling()
+        at = rows.index(self.panel.restore_row)
+        # Right after the Levels rows (whose result it measures) ...
+        self.assertIn(rows[at - 1], self.panel.tools["levels"].rows)
+        # ... and right before the first list row of a tool that runs
+        # after Curves (the Curves card itself is not a list row).
+        after = ops.CANONICAL_ORDER[ops.CANONICAL_ORDER.index("curves") + 1 :]
+        owner = next(
+            op_id for op_id in after
+            if op_id in self.panel.tools and rows[at + 1] in self.panel.tools[op_id].rows
+        )
+        self.assertIn(owner, after)
+        # The Auto tone rows still come straight before the Levels card.
+        start = rows.index(self.panel.auto_row)
+        self.assertIn(rows[start + 3], self.panel.tools["levels"].rows)
 
     def test_tooltip_says_what_it_does(self):
         tip = panel_module.RESTORE_TOOLTIP.lower()
@@ -1001,9 +1068,9 @@ else:  # pragma: no cover - the class is skipped without GTK anyway
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class RestorePreviewWindowTests(_SidecarWindowCase):
-    """The same row in the Preview window: live preview, scan limitation."""
+    """The same row in the Preview window: live preview, and the scan applies it."""
 
-    def test_restore_reaches_the_live_preview_not_the_exposure(self):
+    def test_restore_reaches_the_live_preview_and_the_exposure(self):
         window = self.make_window()
         panel = window._adjust_panel
         panel._auto_runner._start_worker = _run_inline
@@ -1014,13 +1081,20 @@ class RestorePreviewWindowTests(_SidecarWindowCase):
         with mock.patch.object(window, "_request_live_preview") as live:
             panel.restore_button.emit("clicked")
         self.assertTrue(live.called)
-        present = [op["op"] for op in panel.get_recipe().ops]
-        self.assertIn("curves", present)
-        self.assertIn("saturation", present)
+        shown = {op["op"]: op for op in panel.get_recipe().ops}
+        self.assertIn("curves", shown)
+        self.assertIn("saturation", shown)
         exposure = window._canvas.exposures[0]
-        # The exposure dict holds the legacy six only (documented limit).
+        # The six legacy keys stay as they were; the restoration travels
+        # in the exposure's extra ops, so a scan applies what the live
+        # preview shows (issue #158).
         for key in ("curves", "color_balance", "saturation"):
             self.assertNotIn(key, exposure)
+        scanned = {
+            op["op"]: op for op in recipe_module.exposure_full_recipe(exposure).ops
+        }
+        for op_id in ("curves", "saturation"):
+            self.assertEqual(scanned[op_id], shown[op_id])
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

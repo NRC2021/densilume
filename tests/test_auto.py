@@ -1,4 +1,4 @@
-"""Issue #79 (PAR-12): automatic tone and colour-cast removal (Auto tone).
+"""Issue #79: automatic tone and colour-cast removal (Auto tone).
 
 Headless and scanner-free, except the display-canary GUI class:
 
@@ -9,7 +9,9 @@ Headless and scanner-free, except the display-canary GUI class:
 - ``ClipTests`` — the clip % is honoured within ±0.05 %: the fraction
   of pixels rendered at 0 and at 255 in each channel (acceptance
   criterion 2), plus hand-computed ``clip_points`` fixtures;
-- ``GammaTests`` — the midtone gamma estimate and its clamps;
+- ``GammaTests`` — the midtone gamma estimate, the 28-level limit on
+  how far it moves the average (River's option B, 2026-12-23) and the
+  gamma clamp;
 - ``LevelsShapeTests`` / ``PresetTests`` — the result is ordinary,
   valid op params: master-only levels when the channels agree, per-
   channel overrides where they differ, and the presets table;
@@ -327,12 +329,81 @@ class GammaTests(unittest.TestCase):
         ) / 3
         self.assertAlmostEqual(mean, auto.MID_GREY, delta=1.0)
 
+    @staticmethod
+    def _key_and_mean(image, mids):
+        """Mean output over R, G, B after the stretch alone, and after ``mids``."""
+        hist = auto.channel_histograms(image)
+        points = [auto.clip_points(h) for h in hist]
+        key = sum(auto._mean_output(h, b, w, 1.0) for h, (b, w) in zip(hist, points)) / 3
+        mean = sum(
+            auto._mean_output(h, b, w, mid) for h, (b, w), mid in zip(hist, points, mids)
+        ) / 3
+        return key, mean
+
+    @staticmethod
+    def _mids(levels_params):
+        """The R, G, B mid gammas a levels result renders with."""
+        master = levels_params["mid"]
+        return [levels_params[k][1] if k in levels_params else master for k in "rgb"]
+
     def test_shared_gamma_is_clamped(self):
-        # A very dark picture would need a huge gamma; the shared
-        # estimate stops at GAMMA_LIMITS[1].
-        dark = with_cast(neutral_scene(), [lambda v: 255 * (v / 255) ** 4] * 3)
-        result = auto.auto_tone(dark, cast="white_patch")
+        # A picture that is mostly pure black: even the MAX_SHIFT move
+        # toward mid-grey would need a gamma far above 2, so the shared
+        # estimate stops at GAMMA_LIMITS[1] and the average moves less
+        # than MAX_SHIFT.
+        image = Image.new("L", (100, 100), 0)
+        pixels = image.load()
+        for y in range(10):
+            for x in range(100):
+                pixels[x, y] = int(x * 2.55)
+        result = auto.auto_tone(image, cast="white_patch")
         self.assertEqual(result["levels"]["mid"], auto.GAMMA_LIMITS[1])
+        key, mean = self._key_and_mean(image, self._mids(result["levels"]))
+        self.assertLess(mean - key, auto.MAX_SHIFT)
+
+    def test_the_average_moves_at_most_max_shift_levels(self):
+        # River's decision on PR #306 (2026-12-23, option B): Auto moves
+        # the average toward mid-grey by at most MAX_SHIFT (28) levels.
+        # A dark frame is lifted 28 levels and stays dark; a bright one
+        # comes down 28 and stays bright; a normal frame reaches 128.
+        shift = 28.0
+        scenes = {
+            "dark": (4.0, +1),
+            "bright": (0.25, -1),
+            "normal_dark": (1.2, 0),
+            "normal_light": (0.7, 0),
+        }
+        for name, (exponent, direction) in scenes.items():
+            image = with_cast(
+                neutral_scene(), [lambda v, e=exponent: 255 * (v / 255) ** e] * 3
+            )
+            for cast in auto.CAST_METHODS:
+                with self.subTest(scene=name, cast=cast):
+                    levels_params = auto.auto_tone(image, cast=cast)["levels"]
+                    key, mean = self._key_and_mean(image, self._mids(levels_params))
+                    if direction:
+                        # The scene's key is more than 28 levels from 128 …
+                        self.assertGreater(abs(auto.MID_GREY - key), shift + 5)
+                        # … so the average moves exactly 28 levels (gammas
+                        # are rounded to two places) and no further.
+                        self.assertAlmostEqual(
+                            mean, key + direction * shift, delta=1.0
+                        )
+                        # The shift limit binds, not the gamma clamp.
+                        self.assertTrue(
+                            auto.GAMMA_LIMITS[0] < levels_params["mid"] < auto.GAMMA_LIMITS[1]
+                        )
+                    else:
+                        self.assertLess(abs(auto.MID_GREY - key), shift)
+                        self.assertAlmostEqual(mean, auto.MID_GREY, delta=1.0)
+                    hist = auto.channel_histograms(image)
+                    points = [auto.clip_points(h) for h in hist]
+                    self.assertAlmostEqual(
+                        auto.midtone_target(hist, points),
+                        key + max(-shift, min(shift, auto.MID_GREY - key)),
+                        places=9,
+                    )
+        self.assertEqual(auto.MAX_SHIFT, shift)
 
     def test_nothing_to_move_gives_gamma_one(self):
         hist = [0] * 256
@@ -495,6 +566,19 @@ class MeasurementTests(unittest.TestCase):
             render(source, recipe)[0].tobytes(),
         )
 
+    def test_with_negative_conversion_on_it_measures_the_positive(self):
+        # Negative conversion (#88) runs before levels, so Auto measures
+        # the converted positive, never the raw negative (merge check
+        # with #155; the raw-negative case is #177's).
+        source = with_cast(neutral_scene(), CASTS["mixed"]).convert("RGB")
+        params = ops.REGISTRY["invert"].default_params("negative-color")
+        params["base_rgb"] = [250.0, 200.0, 150.0]
+        recipe = Recipe(ops=[{"op": "invert", "v": 1, **params}, self.WB])
+        positive = render(source, recipe)[0]
+        self.assertNotEqual(positive.tobytes(), source.tobytes())
+        self.assertEqual(auto.measurement_image(source, recipe).tobytes(), positive.tobytes())
+        self.assertEqual(auto.auto_tone_for_recipe(source, recipe), auto.auto_tone(positive))
+
     def test_max_edge_measures_a_reduced_copy(self):
         source = neutral_scene()
         measured = auto.measurement_image(source, Recipe(), max_edge=128)
@@ -555,6 +639,8 @@ class ContractTests(unittest.TestCase):
             auto.solve_gamma([[1] * 256], [])
         with self.assertRaises(ValueError):
             auto.solve_gamma([[1] * 256], [(0, 255)], target=300)
+        with self.assertRaises(ValueError):
+            auto.midtone_target([[1] * 256], [])
 
     def test_in_memory_image_is_untouched(self):
         source = with_cast(neutral_scene(), CASTS["mixed"])
@@ -636,6 +722,31 @@ class AutoToneUITests(unittest.TestCase):
         self.panel.set_source_image(None)
         self.assertFalse(button.get_sensitive())
         self.assertEqual(self.changes, [])
+
+    def test_the_rows_sit_below_negative_conversion_with_an_auto_tone_button(self):
+        # River's decision on PR #306 (2026-12-23): the button reads
+        # "Auto tone" (the panel holds two other Auto buttons), and the
+        # rows sit right below Negative conversion, whose output they
+        # measure, and right above the Levels card they write.
+        self.assertEqual(self.panel.auto_button.get_label(), "Auto tone")
+        self.assertEqual(panel_module.AUTO_BUTTON_LABEL, "Auto tone")
+        listbox = self.panel.auto_row.get_parent()
+        rows = []
+        child = listbox.get_first_child()
+        while child is not None:
+            rows.append(child)
+            child = child.get_next_sibling()
+        # (Only list rows are in this list; non-row widgets such as the
+        # Levels histogram card live in the group's box, not here.)
+        invert_rows = [row for row in rows if row in self.panel.tools["invert"].rows]
+        start = rows.index(self.panel.auto_row)
+        self.assertTrue(invert_rows)
+        self.assertEqual(rows[:start], invert_rows)  # Negative conversion first
+        self.assertEqual(
+            rows[start : start + 3],
+            [self.panel.auto_row, self.panel.auto_style_row, self.panel.auto_cast_row],
+        )
+        self.assertIn(rows[start + 3], self.panel.tools["levels"].rows)
 
     def test_click_fills_levels_and_curves_with_one_change(self):
         self.panel.set_source_image(self.source)
@@ -789,6 +900,135 @@ class AutoToneUITests(unittest.TestCase):
         jobs[0]()  # the worker finally finishes
         self.assertEqual(changes, [])
         self.assertEqual(panel.get_recipe().ops, [])
+
+    def test_a_recipe_shown_while_measuring_drops_the_run(self):
+        # Undo/Redo, Paste and presets reach the panel through set_recipe
+        # (the Edit pane and the Preview window both); a run measured for
+        # the settings it replaced must not land on top (PR #306 pre-review).
+        jobs = []
+        panel = self.make_panel(jobs=jobs)
+        changes = []
+        panel.connect("changed", lambda _p: changes.append(1))
+        panel.set_source_image(self.source)
+        self.assertTrue(panel.apply_auto_tone())
+        shown = Recipe(
+            ops=[{"op": "levels", "v": 1, "black": 30, "mid": 1.4, "white": 220}]
+        )
+        panel.set_recipe(shown)
+        self.assertEqual(
+            panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+        self.assertTrue(panel.auto_button.get_sensitive())
+        jobs[0]()  # the worker finally finishes
+        self.assertEqual(changes, [])
+        self.assertEqual(panel.get_recipe().to_dict(), shown.to_dict())
+        self.assertEqual(
+            panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class AutoToneEditPaneTests(unittest.TestCase):
+    """The Edit pane's Undo and Paste/presets while Auto tone measures.
+
+    PR #306 pre-review: they reach the panel through ``set_recipe``,
+    which used to leave the run going, so the levels measured for the
+    old settings were written onto the new ones afterwards.
+    """
+
+    WB = {"op": "neutral", "v": 1, "gains": [1.6, 1.0, 0.7]}
+
+    @classmethod
+    def setUpClass(cls):
+        AutoToneUITests.setUpClass()
+
+    def setUp(self):
+        from studio.ui.edit_page import EditPage, _dpi_pair
+
+        tmp = Path(tempfile.mkdtemp(prefix="auto_tone_edit_", dir=_SCRATCH_BASE))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.src = tmp / "a.tiff"
+        with_cast(neutral_scene(), CASTS["mixed"]).save(self.src)
+        before = self.src.read_bytes()
+        self.addCleanup(lambda: self.assertEqual(self.src.read_bytes(), before))
+        patch = mock.patch(
+            "studio.render.render_proxy", side_effect=lambda image, recipe: image
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.page = EditPage(presets_dir=tmp / "presets")
+        self.page.open_files([str(self.src)])
+        with Image.open(self.src) as handle:
+            self.base = handle.convert("RGB")
+            dpi = _dpi_pair(handle.info)
+        self.page._on_load_done(
+            self.page._load_generation, str(self.src), self.base, dpi, None, False
+        )
+        # The worker is queued here, so the test acts while it measures;
+        # its result is delivered at once when the job runs.
+        self.jobs = []
+        runner = self.page._panel._auto_runner
+        runner._start_worker = self.jobs.append
+        runner._post = _post_inline
+
+    def panel_ops(self):
+        return {op["op"]: op for op in self.page._panel.get_recipe().ops}
+
+    def test_undo_while_measuring_writes_no_stale_levels_and_keeps_redo(self):
+        page = self.page
+        doc = page._current_doc()
+        page.commit_recipe(Recipe(ops=[self.WB]))  # history: [empty, WB]
+        self.assertTrue(page._panel.apply_auto_tone())  # measures WITH the WB
+        self.assertEqual(len(self.jobs), 1)
+        self.assertTrue(page.undo())  # Ctrl+Z while it measures
+        self.assertEqual(
+            page._panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+        self.jobs.pop(0)()  # the worker finishes
+        page._flush_pending_edit()  # where the debounce timer would fire
+        self.assertEqual(self.panel_ops(), {})
+        self.assertEqual(doc["recipe"].ops, [])
+        self.assertTrue(doc["history"].can_redo)
+        self.assertEqual(
+            page._panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+        self.assertTrue(page.redo())
+        self.assertEqual(self.panel_ops(), {"neutral": self.WB})
+
+    def test_a_preset_or_paste_while_measuring_keeps_its_own_levels(self):
+        page = self.page
+        self.assertTrue(page._panel.apply_auto_tone())
+        levels_op = {"op": "levels", "v": 1, "black": 30, "mid": 1.4, "white": 220}
+        page.commit_recipe(Recipe(ops=[self.WB, levels_op]))
+        self.jobs.pop(0)()
+        page._flush_pending_edit()
+        shown = self.panel_ops()["levels"]
+        self.assertEqual((shown["black"], shown["mid"], shown["white"]), (30, 1.4, 220))
+        self.assertEqual(
+            page._current_doc()["recipe"].to_dict(),
+            Recipe(ops=[self.WB, levels_op]).to_dict(),
+        )
+
+    def test_a_run_nothing_interrupts_still_lands_as_one_undo_step(self):
+        page = self.page
+        doc = page._current_doc()
+        page.commit_recipe(Recipe(ops=[self.WB]))
+        self.assertTrue(page._panel.apply_auto_tone())
+        self.jobs.pop(0)()
+        page._flush_pending_edit()
+        expected = auto.auto_tone_for_recipe(self.base, Recipe(ops=[self.WB]))
+        shown = {
+            key: value
+            for key, value in self.panel_ops()["levels"].items()
+            if key not in ("op", "v")
+        }
+        self.assertEqual(shown, expected["levels"])
+        self.assertEqual(
+            page._panel.auto_row.get_subtitle(), panel_module.AUTO_ROW_SUBTITLE
+        )
+        self.assertTrue(page.undo())
+        self.assertEqual(self.panel_ops(), {"neutral": self.WB})
+        self.assertTrue(doc["history"].can_redo)
 
 
 class AutoToneRunnerTests(unittest.TestCase):

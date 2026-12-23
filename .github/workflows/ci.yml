@@ -20,9 +20,22 @@ jobs:
 
       - name: Install GTK4/libadwaita GObject introspection and Pillow
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq \
-            python3-pil python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb
+          # Issue #248. The runner image preinstalls the Microsoft package
+          # repository, which intermittently answers 403 / "is no longer
+          # signed" and fails `apt-get update` (a retry alone can lose three
+          # times in a row). Nothing here needs it, so drop its source files.
+          sudo find /etc/apt/sources.list.d -iname '*microsoft*' -delete
+          # Genuine mirror blips: up to three attempts, ten seconds apart; the
+          # step still fails if all of them do.
+          for attempt in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq \
+                python3-pil python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb; then
+              exit 0
+            fi
+            echo "apt attempt $attempt failed"
+            [ "$attempt" -lt 3 ] && sleep 10
+          done
+          exit 1
 
       - name: Verify imports
         run: |

@@ -12,7 +12,8 @@ Issue #106 — multi-sampling (``average_passes``) — is covered the
 same way: the σ-drop acceptance test (noise falls by about √N,
 ±15%) runs on synthetic noisy passes through the PIL fallback so it
 works headless without installed tools; the numpy/median paths run
-under the venv skip.
+under the venv skip. Issue #209 pins the PIL mean to the venv's
+rounding: summed at full precision, rounded once, half to even.
 
 Alignment semantics (documented in studio/hdr.py): dx/dy are the
 CONTENT displacement of the moving image relative to the reference —
@@ -555,6 +556,79 @@ class AveragePilFallbackTests(HdrTestCase):
             med.load()
             avg.load()
             self.assertEqual(med.tobytes(), avg.tobytes())
+
+    def test_four_identical_passes_return_the_input_exactly(self):
+        """Issue #209: averaging 4 identical passes is the input, byte for byte."""
+        base = build_texture()
+        passes = [
+            save_tiff(base, self.tmp / f"same{i}.tiff") for i in range(4)
+        ]
+        out = self.tmp / "same_merged.tiff"
+        with forced_pil():
+            result = hdr.average_passes(passes, str(out), mode="mean")
+        self.assertTrue(result["success"], result)
+        with Image.open(out) as merged:
+            merged.load()
+            self.assertEqual(merged.mode, "RGB")
+            self.assertEqual(merged.tobytes(), base.tobytes())
+
+    def test_mean_is_rounded_once_like_the_venv(self):
+        """Issue #209: the PIL mean is not darkened by per-step truncation.
+
+        The fallback must sum the passes at full precision and round
+        once, half to even, which is the venv path's
+        ``np.rint(stack.mean(axis=0))``. The old running
+        ``Image.blend`` truncated at every step, so the result came out
+        about 0.25 levels dark at 2 passes and 0.8 at 4. Alignment
+        recovers zero shift here, so the expected mean is computed
+        straight from the pass files.
+        """
+        for count in (2, 3, 4):
+            with self.subTest(passes=count):
+                _base, passes = self.noisy_passes(count, f"round{count}_")
+                out = self.tmp / f"round{count}_merged.tiff"
+                with forced_pil():
+                    result = hdr.average_passes(passes, str(out), mode="mean")
+                self.assertTrue(result["success"], result)
+                for record in result["report"]["alignments"]:
+                    self.assertEqual((record["dx"], record["dy"]), (0.0, 0.0))
+
+                pass_bytes = []
+                for path in passes:
+                    with Image.open(path) as image:
+                        pass_bytes.append(image.convert("RGB").tobytes())
+                expected = bytes(
+                    round(sum(values) / count) for values in zip(*pass_bytes)
+                )
+                with Image.open(out) as merged:
+                    merged.load()
+                    actual = merged.tobytes()
+                mismatched = sum(a != e for a, e in zip(actual, expected))
+                self.assertEqual(
+                    mismatched, 0,
+                    f"N={count}: {mismatched} samples differ from the "
+                    "once-rounded mean",
+                )
+
+    def test_mean_ties_round_half_to_even(self):
+        """Issue #209: exact .5 means round to even, as ``np.rint`` does."""
+        def solid(value):
+            return Image.new("RGB", (4, 3), value)
+
+        cases = [
+            # (pass values per channel, expected mean); the old running
+            # blend gave (10, 11, 0), (10, 10, 10) and (0, 254, 7).
+            ([(10, 11, 0), (11, 12, 1)], (10, 12, 0)),
+            ([(10, 10, 10)] + [(11, 11, 11)] * 3, (11, 11, 11)),
+            ([(0, 255, 7), (1, 255, 8), (1, 254, 8), (0, 254, 8)], (0, 254, 8)),
+        ]
+        for values, expected in cases:
+            with self.subTest(values=values):
+                merged = hdr._mean_of_passes([solid(v) for v in values])
+                self.assertEqual(merged.mode, "RGB")
+                self.assertEqual(
+                    merged.getextrema(), tuple((e, e) for e in expected)
+                )
 
     def test_median_of_more_than_two_needs_the_venv(self):
         """Without the venv, median N>2 is an honest failure result."""

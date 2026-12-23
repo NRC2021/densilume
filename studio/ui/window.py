@@ -6,6 +6,7 @@ Compare is wired to accept results; other pages are placeholders.
 """
 
 import inspect
+import traceback
 from pathlib import Path
 
 import gi
@@ -13,9 +14,10 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, Gio
+from gi.repository import Adw, Gio, GLib, Gtk
 
-from .scan_page import ScanPage
+from .loading_overlay import LoadingOverlay
+from .scan_page import ScanPage, create_output_depth_probe, create_scanner_probe
 from .convert_page import ConvertPage
 from .export_page import ExportPage
 from .calibration_page import CalibrationPage
@@ -23,7 +25,7 @@ from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
 from .edit_page import EditPage
-from .. import jobs
+from .. import denoise, jobs, startup
 from ..settings import Settings
 
 
@@ -108,11 +110,16 @@ class StudioWindow(Adw.ApplicationWindow):
         self._pages = {}
         self._last_scan_path = None
         self._last_convert_results = None
+        #: The file the last conversion read: Export's original (#206).
+        self._last_convert_input = None
         #: One shared queue of scan jobs (issue #103): the Preview
         #: window's "Add to Scan Jobs" lands here and the Queue pane
         #: runs it through ``studio.jobs.run_jobs``.
         self.scan_jobs = jobs.JobQueue()
+        self._is_destroyed = False
+        self.connect("destroy", self._on_destroy)
         self._build_ui()
+        self._start_startup_checks()
 
     def _build_ui(self):
         """Construct the window layout."""
@@ -129,7 +136,16 @@ class StudioWindow(Adw.ApplicationWindow):
         root.append(header)
 
         body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        root.append(body)
+        body.set_vexpand(True)
+        self._body = body
+
+        # The loading overlay (issue #176) is stacked over the sidebar
+        # and panes while the startup checks run. The header bar stays
+        # outside it, so the window can always be closed.
+        self._content_overlay = Gtk.Overlay()
+        self._content_overlay.set_child(body)
+        self._content_overlay.set_vexpand(True)
+        root.append(self._content_overlay)
 
         sidebar = self._build_sidebar()
         body.append(sidebar)
@@ -152,6 +168,136 @@ class StudioWindow(Adw.ApplicationWindow):
         # presence (tests build the window without one).
         self._install_shortcut_actions()
         self._install_accels()
+
+    # --- Startup checks and the loading overlay (issue #176) ---
+
+    def _start_startup_checks(self):
+        """Show the loading overlay and start the startup checks.
+
+        The scanner, converter and 48/64-bit output probes each run on
+        their own worker thread (``studio.startup.StartupChecks``), so
+        the main loop stays free and the desktop never sees a hung
+        window. Until every check has reported, the overlay darkens the
+        panes, the panes are insensitive and the shortcut actions are
+        disabled.
+        """
+        self._loading_overlay = LoadingOverlay(startup.OVERLAY_HEADING)
+        self._content_overlay.add_overlay(self._loading_overlay)
+        self._body.set_sensitive(False)
+        self._set_shortcut_actions_enabled(False)
+
+        self._startup_checks = startup.StartupChecks(
+            self._build_startup_checks(),
+            report=self._post_startup_event,
+            deadline_seconds=startup.CHECK_DEADLINE_SECONDS,
+        )
+        self._pending_startup_check_ids = set(self._startup_checks.get_check_ids())
+        self._startup_checks.start()
+
+    def _build_startup_checks(self):
+        """The four startup checks, with their probes bound on the UI thread."""
+        adapters = self._pages["convert"].get_adapters() + self._pages["queue"].get_adapters()
+
+        def probe_converters():
+            return startup.check_converter_availability(adapters)
+
+        return [
+            startup.StartupCheck(
+                check_id=startup.CHECK_SCANNER,
+                label="Scanner",
+                started_text=startup.SCANNER_STARTED_TEXT,
+                probe=create_scanner_probe(),
+                describe=startup.describe_scanner_result,
+            ),
+            startup.StartupCheck(
+                check_id=startup.CHECK_CONVERTERS,
+                label="Converter",
+                started_text=startup.CONVERTERS_STARTED_TEXT,
+                probe=probe_converters,
+                describe=startup.describe_converter_result,
+            ),
+            startup.StartupCheck(
+                check_id=startup.CHECK_OUTPUT_DEPTHS,
+                label="48/64-bit output",
+                started_text=startup.OUTPUT_DEPTHS_STARTED_TEXT,
+                probe=create_output_depth_probe(),
+                describe=startup.describe_output_depth_result,
+            ),
+            startup.StartupCheck(
+                check_id=startup.CHECK_NOISE_REDUCTION,
+                label="Noise reduction",
+                started_text=startup.NOISE_REDUCTION_STARTED_TEXT,
+                probe=denoise.check,
+                describe=startup.describe_noise_reduction_result,
+            ),
+        ]
+
+    def _post_startup_event(self, event):
+        """Startup report callback: called from worker threads, so hop to the UI thread."""
+        GLib.idle_add(self._on_startup_event, event)
+
+    def _on_startup_event(self, event):
+        """Show one startup event on the overlay and apply its result."""
+        if self._is_destroyed or not self.is_starting_up():
+            return GLib.SOURCE_REMOVE
+        self._loading_overlay.add_message(event.kind, event.text)
+        if event.kind == startup.EVENT_STARTED:
+            return GLib.SOURCE_REMOVE
+        try:
+            self._apply_startup_result(event)
+        except Exception as error:
+            traceback.print_exc()
+            self._loading_overlay.add_message(
+                startup.EVENT_FAILED,
+                f"Could not show the {event.check_id} result: {error}",
+            )
+        self._pending_startup_check_ids.discard(event.check_id)
+        if not self._pending_startup_check_ids:
+            self._finish_startup()
+        return GLib.SOURCE_REMOVE
+
+    def _apply_startup_result(self, event):
+        """Hand one check's final result to the panes that need it."""
+        finished = event.kind == startup.EVENT_FINISHED
+        if event.check_id == startup.CHECK_SCANNER:
+            if finished:
+                self._pages["scan"].apply_scanner_result(event.result)
+            else:
+                self._pages["scan"].apply_scanner_check_failure(event.text)
+        elif event.check_id == startup.CHECK_CONVERTERS:
+            # A failed check leaves no answer: every converter shows
+            # as unavailable rather than guessing.
+            availability = event.result if finished else {}
+            self._pages["convert"].apply_adapter_availability(availability)
+            self._pages["queue"].apply_adapter_availability(availability)
+        elif event.check_id == startup.CHECK_OUTPUT_DEPTHS:
+            if finished:
+                self._pages["scan"].apply_output_depths(event.result)
+
+    def _finish_startup(self):
+        """Remove the overlay and give the panes and shortcuts back."""
+        self._content_overlay.remove_overlay(self._loading_overlay)
+        self._body.set_sensitive(True)
+        self._set_shortcut_actions_enabled(True)
+
+    def is_starting_up(self):
+        """True while the loading overlay is shown."""
+        return self._loading_overlay.get_parent() is not None
+
+    def get_loading_overlay(self):
+        """The loading overlay widget (shown only while starting up)."""
+        return self._loading_overlay
+
+    def _set_shortcut_actions_enabled(self, enabled):
+        """Enable or disable every window-scoped shortcut action."""
+        for name in self.list_actions():
+            action = self.lookup_action(name)
+            if isinstance(action, Gio.SimpleAction):
+                action.set_enabled(enabled)
+
+    def _on_destroy(self, window):
+        """Drop late startup events once the window is gone."""
+        self._is_destroyed = True
 
     def _build_header(self) -> Adw.HeaderBar:
         """Build the header bar with menu."""
@@ -430,21 +576,29 @@ class StudioWindow(Adw.ApplicationWindow):
         self.scan_jobs.add(job)
         self._show_toast(f'Added "{job.name}" to Scan Jobs')
 
-    def on_convert_complete(self, results):
-        """Called by ConvertPage — feeds the Compare and Export pages."""
+    def on_convert_complete(self, results, input_path=None):
+        """Called by ConvertPage — feeds the Compare and Export pages.
+
+        ``input_path`` is the file the conversion read. Export archives
+        it as the original beside the chosen positive, never the last
+        file scanned or opened, which may be a different frame
+        (issue #206).
+        """
         self._last_convert_results = results
+        self._last_convert_input = input_path
         compare_page = self._pages.get("compare")
         if compare_page and hasattr(compare_page, "set_results"):
-            compare_page.set_results(results)
-            # Register the selection callback so Export gets updated
+            # Register the selection callback BEFORE set_results, so the
+            # output Compare auto-selects reaches Export too (#206).
             compare_page.selection_callback = self.on_compare_selection_changed
+            compare_page.set_results(results)
 
     def on_compare_selection_changed(self, selected_path):
         """Called by ComparePage when the user picks an output — feeds Export."""
         export_page = self._pages.get("export")
         if export_page and isinstance(export_page, ExportPage):
             export_page.set_export_data(
-                original_path=self._last_scan_path,
+                original_path=self._last_convert_input,
                 selected_output=selected_path,
                 adapter_results=self._last_convert_results,
             )
@@ -512,6 +666,7 @@ class StudioWindow(Adw.ApplicationWindow):
 
     def _show_toast(self, title):
         """Raise a brief, non-intrusive notification over the content."""
-        toast = Adw.Toast(title=title)
+        # Plain text, never markup: toasts name files and errors (#219).
+        toast = Adw.Toast(title=title, use_markup=False)
         toast.set_timeout(5)
         self._toast_overlay.add_toast(toast)

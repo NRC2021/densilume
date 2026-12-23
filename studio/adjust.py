@@ -40,6 +40,13 @@ _WORK_MODES = ("L", "RGB")
 #: Median background kernel for defect detection (top-hat scale).
 _DEFECT_BACKGROUND_SIZE = 9
 
+#: Rows per median-filter strip (issue #298). Pillow holds Python's
+#: global lock for the whole of one ``MedianFilter`` call, so a single
+#: call on a full-size scan froze the window for seconds even from a
+#: worker thread. With 64-row strips the longest freeze measured on a
+#: 3600×5400 scan was 0.15 s (#337 review). See :func:`_median_filter`.
+_MEDIAN_STRIP_ROWS = 64
+
 #: Contract cap on returned defect boxes.
 _MAX_DEFECT_BOXES = 500
 
@@ -53,9 +60,10 @@ _HEAL_RING = 2
 _DEFECT_MIN_THRESHOLD = 20
 
 #: Sensitivity maps to the contrast threshold as
-#: ``20 + 235 * ((100 - sens) / 100) ** _DEFECT_CURVE_EXP`` — t(0)=255
-#: (off), t(25)=94, t(50)=35, t(75)=21, t(100)=20 (issue #68
-#: recalibration of the curve for real film).
+#: ``20 + 235 * ((100 - sens) / 100) ** _DEFECT_CURVE_EXP`` — t(0)=255,
+#: t(25)=94, t(50)=35, t(75)=21, t(100)=20 (issue #68 recalibration of
+#: the curve for real film). Sensitivity 0 never reaches the threshold:
+#: it is off (issue #209).
 _DEFECT_CURVE_EXP = 4
 
 #: Real dust is sparse. When the thresholded mask covers more of the
@@ -90,11 +98,15 @@ _LEVELS_MID_MAX = 10.0
 def _number(value, name, lo, hi):
     """Validate a numeric parameter in [lo, hi]; return it as float.
 
-    Bools are not numbers here; non-finite values are rejected.
+    Bools are not numbers here; non-finite values are rejected, and so
+    is an int too large for a float (a damaged recipe, issue #200).
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a number, got {value!r}")
-    result = float(value)
+    try:
+        result = float(value)
+    except OverflowError:
+        raise ValueError(f"{name} must be between {lo} and {hi}, got {value!r}") from None
     if not math.isfinite(result) or result < lo or result > hi:
         raise ValueError(f"{name} must be between {lo} and {hi}, got {value!r}")
     return result
@@ -334,15 +346,45 @@ def reduce_grain(image, strength=3) -> Image:
     The kernel size is ``strength`` forced odd (PIL requires odd
     kernels) with a floor of 3 — PIL's rank filter aborts on kernel
     size 1, and strength 1..3 all mean "lightest". ``strength`` 0
-    returns a plain untouched copy. Raises ValueError on invalid
-    parameters.
+    returns an untouched copy in the same work mode as every other
+    strength ("L" and "RGB" keep their mode, anything else converts to
+    "RGB"; issue #209). Raises ValueError on invalid parameters.
     """
     strength_i = _integer(strength, "strength", 0, 7)
     if strength_i == 0:
-        return image.copy()
+        return _work_copy(image)
     kernel = max(3, strength_i | 1)
     work = _work_copy(image)
-    return work.filter(ImageFilter.MedianFilter(size=kernel))
+    return _median_filter(work, kernel)
+
+
+def _median_filter(image, size):
+    """``image.filter(ImageFilter.MedianFilter(size))`` run in row strips.
+
+    Returns a NEW image with the same bytes, mode and ``info`` as one
+    whole-image call. Pillow holds Python's global lock for all of one
+    median-filter call, so on a full-size scan one call kept the window
+    from responding for seconds, even from a worker thread (issue #298).
+    Here each strip of :data:`_MEDIAN_STRIP_ROWS` rows is filtered with
+    the ``size // 2`` rows above and below it, and only its own rows
+    are kept. Every kept pixel sees the same neighbours as in a
+    whole-image call, because at the top and bottom of the image
+    Pillow repeats the edge row in both cases, so the bytes match.
+    """
+    width, height = image.size
+    if height <= _MEDIAN_STRIP_ROWS:
+        return image.filter(ImageFilter.MedianFilter(size=size))
+    margin = size // 2
+    out = Image.new(image.mode, image.size)
+    out.info = image.info.copy()  # as Image.filter keeps it
+    for top in range(0, height, _MEDIAN_STRIP_ROWS):
+        bottom = min(top + _MEDIAN_STRIP_ROWS, height)
+        above = min(margin, top)
+        below = min(margin, height - bottom)
+        strip = image.crop((0, top - above, width, bottom + below))
+        filtered = strip.filter(ImageFilter.MedianFilter(size=size))
+        out.paste(filtered.crop((0, above, width, above + bottom - top)), (0, top))
+    return out
 
 
 def _detect_defects_mask(image, sensitivity):
@@ -353,14 +395,20 @@ def _detect_defects_mask(image, sensitivity):
     pixels :func:`smart_heal` may repaint. Everything else in the
     image stays untouched (issue #68: repairs are pixel-scoped, never
     flat blocks).
+
+    Sensitivity 0 is off and returns ``([], None)`` before any work
+    (issue #209): its threshold of 255 alone would still catch a
+    pure-white speck on pure black.
     """
     sens = _number(sensitivity, "sensitivity", 0.0, 100.0)
+    if sens == 0.0:
+        return [], None
     gray = image if image.mode == "L" else image.convert("L")
     w, h = gray.size
     if w == 0 or h == 0:
         return [], None
     kernel = max(3, min(_DEFECT_BACKGROUND_SIZE, min(w, h)) | 1)
-    background = gray.filter(ImageFilter.MedianFilter(size=kernel))
+    background = _median_filter(gray, kernel)
     diff = ImageChops.difference(gray, background)
     threshold = min(
         255,
@@ -587,6 +635,66 @@ def white_balance_gains(sample_rgb) -> tuple:
         raise ValueError("sample_rgb must not be all zeros")
     luma = 0.299 * r + 0.587 * g + 0.114 * b
     return (luma / max(r, 1.0), luma / max(g, 1.0), luma / max(b, 1.0))
+
+
+#: The most neutral points :func:`neutral_point_gains` accepts (issue #80).
+MAX_NEUTRAL_POINTS = 4
+
+
+def neutral_point_gains(samples) -> tuple:
+    """(r, g, b) gains neutralising 1..4 sampled colours at once (issue #80).
+
+    Each sample ``s_i`` has the target :func:`white_balance_gains` uses
+    for one point: its own Rec.601 luma ``t_i``. Per channel ``c`` the
+    gain minimises the squared error ``sum_i (gain_c * s'_ic - t_i)^2``
+    with ``s'_ic = max(s_ic, 1)`` (the same floor ``white_balance_gains``
+    divides by). Setting the derivative to zero gives
+
+        gain_c = sum_i s'_ic * t_i / sum_i s'_ic ** 2
+               = sum_i w_ic * (t_i / s'_ic) / sum_i w_ic,   w_ic = s'_ic ** 2
+
+    i.e. a weighted mean of the one-point gains ``t_i / s'_ic``. With one
+    sample the weights cancel and the gain IS ``t / max(s_c, 1)`` —
+    exactly :func:`white_balance_gains`. That branch is taken literally
+    (the function returns ``white_balance_gains(sample)``) so the
+    one-point result is bit-identical, not merely equal up to rounding.
+    Because each one-point gain lies in 0..255 (``t <= 255``,
+    ``s' >= 1``), so does their weighted mean: the result always fits
+    the ``neutral`` op's 0..255 bounds. When every sample carries the
+    same per-channel cast (``s_ic = k_c * v_i``) all one-point gains
+    agree and every sample renders exactly neutral.
+
+    Raises ValueError on a non-sequence, a count outside 1..4, or any
+    sample :func:`white_balance_gains` itself would reject (wrong
+    length, non-numeric, negative, non-finite or all-zero).
+    """
+    try:
+        items = list(samples)
+    except TypeError:
+        raise ValueError(
+            f"samples must be a sequence of RGB samples, got {samples!r}"
+        ) from None
+    if not 1 <= len(items) <= MAX_NEUTRAL_POINTS:
+        raise ValueError(
+            f"samples must hold 1..{MAX_NEUTRAL_POINTS} RGB samples, got {len(items)}"
+        )
+    for item in items:
+        white_balance_gains(item)  # the same validation, per sample
+    items = [tuple(item) for item in items]
+    if len(items) == 1:
+        return white_balance_gains(items[0])
+    gains = []
+    for channel in range(3):
+        numerator = 0.0
+        denominator = 0.0
+        for item in items:
+            r, g, b = (float(value) for value in item)
+            luma = 0.299 * r + 0.587 * g + 0.114 * b
+            floored = max(float(item[channel]), 1.0)
+            numerator += floored * luma
+            denominator += floored * floored
+        gains.append(min(255.0, max(0.0, numerator / denominator)))
+    return tuple(gains)
 
 
 def apply_white_balance(image, gains) -> Image:

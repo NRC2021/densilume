@@ -213,27 +213,121 @@ def get_profile(choice: str, custom_path: Optional[str] = None) -> dict:
     }
 
 
+#: TIFF compressions PIL can rewrite without changing a pixel (issue #205).
+_LOSSLESS_TIFF_COMPRESSIONS = (
+    "raw", "tiff_lzw", "tiff_adobe_deflate", "tiff_deflate", "packbits",
+)
+
+#: Descriptive TIFF tags carried into the rewritten file (issue #205).
+#: PIL's uncompressed TIFF writer keeps only resolution, IPTC, Photoshop
+#: and XMP from the source, so these were dropped on a re-save.
+_KEPT_TIFF_TAGS = (
+    269,    # DocumentName
+    270,    # ImageDescription
+    271,    # Make
+    272,    # Model
+    274,    # Orientation
+    285,    # PageName
+    305,    # Software
+    306,    # DateTime
+    315,    # Artist
+    316,    # HostComputer
+    33432,  # Copyright
+)
+
+
+def _embed_skip_reason(im, icc_bytes: bytes) -> Optional[str]:
+    """Why ``im`` cannot take ``icc_bytes`` without changing, or None.
+
+    Only an 8-bit RGB/RGBA TIFF with an RGB profile, or an 8-bit
+    greyscale TIFF with a GRAY profile, can be rewritten losslessly
+    (issue #205). Raises if the profile bytes cannot be parsed.
+    """
+    from PIL import ImageCms
+
+    unchanged = "so the positive was archived unchanged, without the profile."
+    if im.format == "JPEG":
+        return (
+            "The positive is a JPEG: adding a profile would re-compress it "
+            f"and change its pixels, {unchanged}"
+        )
+    if im.format != "TIFF":
+        return (
+            f"The positive is a {im.format or 'non-TIFF'} file: a profile is "
+            f"only added to an 8-bit TIFF, {unchanged}"
+        )
+    if getattr(im, "n_frames", 1) != 1:
+        return (
+            "The positive is a multi-page TIFF: rewriting it would keep only "
+            f"the first page, {unchanged}"
+        )
+    bits = im.tag_v2.get(258, (1,))  # BitsPerSample; TIFF default is 1
+    if isinstance(bits, int):
+        bits = (bits,)
+    if any(b != 8 for b in bits):
+        return (
+            f"The positive has {max(bits)} bits per channel: adding a profile "
+            "would mean re-encoding it, which can lose bit depth and "
+            f"metadata, {unchanged}"
+        )
+    if im.mode not in ("RGB", "RGBA", "L"):
+        return (
+            f"The positive's pixel layout ({im.mode}) cannot be rewritten "
+            f"without changing it, {unchanged}"
+        )
+    compression = im.info.get("compression") or "raw"
+    if compression not in _LOSSLESS_TIFF_COMPRESSIONS:
+        return (
+            f"The positive is a TIFF with {compression} compression: adding a "
+            f"profile would re-compress it and change its pixels, {unchanged}"
+        )
+    profile = ImageCms.getOpenProfile(io.BytesIO(icc_bytes))
+    space = profile.profile.xcolor_space.strip()
+    wanted = "GRAY" if im.mode == "L" else "RGB"
+    if space != wanted:
+        picture = "greyscale" if im.mode == "L" else "colour"
+        return (
+            f"The positive is {picture} but the profile's colour space is "
+            f"{space}: a mismatched profile breaks colour-managed reading, "
+            f"{unchanged}"
+        )
+    return None
+
+
 def embed_icc_profile(image_path: str, icc_bytes: bytes) -> dict:
     """Re-save an image with an embedded ICC profile, atomically.
 
-    The image is rewritten in place via a temp file + rename. Format,
-    compression and (for JPEG) quality are preserved from the source
-    where PIL exposes them. Returns {"success": bool, "error": str|None}
-    and never raises.
-    """
-    from PIL import Image
+    Only done when it is lossless (issue #205): an 8-bit RGB/RGBA TIFF
+    with an RGB profile or an 8-bit greyscale TIFF with a GRAY profile.
+    Anything else (16-bit, JPEG, a colour-space mismatch, …) is left
+    byte-identical and ``skip_reason`` says why in plain language.
 
-    result = {"success": False, "error": None}
+    The image is rewritten in place via a temp file + rename, keeping
+    its compression, resolution and descriptive tags (ImageDescription,
+    Software, …). Returns {"success": bool, "error": str|None,
+    "skip_reason": str|None} and never raises.
+    """
+    from PIL import Image, TiffImagePlugin
+
+    result = {"success": False, "error": None, "skip_reason": None}
     tmp_path = Path(image_path).with_name(Path(image_path).name + ".tmp-icc")
     try:
         with Image.open(image_path) as im:
+            skip_reason = _embed_skip_reason(im, icc_bytes)
+            if skip_reason:
+                result["skip_reason"] = skip_reason
+                return result
             save_kwargs = {"format": im.format, "icc_profile": icc_bytes}
-            if im.format == "TIFF" and im.info.get("compression"):
+            if im.info.get("compression"):
                 save_kwargs["compression"] = im.info["compression"]
             if im.info.get("dpi"):
                 save_kwargs["dpi"] = im.info["dpi"]
-            if im.format == "JPEG":
-                save_kwargs["quality"] = im.info.get("quality", 95)
+            kept = TiffImagePlugin.ImageFileDirectory_v2()
+            for tag in _KEPT_TIFF_TAGS:
+                if tag in im.tag_v2:
+                    kept[tag] = im.tag_v2[tag]
+                    kept.tagtype[tag] = im.tag_v2.tagtype[tag]
+            save_kwargs["tiffinfo"] = kept
             im.save(str(tmp_path), **save_kwargs)
         os.replace(str(tmp_path), str(image_path))
         result["success"] = True

@@ -12,10 +12,12 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GdkPixbuf, GLib, Gio
 
 import os
+import tempfile
 import threading
 from pathlib import Path
 
 from .. import recipe
+from .plain_text import plain_row
 
 # File extensions to show in the library
 SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
@@ -83,7 +85,7 @@ class LibraryPage(Gtk.Box):
         )
         self.append(dir_frame)
 
-        self._dir_row = Adw.ActionRow(
+        self._dir_row = plain_row(
             title=self._current_dir,
             subtitle="Click to choose a different directory",
         )
@@ -216,7 +218,8 @@ class LibraryPage(Gtk.Box):
         # Thumbnail (loaded asynchronously)
         thumb = Gtk.Image()
         thumb.set_size_request(THUMB_WIDTH, THUMB_HEIGHT)
-        thumb.set_icon_name("image-missing-symbolic")
+        # GTK 4 name; GTK 3's set_icon_name does not exist (issue #191).
+        thumb.set_from_icon_name("image-missing-symbolic")
         box.append(thumb)
 
         # Filename label
@@ -257,21 +260,29 @@ class LibraryPage(Gtk.Box):
 
     def _generate_thumbnail(self, path: str):
         """Generate a thumbnail GdkPixbuf for a scan file."""
+        # Each thumbnail gets its own temporary file (issue #220): a name
+        # built from the file's stem made scans from one session, which
+        # share their first characters, overwrite each other's picture.
+        temp_path = None
         try:
             from PIL import Image
 
-            im = Image.open(path)
-            im.thumbnail((THUMB_WIDTH, THUMB_HEIGHT))
-            temp_path = f"/tmp/pn_thumb_{os.getpid()}_{Path(path).stem[:30]}.png"
-            im.save(temp_path, "PNG")
-            im.close()
-            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_size(
+            fd, temp_path = tempfile.mkstemp(prefix="densilume-thumb-", suffix=".png")
+            os.close(fd)
+            with Image.open(path) as im:
+                im.thumbnail((THUMB_WIDTH, THUMB_HEIGHT))
+                im.save(temp_path, "PNG")
+            return GdkPixbuf.Pixbuf.new_from_file_at_size(
                 temp_path, THUMB_WIDTH, THUMB_HEIGHT
             )
-            os.unlink(temp_path)
-            return pixbuf
         except Exception:
             return None
+        finally:
+            if temp_path is not None:
+                try:
+                    os.unlink(temp_path)
+                except OSError:
+                    pass
 
     def _on_selection_changed(self, flow_box):
         """"Open in Edit" is sensitive only while a file is selected."""
@@ -307,6 +318,8 @@ class LibraryPage(Gtk.Box):
             loaded = recipe.load_sidecar(path)
             if loaded["status"] == "loaded":
                 saved = f"saved settings: {recipe.describe(loaded['recipe'])}"
+            elif loaded["status"] == "newer":
+                saved = "saved settings are from a newer version — defaults"
             elif loaded["status"] == "corrupt":
                 saved = "saved settings unreadable — defaults"
             else:

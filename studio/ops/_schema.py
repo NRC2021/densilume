@@ -105,7 +105,11 @@ def _check_points(name, param, value):
         for item in entry:
             if isinstance(item, bool) or not isinstance(item, (int, float)):
                 raise ValueError(f"{name} points must be numbers, got {item!r}")
-            number = float(item)
+            try:
+                number = float(item)
+            except OverflowError:
+                # An int too large for a float (issue #200).
+                raise ValueError(f"{name} points must be finite, got {item!r}") from None
             if not math.isfinite(number):
                 raise ValueError(f"{name} points must be finite, got {item!r}")
             row.append(number)

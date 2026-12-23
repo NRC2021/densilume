@@ -107,8 +107,14 @@ entirely user-local — **no sudo** — installing to
 `~/.local/share/densilume`, with a launcher at
 `~/.local/bin/densilume` and a `.desktop` entry so the
 app appears in your applications menu. Make sure `~/.local/bin` is on
-your `PATH` to use the launcher from a terminal. `./uninstall.sh`
-removes everything.
+your `PATH` to use the launcher from a terminal. Running `./install.sh`
+again updates the app: it replaces only the installed program files.
+`./uninstall.sh` removes the program files, the launcher, the menu entry
+and the icon. Both keep your settings (`~/.config/densilume`) and your
+archive of projects, rolls, ratings and tags (`archive.db` in
+`~/.local/share/densilume`); the uninstaller ends with "Note: your
+archive (projects, rolls, ratings and tags) was left in place at" and
+the folder. Delete those folders yourself for a full reset.
 
 ### Running from a repo checkout
 
@@ -120,8 +126,33 @@ to install nothing).
 
 The window opens (about 1200 × 800) with the eight panes in the
 sidebar; Scan is selected. The header-bar menu (top right) has
-**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit). Scan checks for
-the scanner immediately; Convert and Queue detect available adapters.
+**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
+
+#### The loading screen
+
+While the app starts, a dark overlay covers the sidebar and the panes.
+In front of it, a card shows a spinner, the heading `Starting
+Densilume Studio…` and a list of what the app is checking. The four
+checks run at the same time, and each adds a line when it starts and
+another when it finishes:
+
+| Check | While it runs | When it finishes |
+|---|---|---|
+| The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see the Scan pane` or `No scanner detected` |
+| The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
+| 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
+| Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
+
+A check that goes wrong adds a warning line instead, such as
+`Scanner check failed: no answer after 45 s`, and the app carries on
+without that answer. The overlay disappears once all four checks have
+finished, usually within a few seconds; the slowest case is about 30
+seconds, when the scanner does not answer. Until then the panes and
+the keyboard shortcuts do not respond. The header bar stays usable, so
+you can still close the window.
+
+The checks no longer hold up the window, so the desktop no longer
+reports the app as "not responding" while it starts.
 
 Choices are remembered in `~/.config/densilume/settings.json`,
 written on every change: scan resolution and source (defaults 400 dpi,
@@ -160,7 +191,9 @@ file instead, click `Open in Edit` on the Convert pane's input row
 
 ### Scanner status
 
-"Scanner Status" shows one of three states:
+"Scanner Status" reads `Checking…` while the app looks for the
+scanner (at startup, and after `Refresh`), then shows one of three
+states:
 
 1. **`Epson Perfection V550 — Ready`** (device name beneath) —
    `Start Scan` is enabled.
@@ -169,6 +202,16 @@ file instead, click `Open in Edit` on the Convert pane's input row
    report). Power-cycle, wait for the solid green light, `Refresh`.
 3. **`No scanner detected`** — connect the scanner, power it on,
    click `Refresh`.
+
+If the check itself fails (for example, the scanner does not answer
+in time), the row reads **`Scanner check failed`** and its subtitle
+gives the reason and asks you to click `Refresh`. `Refresh` runs in
+the background: the window keeps responding while it waits, and the
+button is greyed out until the answer arrives. `Start Scan` and
+`Preview` are greyed out too while it checks, so no scan can start
+alongside it. While a scan is running (here, in the preview window or
+in Scan Jobs), `Refresh` leaves the scanner alone and shows
+`The scanner is busy — click Refresh when the scan has finished`.
 
 ### Scan settings
 
@@ -180,7 +223,9 @@ file instead, click `Open in Edit` on the Convert pane's input row
 - **`Output Bit Depth`**: what the OUTPUT file contains — `8-bit RGB
   (no conversion)`, `16-bit grayscale`, `48-bit RGB (16-bit per
   channel)` or `64-bit RGBA (16-bit per channel)` (the 48/64-bit
-  options appear only when the FilmScanKit venv is present). The
+  options appear only when the FilmScanKit venv is present; they are
+  added, and a saved 48/64-bit choice is restored, once the startup
+  check has found it). The
   row's subtitle is the honest contract: `Capture is 8-bit (verified
   V550/epkowa limit); output files are upconverted after the scan.`
   See [Output bit depth](#output-bit-depth) below.
@@ -230,6 +275,35 @@ preserved at <capture path> (<size> MiB in <seconds>s)` for a
 48-bit RGB output. Every converted file also carries the
 upconversion note in its TIFF description tag.
 
+**Noise reduction by averaging keeps its precision.** One case is not
+an upconversion: an exposure scanned with `Noise reduction by
+averaging` (`2 passes`, `4 passes` or `8 passes`) in the preview
+window or a scan job, with no software adjustments, and a 16-, 48- or
+64-bit output. Its deep file is made from the passes themselves, not
+from the 8-bit average. Averaging N passes measures tones that fall
+between the 8-bit levels; each 16-bit value is the mean of the aligned
+passes × 257, rounded, so those in-between tones survive (in an
+upconversion every value is a multiple of 257). A tone every pass
+agrees on lands exactly where the upconversion would put it, and
+`16-bit grayscale` averages each pass's grey value. The 8-bit average
+beside it (`*_capture8.tiff`) is exactly the file it always was. The
+deep file's TIFF description tag says what it is, with the real pass
+count: `Averaged from 4 aligned 8-bit passes (mean, Densilume Studio).
+Capture is 8-bit (verified V550/epkowa limit); the extra precision
+comes from averaging the passes after the scan.` Capture is still
+8-bit; nothing here is a 16-bit capture. Measured on real V550 passes
+at 1600 dpi (2026-12-21): 49% of the 16-bit values fall between the
+8-bit levels with 2 passes, 75% with 4 and 87% with 8.
+
+- An exposure **with software adjustments** keeps the upconversion:
+  the adjustments still run in 8 bits, so its deep file is widened
+  from the 8-bit `_adjusted` file and labelled as an upconversion,
+  until 16-bit processing exists.
+- **Without the FilmScanKit venv** (it does the alignment), the deep
+  file is made and labelled as an upconversion, exactly as before. The
+  same happens if averaging into the deep file fails for any other
+  reason.
+
 ### Running a scan
 
 Click `Start Scan`. The button disables, the status reads `Scanning…`,
@@ -239,6 +313,33 @@ success: `Scan complete: <path> (<size> MiB in <seconds>s)`, and the
 scan is handed to Convert. On failure: `Scan failed:` plus the reason
 — follow it, power-cycle (solid green), `Refresh`, then retry. Only
 one app uses the scanner at a time; close `iscan` first.
+
+**A second scan never replaces the first.** Without a batch name, the
+first `Start Scan` after you choose a file under `Save to…` writes
+that file (the save dialog has already asked before replacing one
+that exists). Every later `Start Scan`, and any scan to a file that
+already exists without a fresh choice in the dialog, is saved under the
+next free name beside it: `densilume_scan_002.tiff`, then
+`densilume_scan_003.tiff`, and so on. At a deeper bit depth its 8-bit
+capture takes the same number (`densilume_scan_002_capture8.tiff`), so
+a deep file and its capture always come from the same scan. The
+completion status names the file actually written, and that file is
+the one handed to Convert. Nothing already on disk is overwritten.
+On a drive that ignores letter case (a USB stick or memory card
+formatted exFAT or FAT, for example), a file whose name differs
+only in case is the same file, so it counts as taken: scanning
+`roll.tiff` beside an earlier `Roll.tiff` saves `roll_002.tiff`. On a
+drive that keeps case apart, `roll.tiff` and `Roll.tiff` stay two
+different files, as before.
+With a batch name, scans are numbered inside the batch folder instead
+(see [Named batches](#named-batches)).
+
+Inside Densilume, too, only one scan runs at a time. While another
+scan is running, `Start Scan` and `Preview` (and Ctrl+S / Ctrl+P)
+start nothing. While the Queue pane's `Scan Jobs` is scanning, the
+status reads `The scanner is busy with another scan`; while the
+preview window is scanning, it reads `The preview window is scanning —
+stop it first.` Click again once that scan has finished.
 
 ### Named batches
 
@@ -298,14 +399,34 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
 - `Draw` (default) — drag empty space to draw an exposure box; drag
   inside a box to move it; drag its corner handles to resize;
   double-click a box to zoom to it. Escape cancels a half-drawn box
-  and Delete removes the selected exposure.
+  and Delete removes the selected exposure. Moving or resizing a box
+  leaves its neutral-point markers (see `White balance` under the
+  adjustment cards) on the spot of film they were picked from: they
+  stay put while you drag, and when you let go each one is stored
+  against the box's new position. A marker the box no longer covers
+  is removed, and the status line says `Removed N neutral point(s) now
+  outside the exposure box — white-balance gains unchanged: R … · G …
+  · B ….` The white balance itself never changes when a box moves,
+  even if every marker is removed: the gains stay, shown without
+  points, until you add, move or remove a point (each of which
+  recomputes them from the points the exposure then has) or press
+  `Reset`.
 - `Pan` — drag to move the view; no Ctrl key or middle button is
   needed (Ctrl+drag and middle-drag still pan in every tool).
 - `Pick Color` — click to read the pixel under the cursor: the status
   bar shows `RGB(r, g, b) at (x mm, y mm)`, and `Use as white balance`
   computes per-channel gains for the selected exposure (with no
   exposure selected they become the default for new ones); `Reset` in
-  the `White balance` row clears them.
+  the `White balance` row clears them. When the picked pixel lies inside
+  the selected exposure's box, `Use as white balance` replaces all of
+  that exposure's neutral points with this one, shown as marker `1`
+  (see `White balance` under the adjustment cards). The gains are
+  computed the same way as before, from that one pixel. Outside the
+  box it stores the gains with no marker, as before. A click reads the
+  spot where the button went down; a press that moves the pointer more
+  than 4 screen pixels before you let go is a drag and reads nothing.
+  The same holds for the `Add Point`, `Pick Black Point` and `Pick
+  White Point` pipettes.
 
 The scroll wheel always zooms at the cursor. The zoom controls are
 zoom out / zoom in (the magnifier icons), `Fit` (the whole preview in
@@ -440,7 +561,11 @@ written to NEW files at scan time — originals are never modified:
   it costs N scanner passes of scan time. Capture stays 8-bit; the
   align and average are software.` The pass files (`_p1` … `_pN`) are
   kept on disk like multi-pass's, and the status summarizes what ran
-  (per exposure: `noise reduction: averaged 4 passes`). Measured on
+  (per exposure: `noise reduction: averaged 4 passes`). With a 16-,
+  48- or 64-bit `Output Bit Depth` and no software adjustments, the
+  deep file keeps the finer tones the averaging measured instead of
+  being upconverted from the 8-bit average (see [Output bit
+  depth](#output-bit-depth)). Measured on
   the V550 (2026-12-01): the random noise fell by 2.4× at 4 passes
   (the √N law says 2), while the scanner's fixed pattern — mat
   texture and fixed-pattern response, which is identical in every
@@ -455,11 +580,17 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` opens with the `Auto tone` rows and the `Restore faded
-colour` row, then holds the nine SOFTWARE adjustments — the `Levels` card, the `Curves` card, `Film
-profile`, the three `Colour balance` cards, `Saturation` and
-`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` (with `Heal
-sensitivity`) and `White balance` — in the order listed below.
+`Adjustments` holds the fourteen SOFTWARE adjustments — `Negative
+conversion`, the `Levels` card, the `Curves` card, `Selective colour`,
+`Convert to black and white`, `Film profile`, the three `Colour
+balance` cards, `Saturation` and `Vibrance`, `Adaptive contrast`,
+`Sharpen`, `Grain reduction`, `Noise reduction`, `Smart Heal` (with
+`Heal sensitivity`) and `White balance` — in the order listed below,
+with the `Auto tone` rows between `Negative conversion` and the
+`Levels` card: they work on the conversion's result and fill in
+`Levels` and `Curves`. The `Restore faded colour` row comes right
+after the `Levels` rows: it works on the picture `Levels` leaves and
+fills in `Curves`, `Colour balance` and `Saturation`.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -469,84 +600,206 @@ an overlay inside that exposure's box. The `View:` toolbar buttons —
 adjustments, right half with them) — choose what the box shows, and
 the `\` key flips Before ↔ After (from Split it goes to Before).
 Adjustments still run at scan time in a fixed order — smart heal →
-white balance → film profile → levels → grain reduction → sharpen —
-each on a NEW image; with none set, no adjusted file is produced, and
-with adjustments set the scan writes them to a NEW
-`<stem>_exposureNN_adjusted.tiff` — originals are never modified. If
+white balance → film profile → levels → curves → grain reduction →
+sharpen — each on a NEW image; with none set, no adjusted file is
+produced, and with adjustments set the scan writes them to a NEW
+`<stem>_exposureNN_adjusted.tiff` — originals are never modified.
+Every tool the live preview shows is applied: `Test Scan`, `Scan
+Selected Exposures…` (also with `Scan once, split into exposures`) and
+the scan jobs queued with `Add to Scan Jobs` all apply the curve and
+the per-channel levels too, and each exposure keeps its own tools when
+you select another exposure, move or resize its box, or scan. If
 a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
+- `Negative conversion` — Densilume's own conversion of a scanned
+  colour negative into a positive. Its subtitle says what it is: `In-house
+  conversion of a colour negative — no film manufacturer data`. It does
+  not imitate any film stock or any of the external converters on the
+  Convert page. The first time you switch it on it measures the frame
+  at once (as `Auto` does), or, with no frame to measure, starts from
+  generic values. Switching it off and on again keeps your values, so
+  you can compare before and after without losing edits; press `Auto`
+  to measure again. The rows below the switch:
+  - `Film` (`What was scanned; a slide is not inverted`) — what the
+    frame is: `Colour negative`, `Black-and-white negative` or
+    `Slide (positive)`. Its tooltip: `Colour and black-and-white
+    negatives are inverted, a slide is not. Changing the film sets the
+    values below again for it`. Like the other rows, it can be changed
+    only while the conversion is on. Changing it measures the frame
+    again for that film (as `Auto` does), or, with no frame, sets that
+    film's starting values; one undo brings the previous film and
+    values back. The switch's subtitle follows the choice:
+    - `Colour negative`: `In-house conversion of a colour negative — no
+      film manufacturer data` (the conversion described below).
+    - `Black-and-white negative`: `In-house conversion of a
+      black-and-white negative — no film manufacturer data`. The scan is
+      made grey first and converted with one density curve, so the
+      result is neutral grey (R = G = B) with no orange-mask handling.
+      Each row's three values move together, and `Film base` reads
+      `Scanner value of the clear film (base and fog); the three
+      channels move together`.
+    - `Slide (positive)`: `In-house tone mapping of a slide, not
+      inverted — no film manufacturer data`. Nothing is inverted. The
+      slide's starting values leave the scan exactly as it is; `Auto`
+      sets each channel's black and white point from the slide's
+      densest and clearest film (ignoring 0.5% at each end), which
+      also takes out an overall colour cast. For a slide the thinner
+      density is the white one, so the two density rows swap names:
+      the upper row is `White density` and the lower `Black density`.
+      `Film base` reads `Scanner value of the clearest film, per
+      channel`, and `Output gamma` reads `1 = no midtone change; higher
+      brightens the midtones`.
+
+    The conversion starts at the film the scan recorded: a capture made
+    with `Film Type` `Positive Film` starts as `Slide (positive)`, one
+    made with `Negative Film` (or any file without a record) as `Colour
+    negative`. The scanner offers no black-and-white setting, so choose
+    `Black-and-white negative` yourself. A scan records its film type in
+    the settings saved beside it (`<capture>.densilume.json`), which a
+    scan writes when it has adjustments, or when you use `Save Settings
+    to Capture`. Saving an edited copy keeps that record.
+  - `Auto` (`Measure this frame's film base and density range`) measures
+    the clearest film in the frame as the film base (the orange mask)
+    and the frame's density range, per channel, and writes the numbers
+    into the rows below; afterwards its subtitle reads, for example,
+    `Clip 0.5% — wrote explicit values`. Change any value by hand and
+    the subtitle reads `Edited by hand — values below are not from
+    Auto` instead, and reloading those settings keeps that text.
+    Nothing is measured when the file is rendered: the numbers you see
+    are what is saved. `Auto` skips a dark border along the frame's
+    edges, such as the film holder's edge or the scanner lid's shadow,
+    so that it is not counted as the densest film and does not darken
+    the picture. From each edge it skips the rows and columns that are
+    mostly far denser than anything in the middle of the picture, plus
+    a margin of 2% of the frame's short side. A frame without such a
+    border is measured whole. A border wider than about a tenth of the
+    frame's side is not recognised: draw the box closer to the picture,
+    or set the densities by hand. `Auto` ignores only the brightest 0.5% of the
+    frame, so if more of it than that is sprocket holes or bare scanner
+    bed, it takes that light for the film base: the orange mask is not
+    removed and the picture keeps a strong blue-cyan cast. Scan with the
+    box inside the film's edges, or set `Film base` by hand.
+  - `Film base` (R, G, B, 1–255) — the scanner value of clear film.
+  - `Black density` and `White density` (R, G, B) — the film density
+    above the base that becomes black and white in the positive.
+    Setting them per channel is what removes the orange cast. White
+    density always stays a little above black density.
+  - `Output gamma` (0.2–5, `1 = linear in density; higher brightens the
+    midtones`).
+
+  A black-and-white negative mixes the three channels into one grey
+  before converting, so an edited copy that would be saved at 16 or 48
+  bits is saved at 8 bits instead, and the save message says so.
+
+  How it works: for each channel, the scanner value is divided by the
+  film base, turned into density (`D = −log10 T`, the photographic
+  definition of density), and stretched so the black and white densities
+  become 0 and 255. It is a straightforward per-channel method, not a
+  calibrated film profile — fine-tune the result with `Levels`, `Curves`
+  and `Colour balance`, which come after it. On a greyscale file in the
+  Edit pane it is greyed out (`This file has one grey channel; colour
+  negative conversion needs a colour scan`), whichever `Film` it shows:
+  the black-and-white and slide modes also expect a colour scan of the
+  film. If pasted, preset or saved settings
+  switch it on for a greyscale file, its values stay greyed out but the
+  switch still works, so you can switch it off; once off it stays off.
 - `Auto tone` (`Sets Levels and Curves below from this image — edit
-  them afterwards`) — the `Auto` button sets the `Levels` and `Curves`
-  cards automatically in one click. Its tooltip reads `Set levels and
+  them afterwards`), right below `Negative conversion` — the `Auto
+  tone` button sets the `Levels` and `Curves` cards automatically in
+  one click. (The `Auto` buttons inside `Negative conversion` and
+  `Adaptive contrast` are separate: they set only their own tool's
+  values.) Its tooltip reads `Set levels and
   curves automatically: per-channel black and white points (0.1 %
   clipped at each end), mid gamma and colour-cast removal. The values
   stay editable in Levels and Curves`. It is not a hidden effect: the
   values it computes land in the cards' own controls, where you can
-  check and change them, and one `Auto` click is one step for `Undo`
+  check and change them, and one `Auto tone` click is one step for `Undo`
   in the Edit pane. What it does:
   - for each of R, G and B, it sets the black point and white point so
     that 0.1 % of that channel's pixels are clipped at each end (where
     the channels differ, they get their own `Red levels` / `Green
     levels` / `Blue levels`; where all three agree, only the master
     values are set);
-  - it sets `Mid gamma` so the picture's average comes out near
-    mid-grey. The shared estimate is held between 0.5 and 2.0 so a
-    deliberately dark or light picture is only nudged; with `Grey
-    world` each channel's own mid gamma runs wider (0.1 to 10), because
-    it is what removes the cast;
+  - it sets `Mid gamma` to move the picture's average brightness
+    toward mid-grey (128 out of 255), but never by more than 28 levels
+    either way, counted from where the black and white points leave
+    it. A normal picture, within 28 levels of mid-grey, comes out at
+    mid-grey. A dusk or night scene is brightened by 28 levels and
+    stays dark — a dusk frame averaging 87 comes out at about 115, not
+    128 — and a bright, high-key picture comes down by at most 28
+    levels and stays bright. Auto tone cannot tell a dark scene from a
+    daylight frame that simply came out dark, so that frame gets the
+    same limited lift: finish it with `Mid gamma` in the `Levels`
+    card. The shared mid gamma also stays within 0.5 to 2.0, so some
+    pictures move less than 28 levels: one that is almost all pure
+    black or pure white, and also an ordinary bright frame — a snow
+    frame averaging about 222 once the black and white points are set
+    came down 26 levels, with `Mid gamma` at 0.5. No picture moves
+    more than 28 levels.
+    With `Grey world` each channel's own mid gamma runs
+    wider (0.1 to 10), because it is what removes the cast, and the
+    master `Mid gamma` then shows the middle one of the three, so it
+    can read outside 0.5 to 2.0;
   - it removes a colour cast with the method chosen under `Auto cast
     removal`: `Grey world` (the default — the picture's average colour
     becomes neutral, so each channel gets its own mid gamma) or `White
     patch` (the brightest and darkest parts become neutral; one mid
     gamma for all three). The tooltip reads `Used by the next Auto
-    click. Grey world: the picture's average colour becomes neutral.
+    tone click. Grey world: the picture's average colour becomes neutral.
     White patch: its brightest and darkest parts become neutral`;
   - `Auto style` picks the `Master` curve it writes: `Neutral` (the
     default — levels only, every curve straight), `Punchy` (a gentle S
     curve for more contrast) or `Soft` (a gentle curve with less
-    contrast). Its tooltip reads `Used by the next Auto click. Neutral:
-    levels only. Punchy: adds a gentle S curve. Soft: adds a gentle
-    contrast-reducing curve`. `Auto` resets the `Red`, `Green` and
-    `Blue` curves to straight lines.
+    contrast). Its tooltip reads `Used by the next Auto tone click.
+    Neutral: levels only. Punchy: adds a gentle S curve. Soft: adds a
+    gentle contrast-reducing curve`. `Auto tone` resets the `Red`,
+    `Green` and `Blue` curves to straight lines.
 
-  `Auto` measures the image the `Levels` card actually receives: the
-  picture after `White balance` and `Film profile`, which run before
-  levels — and it measures the whole image, not a thumbnail, so the
+  `Auto tone` measures the image the `Levels` card actually receives: the
+  picture after `Negative conversion`, `White balance` and `Film
+  profile`, which run before levels (so with the conversion on, it
+  measures the positive, not the negative) — and it measures the whole image, not a thumbnail, so the
   saved file clips the same 0.1 % per end the tooltip promises. It
   measures away from the interface thread: while it works the button is
   greyed out and the row reads `Measuring this image…`. If the image or
   its settings change while it measures, that run is dropped and the
   row says `Auto tone was cancelled: the image or its settings changed
-  while it measured. Click Auto again`. Changing `Auto style` or `Auto
-  cast removal` changes nothing until you click `Auto` again. With no
-  image (no file open, or no exposure with a preview selected) the
+  while it measured. Click Auto tone again`. Changing `Auto style` or
+  `Auto cast removal` changes nothing until you click `Auto tone`
+  again. With no image (no file open, or no exposure with a preview
+  selected) the
   button is greyed out and reads `Auto tone needs an image: open a file
   or select an exposure with a preview`. If the image cannot be
   measured, the row says `Auto tone could not measure this image: …`
   and nothing changes. When the picture leaves nothing to change — a
   single colour, or a pure black-and-white image — nothing is written,
   the settings already there are left alone, and the row reads `Auto
-  tone found nothing to change in this image`. A channel with no tone
-  range of its own (a flat colour) is left alone rather than stretched,
-  so a blank crop can never grade the scan that follows it. On a
-  greyscale file in the Edit pane, `Auto` measures the grey values and
+  tone found nothing to change in this image`. A channel that holds a
+  single level (a perfectly flat colour) is left alone rather than
+  stretched. A crop that is blank apart from scanner noise is still
+  stretched, though: a grey crop varying by one level either way gets
+  a narrow window (black 125, white 131) that spreads its noise across
+  most of the tonal range, and a black frame with noise in levels 0
+  to 3 is lifted the same way. The live preview shows the result, so
+  a stretched blank crop is plain to see before you scan or save. On a
+  greyscale file in the Edit pane, `Auto tone` measures the grey values and
   sets the master levels only. The method is a plain statistical one —
   percentiles, an average and a gamma — not a content-aware or learned
-  model. In the Preview window the per-channel values and the curve it
-  writes follow the two limitations described below (they show in the
-  live preview, but scans apply the master levels only).
+  model. In the Preview window, scans apply the per-channel values and
+  the curve it writes, as they apply every tool the live preview shows.
 - `Restore faded colour` (`Sets Curves, Colour balance and Saturation
-  below from this image — edit them afterwards`) — for a faded colour
-  print or slide, the `Restore` button sets the `Red`, `Green` and
+  below from this image — edit them afterwards`), right after the
+  `Levels` rows — for a faded colour print or slide, the `Restore faded
+  colour` button sets the `Red`, `Green` and
   `Blue` curves of the `Curves` card, the `Colour balance — Midtones
   (middle tones)` sliders and `Saturation` in one click. Its tooltip
   reads `Restore faded colour: stretches each colour channel between
   its own black and white points (0.5 % clipped at each end), evens out
   the channels' midtones to remove the fade's colour cast, then lifts
   saturation. The values stay editable in Curves, Colour balance and
-  Saturation`. Like `Auto`, it is a preset, not a hidden effect: every
+  Saturation`. Like `Auto tone`, it is a preset, not a hidden effect: every
   value it computes lands in those cards' own controls, where you can
   check and change it, and one click is one step for `Undo` in the
   Edit pane. Each step measures the picture its own card receives:
@@ -573,19 +826,24 @@ unaffected.
     saturated tenth of the picture to reach the saturation of a
     normally coloured photograph (an HSV saturation of 0.75), and never
     by more than 0.5. A picture already that colourful gets 0, and so
-    does a black-and-white or nearly neutral one. `Vibrance` is set
-    to 0.
+    does a black-and-white or nearly neutral one. `Selective colour`
+    and `Convert to black and white` run between `Colour balance` and
+    `Saturation`, so this is measured after them: a selective-colour
+    boost leaves less to lift, and with `Convert to black and white` on
+    `Saturation` is set to 0. `Vibrance` is set to 0.
 
   It replaces the `Red`, `Green` and `Blue` curves, the colour balance
   and the saturation already there. `Levels`, the `Master` curve and
-  every other card are left alone, and it measures the picture after
-  them — so `Auto` first and then `Restore` works, and clicking
-  `Restore` twice gives the same values. While it measures, both
-  `Auto` and `Restore` are greyed out and the row reads `Measuring this
+  every other card are left alone, and it measures the picture that
+  `Negative conversion`, `Levels` and the other tools before `Curves`
+  produce — so `Auto tone` first and then `Restore faded colour` works,
+  and clicking `Restore faded colour` twice gives the same values.
+  While it measures, both the `Auto tone` and the `Restore faded
+  colour` buttons are greyed out and the row reads `Measuring this
   image…`. If the image or its settings change meanwhile, the run is
   dropped and the row says `Restore faded colour was cancelled: the
-  image or its settings changed while it measured. Click Restore
-  again`. With no image the button is greyed out and reads `Restore
+  image or its settings changed while it measured. Click Restore faded
+  colour again`. With no image the button is greyed out and reads `Restore
   faded colour needs an image: open a file or select an exposure with
   a preview`; on a greyscale file in the Edit pane it is greyed out and
   reads `This file has one grey channel, so there is no colour to
@@ -597,10 +855,9 @@ unaffected.
   nothing to change in this image`. The method is plain statistics —
   percentiles, averages and a saturation percentile — not a
   content-aware or learned model, and it cannot bring back dye that has
-  faded away completely. In the Preview window the curves, colour
-  balance and saturation it writes follow the **Curves and scanning**
-  limitation described below (they show in the live preview, but scans
-  from that window do not apply them).
+  faded away completely. In the Preview window, scans apply the
+  curves, colour balance and saturation it writes, as they apply every
+  tool the live preview shows.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not
@@ -623,11 +880,31 @@ unaffected.
   rows, to give that channel its own black point, mid gamma and white
   point; tick it again to make the channel follow the master values.
   Levels on one channel leave the other two channels exactly as they
-  were. Per-channel values are applied in the Edit pane; see the
-  limitation below for the Preview window. In the Edit pane, a
+  were. Under the histogram, `Pick Black Point` and `Pick White Point`
+  are pipettes. Turn one on, then click the image once. Their tooltips:
+  `Click the darkest spot that should be black: its red, green and blue
+  become each channel's black point` and `Click the brightest spot that
+  should be white: its red, green and blue become each channel's white
+  point`. Either way the spot renders as pure black or
+  pure white, unless a channel can't get there: each channel's black
+  point has to stay below its white point, so a white pick can't lift
+  a channel that is at or below its black point (a white pick on a spot
+  with a channel at 0 can't make that spot white), and a black pick
+  can't darken a channel at or above its white point (a spot with a
+  channel at 255 can't be made black). The values appear in the `Red
+  levels`, `Green levels` and `Blue levels` rows, where you can change
+  them. The pipette reads
+  a 5 × 5 pixel average of the image as the levels step sees it, after
+  white balance and the film profile. The status line says `Click the
+  spot that should be black.` (or `… white.`) while it waits, then
+  `Black point set per channel: R … · G … · B ….` (or `White point set
+  per channel: …`). Per-channel values are applied in the Edit pane and
+  by scans from the Preview window alike. In the Edit pane, a
   greyscale file has one grey channel, so `Channel:` stays on `RGB`,
   the per-channel rows stay hidden, and the tooltip reads `This file
-  has one grey channel, so only the master levels apply`.
+  has one grey channel, so only the master levels apply`. On such a
+  file `Pick Black Point` and `Pick White Point` set the master
+  `Black point` and `White point` rows instead.
 - `Curves — click the curve to add, drag to move, right-click to
   delete` — a gradation curve drawn over a histogram of this
   exposure's preview crop (all three colours behind `Master`, the one
@@ -645,11 +922,126 @@ unaffected.
   greyscale file has one grey channel, so `Channel` stays on `Master`
   and its tooltip reads `This file has one grey channel, so only the
   Master curve applies`.
+- `Selective colour` — change one range of colours and leave the
+  others alone. `Colour range` picks the range the rows below edit:
+  `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues`, `Magentas`, `Custom 1`
+  or `Custom 2`; choosing a range changes nothing by itself. For the
+  chosen range:
+  - `Hue shift` (`Degrees; positive turns red toward yellow`) turns the
+    range's colours around the colour wheel. Its range follows `Range
+    width`: about ±34 degrees at the default 60, from about ±6 at 10 to
+    about ±103 at 180 (0.9 × 2 × width ÷ π). That stops just short of
+    the point where neighbouring colours inside the range would cross
+    over each other and a smooth gradient would break into bands.
+    Narrowing `Range width` pulls any shift beyond the new limit back to
+    it; widening it again does not restore the old value. A shift saved
+    past the limit (for example pasted from an older recipe) is shown
+    and applied at the limit. Two ranges that overlap still add up:
+    pushed toward each other (say `Reds` toward yellow and `Yellows`
+    toward red) or stacked on the same colours, they can still make
+    colours meet between them. That comes from combining ranges and is
+    expected, not a fault.
+  - `Saturation` (`Percent; -100 turns the range grey`), −100 to 100:
+    −100 turns the range grey at its own brightness, +100 doubles its
+    colour (never pushing a channel past black or white).
+  - `Lightness` (`Percent; toward white or black`), −100 to 100.
+  - `Custom hue` (`Centre of the custom range, in degrees`), 0–359,
+    shows only for `Custom 1` and `Custom 2`: the hue the custom range
+    is centred on (0 red, 60 yellow, 120 green, 180 cyan, 240 blue,
+    300 magenta). They start at 30 (orange, for skin tones) and 210
+    (sky blue).
+
+  `Range width` (`Degrees each range reaches from its centre`), 10–180,
+  default 60, is shared by every range: a range's effect fades out
+  smoothly from its centre and stops completely at that many degrees
+  away. At 60, `Reds` fades out exactly where `Yellows` and `Magentas`
+  are centred, so it never touches blues, and neighbouring ranges blend
+  into each other without a seam. The effect also scales with how
+  colourful a pixel is: neutral greys, whites and blacks are never
+  changed, and nearly grey pixels change only a little.
+
+  `Show affected area` (`View only — saved files never carry it`)
+  shows the chosen range's reach on the live preview, as grey levels:
+  white where a pixel gets the range's full effect, black where it is
+  untouched. It is measured on the picture as it reaches this step,
+  after the adjustments that run before it (`Smart Heal`, `White
+  balance`, `Film profile`, `Levels` and `Curves`). It
+  only changes what the preview shows; saved files and scans never
+  carry it, and while it is on it replaces the `Show clipping` marks.
+  Like those marks it is drawn over the live preview, which appears
+  once any adjustment is set. In the Edit pane a greyscale file has no
+  colour to select, so the rows are greyed out and the `Colour range`
+  tooltip reads `This file has one grey channel, so there is no colour
+  to select`. The custom hue is set with `Custom hue`; this build has
+  no pick-from-image for it.
+- `Convert to black and white` (`Colour to grey: choose how bright
+  each colour turns`) — a switch that turns the picture into black and
+  white, with control over how light or dark each colour comes out.
+  Off (the default), the picture keeps its colour. On, every pixel
+  becomes one grey value: its ordinary brightness (the same weighting
+  as a standard greyscale conversion, to within one level), made
+  lighter or darker by the rows below according to how much of each
+  colour the pixel holds. While the switch is off the other rows are
+  greyed out; the switch alone decides whether the picture turns grey,
+  so it is grey even with every row at 0.
+  - `Filter preset` (`Inspired by coloured filters on black-and-white
+    film, not manufacturer data`) sets all six colour rows at once.
+    A coloured filter on black-and-white film passes its own colour,
+    which prints lighter, and holds back the opposite colour, which
+    prints darker; the presets imitate that behaviour. They are not
+    measured from any manufacturer's filter:
+
+    | Preset          | Reds | Yellows | Greens | Cyans | Blues | Magentas |
+    |-----------------|-----:|--------:|-------:|------:|------:|---------:|
+    | `Neutral`       |    0 |       0 |      0 |     0 |     0 |        0 |
+    | `Red filter`    |   60 |      30 |    −30 |   −50 |   −60 |       20 |
+    | `Yellow filter` |   20 |      30 |     10 |   −10 |   −30 |      −10 |
+    | `Green filter`  |  −30 |      10 |     40 |    10 |   −20 |      −40 |
+    | `Orange filter` |   40 |      30 |    −10 |   −30 |   −50 |       10 |
+
+    `Neutral` is the ordinary greyscale conversion. `Yellow filter`,
+    `Orange filter` and `Red filter` darken a blue sky progressively
+    more; `Green filter` lightens foliage and darkens reds and skin
+    tones. Once you change a row the preset shows `Custom`; choosing
+    `Custom` changes nothing by itself.
+  - `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues` and `Magentas`
+    (`Percent; lighter or darker in grey`), −100 to 100: how much
+    lighter (positive) or darker (negative) that colour turns in the
+    grey picture. +100 lifts a fully saturated colour up to the
+    brightness of its own strongest channel: a pure, full-strength
+    colour goes all the way to white, while a darker shade of it stays
+    darker, so the shading inside a coloured area survives (with `Red
+    filter`, a dark red and a bright red still come out clearly
+    different greys). −100 darkens a colour toward the brightness of
+    its own weakest channel, never past it: a pure, full-strength
+    colour goes all the way to black, while a pale colour, which holds
+    plenty of every channel, stays fairly light (with `Red filter`, a
+    pale hazy sky comes out only slightly darker than with `Neutral`,
+    while a deep blue sky still turns clearly darker).
+    The colours are the same six ranges as
+    `Selective colour` at its default `Range width` of 60 degrees, so
+    `Reds` reaches orange but not yellow, and neighbouring colours blend
+    without a seam. Neutral greys, whites and blacks never change, and
+    nearly grey pixels change only a little.
+  - `Grey output` picks how the grey picture is stored: `RGB (three
+    equal channels)` (the default) or `Greyscale (one channel)`, a
+    smaller single-channel file.
+
+  It runs after `Selective colour`, so a colour you change there feeds
+  the grey mix. In the Edit pane a greyscale file is already black and
+  white, so every row is greyed out and the switch's tooltip reads
+  `This file has one grey channel: it is already black and white`.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
-  after stocks, not measured manufacturer curves.
+  after stocks, not measured manufacturer curves. The row has no
+  strength control: a look saved at partial strength (in a settings
+  file or a preset) keeps that strength in the Edit pane when you open
+  and save the file, but any look you pick from the list, including a
+  different one, starts at full strength. `Undo` brings the saved look
+  back at its own strength. The Preview window applies a look at full strength only,
+  so a partial-strength look pasted there is shown at full strength.
 - `Colour balance` — three cards, `Colour balance — Shadows (dark
   areas)`, `Colour balance — Midtones (middle tones)` and `Colour
   balance — Highlights (bright areas)`, each with three sliders from
@@ -684,10 +1076,84 @@ unaffected.
   them to change — and their tooltip reads `This file has one grey
   channel, so colour balance has no effect` or `This file has one grey
   channel, so saturation has no effect`.
+- `Adaptive contrast` — opens up dark areas and holds back bright ones,
+  judged by their surroundings, plus optional local contrast:
+  - `Adaptive contrast — Auto suggestion` with its `Auto` button
+    (subtitle `From the preview's luma percentiles — writes explicit
+    values`) measures the preview and writes ordinary numbers into the
+    rows below; afterwards the subtitle reads, for example, `Clip 0.5% —
+    wrote explicit values`. Editing any value afterwards clears that
+    record — the numbers are yours then, and the subtitle returns to
+    `From the preview's luma percentiles — writes explicit values`.
+    `Auto` writes `Mask size` only while it is still at its default 5:
+    a size you chose by hand is left as it is. Nothing is analysed when
+    the file is rendered: the numbers you see are what is saved.
+  - `Shadow lift` (`Raise dark areas (0 = off)`, 0–1) brightens dark
+    pixels that sit in a dark neighbourhood; `Highlight compression`
+    (`Hold back bright areas (0 = off)`, 0–1) darkens bright pixels in a
+    bright neighbourhood. Midtones are left alone and every channel moves
+    by the same amount (greys stay grey). That amount is capped so no
+    channel is pushed to pure white or pure black that was not there
+    already: even a saturated colour gains no clipped channel.
+  - `Mask size` (`How far the brightness mask reaches, % of the long
+    edge`, 0.5–25, default 5) sets how large a "neighbourhood" is. It
+    is a share of the picture, not a number of pixels, so the live
+    preview shows the same look as the full-size saved file.
+  - `Local contrast` (`Local-contrast strength (0 = off)`, 0–1) adds
+    local contrast. While it is above 0 a note says which method runs:
+    `Local contrast runs as CLAHE in the filmscan venv.` (contrast-
+    limited adaptive histogram equalisation on the lightness channel,
+    run by the optional filmscan helper environment) or, when that
+    helper is not installed or fails, `Local contrast: PIL fallback —
+    CLAHE in the filmscan venv did not run.` — a simpler built-in
+    sharpening-style approximation that brightens and darkens fine
+    detail on brightness only (one change for all three colour
+    channels), so it does not shift hues. It eases off smoothly as a
+    pixel nears pure black or pure white, so it hardly pushes anything
+    into clipping. It is not the same method as CLAHE and is weaker at
+    the same setting. The two methods look different; both keep grey
+    pixels grey, so a black-and-white picture stays neutral. Before the
+    first preview the note is a
+    guess from whether the helper is installed; after each preview it
+    names the method that preview really used. A saved file — an Edit
+    pane save, or the `_adjusted` file a scan writes — records the
+    method in its TIFF description (`engines
+    adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
+    records it in its fingerprint.
 - `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
   sharpening, 0–10. Over-sharpening creates halos.
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
   filter, 0–7. It softens fine detail along with the grain.
+- `Noise reduction` — grain and noise reduction that keeps edges
+  sharp. Three rows, 0–100 in steps of 5: `Luminance noise`
+  (`Brightness grain and noise (0 = off)`), `Colour noise` (`Colour
+  speckle and blotches (0 = off)`) and `Noise reduction detail` (`How
+  much edge detail to keep`, default 50; it greys out while both
+  strengths are 0). With either strength above 0, a note under the
+  rows reads `Keeps edges sharp when the filmscan venv can run it;
+  otherwise the median filter runs instead and softens fine detail.`
+  It runs as non-local means, an edge-preserving filter from OpenCV,
+  in the filmscan venv (`~/.venvs/filmscan`), never inside the app
+  itself. The app checks once at start-up whether that works (the
+  `Noise reduction` line on the loading screen). If it does not — no
+  venv, or OpenCV there cannot run the filter — or a run fails, the
+  same `Grain reduction` median filter runs instead, at a strength
+  set by the larger of the two noise settings, and the detail setting
+  has no effect. A run that fails or does not finish in time falls
+  back for that preview or save only. Before the first preview the
+  note is the general one above; after each preview it names the
+  method that preview really used: `Noise reduction runs as
+  edge-preserving non-local means in the filmscan venv.` or `Noise
+  reduction: median-filter fallback — non-local means in the filmscan
+  venv did not run.` The loading screen's `Noise reduction` line says
+  why the fallback runs (`the filmscan venv is not installed` or
+  `OpenCV denoising could not run in the filmscan venv`). A save that
+  ran the fallback still happens and says so with the same fallback
+  sentence. A saved file — an Edit pane save, or the `_adjusted` file a
+  scan writes — records the method in its TIFF description
+  (`engines noise_reduction=cv2-nlmeans` or `…=pil-median`), and a raw
+  archive records it in its fingerprint. It runs after grain reduction
+  and before sharpening. It is not AI.
 - `Smart Heal` — software dust & scratch detection and repair, with
   `Heal sensitivity` (0–100). Honest limit: it is software defect
   removal only — the V550 exposes no infrared channel, so this is
@@ -704,42 +1170,69 @@ unaffected.
   so the defects the preview finds can differ slightly from the
   full-resolution scan — the scan itself always renders at full
   resolution.
-- `White balance` — the gains stored by `Use as white balance`;
-  `Reset` removes them.
+- `White balance` — the gains stored by `Use as white balance` or set
+  from up to four neutral points; `Reset` removes them along with the
+  points. `Add Point` is a pipette (`Click a neutral grey in the image
+  to add a neutral point (up to 4). Drag a marker to move it`). Turn it
+  on and click something that should be grey: a numbered marker appears
+  on the image and a `Neutral point N` row (`RGB r · g · b at x% ·
+  y%`) appears under `White balance`. Each row has a remove button
+  (`Remove neutral point N`). Drag a marker to move its point. A press
+  on a marker that moves the pointer 4 screen pixels or less is a
+  click, not a drag: the marker stays where it is, and with a pipette
+  waiting the click picks that spot. Every
+  add, move or removal recomputes the gains at once, as a single change
+  (one undo step in the Edit pane). With one point the gains are
+  exactly what `Use as white balance` gives for that colour. With two
+  to four points they are the least-squares best fit that brings all of
+  them as close to neutral grey as one set of R, G and B gains can, so
+  greys at different brightnesses can be balanced together. Removing
+  the last point removes the white balance. With four points the button
+  is greyed out (`Four neutral points is the most — remove one to add
+  another`). Each point is a 5 × 5 pixel average of the image as the
+  white-balance step sees it, after Smart Heal and retouching. The
+  status line says `Click a neutral grey in the image to add neutral
+  point N.` while it waits, `Click inside the image — the pipette is
+  still waiting.` after a click outside the image, and then `Neutral
+  point N added — white-balance gains R … · G … · B ….` (or `Neutral
+  point N moved — …`). With no file open or no exposure selected it
+  says `Open an image or select an exposure before using a pipette.`;
+  a pick that cannot be used reports `Could not use that pick: …`.
+  In the `Edit` pane a pick (or a marker drag) is read in the
+  background whenever a step that runs before the picked one is on,
+  such as Smart Heal or retouching, or the white balance for a black
+  or white point. The full-size file is first worked out up to the
+  picked step, and the window keeps responding while that runs: the
+  status line says `Reading the picked spot…` until the result is
+  applied. The next pick for the same step, while the steps before it
+  stay the same, reuses that work and is read at once. A click with
+  a pipette waiting while that runs is not used and the pipette keeps
+  waiting (`Still reading the last pick — click again when it is
+  done.`); a marker dragged meanwhile goes back to its point. If the
+  file or a step before the picked one changes while the pick is read
+  (another file selected, Smart Heal changed, or an undo that changes
+  such a step), the pick is not
+  used: `The picture changed before the pick was read, so it was not
+  used — pick again.` A pick that comes back when four neutral points
+  already exist says `Could not use that pick: Four neutral points is
+  the most — remove one to add another`. The values are the same as a
+  pick read at once.
+  Copying or saving the white balance as a preset carries the gains
+  but not the markers, which belong to one image.
 
-**Curves and scanning — a limitation of this build.** A curve takes
-effect in the Edit pane, where it is saved with the file's settings
-(see [Editing existing files](#editing-existing-files-the-edit-pane)).
-The Preview window shows the `Curves` card too, and a curve drawn there
-shows in the live preview, but an exposure cannot store a curve yet:
-`Test Scan` and `Scan Selected Exposures…` do not apply it, and it is
-cleared when you select another exposure. `Save Settings to Capture`
-does save it with the capture's settings, so it reaches the Edit pane,
-and its confirmation says `saved but not applied to scans from this
-window: curves`. `Colour balance`, `Saturation` and `Vibrance` work
-the same way (shown in the live preview, saved with the capture's
-settings, not applied by scans from this window; the confirmation
-names them as `colour balance` and `saturation`). The other
-`Adjustments` cards keep working normally
-while a curve is drawn. Until this is fixed, set curves in the Edit
-pane after scanning, or save them from the Preview window and finish in
-the Edit pane.
-
-**Per-channel levels and scanning — a limitation of this build.** An
-exposure stores one set of levels shared by R, G and B. Per-channel
-values set in the Preview window (`Red levels`, `Green levels`, `Blue
-levels`) show in the live preview, but `Test Scan` and `Scan Selected
-Exposures…` apply only the master `Black point`, `Mid gamma` and
-`White point`, and the per-channel values are cleared when you select
-another exposure. `Load Settings from Capture…` names them as
-`per-channel levels` in its `not applied in this window` list.
-`Save Settings to Capture` saves the per-channel values shown in the
-window (naming them in its `saved but not applied to scans from this
-window` list) and keeps per-channel values already saved beside the
-capture for any channel the window leaves on `Use master levels`
-(naming them in its `kept from the existing settings` list). Set
-per-channel levels in the Edit pane after scanning, or save them from
-the Preview window and finish in the Edit pane.
+**Curves and per-channel levels in scans.** A curve and per-channel
+levels (`Red levels`, `Green levels`, `Blue levels`) drawn in the
+Preview window belong to the selected exposure, like its other
+settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
+Jobs` apply them, and the scan's settings file beside the capture
+records them, so the `Edit` pane opens the scan with them. The same
+applies to `Pick Black Point` and `Pick White Point`, which set
+per-channel values. Neutral points and their gains stay with the
+exposure and are applied to its scans as well. An exposure
+that uses only the other tools is scanned exactly as before. If you
+reset a curve or tick `Use master levels` again after scanning, `Save
+Settings to Capture` saves it reset: it never brings a tool back from
+the settings saved by the scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -752,7 +1245,14 @@ its raw capture live in that cache folder and are disposable.
 file (the status narrates `Scanning exposure 2 of 4…`); one
 exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
-boxes by hand) before scanning.`
+boxes by hand) before scanning.` Only one scan uses the scanner at a
+time: while the Queue pane's `Scan Jobs` is scanning, `Test Scan`
+starts nothing and the status reads `The scanner is busy with another
+scan`, and `Scan Selected Exposures…` and `Scan & Archive` (with
+`Scan once, split into exposures` on or off) scan nothing and report
+every ticked exposure as failed with that sentence, as in `No
+exposures were scanned; 3 of 3 exposure(s) failed — exposure 1: The
+scanner is busy with another scan`.
 
 **Scan once, split into exposures.** The `Scan once, split into
 exposures` checkbox (off by default, above the scan buttons) governs
@@ -808,11 +1308,21 @@ in order: it scans every ticked exposure exactly like `Scan Selected
 Exposures…`; if `Convert with:` names a converter (anything but
 `None` — the list is the converter adapters the app knows) it then
 runs that converter on each finished scan, results into a
-`converted/` folder inside the batch folder; and it archives each
-scan — together with its converted positive when one exists — into
-its own `archive/<name>/` folder, with the usual checksum-verified
-copy and `export_manifest.json` (one folder per scan, so repeated
-runs never overwrite each other). Without a chosen engine the archive
+`converted/` folder inside the batch folder, where each scan gets its
+own converter folder named the way `Convert` names them:
+`converted/minilab/` for the first scan, then `converted/minilab-2/`,
+`converted/minilab-3/` and so on (later sessions into the same batch
+folder carry on numbering), so a converter that always writes the same
+file name — minilab's `minilab.tif`, Negative Vibes'
+`negative_vibes.<ext>` — never overwrites an earlier scan's positive;
+and it archives each scan — together with its own converted positive
+when one exists — into its own `archive/<name>/` folder, with the
+usual checksum-verified copy and `export_manifest.json` (one folder
+per scan, so repeated runs never overwrite each other). The `Convert
+with:` tooltip reads `Engine for Scan & Archive: "None" archives the
+scans as captured; a chosen converter runs on each finished scan
+(results in converted/, one folder per scan) and its positive is
+archived alongside the scan`. Without a chosen engine the archive
 holds the original scan only, and the manifest honestly records no
 positive (`"positive_path": null`) — no positive copy is fabricated.
 A converter or archive failure never loses the scans: they stay on
@@ -847,7 +1357,15 @@ takes the exposure's name and the 8-bit capture is preserved as
 `<stem>_exposure01_capture8.tiff`. With a `Batch name` set, naming
 switches to the batch scheme (see [Named batches](#named-batches)):
 everything lands in the `<name>/` folder as `<name>_001.tiff`,
-`<name>_002.tiff`, … with the same suffixes on the same index. The
+`<name>_002.tiff`, … with the same suffixes on the same index. A
+scan never overwrites an earlier one: scanning the next strip into
+the same folder and name carries on from the first free number
+(`<stem>_exposure03.tiff`, … after `01` and `02`), and a named batch
+carries on after the highest `<name>_NNN` already in its folder,
+the same rule Scan Jobs follows. On a drive that ignores letter case,
+names that differ only in case count as the same name: scanning `roll`
+beside `Roll_exposure01.tiff` takes `roll_exposure02.tiff`, and batch
+`gig` beside `Gig_001.tiff` carries on at `gig_002.tiff`. The
 completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, `multi-pass exposures were
@@ -859,7 +1377,8 @@ is handed to the Convert pane exactly like a completed `Start Scan`;
 the right home for a batch of exposures.
 
 **Stop is honest.** `Stop` (or `Escape`) ends the session after the
-exposure in progress: `Stopping — the scan in progress will finish,
+exposure in progress, all its passes included when it is multi-pass or
+noise reduction: `Stopping — the scan in progress will finish,
 then the session ends.`, closing with `stopped early — the scan in
 progress was allowed to finish`. While a preview or exposure session
 runs, the scan buttons on both windows stay disabled and each side
@@ -898,18 +1417,17 @@ The `Saved settings` row in the settings group holds the two buttons:
   that exposure has been scanned in this session; its subtitle reads
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
-  `Settings saved beside <name>`. When the settings already saved
-  beside that capture hold tools this window has no control for (for
-  example Retouch strokes painted in the `Edit` pane), those tools are
-  kept rather than overwritten, and the confirmation names them:
+  `Settings saved beside <name>`. The file holds what the
+  `Adjustments` panel shows, curves and per-channel levels included,
+  and the panel's version wins when both hold a tool. A tool this
+  window never showed for the exposure is never deleted: when the
+  settings already saved beside that capture hold one (for example a
+  curve, per-channel levels or Retouch strokes added in the `Edit`
+  pane after the scan), it is kept, and the confirmation names it:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
-  The file holds what the `Adjustments` panel shows, including tools
-  an exposure cannot store (for example a curve). Those reach the
-  `Edit` pane, but scans from this window do not apply them, and the
-  confirmation says so:
-  `— saved but not applied to scans from this window: <tools>`. Where
-  the panel and the saved settings hold the same tool, the panel's
-  version is saved. A failure toasts
+  A tool the window did show and that you reset or removed there (for
+  example a curve, or a channel set back to `Use master levels`) is
+  left out of the file, even when the saved settings held it. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
@@ -920,21 +1438,49 @@ The `Saved settings` row in the settings group holds the two buttons:
   newer version of Densilume, or edited by hand), they are **kept**,
   not overwritten — see
   [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
-  and the confirmation says so:
+  and the confirmation says so. For settings saved by a newer version
+  of Densilume it reads
+  `— the settings file saved by a newer version of Densilume was kept as <file>`;
+  for a file that is broken it reads
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
-  exposure. `Settings loaded from <name>` confirms it. Saved settings
-  can hold tools this window has no control for (for example Retouch
-  strokes painted in the `Edit` pane). They are left out, and the
-  confirmation names them:
+  exposure. `Settings loaded from <name>` confirms it. Every tool in
+  them loads, curves and per-channel levels included, and scans of the
+  exposure apply them. Retouch strokes painted in the `Edit` pane
+  belong to the file they were painted on and never travel to another
+  one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. Until the scan path learns those
-  tools, a scanned `_adjusted` file applies only this window's own
-  six software settings. A capture with
+  The rest of the settings still load. Neutral-point markers belong to
+  one photo, so they come back only from this exposure's own capture;
+  another capture's settings bring their white-balance gains without
+  the markers. If you moved or resized the exposure box since its
+  settings were saved, each marker comes back on the spot of film it
+  was picked from, as when you move a box: a marker the box no longer
+  covers is left out, the status line says `Removed N neutral point(s)
+  now outside the exposure box — white-balance gains unchanged: R … ·
+  G … · B ….`, and the white balance is exactly the saved one. Settings
+  saved by an earlier version bring the markers back at the same
+  places inside the box as before.
+  This window applies a film
+  profile at full strength only, so a profile saved below full
+  strength (for example by a preset in the `Edit` pane) loads at full
+  strength, every other setting still loads, and the confirmation says
+  so, for example
+  `Settings loaded from <name> — film profile Portra 400 loaded at full strength (saved at 50%)`
+  (after the `not applied in this window` part when strokes were left
+  out too). The settings file itself is not changed: if you then
+  `Save Settings to Capture` beside that same capture without
+  choosing another film profile, the file keeps its own strength, and
+  the confirmation names it:
+  `Settings saved beside <name> — kept from the existing settings: film profile strength 50%`.
+  Choose another profile, `None`, or paste settings, and the save
+  writes the profile at full strength, as the window shows it. A capture with
   no sidecar falls back to defaults with
-  `No saved settings for <name> — using defaults`; an unreadable one
-  gives `Saved settings for <name> could not be read — using
+  `No saved settings for <name> — using defaults`. Settings saved by a
+  newer version of Densilume give `Saved settings for <name> were saved
+  by a newer version of Densilume — using defaults`; a broken settings
+  file gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
 
 ##### Settings files this version cannot read
@@ -943,12 +1489,41 @@ A settings file can hold a tool, or a newer version of a tool, that
 this version of Densilume does not have — for example one saved by a
 newer version on another computer — or it may have been edited by
 hand. This version cannot read it, so it opens the capture with
-default settings. It never throws that file away (GitHub #144): when
+default settings.
+
+Densilume tells the two cases apart (GitHub #159), so you know whether
+to update it or to repair the file:
+
+- **Saved by a newer version.** The file is fine; its only problem is a
+  tool, or a version of a tool, this version does not have. The messages
+  say `were saved by a newer version of Densilume`: updating Densilume
+  brings the settings back. The Edit pane says `Saved settings for
+  <file> were saved by a newer version of Densilume — starting from
+  defaults`; the Preview window and the Convert pane say `Saved settings
+  for <file> were saved by a newer version of Densilume — using
+  defaults`. The Convert pane's `Saved settings` row reads `Saved by a
+  newer version — defaults`, and the Library's status line reads
+  `saved settings are from a newer version — defaults`.
+- **Unreadable.** Anything else wrong with the file — it is not valid
+  JSON, it has the wrong format, or a tool's values are out of range —
+  keeps the earlier wording: `Saved settings for <file> could not be
+  read — starting from defaults` (`— using defaults` in the Preview
+  window and the Convert pane), `Unreadable — defaults` on the Convert
+  pane's row and `saved settings unreadable — defaults` in the Library.
+
+A file with a newer tool is called "saved by a newer version" only when
+that is the only thing wrong with it; if it also has a broken value, it
+is reported as unreadable.
+
+Either way, Densilume never throws that file away (GitHub #144): when
 a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
 `Apply Preset to All Files…` or a scan), the file is kept, byte for
 byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
 (`-1`, or the next free number: an earlier kept file is never
-replaced), and the save's confirmation names the kept file. The old
+replaced), and the save's confirmation names the kept file: `the settings
+file saved by a newer version of Densilume was kept as <file>` for the
+first case, `the settings file this version could not read was kept as
+<file>` for the second. The old
 file is only replaced once the new settings have been written; if the
 save fails, the old file stays exactly where it was and no kept copy
 is left behind. To go back to the old settings, open
@@ -958,7 +1533,8 @@ back to `<capture>.densilume.json`. If the old file cannot be kept
 reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
 the Queue's `Apply Preset` mode) counts the kept files at the end of
 its summary: `; {kept} settings file(s) this version could not read
-kept`.
+kept`, and `; {kept} settings file(s) saved by a newer version kept`
+for files saved by a newer version (each is counted in its own part).
 
 ### Scanning limitations
 
@@ -968,7 +1544,9 @@ The same honesty as everywhere else in the app:
   this scanner path, not a setting; the owner declined the
   2026-11-29 re-test, so ADR-0006's verdict stands as final. The
   16/48/64-bit `Output Bit Depth` options are upconversions, and
-  the UI and the converted files say so.
+  the UI and the converted files say so. The one exception is a deep
+  file averaged from several 8-bit passes (`Noise reduction by
+  averaging`), and its description tag says exactly that.
 - **No infrared / hardware Digital ICE.** The epkowa option list
   exposes no IR/ICE option (probed 2026-11-29). Hardware ICE is
   unreachable on this path; dust handling stays software-only —
@@ -992,6 +1570,34 @@ or `Refresh` to rescan it. Every image file (`.tiff`, `.tif`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`) appears as a thumbnail card with its name and
 size. Double-click a file to send it to the Convert pane — exactly as
 if you had just scanned it, so Export will treat it as the original.
+The status line then reads `Selected: <path> — ` and what is saved
+beside the file: `saved settings: <steps>`, `no saved settings`,
+`saved settings are from a newer version — defaults` or `saved settings
+unreadable — defaults` (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+
+### When a roll's folder is renamed or moved
+
+The archive (`archive.db`, see [Standard install:
+`install.sh`](#standard-install-installsh)) keeps each folder of scans
+as one roll, with every frame's stars, colour label and tags. The app
+does not show the archive yet: the light table, still to come, is where
+you will browse, rate and tag rolls.
+
+The archive knows a roll by its folder. If you rename or move a folder
+that is already in the archive, the folder shows up as a **new roll**,
+starting with no stars, labels or tags, and the old roll's frames read
+as missing once they are checked.
+
+Nothing is lost meanwhile. The old roll and all its ratings, labels and
+tags stay in the archive, and the scans themselves are never changed:
+the archive only reads them. Moving or renaming the folder back to where
+it was brings the old roll back as it was. Re-linking the old roll to
+its new folder, so every frame keeps its stars, label and tags, comes to
+the app with the light table. So does folding a new roll that was already
+made from the renamed or moved folder back into the old roll: you are
+left with one roll on the new folder, with the old roll's stars, labels
+and tags, and anything you gave only the new roll is kept too.
 
 ## Choosing the right converter adapter
 
@@ -1006,9 +1612,11 @@ like and compare.
 Below the input, the `Saved settings` row shows the recipe saved
 beside the input capture (its `<capture>.densilume.json` sidecar,
 issue #74): `None saved — defaults` when there is none, the saved
-steps with a short recipe hash when there is one, or
-`Unreadable — defaults` (with a toast) when the sidecar cannot be
-read. The settings are **shown, not applied** — adapters always
+steps with a short recipe hash when there is one,
+`Saved by a newer version — defaults` (with the toast `Saved settings for
+<file> were saved by a newer version of Densilume — using defaults`) when
+a newer version wrote it, or `Unreadable — defaults` (with a toast) when
+the sidecar cannot be read. The settings are **shown, not applied** — adapters always
 receive the untouched file. The row behaves the same whether the file
 was chosen here, handed over by "Open With", or double-clicked in the
 Library (whose status line summarises the saved settings too).
@@ -1035,10 +1643,28 @@ trials in `research/converter_trials.md`. Practical guidance:
 
 Click `Convert` to run every checked adapter. Outputs go to
 `<scanname>_converted/<adapter>/` **next to the input scan** —
-`MyScan.tiff` produces `MyScan_converted/negpy/…`. Each adapter folder
-also contains `<adapter>_manifest.json` recording the exact command,
-tool version, output hashes, stats and warnings — read it when
-something goes wrong.
+`MyScan.tiff` produces `MyScan_converted/negpy/…`. Converting the same
+scan again never overwrites earlier results: each later run gets a new
+folder, `negpy-2/`, then `negpy-3/`, and so on (the Queue pane does the
+same). Each adapter folder also contains `<adapter>_manifest.json`
+recording the exact command, tool version, output hashes, stats and
+warnings of that one run — read it when something goes wrong.
+
+The checked adapters run **one after another**, in list order; the
+status line shows `Converting with <adapter> (<n>/<total>)…`. It says
+`Done — {passed}/{total} adapters succeeded` only once every adapter
+has finished, and Compare then receives every result. **Stop is
+honest:** `Escape` lands between adapters — the one already running
+finishes, the rest do not start, and the status reads
+`Stopped — {ran}/{total} adapters ran`; Compare receives the results
+of the adapters that ran. If the scan's folder can't be written (a
+read-only mount, another user's folder), nothing runs: the status
+reads `Conversion not started — can't create <folder>: <reason>`, a
+toast says the same, and `Convert` stays clickable.
+`Convert Selected Frames` reports the same problem as
+`Frames not converted — can't create <folder>: <reason>`. An adapter
+whose own folder can't be made gets an error row under "Results", and
+the others still run.
 
 ### Recovery options
 
@@ -1063,8 +1689,16 @@ Click `Add Files…` to select multiple scans (`.tif`, `.tiff`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`), check the adapters (NegPy and darktable are
 pre-checked when available), then `Run Queue`. Files process
 sequentially, each into its own `<scanname>_converted/<adapter>/`
-folder, ending with `Queue complete: X/Y conversions succeeded`. The
-same Recovery settings apply; `Clear Queue` empties the list.
+folder, ending with `Queue complete: X/Y conversions succeeded` —
+counting that run only, never an earlier one. Each finished file shows
+a check; a file where no conversion succeeded (a converter failed, or
+its folder could not be written) shows an error icon instead, and the
+queue carries on with the next file. A file where only some
+conversions failed keeps its check, and its row names them after the
+path (`— failed: darktable`). If the queue itself breaks, the summary
+reads `Queue failed — …` with the error, and the files it did not
+reach go back to waiting. The same Recovery settings apply; `Clear
+Queue` empties the list.
 
 ### The Queue pane's three modes
 
@@ -1111,7 +1745,18 @@ different things:
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
-  carry.
+  carry. If the file was saved by a newer version of Densilume, the
+  status line says `{file} was saved by a newer version of Densilume —
+  nothing was applied` (GitHub #304); a file that is really broken
+  still shows the reason it could not be read.
+
+Retouch strokes are the one exception to both: they belong to the
+file they were painted on. Each file keeps its own strokes, and the
+strokes in a preset or settings file are never applied to any file in
+the list. Neutral-point markers belong to one photo in the same way:
+a preset or settings file that holds a white balance brings its gains
+but not its markers, and since that white balance replaces each
+file's own, the file's own markers go with it.
 
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's
@@ -1125,7 +1770,8 @@ run that stops early reports `Stopped — {ok} of {total} files saved;
 the file already running finished` instead. A stop must say it
 stopped. Either summary ends with `; {kept} settings file(s) this version
 could not read kept` when some files had settings this version could
-not read (see
+not read, and with `; {kept} settings file(s) saved by a newer version
+kept` when some had settings saved by a newer version (see
 [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### Queued scan jobs (the job manager)
@@ -1158,15 +1804,25 @@ untouched; the original scans are never modified.
 **Stop is honest.** `Stop` (tooltip `Stop after the exposure in
 progress (it finishes honestly)`; screen-reader label `Stop scan
 jobs`) — like `Escape` — lands between exposures: the exposure in
-progress finishes and its files are written. The progress line counts
-`{done} of {total} exposures scanned`, and the summary reports what
-happened: `Scan jobs finished — {ok} of {total} exposures scanned`
-(with `, {failed} failed` added when some failed), `Scan jobs stopped
-— {ok} of {total} exposures scanned` when you stopped it, or `Scan
-jobs failed — {error}`. One exposure's failure is recorded and the
-rest continue. When another scan already owns the scanner, nothing is
-scanned and the summary says `The scanner is busy with another scan`
-— one scanner, one session at a time.
+progress finishes and its files are written. A multi-pass or
+noise-reduction exposure finishes all its passes and is merged before
+the run stops. The progress line counts `{done} of {total}
+exposures processed` (failed ones included), and the summary reports
+what happened: `Scan jobs finished — {ok} of {total} exposures
+scanned`, `Scan jobs stopped — {ok} of {total} exposures scanned`
+when your Stop left exposures unscanned, or `Scan jobs failed —
+{error}`. A Stop pressed during the last exposure lets the run finish,
+so it says `finished`. Either summary adds `, {failed} failed —
+{job}, exposure {n}: {error}` when some failed, naming the first failure. One exposure's
+failure is recorded and the rest continue. A job whose output folder
+cannot be created, read or written (its drive was unplugged, or the
+folder or its parent is read-only) counts each of its exposures as
+failed without scanning them, and the run carries on with the next
+job. When another scan already owns the scanner (including a `Start
+Scan` or `Preview` from the Scan pane, or a `Test Scan`, `Scan
+Selected Exposures…` or `Scan & Archive` from the preview window),
+nothing is scanned and the summary says `The scanner is busy with
+another scan` — one scanner, one session at a time.
 
 ## Understanding the Compare pane stats
 
@@ -1224,22 +1880,52 @@ Four routes lead in:
 that routing is unchanged — and `Open in Edit` there moves it to
 Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
-defaults` and shows the file with default settings.
+defaults` and shows the file with default settings. When they were saved
+by a newer version of Densilume, it toasts `Saved settings for {file}
+were saved by a newer version of Densilume — starting from defaults`
+instead.
+
+A file opens looking exactly as it does on disk. The pane loads only
+the settings saved for that file itself (its own
+`<name>.tiff.densilume.json`, recording that file's name, or that
+file's exact contents when a capture was renamed together with its
+settings file), never the
+settings of the capture it was made from, which are already part of
+its pixels (GitHub #194). So a scan's `_adjusted` file, the deep file
+of a 16-bit scan, and a raw-archive render saved in
+`<archive>_renders/` open with default settings. To change a scan's
+settings, open its capture (`<name>.tiff`, or `<name>_capture8.tiff`
+for a deep scan) instead. The Convert pane's `Saved settings` row
+still shows the capture's settings for an `_adjusted` or deep file.
+
+A 16-bit greyscale TIFF, such as the app's own `16-bit grayscale`
+output, opens with its real tones: its values are scaled down to the
+8-bit range every edit works in (65535 becomes 255), so an upconverted
+file shows exactly the tones of the scan it came from. Its edited copy
+is 8-bit greyscale unless the settings ask for a deeper file.
 
 ### Live preview and Save Edited Copy
 
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
-the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Colour balance`, `Saturation` and
-`Vibrance`, `Sharpen`, `Grain reduction`, `Smart Heal` and `White
-balance` — and every one of them, curves and colour included, is
+the same `Adjustments` cards as in the Preview window — `Negative
+conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
+`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
+reduction`, `Noise reduction`, `Smart Heal` and `White balance` — and
+every one of them, curves, colour and noise reduction included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the
 zoom. Each open file keeps its own settings while the app runs —
 switching files never loses unsaved work.
+
+The `White balance` card's `Add Point` and the `Levels` card's `Pick
+Black Point` / `Pick White Point` pipettes work on this canvas too.
+After one click in the image the canvas goes back to the tool it was
+using, including the `Retouch` brush. Neutral-point markers can be
+dragged in any tool except an active `Retouch` brush. Every pick, move
+or removal is one undo step.
 
 `Save Edited Copy` writes **two new files** and leaves the original
 byte-for-byte untouched:
@@ -1258,8 +1944,15 @@ that goes wrong is reported as `Could not save: {message}`. A save
 that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
-as <file>`, or the note that a deeper render was not available and
-the 8-bit file was written instead.
+as <file>` (or `the settings file saved by a newer version of
+Densilume was kept as <file>`), the note that a deeper render was not
+available and the 8-bit file was written instead, `Local contrast: PIL
+fallback — CLAHE in the filmscan venv did not run.` when local contrast
+had to run as the fallback, `Noise reduction: median-filter fallback —
+non-local means in the filmscan venv did not run.` when noise reduction
+did (either way the save still happens, and says so rather than
+refusing), or that an archive re-render used a different engine than
+the archived render.
 
 ### Undo and redo
 
@@ -1267,11 +1960,52 @@ the 8-bit file was written instead.
 `Ctrl+Shift+Z` redoes it. The two toolbar buttons do the same and
 carry the tooltips `Undo (Ctrl+Z)` / `Redo (Ctrl+Shift+Z)`. Each open
 file has its own history of the last 100 settings states, and an undo
-restores a state exactly — the preview re-renders from it. The three
+restores a state exactly — the preview re-renders from it. Opening a
+file, switching files and `Save Edited Copy` are not settings changes:
+they never add an undo step, and saving an unchanged file keeps every
+setting exactly as it was opened. The three
 keys this pane adds to the `F1` shortcut list are
 `Ctrl+8 — Switch to the Edit pane`,
 `Ctrl+Z — Undo the last settings change in the Edit pane` and
 `Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane`.
+
+### Descreening a printed original
+
+A photo scanned from a magazine or a book carries the dot pattern the
+page was printed with, and it can show as moiré. The `descreen` step
+(GitHub #99) removes it. It is a step in a settings file (a recipe), with
+two values, and it has no control in the window yet:
+
+- `lpi` — the print's screen frequency in lines per inch: `0` (off, the
+  default), or a whole number from 65 to 200. The usual presets are 65,
+  85, 100, 120, 133, 150, 175 and 200.
+- `resharpen` — 0 to 1 (default 0): how much edge crispness to give back
+  after smoothing.
+
+The step reads the picture's own resolution, so only the print's `lpi` is
+stored. The same step works on a scan of the page at any resolution, and it
+travels with Copy and Paste, presets and Load Settings without needing a
+change. The screen's period in pixels is the picture's dpi ÷ `lpi`; the
+step smooths the picture over that distance, which removes at least 80% of
+the screen at its own frequency (measured on a test pattern). Where a
+colour print's inks overlap, the rosette pattern between them can keep
+about half its strength, and a high `resharpen` brings some of it back.
+Smoothing softens fine detail a little, so `resharpen` adds back an
+unsharp mask as wide as the smoothing. At `lpi 0` nothing changes. The
+step name shown in lists such as `Copy Selected Settings…` is `descreen`.
+It runs on the scan's own pixels first, before `Smart Heal` (which would
+otherwise take the printed dots for dust), Retouch and everything that
+changes tone or colour.
+
+It is a plain smoothing step, not a pattern-removal filter, and it has
+limits. Below about 2 scan pixels per screen line (dpi ÷ `lpi` below 2),
+the scanner has already folded the pattern into moiré, and the step
+cannot undo that. Between 2 and 4 the step still removes the screen, but
+less predictably. A picture that records no resolution is left unchanged,
+because the step cannot tell how large the screen is. The live preview
+works on a reduced copy and smooths it by the same distance on the page,
+so it shows what the saved file will look like. A 16-bit or 48-bit output
+cannot carry this step, so it is written as an 8-bit file and says why.
 
 ### The Retouch brush (clone and heal)
 
@@ -1296,11 +2030,80 @@ One drag paints one stroke, and one stroke is exactly one undo step:
 Each stroke is stored as fractions of the image rather than pixels, so
 it stays where you put it at any zoom and the saved copy renders it
 exactly as previewed. Strokes are file-specific — they never travel
-with `Copy Settings`, `Paste Settings` or a preset (see [Copy, paste
-and presets](#copy-paste-and-presets)) — and switching to another
+with `Copy Settings`, `Paste Settings`, a preset or the Queue's
+`Settings File…` (see [Copy, paste
+and presets](#copy-paste-and-presets)), and none of those ever
+removes or replaces a file's own strokes — and switching to another
 file resets the brush and its markers. The original file is never
 modified: a stroke is applied when `Save Edited Copy` writes its new
 files.
+
+### The densitometer (measuring points)
+
+The densitometer reads exact colour values from the image while you
+adjust it: up to 8 pinned points, each showing its value **before**
+(the file as opened) **→ after** (the current render).
+
+- `Pick` — the toggle on the canvas toolbar (tooltip `Pick:
+  Shift+click pins a densitometer point (up to 8); the Cursor line
+  reads under the pointer`). With it on, **`Shift+click` pins the
+  point** under the pointer; the cursor line reads wherever you point.
+  `Pick` and the `Retouch` brush share the canvas: turning one on turns
+  the other off. Turning `Pick` off returns the canvas to panning.
+- `Densitometer` — the section above the settings toolbar. It opens by
+  itself when you turn `Pick` on, when you pin a point and when you
+  open a file that has pinned points; if you close it, adjusting the
+  image leaves it closed.
+- `Units` — how every reading is shown: `RGB 0–255`, `RGB %`, `HSL`,
+  `LAB (D50)` or `Density`.
+- `Sample` — how many pixels a reading averages: `1 × 1 preview px`
+  (one pixel), `3 × 3 preview px` (the default) or `5 × 5 preview px`,
+  a square centred on the point. Readings are taken at preview size
+  (long edge at most 1200 px), so on a larger scan one preview pixel
+  already covers several pixels of the file. At an image edge the square is cut to the pixels inside
+  the image. The choice applies to the cursor readout and to the points
+  you pin next; each pinned point keeps the size it was pinned with.
+- The cursor line, `Cursor: {before} → {after}`, follows the pointer
+  (`—` off the image, and again once the pointer leaves the canvas).
+- Each pinned point is a row `{n}: {before} → {after}` with a remove
+  button (tooltip `Remove point {n}`). On the image a numbered magenta
+  square marks the point and the area it averages. With no points the
+  section says `No pinned points. Turn on Pick and Shift+click the
+  image to pin up to 8.`; a ninth pin is refused with the toast `Up to
+  8 points can be pinned — remove one first`.
+
+What the units mean:
+
+- `RGB 0–255` — `R 128 G 64 B 32`; an average of several pixels shows
+  one decimal.
+- `RGB %` — each channel as a percentage of 255.
+- `HSL` — hue in degrees, saturation and lightness in %.
+- `LAB (D50)` — CIE L\*a\*b\* with the value read as sRGB, relative to
+  the **D50** illuminant (the reference white of ICC colour
+  management), computed from the sRGB and LAB profiles built into the
+  imaging library.
+- `Density` — `DR DG DB`, the optical density `−log10(value / 255)` of
+  each channel: 0.00 is white, 0.30 is half the light. An 8-bit value
+  cannot measure more than one level above black, so a value below 1
+  shows as `≥2.41`.
+
+The section's note says how the readings are taken: `Before is the
+file as opened, after is the current render, both read at preview
+size. A 16-bit file is read at its 8-bit preview values (0–255), not
+at its own 16-bit values. LAB is relative to D50.` Preview size is the
+image the live preview renders (its long edge is at most 1200 px), so
+on a large file each preview pixel already averages several file
+pixels — and a point's before and after always cover the same part of
+the photo. Every edit works in the 8-bit range, so a 16-bit file is
+measured at the 8-bit values its preview shows: its readings are on
+the 0–255 scale, not the file's own 0–65535 values, and that is also
+why `Density` stops at `≥2.41`.
+
+Pinning or removing a point is one undo step. Points are part of the
+file's settings, so `Save Edited Copy` keeps them in the sidecar and
+they come back when you open the file again. They never change a pixel
+of the saved copy, and like Retouch strokes they are file-specific:
+`Copy Settings`, `Paste Settings` and presets never carry them.
 
 ### Copy, paste and presets
 
@@ -1323,18 +2126,43 @@ store.
   settings (entry placeholder `Preset name`, then `Save`); `Delete
   Preset…` removes one after the confirmation `Delete preset "{name}"?`.
   Applying one toasts `Applied preset "{name}"`.
+- Saving under an existing preset's name updates that preset. A file
+  name keeps only letters, digits, `.`, `_` and `-`, so names that
+  differ only in spaces, punctuation or accented letters (`B&W punchy`
+  and `B/W punchy`) would share one file; saving the second is refused
+  with `A preset with a similar name already exists: "{name}"`, and
+  the existing preset is left as it was. Pick a different name.
+- A preset **saved by a newer version of Densilume** — one that uses a
+  tool, or a version of a tool, this version does not have — is not
+  hidden (GitHub #304). The `Presets` menu, the `Apply Preset to All
+  Files…` list, the `Delete Preset…` list and the Queue's preset
+  dropdown list it as `{name} (saved by a newer version)`. This
+  version cannot apply it: choosing it says `Preset "{name}" was saved
+  by a newer version of Densilume — it is kept, but this version cannot
+  apply it`, and nothing changes. Updating Densilume makes it work
+  again. If you save a preset under the same name, the newer file is
+  kept first, byte for byte, as `<file>.newer-<n>.json.bak` in the
+  presets folder (`-1`, or the next free number: an earlier kept file
+  is never replaced), and the confirmation names it: `Saved preset
+  "{name}" — the preset saved by a newer version of Densilume was kept
+  as <file>`. To get it back, rename the kept file to end in `.json`.
+  If the copy cannot be kept, nothing is saved. A preset file that is
+  really broken is still left out of the lists, as before.
 
 ### Apply a preset to every open file
 
 `Apply Preset to All Files…` asks which preset to use, then applies it
 to every file open in the pane, saving a new edited copy and sidecar
-for each. The status line counts the work as
+for each. The preset is added to the settings the pane shows for each
+file, unsaved changes included, so each saved copy matches what the
+pane shows afterwards. The status line counts the work as
 `Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
 honestly — the file already running finishes — with `Stopped — {ok} of
 {total} files saved; the file already running finished`. Either
 summary ends with `; {kept} settings file(s) this version could not
-read kept` when some files had settings this version could not read
-(see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+read kept` when some files had settings this version could not read,
+and with `; {kept} settings file(s) saved by a newer version kept` when
+some had settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### The guided workflow (`Guide`)
 
@@ -1371,7 +2199,7 @@ The ten steps, in order, exactly as the bar shows them:
 5. `Shape the tone` — `Set the black point, the white point and the midtones so the photo has a full range. Use the curves when the levels alone cannot give the contrast you want.`
 6. `Adjust the colour` — `Adjust the saturation and the colour balance once the tone is set. Keep the changes small and check each one against the preview.`
 7. `Raise local contrast` — `Raise the contrast in the midtones so texture and detail stand out. Too much of it draws dark halos around strong edges, so ease it back if the edges look ringed.`
-8. `Set the grain` — `Add grain if you want the image to read as film rather than as a clean scan. Keep the strength low for images that will be viewed large.`
+8. `Reduce grain and noise` — `Smooth away film grain and scan noise if they distract from the photo. Keep the strength low, because a strong setting also softens fine detail.`
 9. `Sharpen the image` — `Sharpen last, after every other change, so the edges stay clean. Too much sharpening leaves bright halos along high-contrast edges.`
 10. `Export the scan` — `Choose the format, bit depth and colour profile for the finished scan. The export is written as a new file; the original scan is never changed.`
 
@@ -1385,14 +2213,22 @@ works through them.
 *Screenshot: Export pane — TODO (to be captured on a desktop session)*
 
 Export archives the **original scan plus the positive selected in
-Compare**. The "Ready for Export" row confirms it: `Selected: <file>
+Compare**. The original is always the file the Convert pane converted
+— however it got there (Scan pane, Library, "Open With" or the Convert
+pane's own file chooser) — never just the last file scanned or opened.
+The "Ready for Export" row confirms it: `Selected: <file>
 (<size> MiB) from <original>`.
 
 1. **`Choose destination…`** — the archive is a new subfolder
    `densilume_<YYYYMMDD_HHMMSS>` inside the destination you
    pick (remembered), so repeated exports never overwrite each other.
 2. **`Embedded profile`** — the ICC profile assigned to the archived
-   positive:
+   positive. The `Color Profile` group says: `The ICC profile to embed
+   in the archived positive. Only an 8-bit TIFF can take one without
+   changing; a JPEG, a 16-bit file or a profile that does not match the
+   picture is archived without it, and the export says so.` The row's
+   tooltip reads `ICC profile to embed in the exported positive, when it
+   can be added without changing the file`.
    - **sRGB** — always available; if no sRGB file exists on the
      system, the app synthesizes a built-in sRGB profile.
    - **Adobe RGB (1998)** / **ProPhoto (ROMM RGB)** — listed only when
@@ -1406,6 +2242,21 @@ Compare**. The "Ready for Export" row confirms it: `Selected: <file>
    the archived original stays byte-identical — and the assignment is
    recorded in the manifest. If the profile cannot be loaded, the
    export still completes with `ICC profile not assigned: <reason>`.
+
+   The profile is embedded only when the positive can take it without
+   losing anything: an 8-bit RGB (or RGBA) TIFF with an RGB profile,
+   or an 8-bit greyscale TIFF with a grey profile. The rewritten TIFF
+   keeps its pixels, compression and description. Any other positive —
+   a 16-bit TIFF (NegPy's default), a JPEG, or a greyscale positive
+   with an RGB profile (all three built-in profiles are RGB) — is
+   archived byte-identical **without** the profile, and the manifest
+   says why (see below). The export says so too: the completion status
+   adds `<profile> was not embedded. <reason>` —
+   for example `The positive has 16 bits per channel: adding a profile
+   would mean re-encoding it, which can lose bit depth and metadata, so
+   the positive was archived unchanged, without the profile.` — and the
+   notification reads `Export complete — no ICC profile embedded`
+   instead of `Export complete`.
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
@@ -1424,6 +2275,7 @@ densilume_<timestamp>/
 │                            # the capture's recipe sidecar, when it
 │                            # has one (issue #74)
 ├── <positive>              # chosen conversion, ICC profile embedded
+│                            # when lossless, else byte-identical
 │                            # (named <stem>_positive<ext> on a name clash)
 ├── export_manifest.json
 └── contact_sheet.jpg        # when 2+ outputs existed
@@ -1436,10 +2288,16 @@ densilume_<timestamp>/
 name); the **selected positive** (source path, SHA-256, dimensions,
 format, pixel mode, mean RGB, archived name, the producing adapter's
 name, tool version, exact command and exit code, and the ICC entry —
-choice, label, source, availability, embedded yes/no); the **other
+choice, label, source, availability, embedded yes/no, and, when the
+profile was not embedded, `embed_skip_reason`: a plain-language reason
+such as a 16-bit or JPEG positive, or a colour-space mismatch — or
+`embed_error` if the rewrite itself failed); the **other
 adapters** (status, duration, warnings); the **recipe** (issue #74 —
 `status` (`archived`, or `unreadable` for a sidecar that could not be
-read), `schema`, `sha256` (the canonical recipe hash), `steps`,
+read — its `note` says `The settings sidecar was saved by a newer
+version of Densilume (<reason>); it was not archived.` when a newer
+version wrote it, or `The settings sidecar could not be read (<reason>);
+it was not archived.` otherwise), `schema`, `sha256` (the canonical recipe hash), `steps`,
 `archived_as`, `file_sha256`; `null` when the capture has no sidecar,
 and an unreadable sidecar is noted but not archived); the
 **environment** (scanner
@@ -1456,10 +2314,12 @@ per-export choice, not a setting: it is not remembered between
 exports. With the switch on no rendered positive is needed —
 `Export Archive` enables once the original scan and a destination are
 known — and the completion status reports the archive folder where
-the positive path usually appears:
+the positive path usually appears, and names the capture it archived
+(see below for why that can be a different file from the one shown):
 
 ```
 Export complete: {archive_dir}
+Archived capture: {capture}
 Manifest: {manifest_path}
 ```
 
@@ -1476,24 +2336,64 @@ densilume_<timestamp>/
 └── export_manifest.json     # mode "raw-archive"
 ```
 
-The manifest records the usual archive fields and adds three of its
+After a Preview-window scan, the file passed on to Export is the
+`<name>_adjusted.tiff` copy (or, after a 16/48/64-bit scan, the
+upconverted `<name>.tiff`), not the capture. The raw archive finds
+the capture through the settings saved beside it and archives that
+instead — `<name>.tiff`, or `<name>_capture8.tiff` after a deep scan
+— so the settings are applied once, to the capture:
+
+- For `<name>_adjusted.tiff`, the capture's settings come first, even
+  when the `_adjusted` copy has settings of its own from a save in
+  the Edit pane.
+- `<name>.tiff` leads to `<name>_capture8.tiff` only when the file
+  really is 16/48/64-bit. An 8-bit `<name>.tiff` is a capture itself:
+  it is archived with its own settings or none, never with the
+  settings of a `_capture8` file an earlier deep scan of the same name
+  left behind.
+- A deep scan made with **no** adjustments saves no settings, so
+  nothing leads back to its capture: the raw archive then holds the
+  upconverted `<name>.tiff` itself. To archive the 8-bit capture,
+  export `<name>_capture8.tiff` instead.
+
+If those settings are there but their capture is not, the export
+fails with `Cannot archive {file}: its settings belong to the capture
+{capture}, which is missing.` and writes nothing. Any other file with
+no saved settings is archived as it is.
+
+The manifest records the usual archive fields and adds four of its
 own: `"mode": "raw-archive"`; `checksums`, the SHA-256 of every
-archived file (the manifest cannot hash itself); and
+archived file (the manifest cannot hash itself);
 `render_fingerprint` — the reproducible identity of the archived
 capture rendered with its settings, computed from the rendered pixels
 (never the file bytes), with the render's mode, size and applied
-steps.
+steps; and `render_fingerprint_version`, which says how that
+fingerprint was computed. Version 2 fingerprints a 16-bit greyscale
+capture from its real tones, the same picture the Edit pane shows.
+An archive without the field was written by an earlier version
+(version 1), whose fingerprint for a 16-bit greyscale capture is of
+an all-white picture; for every other capture the two versions give
+the same fingerprint. Checking or opening an archive compares only
+the checksums, so archives of either version keep working.
 
 **An archive is never written to.** Export refuses to write into a
 folder that already holds an archive, before anything is copied, and
 the originals are never modified. When you re-edit an archive and
 save, the render goes **beside** the archive — a sibling
 `<archive>_renders/` folder — as `<name>_edited.tiff` (then
-`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus that
-render's own `.densilume.json` sidecar. The archived capture is never
+`<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus a
+`.densilume.json` sidecar beside it that records the archived capture
+and the settings the render was made from. Those settings are already
+part of the render, so opening the render in Edit shows it as it is,
+with default settings. The archived capture is never
 touched: a re-edit never writes a byte inside the archive. A save
 reports like any Edit-pane save with
-`Saved {render_name} and its settings`, and anything that goes wrong
+`Saved {render_name} and its settings`. When the archive's fingerprint
+recorded a different engine than this render used — say the archive
+was made with local contrast as `cv2-clahe` and this machine fell back
+to `pil-usm` — the toast adds `This render ran {step} with {now}, but
+the archive was fingerprinted with {then}, so it will not match the
+archived render.` Anything that goes wrong
 surfaces as `Could not save: {message}` — including the defensive
 refusal `archive save needs a Recipe, got {recipe!r}`, which a normal
 re-edit never triggers.
@@ -1513,11 +2413,19 @@ Opened the untouched capture from the archive; no saved settings were archived.
 An archive with no archived settings opens with default settings,
 exactly like a TIFF without a sidecar.
 
+An archive whose settings were **saved by a newer version of
+Densilume** is not damaged (GitHub #304). It opens the untouched capture
+with default settings and says what the Edit pane says for any file
+saved by a newer version: `Saved settings for {folder} were saved by a
+newer version of Densilume — starting from defaults`. The archive is
+not changed; saving renders a new copy beside it, as always.
+
 **The checksum check.** Before an archive opens, every file listed in
 the manifest's `checksums` is re-hashed: every archived file must
 exist and match its recorded SHA-256, the manifest must name the
 archived capture, and the archived settings (when present) must still
-load. An archive that fails any of this does not open; the pane says
+load. (Settings saved by a newer version of Densilume are not a
+failure; see above.) An archive that fails any of this does not open; the pane says
 what is wrong with:
 
 ```
@@ -1541,8 +2449,9 @@ scanner path produced it, so two hardware limits shape what is in it
   — the app cannot recover what was never captured.
 - **There is no 48-bit capture.** Capture is 8-bit. The 16/48/64-bit
   output files the app can write are upconversions made after the
-  scan (`studio/depth.py`) and are labelled as such — they are never
-  deeper captured data. (The 2026-11-29 re-test was declined; the
+  scan (`studio/depth.py`), or averages of several 8-bit passes
+  (`Noise reduction by averaging`), and are labelled as such — they
+  are never deeper captured data. (The 2026-11-29 re-test was declined; the
   verdict is final.)
 
 These are verified hardware limits, not bugs.
@@ -1586,17 +2495,18 @@ leader or the gap between frames.
 5. Click **`Save darktable XMP preset`**. The app copies its
    measured-Dmin base template (`negadoctor_color_base.xmp`, expected
    at `~/.local/opt/densilume/share/xmp/`) to
-   `negadoctor_measured_<timestamp>.xmp` in the same folder, and
-   shows the saved path plus the measured values.
+   `negadoctor_measured_<timestamp>.xmp` in the same folder, with the
+   template's negadoctor Dmin replaced by your measured values (all
+   other negadoctor settings are kept). The file is read back before
+   the pane shows the saved path and the stored values; if the template
+   has no usable negadoctor entry, the pane shows `Save failed: ...`
+   and nothing is written.
 
-**Honest limitation:** the generated preset records your measured Dmin
-in a comment at the top of the file; it does not yet splice the
-numbers into darktable's internal negadoctor parameters. The
-saved-preset label shows how the darktable adapter accepts a custom
-XMP via its `xmp_path` option — used when driving adapters from code
-or scripts, since the Convert pane runs adapters with default options
-(darktable's default is its colour preset). Even so, `Measure Dmin`
-gives you a precise record of your film stock's base density.
+**Using the preset:** the saved-preset label shows how the darktable
+adapter accepts a custom XMP via its `xmp_path` option — used when
+driving adapters from code or scripts, since the Convert pane runs
+adapters with default options (darktable's default is its colour
+preset).
 
 ## Troubleshooting common issues
 
@@ -1655,17 +2565,29 @@ input chooser (which also accepts `.ppm`).
 Every adapter writes to `<scanname>_converted/<adapter>/` **in the
 same folder as the input scan**: `~/Scans/MyScan.tiff` converted with
 NegPy and darktable gives `~/Scans/MyScan_converted/negpy/` and
-`~/Scans/MyScan_converted/darktable/`. Compare shows only file names —
-check this layout on disk.
+`~/Scans/MyScan_converted/darktable/`. Converting the same scan again
+writes into a new folder beside the first (`negpy-2/`, `negpy-3/`, …),
+so earlier results are kept. Compare shows only file names — check
+this layout on disk.
 
-### The Export button won't enable, or it says "from unknown source"
+### The Export button won't enable, or it says "Original scan unknown"
 
 `Export Archive` needs a positive selected in Compare, a known
-original scan, and a destination. The original is known from the Scan
-pane, a Library double-click, or "Open With" — picking the input
-directly in the Convert pane's chooser leaves the archive without a
-scan to pair it with. Reopen via Library or "Open With", then
-reselect the output in Compare.
+original scan, and a destination. The original is the file the
+Convert pane converted, and Export gets it together with the result
+Compare selects first, so a destination is usually all that is
+missing. If the row reads `Original scan unknown`, the positive
+arrived without the file it came from: convert its scan again in the
+Convert pane, and the row changes to `Ready to export`.
+
+If the last conversion produced no output — every converter failed —
+Compare shows `The conversion produced no output files to compare.`
+and Export shows `No positive selected` (`Select an output in the
+Compare pane first`), even if an earlier conversion had a positive:
+Export never archives a positive from a conversion other than the
+last one. With `Raw archive` on, Export archives the scan that last
+conversion read. Fix the converter (see its message in the Convert
+pane) and convert again; the first result is then selected as usual.
 
 ### Resetting the app to defaults
 

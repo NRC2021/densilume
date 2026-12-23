@@ -47,13 +47,16 @@ neutral under both parameters.
 
 The arithmetic runs per band through ``PIL.ImageMath`` in 32-bit
 float, about ten times faster than a per-pixel Python loop, so the
-live preview stays responsive. Results are rounded half up
+live preview stays responsive. A tall image runs in strips of rows
+(:mod:`._rows`): the same bytes with bounded memory. Results are rounded half up
 (``int(value + 0.5)``).
 
-Identity is ``saturation`` 0 and ``vibrance`` 0. An identity request —
-and any single-band ``"L"`` input, whose pixels are all neutral —
-returns an equal copy on a NEW image. Other non-RGB modes convert to
-``"RGB"`` first, as the other ops do. Bad parameters raise ``ValueError``
+Identity is ``saturation`` 0 and ``vibrance`` 0. Any single-band
+``"L"`` input, whose pixels are all neutral, returns an equal copy on a
+NEW image. An identity request returns a NEW copy in the work mode
+every op uses (``adjust._work_copy``): ``"L"`` and ``"RGB"`` keep their
+mode, any other mode (RGBA, say) converts to ``"RGB"``, exactly as at a
+non-zero setting. Bad parameters raise ``ValueError``
 naming ``saturation.<param>``.
 
 Issue: https://github.com/NRC2021/densilume/issues/82
@@ -61,11 +64,18 @@ Issue: https://github.com/NRC2021/densilume/issues/82
 
 from PIL import Image, ImageChops, ImageMath
 
+from .. import adjust
+from ._rows import apply_in_row_strips
 from ._schema import Param, check_params
 
 ID = "saturation"
 VERSION = 1
 LABEL = "saturation"
+
+#: An ``"L"`` input comes back unchanged at every setting (see
+#: :func:`apply_pil`), so a 16/48-bit render of a one-channel file skips
+#: this op rather than falling back to 8 bits (issue #290).
+LEAVES_GREY_UNCHANGED = True
 
 PARAMS = (
     Param("saturation", "number", -1.0, 1.0, 0.0),
@@ -87,15 +97,16 @@ def is_identity(params):
 def apply_pil(image, params):
     """The saturation/vibrance change on a NEW image; input never touched.
 
-    Identity and ``"L"`` input come back as an equal copy; other
-    non-RGB modes convert to ``"RGB"`` first. Raises ValueError on bad
+    ``"L"`` input comes back as an equal copy, identity as a work-mode
+    copy (``"L"``/``"RGB"`` kept, anything else converted to ``"RGB"``);
+    other non-RGB modes convert to ``"RGB"`` first. Raises ValueError on bad
     params, before any pixel work.
     """
     p = validate(params)
     if is_identity(p) or image.mode == "L":
-        return image.copy()
+        return adjust._work_copy(image)
     rgb = image if image.mode == "RGB" else image.convert("RGB")
-    return _saturated(rgb, p["saturation"], p["vibrance"])
+    return apply_in_row_strips(_saturated, rgb, p["saturation"], p["vibrance"])
 
 
 #: Rec.601 brightness weights: the Y every pixel keeps.

@@ -65,6 +65,11 @@ DEPTH_LABELS = {
     "64-rgba": "64-bit RGBA (16-bit per channel)",
 }
 
+#: Depth ids that need no venv: 8-bit passthrough and PIL 16-bit
+#: grayscale. The Scan pane offers these until the venv probe answers
+#: (issue #176).
+ALWAYS_AVAILABLE_DEPTHS = ("8", "16-gray")
+
 #: Honest note embedded in converted TIFFs and shown in the UI:
 #: the capture itself is 8-bit, deeper outputs are upconverted.
 DEPTH_NOTE = (
@@ -140,10 +145,32 @@ def available_depths() -> tuple:
     available; 48/64-bit TIFF writing needs the filmscan venv and
     honestly drops out of the list when it is absent.
     """
-    depths = ("8", "16-gray")
+    depths = ALWAYS_AVAILABLE_DEPTHS
     if venv_available():
         depths += ("48-rgb", "64-rgba")
     return depths
+
+
+#: Grey modes whose values sit on the 16-bit 0..65535 scale: the modes
+#: Pillow opens a 16-bit greyscale file in, and its 32-bit integer "I".
+WIDE_GREY_MODES = ("I;16", "I;16L", "I;16B", "I;16N", "I")
+
+
+def narrow_to_8bit(image):
+    """An 8-bit ``"L"`` copy of a 16-bit (or 32-bit integer) grey image.
+
+    Each value v becomes ``round(v / WIDEN_FACTOR)``, the inverse of the
+    "16-gray" upconversion, so an upconverted file comes back exactly;
+    values outside 0..65535 clamp to 0 or 255. Pillow's own
+    ``convert("L")`` / ``convert("RGB")`` clip these modes at 255 instead,
+    which turns every tone white (issue #196). Any other mode is returned
+    as it is (the same object), so 8-bit callers are unaffected. The input
+    is never mutated.
+    """
+    if image.mode not in WIDE_GREY_MODES:
+        return image
+    wide = image if image.mode == "I" else image.convert("I")
+    return wide.point(lambda value: value * (1 / WIDEN_FACTOR) + 0.5).convert("L")
 
 
 def convert_depth(input_path, output_path, depth) -> dict:
@@ -262,6 +289,31 @@ def _ensure_parent(target: Path) -> None:
         os.makedirs(parent, exist_ok=True)
 
 
+#: TIFF tag numbers for the resolution (issue #283).
+_X_RESOLUTION = 282
+_Y_RESOLUTION = 283
+
+
+def recorded_dpi(path):
+    """The dpi a TIFF at ``path`` records, or None when it records none.
+
+    Issue #283: PIL reads a file without resolution tags as 1 dpi, so
+    ``info["dpi"]`` alone cannot tell "1 dpi" from "no resolution".
+    This checks the X/Y resolution tags first, and returns PIL's dpi
+    (centimetres converted to inches) only when they are there. Never
+    raises: an unreadable file is None too.
+    """
+    try:
+        with Image.open(str(path)) as im:
+            tags = getattr(im, "tag_v2", {})
+            if _X_RESOLUTION not in tags or _Y_RESOLUTION not in tags:
+                return None
+            dpi = im.info.get("dpi")
+    except (OSError, ValueError):
+        return None
+    return tuple(float(v) for v in dpi) if dpi else None
+
+
 def _copy_passthrough(source: Path, target: Path) -> None:
     """Byte-for-byte copy of the original — no conversion at all."""
     _ensure_parent(target)
@@ -274,7 +326,8 @@ def _write_16bit_gray(source: Path, target: Path) -> None:
     The image is converted to "L" and each value v widened to
     ``v * WIDEN_FACTOR`` (0..255 onto 0..65535) in an
     ``array.array("H")``; ``Image.frombytes`` builds the 16-bit
-    image. ``DEPTH_NOTE`` is saved as the TIFF description tag when
+    image, saved with the source's dpi (issue #208). ``DEPTH_NOTE`` is
+    saved as the TIFF description tag when
     the PIL build accepts the kwarg — the note is a nicety and is
     never allowed to fail an otherwise correct save.
     """
@@ -282,17 +335,22 @@ def _write_16bit_gray(source: Path, target: Path) -> None:
         gray = im.convert("L")
         size = gray.size
         raw = gray.tobytes()
+        # Keep the capture's resolution (issue #208): PIL reports it as
+        # dpi (centimetre units are converted) and writes it in inches.
+        dpi = im.info.get("dpi")
 
     widened = array.array("H", (value * WIDEN_FACTOR for value in raw))
     image16 = Image.frombytes("I;16", size, widened.tobytes())
 
+    extra = {"dpi": tuple(float(v) for v in dpi)} if dpi else {}
+
     _ensure_parent(target)
     try:
-        image16.save(str(target), format="TIFF", description=DEPTH_NOTE)
+        image16.save(str(target), format="TIFF", description=DEPTH_NOTE, **extra)
     except Exception:
         # This PIL build rejects the description kwarg (or chokes on
         # it): save a correct file without the note rather than fail.
-        image16.save(str(target), format="TIFF")
+        image16.save(str(target), format="TIFF", **extra)
 
 
 def _run_venv_conversion(source: Path, target: Path, depth) -> None:

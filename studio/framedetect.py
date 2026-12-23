@@ -60,7 +60,10 @@ its content. Fine-tuning boxes in the preview window covers the rest.
 ``extract_frame`` crops one detected box out of the ORIGINAL scan
 and writes it as a TIFF. The source file is only ever read — the
 project rule that original scans are never modified holds by
-construction.
+construction. ``claim_frame_path`` picks that TIFF's name: the frame's
+own number (``frame_03.tif`` for Frame 3), and a new name
+(``frame_03-2.tif``, …) when an earlier crop or its results are there,
+so a frame is never written over another (issue #214).
 
 ``mm_box_to_px`` maps a millimetre box to pixel coordinates inside one
 capture (``px = mm * dpi / 25.4``, offset by the capture origin) — the
@@ -72,6 +75,7 @@ Issues: https://github.com/NRC2021/densilume/issues/5
         https://github.com/NRC2021/densilume/issues/53
         https://github.com/NRC2021/densilume/issues/63
         https://github.com/NRC2021/densilume/issues/107
+        https://github.com/NRC2021/densilume/issues/214
 
 Run from the repo root:
 
@@ -81,6 +85,8 @@ Run from the repo root:
 import os
 
 from PIL import Image
+
+from .depth import narrow_to_8bit, recorded_dpi
 
 #: Hard cap on detected frames (one 36-exposure roll, worst case).
 MAX_FRAMES = 36
@@ -214,7 +220,8 @@ def detect_frames(image_path, options=None):
     try:
         with Image.open(image_path) as im:
             width, height = im.size
-            gray = im.convert("L")
+            # 16-bit grey is scaled to 8-bit, never clipped (#196).
+            gray = narrow_to_8bit(im).convert("L")
     except Exception as e:
         return _error_result(str(e))
 
@@ -233,6 +240,12 @@ def extract_frame(image_path, box, output_path):
     project's "originals are sacred" rule). Parent directories of
     ``output_path`` are created as needed.
 
+    Issue #334: the crop records the dpi the scan file records
+    (:func:`studio.depth.recorded_dpi`, the reader #283 uses), so the
+    crop's adjusted file and its 16/48/64-bit outputs carry it on. A
+    scan that records no resolution gives a crop that records none —
+    no dpi is invented. Only the tags change, never the pixels.
+
     Never raises. Returns ``{"success": bool, "error": None|str,
     "path": str|None}``.
     """
@@ -250,10 +263,60 @@ def extract_frame(image_path, box, output_path):
             parent = os.path.dirname(os.path.abspath(output_path))
             if parent:
                 os.makedirs(parent, exist_ok=True)
-            crop.save(output_path, format="TIFF")
+            dpi = recorded_dpi(image_path)
+            extra = {"dpi": dpi} if dpi else {}
+            crop.save(output_path, format="TIFF", **extra)
         return {"success": True, "error": None, "path": str(output_path)}
     except Exception as e:
         return {"success": False, "error": str(e), "path": None}
+
+
+def claim_frame_path(frames_dir, number):
+    """Claim a new, empty TIFF name for frame ``number``; return its path.
+
+    Issue #214: the name carries the frame's OWN number, never its
+    position among the ticked frames — ``frame_03.tif`` for Frame 3.
+    When that name is taken, the next free copy is used:
+    ``frame_03-2.tif``, ``frame_03-3.tif``, … A name is taken when the
+    ``.tif`` exists or when its ``<stem>_converted`` results folder
+    does (``os.path.lexists``: a dangling symlink counts too), so an
+    earlier frame's crop and its conversions are never written over.
+
+    The free name is claimed with an exclusive create (``open(path,
+    "xb")``), so two runs never share it; the claimed file is empty
+    and ``extract_frame`` writes the crop into it. A caller whose
+    extraction fails should remove it.
+
+    ``frames_dir`` must already exist. Raises ``ValueError`` when
+    ``frames_dir`` is not a non-empty path or ``number`` is not an int
+    >= 1. An ``OSError`` other than a taken name (missing folder, no
+    permission) propagates.
+    """
+    try:
+        folder = os.fspath(frames_dir)
+    except TypeError:
+        folder = None
+    if not isinstance(folder, str) or not folder:
+        raise ValueError(f"frames_dir must be a folder path, got {frames_dir!r}")
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        raise ValueError(f"frame number must be an int >= 1, got {number!r}")
+
+    base = f"frame_{number:02d}"
+    copy = 1
+    while True:
+        stem = base if copy == 1 else f"{base}-{copy}"
+        copy += 1
+        path = os.path.join(folder, f"{stem}.tif")
+        if os.path.lexists(path) or os.path.lexists(
+            os.path.join(folder, f"{stem}_converted")
+        ):
+            continue
+        try:
+            with open(path, "xb"):
+                pass
+        except FileExistsError:
+            continue  # created since the check: take the next copy
+        return path
 
 
 def mm_box_to_px(mm_box, origin_mm, dpi):

@@ -20,10 +20,14 @@ The estimate, per channel R, G and B:
    ``(0, 255)``, with gamma 1.0: a flat crop must never grade the
    full-resolution scan.
 2. **Midtone gamma** (:func:`solve_gamma`): the levels ``mid`` gamma
-   that brings the mean output of the stretched channels to the mid-
-   grey target :data:`MID_GREY` (128), clamped to
-   :data:`GAMMA_LIMITS` so a deliberately dark or light picture is
-   nudged, not flattened to grey.
+   that moves the mean output of the stretched channels toward the
+   mid-grey target :data:`MID_GREY` (128) — but by at most
+   :data:`MAX_SHIFT` (28) levels from where the black and white points
+   alone leave it (:func:`midtone_target`), and inside
+   :data:`GAMMA_LIMITS`. A normal frame reaches mid-grey; a dusk or
+   night scene is lifted but stays dark, and a bright scene stays
+   bright, instead of being flattened to grey (River's decision on
+   PR #306, 2026-12-23).
 3. **Cast removal** (:data:`CAST_METHODS`):
 
    - ``grey_world`` — assume the picture averages to a neutral grey:
@@ -44,7 +48,7 @@ Auto must measure the source rendered through THOSE ops, never the raw
 capture: :func:`measurement_image` does that, and
 :func:`auto_tone_for_recipe` is the one-call path the UI uses.
 
-**Faded-colour restoration** (issue #86, PAR-19, :func:`restore_faded`)
+**Faded-colour restoration** (issue #86, :func:`restore_faded`)
 is the second estimator, built from the same primitives —
 :func:`measurement_image` with ``before="curves"``,
 :func:`channel_histograms`, :func:`clip_points`, :func:`solve_gamma`.
@@ -53,7 +57,7 @@ faded dye layers, with a midpoint that removes the fade's cast),
 ``color_balance`` (midtone offsets, only for a cast the curves leave)
 and ``saturation`` (a lift sized by how muted the stretched picture
 is) params: a preset over the curves and global-colour tools, so its
-effect stays inspectable (plan §4, PAR-19). Its steps and every
+effect stays inspectable (plan §4). Its steps and every
 constant are documented on :func:`restore_faded`. :func:`to_ops` and
 :func:`apply_to_recipe` serve both estimators.
 
@@ -94,8 +98,16 @@ CLIP_LIMITS = (0.0, 5.0)
 #: The mean output level the midtone gamma aims for (mid-grey).
 MID_GREY = 128.0
 
-#: Clamp for the shared midtone gamma estimate (levels ``mid``), so a
-#: low-key or high-key picture is nudged rather than forced to grey.
+#: The most the shared midtone estimate may move the picture's average,
+#: in levels out of 255, toward :data:`MID_GREY` (see
+#: :func:`midtone_target`), so a low-key or high-key picture keeps its
+#: mood: the dusk test frame goes 87 -> 115, not 128. Normal frames,
+#: whose average is within this of mid-grey, still reach it.
+MAX_SHIFT = 28.0
+
+#: Outer clamp for the shared midtone gamma estimate (levels ``mid``),
+#: for frames where even a :data:`MAX_SHIFT` move would need a steeper
+#: gamma (a picture that is mostly pure black or pure white).
 GAMMA_LIMITS = (0.5, 2.0)
 
 #: The levels op's own gamma range (``ops/levels.py``); per-channel
@@ -313,6 +325,25 @@ def solve_gamma(histograms, points, target=MID_GREY, limits=_OP_GAMMA_LIMITS):
     return round(math.exp((lo + hi) / 2.0), GAMMA_DIGITS)
 
 
+def midtone_target(histograms, points):
+    """The mean output level the shared midtone gamma aims for.
+
+    ``key`` is the mean output of ``histograms`` (with their ``(black,
+    white)`` ``points``) after the black/white stretch alone, at gamma
+    1. The target is :data:`MID_GREY`, moved no further than
+    :data:`MAX_SHIFT` levels from ``key``: a frame within 28 levels of
+    mid-grey reaches it, a darker or lighter one moves 28 levels toward
+    it and keeps its key. Raises ValueError on bad arguments.
+    """
+    if len(histograms) != len(points) or not histograms:
+        raise ValueError("midtone_target needs one (black, white) pair per histogram")
+    key = sum(
+        _mean_output(hist, black, white, 1.0)
+        for hist, (black, white) in zip(histograms, points)
+    ) / len(histograms)
+    return key + max(-MAX_SHIFT, min(MAX_SHIFT, MID_GREY - key))
+
+
 # --- params builders ----------------------------------------------------------
 
 
@@ -379,11 +410,14 @@ def auto_tone(image, clip=DEFAULT_CLIP, cast=DEFAULT_CAST, preset=DEFAULT_PRESET
     gammas = [1.0, 1.0, 1.0]
     if movable:
         # The shared midtone estimate: one gamma over the movable
-        # channels, clamped so the picture's own key survives.
+        # channels, moving their average toward mid-grey by at most
+        # MAX_SHIFT levels, so the picture's own key survives.
+        moving = [histograms[i] for i in movable]
+        moving_points = [points[i] for i in movable]
         shared = solve_gamma(
-            [histograms[i] for i in movable],
-            [points[i] for i in movable],
-            MID_GREY,
+            moving,
+            moving_points,
+            midtone_target(moving, moving_points),
             GAMMA_LIMITS,
         )
         if cast == "white_patch":
@@ -475,7 +509,7 @@ def apply_to_recipe(recipe, result):
     return Recipe(ops=merged, source=recipe.source, output=recipe.output, app=recipe.app)
 
 
-# --- faded-colour restoration (issue #86, PAR-19) -------------------------------
+# --- faded-colour restoration (issue #86) ----------------------------------------
 
 #: Percentage of pixels clipped at EACH end of each channel by the
 #: restoration's stretch. Larger than Auto tone's 0.1 %: the stretch
@@ -738,7 +772,7 @@ def _residual_balance(image):
     return color_balance_op.validate({"midtones": offsets, "preserve_luminosity": True})
 
 
-def restore_faded(image, clip=RESTORE_CLIP, master=None):
+def restore_faded(image, clip=RESTORE_CLIP, master=None, between=None):
     """Faded-colour restoration for ``image``, as ordinary op params.
 
     Returns ``{"curves": …, "color_balance": …, "saturation": …}``,
@@ -747,8 +781,11 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None):
     already be the image ``curves`` sees (use
     :func:`restore_faded_for_recipe` to measure through a recipe);
     ``master`` is the master curve to keep (the user's own; default the
-    straight line). Three steps, each measured on the image its op
-    receives:
+    straight line). ``between`` (optional) is the list of recipe ops
+    that run after ``color_balance`` and before ``saturation`` in
+    ``studio.ops.CANONICAL_ORDER`` (selective colour, convert to black
+    and white); they are applied before step 3 measures. Three steps,
+    each measured on the image its op receives:
 
     1. **Curves — stretch each faded dye layer.** Per channel R, G, B:
        robust black and white points (:func:`clip_points`, ``clip`` %
@@ -776,7 +813,8 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None):
        stays on: the cast holds no brightness, so neither does its
        correction.
     3. **Saturation — lift what the fading muted.** On the image after
-       the colour balance (still the reduced copy), the smallest
+       the colour balance and the ``between`` ops (still the reduced
+       copy), the smallest
        uniform factor ``k`` that brings the picture's
        :data:`SATURATION_PERCENTILE` HSV saturation
        (:func:`saturation_percentile`) up to :data:`TARGET_SATURATION`:
@@ -794,6 +832,7 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None):
     """
     clip = check_clip(clip)
     master = _check_master(master)
+    between = _check_between(between)
     _check_image(image, "restore_faded")
     histograms = channel_histograms(image)
     points = [clip_points(hist, clip) for hist in histograms]
@@ -820,7 +859,35 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None):
     balance = _residual_balance(stats)
     if not color_balance_op.is_identity(balance):
         stats = color_balance_op.apply_pil(stats, balance)
+    if between:
+        stats = render(stats, Recipe(ops=between))[0]
+        if stats.mode != "RGB":
+            stats = stats.convert("RGB")
     return _restore_result(curves, balance, _saturation_lift(stats))
+
+
+def _between_ids():
+    """The op ids that run after ``color_balance`` and before ``saturation``."""
+    order = oplib.CANONICAL_ORDER
+    start = order.index(color_balance_op.ID) + 1
+    return order[start:order.index(saturation_op.ID)]
+
+
+def _check_between(between):
+    """``between`` as validated op dicts; ValueError on any other op."""
+    if between is None:
+        return []
+    if not isinstance(between, (list, tuple)):
+        raise ValueError(f"between must be a list of ops, got {between!r}")
+    allowed = _between_ids()
+    checked = []
+    for op in between:
+        if not isinstance(op, dict) or op.get("op") not in allowed:
+            raise ValueError(
+                f"between may only hold {', '.join(allowed)} ops, got {op!r}"
+            )
+        checked.append(oplib.validate_op(op))
+    return checked
 
 
 def _identity_curves(master):
@@ -852,8 +919,11 @@ def restore_faded_for_recipe(source, recipe, clip=RESTORE_CLIP, max_edge=None):
     recipe's ops before ``curves`` — levels, a film look, white balance
     (:func:`measurement_image`) — and the result measured. The recipe's
     own master curve is kept; its R/G/B curves, colour balance and
-    saturation are what the restoration replaces. Raises ValueError on
-    bad arguments.
+    saturation are what the restoration replaces. The recipe's ops
+    between colour balance and saturation (selective colour, convert
+    to black and white) are passed on as ``between``, so the saturation
+    lift is measured on the picture the Saturation tool receives.
+    Raises ValueError on bad arguments.
     """
     if not isinstance(recipe, Recipe):
         raise ValueError(f"restore_faded_for_recipe needs a Recipe, got {recipe!r}")
@@ -861,8 +931,10 @@ def restore_faded_for_recipe(source, recipe, clip=RESTORE_CLIP, max_edge=None):
     for op in recipe.ops:
         if op["op"] == curves_op.ID:
             master = op["master"]
+    allowed = _between_ids()
+    between = [op for op in recipe.ops if op["op"] in allowed]
     measured = measurement_image(source, recipe, curves_op.ID, max_edge)
-    return restore_faded(measured, clip=clip, master=master)
+    return restore_faded(measured, clip=clip, master=master, between=between)
 
 
 def restore_is_identity(result):

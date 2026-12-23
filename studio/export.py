@@ -255,6 +255,10 @@ def batch_base_name(name: str, index: int) -> str:
 # export_scan
 # ---------------------------------------------------------------------------
 
+#: :func:`export_scan`'s ``recipe_sidecar`` default: look the sidecar up.
+_FIND_SIDECAR = object()
+
+
 def export_scan(
     original_path: str,
     selected_output_path: Optional[str] = None,
@@ -262,6 +266,8 @@ def export_scan(
     adapter_results=None,
     options: Optional[dict] = None,
     icc_profile_bytes: Optional[bytes] = None,
+    *,
+    recipe_sidecar=_FIND_SIDECAR,
 ) -> dict:
     """Archive a scan and its chosen converted positive.
 
@@ -287,12 +293,21 @@ def export_scan(
             original scan copy is never touched. Requires a matching
             ``options["icc_profile"]`` entry so the assignment is
             recorded in the manifest. Ignored without a positive.
+            Embedded only when lossless (issue #205); otherwise the
+            positive is copied byte-identical and the manifest's
+            ``embed_skip_reason`` says why.
+        recipe_sidecar: The sidecar to archive with the original, or
+            ``None`` for none. Left out, it is looked up as
+            :func:`studio.recipe.load_sidecar` does; the raw archive
+            passes the one it chose (issue #195), so a fallback
+            candidate is never archived with the wrong capture.
 
     Returns:
         dict with keys: success, manifest_path, original_path,
         positive_path, recipe_path: archived sidecar path or None,
-        errors. Never raises on missing files — problems are reported
-        in ``errors``.
+        icc_skip_reason: the plain-language reason the profile was left
+        out of the positive, or None (issue #284), and errors. Never
+        raises on missing files — problems are reported in ``errors``.
 
     When the original has a recipe sidecar (``<capture>.densilume.json``,
     issue #74), it is copied into the archive and the manifest's
@@ -305,6 +320,9 @@ def export_scan(
         "original_path": None,
         "positive_path": None,
         "recipe_path": None,
+        # Issue #284: why the ICC profile was left out of the positive
+        # (the manifest's ``embed_skip_reason``), so the page can say so.
+        "icc_skip_reason": None,
         "errors": errors,
     }
 
@@ -354,7 +372,10 @@ def export_scan(
     # the original and record its hash. A missing sidecar records null;
     # an unreadable one is noted and NOT archived — never a failure.
     recipe_entry = None
-    loaded = recipes.load_sidecar(str(original))
+    if recipe_sidecar is _FIND_SIDECAR:
+        loaded = recipes.load_sidecar(str(original))
+    else:
+        loaded = recipes.load_sidecar_at(recipe_sidecar)
     if loaded["status"] == "loaded":
         sidecar_dest = out_dir / loaded["path"].name
         sidecar_file_hash = _archive_copy(loaded["path"], sidecar_dest, errors)
@@ -370,7 +391,7 @@ def export_scan(
             "archived_as": sidecar_dest.name,
             "file_sha256": sidecar_file_hash,
         }
-    elif loaded["status"] == "corrupt":
+    elif loaded["status"] in ("corrupt", "newer"):
         recipe_entry = {
             "status": "unreadable",
             "schema": None,
@@ -380,7 +401,10 @@ def export_scan(
             "archived_as": None,
             "file_sha256": None,
             "note": (
-                f"The settings sidecar could not be read ({loaded['message']}); "
+                f"The settings sidecar was {recipes.NEWER_VERSION} "
+                f"({loaded['message']}); it was not archived."
+                if loaded["status"] == "newer"
+                else f"The settings sidecar could not be read ({loaded['message']}); "
                 "it was not archived."
             ),
         }
@@ -398,6 +422,12 @@ def export_scan(
                 icc_entry["embedded"] = True
                 # The archived file changed — re-hash the final bytes.
                 positive_hash = sha256_file(str(positive_dest))
+            elif embed.get("skip_reason"):
+                # Issue #205: the profile could not be added without
+                # changing the positive, so its copy stays byte-identical.
+                icc_entry["embedded"] = False
+                icc_entry["embed_skip_reason"] = embed["skip_reason"]
+                result["icc_skip_reason"] = embed["skip_reason"]
             else:
                 icc_entry["embedded"] = False
                 icc_entry["embed_error"] = embed["error"]

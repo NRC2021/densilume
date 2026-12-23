@@ -29,6 +29,7 @@ from studio.recipe_edit import (  # noqa: E402
     RecipeClipboard,
     RecipeHistory,
     merge_ops,
+    merge_transferable_ops,
     pick_ops,
 )
 
@@ -38,12 +39,34 @@ GRAIN = {"op": "grain", "v": 1, "strength": 2}
 SHARPEN = {"op": "sharpen", "v": 1, "amount": 1.5}
 HEAL = {"op": "defect_repair", "v": 1, "sensitivity": 50.0}
 NEUTRAL = {"op": "neutral", "v": 1, "gains": [1.05, 1.0, 0.95]}
+#: White balances picked from neutral points in ONE image each (issue
+#: #80): their ``points`` mark spots in that image only.
+NEUTRAL_OWN_POINTS = {
+    "op": "neutral",
+    "v": 1,
+    "gains": [1.1, 1.0, 0.9],
+    "points": [{"x": 0.25, "y": 0.75, "rgb": [120.0, 128.0, 140.0]}],
+}
+NEUTRAL_OTHER_POINTS = {
+    "op": "neutral",
+    "v": 1,
+    "gains": [0.9, 1.0, 1.2],
+    "points": [{"x": 0.6, "y": 0.4, "rgb": [140.0, 128.0, 110.0]}],
+}
 #: Strokes are file-specific (decision D4, issue #96) and never travel.
 RETOUCH_OP = {
     "op": "retouch",
     "v": 1,
     "strokes": [
         {"mode": "heal", "points": [[0.5, 0.5]], "radius": 0.05, "hardness": 1.0}
+    ],
+}
+#: Another image's strokes: must never land on a target (issue #165).
+RETOUCH_OTHER = {
+    "op": "retouch",
+    "v": 1,
+    "strokes": [
+        {"mode": "heal", "points": [[0.1, 0.2]], "radius": 0.02, "hardness": 0.5}
     ],
 }
 
@@ -304,6 +327,98 @@ class RecipeHistoryTests(unittest.TestCase):
             history.push({"ops": []})
         with self.assertRaises(ValueError):
             history.reset({"ops": []})
+
+
+class MergeTransferableOpsTests(unittest.TestCase):
+    """merge_transferable_ops: strokes stay with their own image.
+
+    Issue #165 (decision D4): a settings file or preset applied to
+    another image never brings its strokes along, and the target keeps
+    its own, for whole (``replace_all``) and partial applies alike.
+
+    Run: ``python3 -m unittest tests.test_recipe_edit.MergeTransferableOpsTests -v``
+    """
+
+    def test_whole_apply_drops_incoming_and_keeps_the_targets_strokes(self):
+        """The issue's case: settings replace, strokes stay the target's."""
+        merged = merge_transferable_ops(
+            recipe(RETOUCH_OP, GRAIN), [RETOUCH_OTHER, LEVELS], replace_all=True
+        )
+        self.assertEqual(merged.ops, [RETOUCH_OP, LEVELS])
+
+    def test_partial_apply_drops_incoming_and_keeps_the_targets_strokes(self):
+        """A partial apply adds/replaces settings, never strokes."""
+        merged = merge_transferable_ops(
+            recipe(RETOUCH_OP, GRAIN), [RETOUCH_OTHER, LEVELS]
+        )
+        self.assertEqual(merged.ops, [RETOUCH_OP, LEVELS, GRAIN])
+
+    def test_a_target_without_strokes_gains_none(self):
+        """Neither kind of apply gives a stroke-free target strokes."""
+        for replace_all in (False, True):
+            with self.subTest(replace_all=replace_all):
+                merged = merge_transferable_ops(
+                    recipe(GRAIN), [RETOUCH_OTHER, LEVELS], replace_all=replace_all
+                )
+                self.assertNotIn("retouch", [op["op"] for op in merged.ops])
+
+    def test_strokes_only_incoming_changes_nothing_on_a_partial_apply(self):
+        """Only strokes incoming: a partial apply leaves the target as it was."""
+        target = recipe(RETOUCH_OP, GRAIN)
+        merged = merge_transferable_ops(target, [RETOUCH_OTHER])
+        self.assertEqual(merged.ops, target.ops)
+
+    def test_keeps_source_output_and_app(self):
+        """Like merge_ops: the target's source/output/app blocks are kept."""
+        target = recipe(RETOUCH_OP, source=SOURCE)
+        merged = merge_transferable_ops(target, [LEVELS], replace_all=True)
+        self.assertEqual(merged.source, target.source)
+        self.assertEqual(merged.output, target.output)
+        self.assertEqual(merged.app, target.app)
+
+    def test_inputs_are_never_mutated(self):
+        """The target recipe and the incoming list are left untouched."""
+        target = recipe(RETOUCH_OP, GRAIN)
+        target_before = copy.deepcopy(target.to_dict())
+        incoming = [RETOUCH_OTHER, LEVELS]
+        incoming_before = copy.deepcopy(incoming)
+        merged = merge_transferable_ops(target, incoming, replace_all=True)
+        self.assertEqual(target.to_dict(), target_before)
+        self.assertEqual(incoming, incoming_before)
+        merged.ops[0]["strokes"].clear()
+        self.assertEqual(target.to_dict(), target_before)
+
+    def test_incoming_white_balance_arrives_without_its_markers(self):
+        """Issue #80: another image's neutral points never land here.
+
+        The incoming gains replace the target's white balance, markers
+        included (River's decision, 2026-12-08): they would no longer
+        explain the new gains. Whole and partial applies alike.
+        """
+        for replace_all in (False, True):
+            with self.subTest(replace_all=replace_all):
+                merged = merge_transferable_ops(
+                    recipe(NEUTRAL_OWN_POINTS, GRAIN),
+                    [NEUTRAL_OTHER_POINTS, LEVELS],
+                    replace_all=replace_all,
+                )
+                neutral = [op for op in merged.ops if op["op"] == "neutral"]
+                self.assertEqual(
+                    neutral, [{"op": "neutral", "v": 1, "gains": [0.9, 1.0, 1.2]}]
+                )
+        self.assertIn("points", NEUTRAL_OTHER_POINTS)  # the input is untouched
+
+    def test_the_targets_markers_stay_when_no_white_balance_arrives(self):
+        """A partial apply without a neutral op leaves the target's markers."""
+        merged = merge_transferable_ops(recipe(NEUTRAL_OWN_POINTS, GRAIN), [LEVELS])
+        self.assertIn(NEUTRAL_OWN_POINTS, merged.ops)
+
+    def test_bad_input_raises_value_error(self):
+        """A bad op or a non-Recipe target raises ValueError, as merge_ops."""
+        with self.assertRaises(ValueError):
+            merge_transferable_ops(recipe(LEVELS), [{"op": "banana", "v": 1}])
+        with self.assertRaises(ValueError):
+            merge_transferable_ops({"ops": []}, [LEVELS])
 
 
 class RecipeClipboardTests(unittest.TestCase):

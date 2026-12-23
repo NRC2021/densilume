@@ -8,7 +8,7 @@ recipe through ``page.commit_recipe``:
   the canvas in the ``"custom"`` tool (issue #75 seams) and ``Off``
   restores ``"pan"``;
 - ``Radius`` and ``Hardness`` are baked into every stroke as the op's
-  ``radius`` (a fraction of the long edge, in (0, 0.25]) and
+  ``radius`` (a fraction of the long edge, in [0.005, 0.25]) and
   ``hardness`` (in [0, 1]);
 - Ctrl+press sets the clone source (a ``"source"`` mark), a ``"brush"``
   mark follows the pointer, and one drag paints ONE stroke as exactly
@@ -42,6 +42,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from .. import ops as oplib  # noqa: E402
 from ..ops import retouch  # noqa: E402
 from ..recipe import Recipe  # noqa: E402
+from .tools._common import claim_canvas, release_canvas  # noqa: E402
 
 # --- fixed UI strings (issue #96 — quote these into the manual verbatim) ---
 
@@ -56,8 +57,8 @@ NO_SOURCE_TEXT = "Ctrl+click to set the clone source first"
 # --- slider bounds --------------------------------------------------------
 
 #: Smallest brush radius: a fraction of the image's long edge (the op
-#: allows (0, ``retouch.MAX_RADIUS``]).
-RADIUS_MIN = 0.005
+#: allows [``retouch.MIN_RADIUS``, ``retouch.MAX_RADIUS``]).
+RADIUS_MIN = retouch.MIN_RADIUS
 RADIUS_MAX = retouch.MAX_RADIUS
 RADIUS_DEFAULT = 0.02
 HARDNESS_DEFAULT = 0.5
@@ -193,14 +194,22 @@ class _RetouchBrush:
         self._points = []
         canvas = self._page.canvas
         if mode == "off":
+            release_canvas(canvas, self)
             canvas.set_custom_handler(None)
             canvas.set_tool("pan")
             self._pointer = None
             canvas.clear_marks()
             return
+        # One canvas tool at a time (issue #81): another tool's toggle
+        # (e.g. the densitometer's Pick) turns off before this one runs.
+        claim_canvas(canvas, self)
         canvas.set_tool("custom")
         canvas.set_custom_handler(self)
         self._sync_marks()
+
+    def release_canvas(self):
+        """Another canvas tool took the canvas (issue #81): go to ``Off``."""
+        self._buttons["off"].set_active(True)
 
     def _on_radius_changed(self, scale):
         self._radius = float(scale.get_value())

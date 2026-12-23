@@ -13,7 +13,8 @@ not refused: ``set_recipe`` keeps it (issue #75 seam) and
 panel tool survives a slider move. An op that is not registered still
 raises ``ValueError``.
 
-The ``Auto tone`` rows at the top (issue #79) measure the panel's
+The ``Auto tone`` rows (issue #79), right below ``Negative
+conversion`` (River, 2026-12-23: they work on its output), measure the panel's
 source image AS LEVELS SEES IT — rendered through the recipe's ops
 before ``levels`` (``studio.auto.auto_tone_for_recipe``) — and write
 the result into the Levels and Curves tools, where it stays visible
@@ -22,8 +23,8 @@ as one undo step. The measurement runs at full resolution on a worker
 thread (``studio.ui.auto_runner``); a run whose image or settings
 changed meanwhile is dropped.
 
-The ``Restore faded colour`` row below them (issue #86) works the same
-way: it measures the source AS CURVES SEES IT
+The ``Restore faded colour`` row (issue #86), right after the Levels
+rows, works the same way: it measures the source AS CURVES SEES IT
 (``studio.auto.restore_faded_for_recipe``) on the same worker-thread
 runner, and writes the R/G/B curves, the colour balance and the
 saturation into their own tools in ONE "changed" emission. One
@@ -65,7 +66,7 @@ AUTO_ROW_TITLE = "Auto tone"
 AUTO_ROW_SUBTITLE = (
     "Sets Levels and Curves below from this image — edit them afterwards"
 )
-AUTO_BUTTON_LABEL = "Auto"
+AUTO_BUTTON_LABEL = "Auto tone"
 AUTO_TOOLTIP = (
     "Set levels and curves automatically: per-channel black and white "
     f"points ({auto.DEFAULT_CLIP:g} % clipped at each end), mid gamma and "
@@ -76,12 +77,12 @@ AUTO_NO_SOURCE_TOOLTIP = (
 )
 AUTO_STYLE_TITLE = "Auto style"
 AUTO_STYLE_TOOLTIP = (
-    "Used by the next Auto click. Neutral: levels only. Punchy: adds a "
+    "Used by the next Auto tone click. Neutral: levels only. Punchy: adds a "
     "gentle S curve. Soft: adds a gentle contrast-reducing curve"
 )
 AUTO_CAST_TITLE = "Auto cast removal"
 AUTO_CAST_TOOLTIP = (
-    "Used by the next Auto click. Grey world: the picture's average colour "
+    "Used by the next Auto tone click. Grey world: the picture's average colour "
     "becomes neutral. White patch: its brightest and darkest parts become "
     "neutral"
 )
@@ -92,18 +93,19 @@ AUTO_FAILED_SUBTITLE = "Auto tone could not measure this image: {message}"
 AUTO_MEASURING_SUBTITLE = "Measuring this image…"
 AUTO_CANCELLED_SUBTITLE = (
     "Auto tone was cancelled: the image or its settings changed while it "
-    "measured. Click Auto again"
+    "measured. Click Auto tone again"
 )
 AUTO_NOTHING_SUBTITLE = "Auto tone found nothing to change in this image"
 
 #: Restore faded colour strings (issue #86), documented verbatim in the
-#: user manual. The button is the row's verb, as ``Auto`` is Auto tone's.
+#: user manual. The button carries the row's full name, as ``Auto tone``'s
+#: does (River, 2026-12-23), so it cannot be confused with another tool's.
 RESTORE_ROW_TITLE = "Restore faded colour"
 RESTORE_ROW_SUBTITLE = (
     "Sets Curves, Colour balance and Saturation below from this image — "
     "edit them afterwards"
 )
-RESTORE_BUTTON_LABEL = "Restore"
+RESTORE_BUTTON_LABEL = "Restore faded colour"
 RESTORE_TOOLTIP = (
     "Restore faded colour: stretches each colour channel between its own "
     f"black and white points ({auto.RESTORE_CLIP:g} % clipped at each end), "
@@ -121,7 +123,7 @@ RESTORE_SINGLE_BAND_TOOLTIP = (
 RESTORE_FAILED_SUBTITLE = "Restore faded colour could not measure this image: {message}"
 RESTORE_CANCELLED_SUBTITLE = (
     "Restore faded colour was cancelled: the image or its settings changed "
-    "while it measured. Click Restore again"
+    "while it measured. Click Restore faded colour again"
 )
 RESTORE_NOTHING_SUBTITLE = "Restore faded colour found nothing to change in this image"
 
@@ -130,6 +132,18 @@ RESTORE_NOTHING_SUBTITLE = "Restore faded colour found nothing to change in this
 AUTO_PRESET_IDS = tuple(auto.PRESETS)
 AUTO_CAST_IDS = tuple(auto.CAST_METHODS)
 
+#: The Auto tone rows sit right after this tool's rows: Auto measures
+#: the picture the negative conversion produces (River, 2026-12-23).
+#: Without that tool in the panel they come first.
+AUTO_ROWS_AFTER = "invert"
+
+#: The Restore faded colour row sits right above this tool's rows, the
+#: first of the three tools it fills in (Curves, Colour balance,
+#: Saturation), and measures the picture that tool receives (issue #86).
+#: The Auto tone rows keep their place right above Levels. Without that
+#: tool in the panel the row comes before every tool.
+RESTORE_ROW_BEFORE = "curves"
+
 
 class AdjustmentPanel(Gtk.Box):
     """Edits ONE Recipe; emits "changed" on every user edit (never on set_recipe)."""
@@ -137,8 +151,9 @@ class AdjustmentPanel(Gtk.Box):
     __gsignals__ = {
         "changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
         #: A view-only setting changed (the Levels card's clipping
-        #: overlay, issue #77): redraw the last live result. Never a
-        #: recipe change, so "changed" does not fire.
+        #: overlay, issue #77; Selective colour's affected-area mask,
+        #: issue #83): redraw the last live result. Never a recipe
+        #: change, so "changed" does not fire.
         "view-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
@@ -176,15 +191,26 @@ class AdjustmentPanel(Gtk.Box):
         self._build_auto_rows()
         self._build_restore_row()
         self._sync_auto_rows()
+        auto_rows = (self.auto_row, self.auto_style_row, self.auto_cast_row)
+        tool_ids = {tool_class.OP_ID for tool_class in TOOL_CLASSES}
+        if AUTO_ROWS_AFTER not in tool_ids:
+            for row in auto_rows:
+                self._group.add(row)
+        if RESTORE_ROW_BEFORE not in tool_ids:
+            self._group.add(self.restore_row)
         #: op_id -> Tool, in display order (plan §2.6).
         self.tools = {}
         for tool_class in TOOL_CLASSES:
             tool = tool_class(self._on_tool_changed)
             self.tools[tool.OP_ID] = tool
+            if tool.OP_ID == RESTORE_ROW_BEFORE:
+                self._group.add(self.restore_row)
             for row in tool.rows:
                 self._group.add(row)
-            if hasattr(tool, "on_view_changed"):
-                tool.on_view_changed = self._on_tool_view_changed
+            tool.on_view_changed = self._on_tool_view_changed
+            if tool.OP_ID == AUTO_ROWS_AFTER:
+                for row in auto_rows:
+                    self._group.add(row)
 
     # --- recipe I/O -------------------------------------------------------
 
@@ -198,6 +224,13 @@ class AdjustmentPanel(Gtk.Box):
         ``set_params(None)`` (their off state). Every widget update
         runs under the tool's ``_loading`` guard, so no handler can
         echo a change back out.
+
+        An ``Auto tone`` or ``Restore faded colour`` run still measuring
+        is dropped before anything is shown: Undo, Redo, Paste and
+        presets all land here, and a result measured for the settings
+        they replace must not be written over them (PR #306 pre-review). Their own results never
+        come through here; ``_on_measure_result`` uses the tools'
+        ``set_params``.
         """
         passthrough = []
         for op in recipe.ops:
@@ -207,7 +240,15 @@ class AdjustmentPanel(Gtk.Box):
                 passthrough.append(copy.deepcopy(op))
             else:
                 raise ValueError(f"no AdjustmentPanel tool for op {op['op']!r}")
+        self._measure_cancel()
         self._source = recipe.source
+        kind = (recipe.source or {}).get("kind")
+        for tool in self.tools.values():
+            # Tools whose starting values depend on the source kind
+            # (the negative conversion, issue #88); never emits.
+            set_kind = getattr(tool, "set_source_kind", None)
+            if callable(set_kind):
+                set_kind(kind)
         self._output = dict(recipe.output)
         self._passthrough = passthrough
         present = {op["op"]: op for op in recipe.ops}
@@ -276,11 +317,12 @@ class AdjustmentPanel(Gtk.Box):
     def set_source_image(self, image):
         """Feed every histogram-bearing tool (a PIL image or None); never emits.
 
-        Levels and Curves both draw a histogram of the same crop; a
-        tool without ``set_source_image`` is simply skipped. The image
-        is also what ``Auto tone`` and ``Restore faded colour`` measure
-        (issues #79, #86): their buttons are enabled only while there is
-        one, and a run measuring the previous image is dropped.
+        Levels and Curves both draw a histogram of the same crop, and
+        Selective colour computes its affected-area mask from it (issue
+        #83); a tool without ``set_source_image`` is simply skipped. The
+        image is also what ``Auto tone`` and ``Restore faded colour``
+        measure (issues #79, #86): their buttons are enabled only while
+        there is one, and a run measuring the previous image is dropped.
         """
         self._source_image = image
         cancelled = self._measure_cancel()
@@ -317,16 +359,79 @@ class AdjustmentPanel(Gtk.Box):
         levels_tool = self.tools.get("levels")
         return bool(levels_tool is not None and levels_tool.show_clipping())
 
-    def decorate_live_result(self, image):
+    def show_affected_area(self):
+        """True while Selective colour's ``Show affected area`` is on."""
+        tool = self.tools.get("selective_color")
+        return bool(tool is not None and tool.show_affected_area())
+
+    def live_view(self, recipe=None):
+        """What the live-preview worker draws for a result, or None (issue #295).
+
+        Call it on the GTK thread when requesting a render of ``recipe``
+        (default: :meth:`get_recipe`) and pass it as the request's
+        ``view``. While Selective colour's ``Show affected area`` is on it
+        is that tool's mask drawing (a snapshot of the crop, the values,
+        the range and ``recipe``); while only ``Show clipping`` is on it
+        marks the clipped pixels; otherwise None. The callable touches no
+        widget, so it runs on the worker and the GTK thread only makes the
+        texture.
+        """
+        if self.show_affected_area():
+            if recipe is None:
+                recipe = self.get_recipe()
+            return self.tools["selective_color"].affected_area_view(recipe)
+        if self.show_clipping():
+            return ops.levels.overlay_clipping
+        return None
+
+    def decorate_live_result(self, image, shown=None):
         """What a page should DISPLAY for a live render ``image``.
 
-        ``image`` itself, or a NEW image with the clipped pixels marked
-        while ``Show clipping`` is on (issue #77). Display only: the
-        recipe, the render and every saved file are unaffected.
+        ``shown`` is what the worker already drew for it from
+        :meth:`live_view` (issue #295); when given, it is returned as it
+        is and nothing is drawn here. Without it:
+
+        ``image`` itself; or, while Selective colour's ``Show affected
+        area`` is on, a NEW grey image of the selected colour range's
+        weight (issue #83), which takes precedence; or a NEW image with
+        the clipped pixels marked while ``Show clipping`` is on (issue
+        #77). Display only: the recipe, the render and every saved file
+        are unaffected.
+
+        Every page calls this on the main thread for each live result, so
+        it also passes the engines the render recorded (the image's
+        ``info[ops.ENGINES_INFO_KEY]``) to each tool with
+        ``set_live_engines`` — a label then names the engine that ran,
+        not one guessed in advance (issue #85 review).
         """
-        if image is None or not self.show_clipping():
+        if image is None:
             return image
-        return ops.levels.overlay_clipping(image)
+        engines = image.info.get(ops.ENGINES_INFO_KEY) or {}
+        for tool in self.tools.values():
+            report = getattr(tool, "set_live_engines", None)
+            if callable(report):
+                report(engines)
+        if self.show_affected_area():
+            if shown is not None:
+                return shown
+            return self.live_view()(image)
+        if not self.show_clipping():
+            return image
+        return shown if shown is not None else ops.levels.overlay_clipping(image)
+
+    def set_pick_handler(self, handler):
+        """Route every tool's pipette toggle to ``handler(kind_or_None)`` (issue #80).
+
+        The page owns the canvas, so it arms the pick; the panel only
+        forwards the request. None disconnects every pipette.
+        """
+        for tool in self.tools.values():
+            tool.on_pick_request = handler
+
+    def show_armed(self, kind):
+        """Show ``kind``'s pipette on and every other off (None: all off); never emits."""
+        for tool in self.tools.values():
+            tool.show_armed(kind)
 
     def set_description(self, text):
         """The group's description line."""
@@ -344,7 +449,7 @@ class AdjustmentPanel(Gtk.Box):
     # --- Auto tone (issue #79) -------------------------------------------
 
     def _build_auto_rows(self):
-        """The ``Auto tone`` row (button) plus its style and cast choices."""
+        """Build the ``Auto tone`` row (button) plus its style and cast choices."""
         self.auto_row = Adw.ActionRow(title=AUTO_ROW_TITLE)
         self.auto_button = Gtk.Button(label=AUTO_BUTTON_LABEL)
         self.auto_button.set_valign(Gtk.Align.CENTER)
@@ -370,10 +475,9 @@ class AdjustmentPanel(Gtk.Box):
         self.auto_cast_row.set_selected(AUTO_CAST_IDS.index(auto.DEFAULT_CAST))
         self.auto_cast_row.set_tooltip_text(AUTO_CAST_TOOLTIP)
 
-        # The choices only shape the NEXT Auto click: never a recipe
-        # change, so they emit nothing.
-        for row in (self.auto_row, self.auto_style_row, self.auto_cast_row):
-            self._group.add(row)
+        # The choices only shape the NEXT Auto tone click: never a
+        # recipe change, so they emit nothing. __init__ places the rows
+        # (after AUTO_ROWS_AFTER's tool).
 
     def _sync_measure_buttons(self):
         """Both measuring buttons: usable with a source and no run in flight.
@@ -477,7 +581,7 @@ class AdjustmentPanel(Gtk.Box):
             "clicked", lambda _button: self.apply_restore_faded()
         )
         self.restore_row.add_suffix(self.restore_button)
-        self._group.add(self.restore_row)
+        # __init__ places the row (right above RESTORE_ROW_BEFORE's tool).
         self._sync_restore_row()
 
     def _sync_restore_row(self, subtitle=None):

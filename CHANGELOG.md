@@ -11,103 +11,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Auto tone: automatic levels, curves and colour-cast removal**
-  (GitHub #79, PAR-12). New pure module `studio/auto.py` (stdlib + PIL):
-  per-channel percentile black and white points with a clip % (default
-  0.1 % at each end, 0–5 % accepted), a midtone gamma aimed at mid-grey
-  (the shared estimate held to 0.5–2.0), and cast removal by `grey_world`
-  (each channel's own gamma so the average colour is neutral) or
-  `white_patch` (the per-channel end points, one shared gamma). Presets
-  `neutral` (levels only), `punchy` (a gentle S curve) and `soft` (a
-  gentle contrast-reducing curve). The result is ordinary `levels` and
-  `curves` op params, never a hidden op: master-only levels where the
-  channels agree, `r`/`g`/`b` overrides where they differ. Auto measures
-  the image `levels` actually receives — the source rendered through
-  the recipe's ops before `levels` (`measurement_image`,
-  `auto_tone_for_recipe`) — so a white balance or film look is taken
-  into account. The `AdjustmentPanel` gains `Auto tone` rows: an `Auto`
-  button (greyed out with an explanation when there is no image),
-  `Auto style` (`Neutral` / `Punchy` / `Soft`) and `Auto cast removal`
-  (`Grey world` / `White patch`). One click writes the values into the
-  Levels and Curves cards and emits one change (one undo step). On a
-  synthetic cast image the residual cast on neutral patches is under 2
-  levels, and the clip % holds within ±0.05 % (`tests/test_auto.py`).
-  Shared helper `sync_source_button` in `studio/ui/tools/_common.py`.
-  Documented in `docs/USER_MANUAL.md`. (#79)
-
-- **Global colour: colour balance by tonal range, saturation and
-  vibrance** (GitHub #82, PAR-15). Two new ops, both version 1, both
-  cross-channel (no `lut()`), so `studio.render` runs them through
-  `apply_pil` at 8-bit. `color_balance`: shadows, midtones and
-  highlights each take cyan–red, magenta–green and yellow–blue offsets
-  (−100..100) over smooth luminance windows (`(1 − t)²`, `4t(1 − t)`,
-  `t²`), so a full shadow shift leaves white untouched; `preserve
-  luminosity` (default on) takes each shift's Rec.601 brightness out
-  along the grey axis, `d − (w·d)(1, 1, 1)`, so the shift keeps its
-  own hue and an equal push on all three axes changes nothing, then
-  hands any brightness the 0..255 clamp cut off back to the channels
-  with room, so pure black and white stay put and every pixel keeps
-  its brightness within rounding (the first draft lost it exactly where
-  the shadow and highlight windows are strongest, fixed in the PR #153
-  review; it also removed the brightness along the luma weights
-  themselves, which tinted the result, so a neutral push turned grey 50
-  purple, fixed in the PR #153 probe). `saturation`: each pixel's colour scales around
-  its own Rec.601 brightness by `k = 1 + saturation + vibrance × (1 −
-  S)` (S its HSV saturation), capped so no channel clips, so brightness
-  and hue are kept and neutral greys stay exactly grey. Saturation −1
-  gives a grey at the same brightness, as in SilverFast and Lightroom
-  (the first draft kept the brightest channel instead, which turned a
-  pure blue white; changed in the PR #153 review). It runs per
-  band through `PIL.ImageMath` (about 0.05 s on a 1200 px proxy, ten
-  times faster than the first per-pixel loop). Panel tools `Colour
-  balance` (three cards, nine sliders and `Preserve luminosity`) and
-  `Saturation`/`Vibrance`, in the Preview window and the Edit pane; on
-  a greyscale file in the Edit pane both are greyed out, with a tooltip
-  saying why, and the live preview renders the file's own grey channel,
-  so a pasted colour balance no longer shows a cast that the saved file
-  does not have. A dragged colour-balance slider stores the whole number
-  its label shows, so dragging back to 0 turns the offset off. The Guide's `Adjust the colour` step now focuses them
-  (it pointed at a placeholder op id). In the Preview window they show
-  in the live preview and are saved by `Save Settings to Capture`, but
-  scans from that window do not apply them yet (PAR-30, #88), and the
-  toasts say so. The op and panel work was started by a worker agent
-  (model mimo-v2.6-flash) and finished here. 46 tests in
-  `tests/test_color_ops.py`, which now also imports cleanly without
-  GTK (the venv test run). Documented in `docs/USER_MANUAL.md`.
-
-- **Restore faded colour: a faded-colour restoration preset** (GitHub
-  #86, PAR-19). A second estimator in `studio/auto.py`,
-  `restore_faded` / `restore_faded_for_recipe`, built from Auto tone's
-  primitives. It measures the image the `curves` op receives (after
-  levels, a film look or white balance) and returns ordinary params for
-  three existing ops, never a hidden one: `curves` — per channel, a
-  robust stretch of the faded dye layer (black and white points with
-  0.5 % clipped at each end) drawn as whole-number points, with anchors
-  at 1/16 and 15/16 of the span so the monotone cubic follows a straight
-  stretch within about 2 levels, and a midpoint gamma (held to 0.5–2.0)
-  that evens out the channel means to remove the fade's cast; the
-  user's master curve is kept. `color_balance` — midtone offsets
-  `−Σ w(c − Y) / (1.27 Σ w²)`, which cancel the midtone-weighted
-  residual exactly, written only when a residual of a level or more
-  is left after the curves (whole numbers, at most ±25, preserve
-  luminosity on). `saturation` — the smallest uniform lift, solved
-  per pixel from the op's own formula, that brings the 90th
-  percentile of HSV saturation to 0.75, clamped to 0–0.5 and 0 for a
-  neutral picture; vibrance 0. `to_ops` / `apply_to_recipe` now serve
-  both estimators. The `AdjustmentPanel` gains a `Restore faded colour`
-  row with a `Restore` button beside Auto tone: it measures on the same
-  worker-thread runner (one measurement at a time, stale runs dropped),
-  writes the values into the Curves, Colour balance and Saturation
-  cards in one change (one undo step), is greyed out with a reason
-  without an image or on a greyscale file, and says when there is
-  nothing to change. In the Preview window it reaches the live preview
-  and follows the documented curves-and-scanning limitation. On a
-  synthetic faded fixture (per-channel range compression and black
-  lift, then 40 % desaturation) the mean CIEDE2000 to the reference
-  falls from 13.90 to 4.40 (−68 %; the acceptance needs −50 %), measured
-  with the test's own sRGB→Lab and CIEDE2000, checked against Sharma
-  et al. 2005's published pairs. 50 tests in
-  `tests/test_restore_faded.py`. Documented in `docs/USER_MANUAL.md`.
+- **Loading screen while the app starts** (GitHub #176). The window
+  now opens at once under a dark overlay with a spinner and a list of
+  what the app is checking: the scanner, the converters and 48/64-bit
+  output support. Each check adds a line when it starts and one when
+  it finishes (or fails), and the overlay closes when the last one has
+  answered. The checks used to run on the UI thread, where the
+  scanner's `scanimage -L` (run twice, up to 30 s each) froze the
+  window until GNOME offered to force-quit it. They now run in
+  parallel on worker threads (`studio/startup.py`, GTK-free, 45 s
+  deadline per check), and the overlay is `studio/ui/loading_overlay.py`
+  (`Adw.Spinner`, or `Gtk.Spinner` before libadwaita 1.6; no GIF
+  asset). The scanner check runs `scanimage -L` once
+  (`acquire.find_ready_scanner`); `Refresh` also runs off the UI
+  thread, holds `jobs.SCANNER_LOCK` and keeps `Start Scan` and `Preview`
+  off until it answers, and it is refused with a toast while anything
+  is scanning, so a scan never starts alongside `scanimage -L`; the Convert and Queue panes share one converter check, so
+  `minilab --version` runs once per startup instead of twice; and a
+  saved 48/64-bit output depth is restored once the venv check has
+  found it. While the overlay is up the panes are insensitive and the
+  window shortcuts are disabled; the header bar stays live. Tests:
+  `tests/test_startup.py` (15), `tests/test_loading_overlay.py` (20).
 
 - **Local lint for agents** (GitHub #146). `scripts/install_ruff.sh`
   installs the pinned Ruff 0.17.6 standalone binary user-locally
@@ -414,6 +338,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   15 new tests (`test_raw_archive`, `test_raw_archive_ui`); suite
   865 OK. (#112)
 
+- **Global colour balance, saturation and vibrance** (GitHub #82).
+  Three `Colour balance` cards — shadows, midtones, highlights — each with
+  `Cyan–Red`, `Magenta–Green` and `Yellow–Blue` sliders, whose ranges
+  overlap smoothly by brightness so correcting shadows never tints the
+  brightest highlights; `Preserve luminosity` (on by default) keeps each
+  pixel's brightness while its colour moves, keeps each slider's own
+  hue, and leaves pure black and white exactly as they are.
+  `Saturation` scales every colour's saturation at constant brightness,
+  and `Vibrance` boosts muted colours more than saturated ones
+  (weight `1 − S` per pixel). Both keep hue and brightness, and neutral
+  greys stay grey. In the Edit pane and the Preview window.
+
+- **Selective colour with an affected-area mask** (GitHub #83). The
+  `selective_colour` op adjusts six hue planes (reds through magentas),
+  each with amount, width and feather, and brightness for that plane —
+  with an affected-area mask, so only the chosen colours move.
+  Untouched planes keep their saturation. Its Edit-pane tool shows the
+  mask.
+
+- **Multiple neutral points and black/white-point pipettes**
+  (GitHub #80). Several `Use as white balance` points can be pinned,
+  each with a before → after readout; the gains fit all of them.
+  `Pick Black Point` and `Pick White Point` set each channel's
+  endpoints from one click. Markers stay on their spot of film when an
+  exposure box is moved or resized, and load only from their own
+  capture — another capture's settings bring the gains, not the
+  markers.
+
+- **An index of projects, rolls and frames** (GitHub #114).
+  `studio/archive_db.py` keeps a SQLite index of ingested folders that
+  notices changed files by checksum, with ratings, five colour labels
+  and tags. Updating or uninstalling the app keeps the archive
+  (`install.sh` replaces only `studio/`), readers and ratings are never
+  blocked while a roll ingests, and database failures surface as honest
+  `ArchiveDatabaseError` messages.
+
+- **GUI redesign decision record and wireframes** (GitHub #252,
+  GitHub #253). ADR-0012 — the four workspaces, the Jobs drawer,
+  shareable themes with safe import rules — accepted with both
+  sign-offs recorded, plus the workspace and label maps dated by
+  commit. Twenty wireframe drawings of the redesigned screens and the
+  Film Gate look board, with River's look approval recorded. Nothing
+  changes in the app yet.
+
+- **ArgyllCMS IT8 licence audit** (GitHub #110). Whether Densilume may
+  offer IT8 scanner profiling through ArgyllCMS: either co-owner may
+  decide; the conditions on unchanged and changed copies are quoted
+  from upstream's licence and Debian's copyright file. Docs only.
+
+- **Next-release guide** (GitHub #181). `docs/plans/next-release.md`
+  lists every open issue and the order to work them. Docs only.
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
@@ -546,21 +522,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `heal_sensitivity`, because the inverse writes it only when the op
   is present.
 
+- **Preview-window scans apply every tool the preview shows**
+  (GitHub #158). `Test Scan`, `Scan Selected Exposures…` and
+  `Add to Scan Jobs` render the exposure's whole recipe — curves,
+  per-channel levels and every panel tool, not just the six legacy
+  settings — and the scan's sidecar records them. The old
+  "not applied to scans from this window" limitations are gone, and
+  `Save Settings to Capture` never deletes a tool the window did not
+  show (it names what it kept instead).
+
 ### Fixed
 
-- **Auto tone measures what it promises** (GitHub #79 probe fixes). A
-  channel with no tone range of its own (a flat colour) is left alone
-  at full range with gamma 1.0 instead of getting a two-level window —
-  a blank crop can no longer posterise the scan its settings later
-  grade — and a single-colour or pure black-and-white image reports
-  `Auto tone found nothing to change in this image` and writes
-  nothing, leaving existing settings alone. The measurement now runs
-  at full resolution (the 1200 px copy clipped 0.7–0.9 % per end of
-  the saved file against the promised 0.1 %) on a worker thread, so
-  the interface never pauses while it measures; a run whose image or
-  settings changed meanwhile is dropped with an honest note instead of
-  overwriting them. The manual's mid-gamma wording now says which
-  estimate is clamped to which range. (`tests/test_auto.py`) (#79)
+- **Densilume opens when the Library folder holds a scan** (GitHub #191).
+  The Library built each file's thumbnail placeholder with a GTK 3
+  call that GTK 4 does not have, so a single image or scan in its
+  folder (`~/Pictures` unless another was chosen) stopped the main
+  window from being built: the app kept running with nothing on
+  screen. `Choose Folder` on such a folder failed the same way. The
+  placeholder now uses the GTK 4 call. CI never saw it because its
+  `~/Pictures` is empty, and the `timeout 5 python3 -m studio` smoke
+  check still exited 124. Two tests in `tests/test_library_page.py`.
+
+- **Retouch strokes stay with the file they were painted on** (GitHub
+  #165). The Queue's `Settings File…` copied the chosen file's strokes
+  onto every file in the list and dropped each file's own; `Apply
+  Preset` (Queue), `Apply Preset to All Files…` and the `Presets` menu
+  (Edit pane and Preview window) did the same with a hand-written
+  preset that held strokes. Every merge of settings from another file
+  now goes through one helper, `recipe_edit.merge_transferable_ops()`,
+  which `Paste Settings` already followed (decision D4): incoming
+  `NON_TRANSFERABLE_OPS` are never applied, and each file keeps its
+  own, for whole and partial applies alike. The rule keys on
+  `NON_TRANSFERABLE_OPS`, so densitometer points (#81, PR #164) are
+  covered as soon as that op lands; their tests are written and skip
+  until it does. Documented in `docs/USER_MANUAL.md`.
+
+- **Saving over an unreadable settings file no longer hangs on a broken
+  link** (GitHub #173). The name search for the kept copy
+  (`recipe.unreadable_backup_path`) used `Path.exists()`, which follows
+  symlinks. A broken link at `<capture>.densilume.unreadable-1.json`
+  therefore looked free, the exclusive create refused it, and the search
+  returned the same name forever. `Save Settings to Capture`, `Save
+  Edited Copy` and `Apply Preset to All Files…` never finished. It now
+  uses `os.path.lexists`, so a broken link counts as taken and the kept
+  file goes to the next free number; the link is left untouched. Found
+  in the review of PR #152. `studio/recipe.py`; one regression test in
+  `tests/test_sidecar_keep.py`.
+
 - **A settings file this version cannot read is kept, never overwritten**
   (GitHub #144). `recipe.load` rejects an op id or an op version this
   build does not have, so a sidecar written by a newer build (or edited
@@ -653,6 +661,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the golden test are untouched; 23 new tests
   (`tests/test_preview_seam.py`), suite 1037 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
+
+- **Scanning the next strip never overwrites the previous one**
+  (GitHub #193), **Start Scan never overwrites the previous scan when
+  there is no batch name** (GitHub #286) and **a repeat scan saves
+  under the next free name** — every scan path takes a free name
+  instead of replacing a file on disk.
+
+- **A file opens in Edit looking exactly as it does on disk**
+  (GitHub #194). The Edit pane renders a file exactly as saved; the
+  re-edit/raw-archive seam no longer re-applies stale state.
+
+- **darktable converts scans whose names contain spaces, brackets or
+  quotes** (GitHub #210). The adapter quotes the file names it passes
+  on the command line.
+
+- **One bad batch folder no longer stops a Scan Jobs run, and the
+  summary reports Stop honestly** (GitHub #216). A failed folder is
+  recorded and the run continues; Stop lands between exposures and the
+  summary says so.
+
+- **Multi-sampling, dust detection, grain reduction and film looks do
+  what they promise** (GitHub #209). The probe round closed the gap
+  between each promised effect and its implementation.
+
+- **A film look at partial strength keeps its strength when saved**
+  (GitHub #202). A look loaded at partial strength (settings file or
+  preset) opens and saves at that strength; every look picked from the
+  list now starts at full strength so no hidden strength carries over;
+  undo brings the loaded look back.
+
+- **Adjusted and multi-pass exposures keep the scan's dpi in their
+  16-, 48- and 64-bit outputs** (GitHub #283). Adjusted, merged,
+  averaged and aligned files carry the capture's resolution tags, so a
+  2400 dpi scan prints and imports at its real size. Pixels unchanged.
+
+- **Scan & Archive keeps each scan's minilab and Negative Vibes
+  positive** (GitHub #287), and **Export stops offering the previous
+  scan after a conversion that produced nothing** (GitHub #288).
+
+- **A raw archive of a Preview-window scan keeps the untouched
+  capture** (GitHub #195).
+
+- **Export says when it leaves the ICC profile out of a positive, and
+  why** (GitHub #284). The skipped-profile reason reaches the Export
+  page's status line, toast and Color Profile text.
 
 ### Governance
 

@@ -20,8 +20,9 @@ modules at construction (:data:`EXTENSION_MODULES`; each may define
 ``attach_to_edit_page(page)``) and offers them a small public API —
 ``settings``, ``canvas``, ``get_current_base``, ``commit_recipe``,
 ``focus_tool``, ``add_canvas_tool``, ``add_header_widget``,
-``register_opener`` and ``add_current_changed_callback``. With no
-extension module installed the pane behaves exactly as before.
+``register_opener``, ``add_current_changed_callback`` and (issue #81)
+``add_render_callback``. With no extension module installed the pane
+behaves exactly as before.
 
 Issue: https://github.com/NRC2021/densilume/issues/75
 
@@ -44,9 +45,11 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from .. import edit_io, presets  # noqa: E402
-from ..recipe_edit import RecipeHistory, merge_ops  # noqa: E402
+from ..depth import narrow_to_8bit  # noqa: E402
+from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
+from .pipette_controller import PipetteController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
 
@@ -61,8 +64,10 @@ UNDO_TOOLTIP = "Undo (Ctrl+Z)"
 REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
 SAVE_OK_TEXT = "Saved {render_name} and its settings"
 #: A save that succeeded with a note: the renderer's honest fallback
-#: (e.g. a deep render written as 8-bit) or a kept unreadable settings
-#: file (issue #144). Before #144 a successful save dropped the note.
+#: (e.g. a deep render written as 8-bit), a kept unreadable settings
+#: file (issue #144), or an archive re-render that used a different
+#: engine (issue #85 review). Before #144 a successful save dropped the
+#: note.
 SAVE_OK_NOTE_TEXT = SAVE_OK_TEXT + " — {message}"
 SAVE_FAIL_TEXT = "Could not save: {message}"
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
@@ -103,6 +108,7 @@ EXTENSION_MODULES = (
     "studio.ui.retouch_brush",
     "studio.ui.guide",
     "studio.raw_archive",
+    "studio.ui.densitometer_view",
 )
 
 #: Fallback preview dpi when the TIFF tag is missing or unusable.
@@ -177,6 +183,8 @@ class EditPage(Gtk.Box):
         self._openers = []
         #: Called with the current path (or None) after every switch.
         self._current_changed = []
+        #: Called with every live render result, or None (issue #81).
+        self._render_callbacks = []
 
         self._canvas = PreviewCanvas()
         self._canvas.set_tool("pan")  # never add exposures (this pane edits files)
@@ -196,6 +204,18 @@ class EditPage(Gtk.Box):
         )
 
         self._build_ui()
+        # Issue #80: the panel's pipettes (neutral points, black/white
+        # points) pick on this canvas; preview px == base px here. The
+        # base is the full-size file, so a sample that needs a render
+        # (Smart Heal, retouch) is read off the window thread (#298).
+        self._pipettes = PipetteController(
+            self._canvas,
+            self._panel,
+            get_image=self.get_current_base,
+            get_box=self._pipette_box,
+            set_status=self._set_status,
+            background=True,
+        )
         self._load_extensions()
 
     # --- UI construction -------------------------------------------------
@@ -478,7 +498,10 @@ class EditPage(Gtk.Box):
                 self._file_list.select_row(row)
             self._update_undo_buttons()
             if doc["base"] is None:
-                # No histogram from the previous file while this one loads.
+                # No picture, adjusted preview or histogram from the
+                # previous file while this one loads (issue #203).
+                self._live.cancel()
+                self._canvas.clear_preview()
                 self._panel.set_source_image(None)
                 self._panel.set_single_band(False)
                 self._start_load(path)
@@ -572,6 +595,21 @@ class EditPage(Gtk.Box):
     def add_current_changed_callback(self, fn):
         """Call ``fn(path_or_None)`` after every file switch (or close)."""
         self._current_changed.append(fn)
+
+    def add_render_callback(self, fn):
+        """Call ``fn(image_or_None)`` with every live render result (issue #81).
+
+        ``image`` is the undecorated render of the current file's recipe
+        at preview size (no clipping overlay). None means there is no
+        render to show: the recipe has no ops (so the file shows as it
+        is) or the live preview failed. Every settings change, undo,
+        redo and file switch ends in one of these calls.
+        """
+        self._render_callbacks.append(fn)
+
+    def _emit_render(self, image):
+        for fn in list(self._render_callbacks):
+            fn(image)
 
     def _emit_current_changed(self):
         for fn in list(self._current_changed):
@@ -672,10 +710,17 @@ class EditPage(Gtk.Box):
         return False
 
     def _flush_pending_edit(self):
-        """Push any debounced edit now, before the state is left behind."""
-        if self._edit_timer is not None:
-            GLib.source_remove(self._edit_timer)
-            self._edit_timer = None
+        """Push any debounced edit now, before the state is left behind.
+
+        With no edit pending nothing is pushed and the file's recipe is
+        left exactly as it was opened or committed, so opening,
+        switching files, painting a stroke or saving never records a
+        history step on its own (issue #202).
+        """
+        if self._edit_timer is None:
+            return
+        GLib.source_remove(self._edit_timer)
+        self._edit_timer = None
         doc = self._current_doc()
         if doc is None:
             return
@@ -707,20 +752,26 @@ class EditPage(Gtk.Box):
         # A grey file renders as "L", exactly as its saved file does
         # (studio.render); the RGB base is for display only (PR #153 probe).
         render_base = doc.get("render_base") or doc["base"]
-        self._live.request(render_base, self._get_panel_recipe())
+        recipe = self._get_panel_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(render_base, recipe, view=self._panel.live_view(recipe))
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
             self._canvas.clear_overlay()
+            self._emit_render(None)
             return
         width, height = doc["base"].size
-        shown = self._panel.decorate_live_result(image)
+        shown = self._panel.decorate_live_result(image, shown)
         self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
+        self._emit_render(image)
 
     def _on_live_error(self, message):
         self._canvas.clear_overlay()
         self._set_status(LIVE_PREVIEW_FAILED.format(message=message))
+        self._emit_render(None)
 
     # --- base image loading (never in a GTK callback) --------------------
 
@@ -737,9 +788,12 @@ class EditPage(Gtk.Box):
                     # A single-band "L" file renders as one grey channel
                     # (studio.render), so the live render gets that grey
                     # image too; the canvas and histograms show RGB.
-                    single_band = handle.mode == "L"
-                    base = handle.convert("RGB")
-                    render_base = handle.convert("L") if single_band else base
+                    # A 16-bit grey file is scaled to 8-bit first, never
+                    # clipped to white (#196), and is single-band too.
+                    eight_bit = narrow_to_8bit(handle)
+                    single_band = eight_bit.mode == "L"
+                    base = eight_bit.convert("RGB")
+                    render_base = eight_bit.convert("L") if single_band else base
             except Exception as exc:
                 GLib.idle_add(
                     self._on_load_done, generation, path, None, None, str(exc)
@@ -767,6 +821,10 @@ class EditPage(Gtk.Box):
         if doc is None or self._current != path:
             return False
         if error is not None:
+            # A file that cannot be read leaves the picture area empty,
+            # never showing another file's picture (issue #203).
+            self._live.cancel()
+            self._canvas.clear_preview()
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
@@ -787,6 +845,15 @@ class EditPage(Gtk.Box):
         # the per-channel controls (issue #78 review).
         self._panel.set_source_image(base)
         self._panel.set_single_band(doc.get("single_band", False))
+        # set_preview cleared the pins; the loaded base can carry them.
+        self._pipettes.refresh_markers()
+
+    def _pipette_box(self):
+        """Where the current base sits on the canvas: all of it (issue #80)."""
+        base = self.get_current_base()
+        if base is None:
+            return None
+        return (0, 0, base.size[0], base.size[1])
 
     def _active_view_mode(self):
         if self._view_buttons["before"].get_active():
@@ -864,51 +931,61 @@ class EditPage(Gtk.Box):
 
     def _on_apply_all_clicked(self, _button):
         try:
-            names = presets.list_presets(self._presets_dir)
+            entries = presets.list_preset_entries(self._presets_dir)
         except (ValueError, OSError):
-            names = []
+            entries = []
+        names = [entry["name"] for entry in entries]
+        # Each entry acts on its own file, even when two share a name (#304).
+        files = [entry["file"] for entry in entries]
         if not names:
             self._set_status(NO_PRESETS_TEXT)
             return
         dialog = Adw.AlertDialog(heading=BATCH_DIALOG_HEADING)
-        dropdown = Gtk.DropDown.new_from_strings(list(names))
+        # A preset saved by a newer version is listed with its mark (#304).
+        dropdown = Gtk.DropDown.new_from_strings(
+            [presets.preset_label(entry) for entry in entries]
+        )
         dialog.set_extra_child(dropdown)
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("apply", APPLY_LABEL)
         dialog.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response("apply")
         dialog.set_close_response("cancel")
-        dialog.connect("response", self._on_apply_all_response, dropdown, names)
+        dialog.connect("response", self._on_apply_all_response, dropdown, names, files)
         root = self.get_root()
         if root is not None:
             dialog.present(root)
 
-    def _on_apply_all_response(self, dialog, response, dropdown, names):
+    def _on_apply_all_response(self, dialog, response, dropdown, names, files=None):
         try:
             if response == "apply":
                 index = dropdown.get_selected()
                 if 0 <= index < len(names):
-                    self.apply_preset_to_all(names[index])
+                    file = files[index] if files is not None else None
+                    self.apply_preset_to_all(names[index], file=file)
         finally:
             if dialog.get_root() is not None:
                 dialog.close()
 
-    def apply_preset_to_all(self, name, run_sync=False) -> list:
-        """Merge the preset into every open file's saved settings and save.
+    def apply_preset_to_all(self, name, run_sync=False, file=None) -> list:
+        """Merge the preset into every open file's settings and save.
 
         Runs ``edit_io.apply_preset_to_files`` over every open file with
         ``stop_check`` wired to the ``Stop`` button (an honest stop:
-        between files). Documents whose target kind is not ``"file"``
-        (archives) are skipped and counted in the status. With
+        between files). The preset is merged into the settings the pane
+        holds for each file, unsaved changes included, not into its last
+        saved settings (issue #197). Documents whose target kind is not
+        ``"file"`` (archives) are skipped and counted in the status. With
         ``run_sync=True`` it runs inline and returns the result list
         (tests use this); otherwise it runs on a worker thread and ``[]``
         is returned. Open documents get the same merge applied to their
         session recipe (one undoable step each), so the pane and the
-        sidecar never disagree.
+        sidecar never disagree. ``file`` is the chosen entry's own preset
+        file (issue #304).
         """
         self._flush_pending_edit()
         try:
-            ops = presets.load_preset(self._presets_dir, name)["ops"]
+            ops = presets.load_preset(self._presets_dir, name, file=file)["ops"]
         except (ValueError, OSError) as exc:
             self._set_status(str(exc))
             return []
@@ -916,6 +993,8 @@ class EditPage(Gtk.Box):
             key for key in self._order
             if self._docs[key]["target"].kind == "file"
         ]
+        # Snapshot on the main thread: what each file shows right now.
+        recipes = {key: self._docs[key]["recipe"] for key in paths}
         skipped = len(self._order) - len(paths)
         total = len(paths)
         if not self._order:
@@ -936,7 +1015,7 @@ class EditPage(Gtk.Box):
         def run():
             results = edit_io.apply_preset_to_files(
                 paths, ops, stop_check=lambda: self._stop_requested,
-                progress=progress,
+                progress=progress, recipes=recipes,
             )
             if run_sync:
                 self._finish_batch(display, results, total, ops, skipped)
@@ -970,7 +1049,8 @@ class EditPage(Gtk.Box):
         for key, doc in self._docs.items():
             if key not in done:
                 continue
-            merged = merge_ops(doc["recipe"], ops)
+            # The same merge the sidecars got (issue #165): strokes stay put.
+            merged = merge_transferable_ops(doc["recipe"], ops)
             doc["recipe"] = merged
             doc["history"].push(merged)
             if key == self._current:

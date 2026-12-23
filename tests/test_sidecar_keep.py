@@ -124,6 +124,16 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
         self.assertEqual(kept.read_bytes(), data)
         self.assertEqual(self.backup(1).read_text(encoding="utf-8"), "earlier backup")
 
+    def test_a_dangling_symlink_at_a_backup_name_is_skipped(self):
+        # Path.exists() follows the link and called it free, but the
+        # exclusive create rejected it: the save looped forever.
+        _sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
+        os.symlink(self.tmp / "nonexistent", self.backup(1))
+        _written, kept = self.save()
+        self.assertEqual(kept, self.backup(2))
+        self.assertEqual(kept.read_bytes(), data)
+        self.assertTrue(self.backup(1).is_symlink())  # left as it was
+
     def test_save_sidecar_keeps_an_unreadable_file_then_writes(self):
         _sidecar, data = write_raw_sidecar(self.capture, UNKNOWN_OP_SIDECAR)
         written = recipe_module.save_sidecar(Recipe(ops=[LEVELS]), self.capture)
@@ -262,9 +272,10 @@ class EditPaneSaveTests(unittest.TestCase):
 
     def check_kept(self, sidecar_data):
         _sidecar, data = write_raw_sidecar(self.src, sidecar_data)
-        # Opening it falls back to defaults, exactly as before #144.
+        # Opening it falls back to defaults, exactly as before #144. These
+        # fixtures are files a newer build wrote, which #159 words as such.
         _recipe, note = edit_io.open_for_edit(self.src)
-        self.assertIn("could not be read", note)
+        self.assertIn("saved by a newer version of Densilume", note)
 
         result = self.save()
 
@@ -273,7 +284,8 @@ class EditPaneSaveTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
             result["message"],
-            edit_io.UNREADABLE_KEPT_NOTE.format(backup=backup.name),
+            "the settings file saved by a newer version of Densilume was kept "
+            f"as {backup.name}",
         )
         self.assertEqual(recipe_module.load(result["sidecar"]).ops, [LEVELS])
 
@@ -399,8 +411,9 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
         self.assertEqual(
             toasts,
             [
-                "Settings saved beside roll.tiff — the settings file this version "
-                "could not read was kept as roll.tiff.densilume.unreadable-1.json"
+                "Settings saved beside roll.tiff — the settings file saved by a "
+                "newer version of Densilume was kept as "
+                "roll.tiff.densilume.unreadable-1.json"
             ],
         )
         self.assertEqual(capture.read_bytes(), before)
