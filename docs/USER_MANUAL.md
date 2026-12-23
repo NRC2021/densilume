@@ -593,19 +593,36 @@ with the `Auto tone` rows between `Negative conversion` and the
 **Beginner and Expert.** Two buttons in the `Adjustments` header choose
 how much of the panel you see; the Edit pane's panel has the same two.
 `Beginner` (`Show only the essential controls`) shows the essentials
-only: the Levels histogram (`Levels — drag the black / mid / white
-markers`) and its `Black point`, `Mid gamma` and `White point` rows
-(no `Channel:` row and no per-channel rows; the histogram shows the
-`RGB` view, so its markers move the master levels), `White balance` and
-`Sharpen`. `Expert` (`Show every control, each setting with a number
-field and a reset`) shows every control, and every setting of every
-adjustment has a number field you can type into. Expert is the default.
-The choice is remembered across restarts, and the Preview window's
-panel and the Edit pane's always show the same mode: switching one
-switches the other. Switching modes only hides or
-shows controls: a hidden control keeps its value and still applies to
-the live preview, the scan and the saved copy, and switching never
-changes or undoes a setting.
+only: the `Negative conversion` switch and its `Auto` row (not `Film`
+or the values below `Auto`), the `Auto tone` rows, the Levels
+histogram (`Levels — drag the black / mid / white markers`) and its
+`Black point`, `Mid gamma` and `White point` rows (no `Channel:` row
+and no per-channel rows; the histogram shows the `RGB` view, so its
+markers move the master levels), `Saturation` (not `Vibrance`), `White
+balance` and `Sharpen`. `Expert` (`Show every control, each setting
+with a number field and a reset`) shows every control, and every
+setting of every adjustment has a number field you can type into.
+Expert is the default. The choice is remembered across restarts, and
+the Preview window's panel and the Edit pane's always show the same
+mode: switching one switches the other. The two buttons work even
+while no exposure is selected and the rest of the panel is greyed out.
+Switching modes only hides or shows controls: a hidden control keeps
+its value and still applies to the live preview, the scan and the
+saved copy, and switching never changes or undoes a setting. The one
+view setting Beginner turns off is `Show clipping`, whose button
+Beginner hides: if it was on, the marks go while you are in Beginner
+and come back when you switch to Expert.
+
+In Expert mode, the sliders of `Colour balance` and of `Saturation`
+also have number fields, under the adjustment's own rows: `Shadows
+(Cyan–Red)`, `Shadows (Magenta–Green)`, `Shadows (Yellow–Blue)` and the
+same three for `Midtones` and `Highlights` (subtitle `Colour balance ·
+-100 to 100`), and `Saturation` (subtitle `Saturation · -1 to 1`) and
+`Vibrance` (subtitle `Saturation · 0 to 1`). A number field and its
+slider always show the same value. A field that shows a value with
+fewer decimals than the setting holds (a loaded 0.333 shows as 0.33)
+keeps the exact value when you only click or tab through it; only
+typing or the arrows change it.
 
 **Reset.** Each number field has a reset button (tooltip `Reset to
 default`) that puts that one value back to its default. On the Levels
@@ -615,14 +632,29 @@ puts that channel back on the master levels — the same as ticking
 `Use master levels`. Each adjustment
 also has a `Reset` button (tooltip `Reset every {adjustment} setting to
 its default`, for example `Reset every levels setting to its default`)
-that turns the whole adjustment back off: on the `Channel:` row of the
-Levels card, on the `Channel` / `Preset` row of the Curves card, on the
-`Film profile` and `Smart Heal` rows, and the existing `Reset` of
-`White balance`. `Sharpen` and `Grain reduction` have a single value,
-so their reset button does both jobs. A curve has no default point
-position, so its `In` / `Out` fields have no reset of their own: use
-`Preset` → `Linear` to reset one curve, or the card's `Reset` for all
-four.
+that turns the whole adjustment back off: on the `Negative conversion`
+switch row, on the `Channel:` row of the Levels card, on the `Channel`
+/ `Preset` row of the Curves card, on the `Selective colour` row, on
+the `Convert to black and white` switch row (tooltip `Reset every
+colour to grey setting to its default`), on the `Film profile` row, on
+the header line of the `Colour balance — Shadows (dark areas)` card,
+on the `Saturation` row, on the `Adaptive contrast — Auto suggestion`
+row, on the `Luminance noise` row, on the `Smart Heal` row, and the
+existing `Reset` of `White balance`. `Sharpen` and `Grain reduction`
+have a single value, so their reset button does both jobs. A curve has
+no default point position, so its `In` / `Out` fields have no reset of
+their own: use `Preset` → `Linear` to reset one curve, or the card's
+`Reset` for all four. In the same way the `R`, `G` and `B` boxes of
+`Negative conversion`'s `Film base`, `Black density` and `White
+density` rows have no reset of their own: the tool's `Reset` turns the
+conversion off, and `Auto` or the `Film` choice sets them again. On
+`Selective colour`, the reset of `Hue shift`, `Saturation` and
+`Lightness` acts on the range `Colour range` shows, and the reset of
+`Custom hue` puts the custom range back on its own starting hue (30°
+for `Custom 1`, 210° for `Custom 2`). The record of the clip Auto used
+(`Clip …% — wrote explicit values` on the `Auto` rows of `Negative
+conversion` and `Adaptive contrast`) has no number field: Auto writes
+it, and editing any value by hand drops it.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -1190,7 +1222,9 @@ unaffected.
   (subtitle `White balance · 0 to 255`) show the three gains as
   numbers; typing one sets the white balance even without a pick (the
   other two stay at 1.00). Typing a gain removes the neutral points,
-  as `Use as white balance` does. The arrows step 0.01 — one press
+  as `Use as white balance` does. Typing or resetting the three gains
+  back to 1.00 turns the white balance off, as `Reset` does: at 1.00 /
+  1.00 / 1.00 it changes nothing. The arrows step 0.01 — one press
   fine-tunes the gain instead of jumping by 1.00.
 
 **Curves and per-channel levels in scans.** A curve and per-channel
