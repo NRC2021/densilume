@@ -364,14 +364,34 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
 - `Draw` (default) — drag empty space to draw an exposure box; drag
   inside a box to move it; drag its corner handles to resize;
   double-click a box to zoom to it. Escape cancels a half-drawn box
-  and Delete removes the selected exposure.
+  and Delete removes the selected exposure. Moving or resizing a box
+  leaves its neutral-point markers (see `White balance` under the
+  adjustment cards) on the spot of film they were picked from: they
+  stay put while you drag, and when you let go each one is stored
+  against the box's new position. A marker the box no longer covers
+  is removed, and the status line says `Removed N neutral point(s) now
+  outside the exposure box — white-balance gains unchanged: R … · G …
+  · B ….` The white balance itself never changes when a box moves,
+  even if every marker is removed: the gains stay, shown without
+  points, until you add, move or remove a point (each of which
+  recomputes them from the points the exposure then has) or press
+  `Reset`.
 - `Pan` — drag to move the view; no Ctrl key or middle button is
   needed (Ctrl+drag and middle-drag still pan in every tool).
 - `Pick Color` — click to read the pixel under the cursor: the status
   bar shows `RGB(r, g, b) at (x mm, y mm)`, and `Use as white balance`
   computes per-channel gains for the selected exposure (with no
   exposure selected they become the default for new ones); `Reset` in
-  the `White balance` row clears them.
+  the `White balance` row clears them. When the picked pixel lies inside
+  the selected exposure's box, `Use as white balance` replaces all of
+  that exposure's neutral points with this one, shown as marker `1`
+  (see `White balance` under the adjustment cards). The gains are
+  computed the same way as before, from that one pixel. Outside the
+  box it stores the gains with no marker, as before. A click reads the
+  spot where the button went down; a press that moves the pointer more
+  than 4 screen pixels before you let go is a drag and reads nothing.
+  The same holds for the `Add Point`, `Pick Black Point` and `Pick
+  White Point` pipettes.
 
 The scroll wheel always zooms at the cursor. The zoom controls are
 zoom out / zoom in (the magnifier icons), `Fit` (the whole preview in
@@ -521,12 +541,12 @@ written to NEW files at scan time — originals are never modified:
   several captures, and one capture cannot be multi-sampled.`). With
   the row at `Off`, scanning behaves exactly as before.
 
-`Adjustments` holds the twelve SOFTWARE adjustments — the `Levels` card,
-the `Curves` card, `Selective colour`, `Film profile`, the three
-`Colour balance` cards, `Saturation` and `Vibrance`, `Adaptive
-contrast`, `Sharpen`, `Grain reduction`, `Noise reduction`, `Smart
-Heal` (with `Heal sensitivity`) and `White balance` — in the order
-listed below.
+`Adjustments` holds the fourteen SOFTWARE adjustments — `Negative
+conversion`, the `Levels` card, the `Curves` card, `Selective colour`,
+`Convert to black and white`, `Film profile`, the three `Colour balance`
+cards, `Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`,
+`Grain reduction`, `Noise reduction`, `Smart Heal` (with `Heal
+sensitivity`) and `White balance` — in the order listed below.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -549,6 +569,55 @@ a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
+- `Negative conversion` — Densilume's own conversion of a scanned
+  colour negative into a positive. Its subtitle says what it is: `In-house
+  conversion of a colour negative — no film manufacturer data`. It does
+  not imitate any film stock or any of the external converters on the
+  Convert page. The first time you switch it on it measures the frame
+  at once (as `Auto` does), or, with no frame to measure, starts from
+  generic values. Switching it off and on again keeps your values, so
+  you can compare before and after without losing edits; press `Auto`
+  to measure again. The rows below the switch:
+  - `Auto` (`Measure this frame's film base and density range`) measures
+    the clearest film in the frame as the film base (the orange mask)
+    and the frame's density range, per channel, and writes the numbers
+    into the rows below; afterwards its subtitle reads, for example,
+    `Clip 0.5% — wrote explicit values`. Change any value by hand and
+    the subtitle reads `Edited by hand — values below are not from
+    Auto` instead, and reloading those settings keeps that text.
+    Nothing is measured when the file is rendered: the numbers you see
+    are what is saved. `Auto` skips a dark border along the frame's
+    edges, such as the film holder's edge or the scanner lid's shadow,
+    so that it is not counted as the densest film and does not darken
+    the picture. From each edge it skips the rows and columns that are
+    mostly far denser than anything in the middle of the picture, plus
+    a margin of 2% of the frame's short side. A frame without such a
+    border is measured whole. A border wider than about a tenth of the
+    frame's side is not recognised: draw the box closer to the picture,
+    or set the densities by hand. `Auto` ignores only the brightest 0.5% of the
+    frame, so if more of it than that is sprocket holes or bare scanner
+    bed, it takes that light for the film base: the orange mask is not
+    removed and the picture keeps a strong blue-cyan cast. Scan with the
+    box inside the film's edges, or set `Film base` by hand.
+  - `Film base` (R, G, B, 1–255) — the scanner value of clear film.
+  - `Black density` and `White density` (R, G, B) — the film density
+    above the base that becomes black and white in the positive.
+    Setting them per channel is what removes the orange cast. White
+    density always stays a little above black density.
+  - `Output gamma` (0.2–5, `1 = linear in density; higher brightens the
+    midtones`).
+
+  How it works: for each channel, the scanner value is divided by the
+  film base, turned into density (`D = −log10 T`, the photographic
+  definition of density), and stretched so the black and white densities
+  become 0 and 255. It is a straightforward per-channel method, not a
+  calibrated film profile — fine-tune the result with `Levels`, `Curves`
+  and `Colour balance`, which come after it. On a greyscale file in the
+  Edit pane it is greyed out (`This file has one grey channel; colour
+  negative conversion needs a colour scan`); black-and-white negatives
+  are a separate, later feature. If pasted, preset or saved settings
+  switch it on for a greyscale file, its values stay greyed out but the
+  switch still works, so you can switch it off; once off it stays off.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not
@@ -571,11 +640,31 @@ unaffected.
   rows, to give that channel its own black point, mid gamma and white
   point; tick it again to make the channel follow the master values.
   Levels on one channel leave the other two channels exactly as they
-  were. Per-channel values are applied in the Edit pane and by scans
-  from the Preview window alike. In the Edit pane, a
+  were. Under the histogram, `Pick Black Point` and `Pick White Point`
+  are pipettes. Turn one on, then click the image once. Their tooltips:
+  `Click the darkest spot that should be black: its red, green and blue
+  become each channel's black point` and `Click the brightest spot that
+  should be white: its red, green and blue become each channel's white
+  point`. Either way the spot renders as pure black or
+  pure white, unless a channel can't get there: each channel's black
+  point has to stay below its white point, so a white pick can't lift
+  a channel that is at or below its black point (a white pick on a spot
+  with a channel at 0 can't make that spot white), and a black pick
+  can't darken a channel at or above its white point (a spot with a
+  channel at 255 can't be made black). The values appear in the `Red
+  levels`, `Green levels` and `Blue levels` rows, where you can change
+  them. The pipette reads
+  a 5 × 5 pixel average of the image as the levels step sees it, after
+  white balance and the film profile. The status line says `Click the
+  spot that should be black.` (or `… white.`) while it waits, then
+  `Black point set per channel: R … · G … · B ….` (or `White point set
+  per channel: …`). Per-channel values are applied in the Edit pane and
+  by scans from the Preview window alike. In the Edit pane, a
   greyscale file has one grey channel, so `Channel:` stays on `RGB`,
   the per-channel rows stay hidden, and the tooltip reads `This file
-  has one grey channel, so only the master levels apply`.
+  has one grey channel, so only the master levels apply`. On such a
+  file `Pick Black Point` and `Pick White Point` set the master
+  `Black point` and `White point` rows instead.
 - `Curves — click the curve to add, drag to move, right-click to
   delete` — a gradation curve drawn over a histogram of this
   exposure's preview crop (all three colours behind `Master`, the one
@@ -645,6 +734,63 @@ unaffected.
   tooltip reads `This file has one grey channel, so there is no colour
   to select`. The custom hue is set with `Custom hue`; this build has
   no pick-from-image for it.
+- `Convert to black and white` (`Colour to grey: choose how bright
+  each colour turns`) — a switch that turns the picture into black and
+  white, with control over how light or dark each colour comes out.
+  Off (the default), the picture keeps its colour. On, every pixel
+  becomes one grey value: its ordinary brightness (the same weighting
+  as a standard greyscale conversion, to within one level), made
+  lighter or darker by the rows below according to how much of each
+  colour the pixel holds. While the switch is off the other rows are
+  greyed out; the switch alone decides whether the picture turns grey,
+  so it is grey even with every row at 0.
+  - `Filter preset` (`Inspired by coloured filters on black-and-white
+    film, not manufacturer data`) sets all six colour rows at once.
+    A coloured filter on black-and-white film passes its own colour,
+    which prints lighter, and holds back the opposite colour, which
+    prints darker; the presets imitate that behaviour. They are not
+    measured from any manufacturer's filter:
+
+    | Preset          | Reds | Yellows | Greens | Cyans | Blues | Magentas |
+    |-----------------|-----:|--------:|-------:|------:|------:|---------:|
+    | `Neutral`       |    0 |       0 |      0 |     0 |     0 |        0 |
+    | `Red filter`    |   60 |      30 |    −30 |   −50 |   −60 |       20 |
+    | `Yellow filter` |   20 |      30 |     10 |   −10 |   −30 |      −10 |
+    | `Green filter`  |  −30 |      10 |     40 |    10 |   −20 |      −40 |
+    | `Orange filter` |   40 |      30 |    −10 |   −30 |   −50 |       10 |
+
+    `Neutral` is the ordinary greyscale conversion. `Yellow filter`,
+    `Orange filter` and `Red filter` darken a blue sky progressively
+    more; `Green filter` lightens foliage and darkens reds and skin
+    tones. Once you change a row the preset shows `Custom`; choosing
+    `Custom` changes nothing by itself.
+  - `Reds`, `Yellows`, `Greens`, `Cyans`, `Blues` and `Magentas`
+    (`Percent; lighter or darker in grey`), −100 to 100: how much
+    lighter (positive) or darker (negative) that colour turns in the
+    grey picture. +100 lifts a fully saturated colour up to the
+    brightness of its own strongest channel: a pure, full-strength
+    colour goes all the way to white, while a darker shade of it stays
+    darker, so the shading inside a coloured area survives (with `Red
+    filter`, a dark red and a bright red still come out clearly
+    different greys). −100 darkens a colour toward the brightness of
+    its own weakest channel, never past it: a pure, full-strength
+    colour goes all the way to black, while a pale colour, which holds
+    plenty of every channel, stays fairly light (with `Red filter`, a
+    pale hazy sky comes out only slightly darker than with `Neutral`,
+    while a deep blue sky still turns clearly darker).
+    The colours are the same six ranges as
+    `Selective colour` at its default `Range width` of 60 degrees, so
+    `Reds` reaches orange but not yellow, and neighbouring colours blend
+    without a seam. Neutral greys, whites and blacks never change, and
+    nearly grey pixels change only a little.
+  - `Grey output` picks how the grey picture is stored: `RGB (three
+    equal channels)` (the default) or `Greyscale (one channel)`, a
+    smaller single-channel file.
+
+  It runs after `Selective colour`, so a colour you change there feeds
+  the grey mix. In the Edit pane a greyscale file is already black and
+  white, so every row is greyed out and the switch's tooltip reads
+  `This file has one grey channel: it is already black and white`.
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
   400). The honest limit is the row's subtitle: `Inspired by stock
@@ -784,15 +930,46 @@ unaffected.
   so the defects the preview finds can differ slightly from the
   full-resolution scan — the scan itself always renders at full
   resolution.
-- `White balance` — the gains stored by `Use as white balance`;
-  `Reset` removes them.
+- `White balance` — the gains stored by `Use as white balance` or set
+  from up to four neutral points; `Reset` removes them along with the
+  points. `Add Point` is a pipette (`Click a neutral grey in the image
+  to add a neutral point (up to 4). Drag a marker to move it`). Turn it
+  on and click something that should be grey: a numbered marker appears
+  on the image and a `Neutral point N` row (`RGB r · g · b at x% ·
+  y%`) appears under `White balance`. Each row has a remove button
+  (`Remove neutral point N`). Drag a marker to move its point. A press
+  on a marker that moves the pointer 4 screen pixels or less is a
+  click, not a drag: the marker stays where it is, and with a pipette
+  waiting the click picks that spot. Every
+  add, move or removal recomputes the gains at once, as a single change
+  (one undo step in the Edit pane). With one point the gains are
+  exactly what `Use as white balance` gives for that colour. With two
+  to four points they are the least-squares best fit that brings all of
+  them as close to neutral grey as one set of R, G and B gains can, so
+  greys at different brightnesses can be balanced together. Removing
+  the last point removes the white balance. With four points the button
+  is greyed out (`Four neutral points is the most — remove one to add
+  another`). Each point is a 5 × 5 pixel average of the image as the
+  white-balance step sees it, after Smart Heal and retouching. The
+  status line says `Click a neutral grey in the image to add neutral
+  point N.` while it waits, `Click inside the image — the pipette is
+  still waiting.` after a click outside the image, and then `Neutral
+  point N added — white-balance gains R … · G … · B ….` (or `Neutral
+  point N moved — …`). With no file open or no exposure selected it
+  says `Open an image or select an exposure before using a pipette.`;
+  a pick that cannot be used reports `Could not use that pick: …`.
+  Copying or saving the white balance as a preset carries the gains
+  but not the markers, which belong to one image.
 
 **Curves and per-channel levels in scans.** A curve and per-channel
 levels (`Red levels`, `Green levels`, `Blue levels`) drawn in the
 Preview window belong to the selected exposure, like its other
 settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
 Jobs` apply them, and the scan's settings file beside the capture
-records them, so the `Edit` pane opens the scan with them. An exposure
+records them, so the `Edit` pane opens the scan with them. The same
+applies to `Pick Black Point` and `Pick White Point`, which set
+per-channel values. Neutral points and their gains stay with the
+exposure and are applied to its scans as well. An exposure
 that uses only the other tools is scanned exactly as before. If you
 reset a curve or tick `Use master levels` again after scanning, `Save
 Settings to Capture` saves it reset: it never brings a tool back from
@@ -998,7 +1175,10 @@ The `Saved settings` row in the settings group holds the two buttons:
   newer version of Densilume, or edited by hand), they are **kept**,
   not overwritten — see
   [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
-  and the confirmation says so:
+  and the confirmation says so. For settings saved by a newer version
+  of Densilume it reads
+  `— the settings file saved by a newer version of Densilume was kept as <file>`;
+  for a file that is broken it reads
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
@@ -1008,10 +1188,15 @@ The `Saved settings` row in the settings group holds the two buttons:
   belong to the file they were painted on and never travel to another
   one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. A capture with
+  The rest of the settings still load. Neutral-point markers belong to
+  one photo, so they come back only from this exposure's own capture;
+  another capture's settings bring their white-balance gains without
+  the markers. A capture with
   no sidecar falls back to defaults with
-  `No saved settings for <name> — using defaults`; an unreadable one
-  gives `Saved settings for <name> could not be read — using
+  `No saved settings for <name> — using defaults`. Settings saved by a
+  newer version of Densilume give `Saved settings for <name> were saved
+  by a newer version of Densilume — using defaults`; a broken settings
+  file gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
 
 ##### Settings files this version cannot read
@@ -1020,12 +1205,41 @@ A settings file can hold a tool, or a newer version of a tool, that
 this version of Densilume does not have — for example one saved by a
 newer version on another computer — or it may have been edited by
 hand. This version cannot read it, so it opens the capture with
-default settings. It never throws that file away (GitHub #144): when
+default settings.
+
+Densilume tells the two cases apart (GitHub #159), so you know whether
+to update it or to repair the file:
+
+- **Saved by a newer version.** The file is fine; its only problem is a
+  tool, or a version of a tool, this version does not have. The messages
+  say `were saved by a newer version of Densilume`: updating Densilume
+  brings the settings back. The Edit pane says `Saved settings for
+  <file> were saved by a newer version of Densilume — starting from
+  defaults`; the Preview window and the Convert pane say `Saved settings
+  for <file> were saved by a newer version of Densilume — using
+  defaults`. The Convert pane's `Saved settings` row reads `Saved by a
+  newer version — defaults`, and the Library's status line reads
+  `saved settings are from a newer version — defaults`.
+- **Unreadable.** Anything else wrong with the file — it is not valid
+  JSON, it has the wrong format, or a tool's values are out of range —
+  keeps the earlier wording: `Saved settings for <file> could not be
+  read — starting from defaults` (`— using defaults` in the Preview
+  window and the Convert pane), `Unreadable — defaults` on the Convert
+  pane's row and `saved settings unreadable — defaults` in the Library.
+
+A file with a newer tool is called "saved by a newer version" only when
+that is the only thing wrong with it; if it also has a broken value, it
+is reported as unreadable.
+
+Either way, Densilume never throws that file away (GitHub #144): when
 a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
 `Apply Preset to All Files…` or a scan), the file is kept, byte for
 byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
 (`-1`, or the next free number: an earlier kept file is never
-replaced), and the save's confirmation names the kept file. The old
+replaced), and the save's confirmation names the kept file: `the settings
+file saved by a newer version of Densilume was kept as <file>` for the
+first case, `the settings file this version could not read was kept as
+<file>` for the second. The old
 file is only replaced once the new settings have been written; if the
 save fails, the old file stays exactly where it was and no kept copy
 is left behind. To go back to the old settings, open
@@ -1035,7 +1249,8 @@ back to `<capture>.densilume.json`. If the old file cannot be kept
 reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
 the Queue's `Apply Preset` mode) counts the kept files at the end of
 its summary: `; {kept} settings file(s) this version could not read
-kept`.
+kept`, and `; {kept} settings file(s) saved by a newer version kept`
+for files saved by a newer version (each is counted in its own part).
 
 ### Scanning limitations
 
@@ -1069,6 +1284,11 @@ or `Refresh` to rescan it. Every image file (`.tiff`, `.tif`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`) appears as a thumbnail card with its name and
 size. Double-click a file to send it to the Convert pane — exactly as
 if you had just scanned it, so Export will treat it as the original.
+The status line then reads `Selected: <path> — ` and what is saved
+beside the file: `saved settings: <steps>`, `no saved settings`,
+`saved settings are from a newer version — defaults` or `saved settings
+unreadable — defaults` (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ## Choosing the right converter adapter
 
@@ -1083,9 +1303,11 @@ like and compare.
 Below the input, the `Saved settings` row shows the recipe saved
 beside the input capture (its `<capture>.densilume.json` sidecar,
 issue #74): `None saved — defaults` when there is none, the saved
-steps with a short recipe hash when there is one, or
-`Unreadable — defaults` (with a toast) when the sidecar cannot be
-read. The settings are **shown, not applied** — adapters always
+steps with a short recipe hash when there is one,
+`Saved by a newer version — defaults` (with the toast `Saved settings for
+<file> were saved by a newer version of Densilume — using defaults`) when
+a newer version wrote it, or `Unreadable — defaults` (with a toast) when
+the sidecar cannot be read. The settings are **shown, not applied** — adapters always
 receive the untouched file. The row behaves the same whether the file
 was chosen here, handed over by "Open With", or double-clicked in the
 Library (whose status line summarises the saved settings too).
@@ -1219,7 +1441,10 @@ different things:
 Retouch strokes are the one exception to both: they belong to the
 file they were painted on. Each file keeps its own strokes, and the
 strokes in a preset or settings file are never applied to any file in
-the list.
+the list. Neutral-point markers belong to one photo in the same way:
+a preset or settings file that holds a white balance brings its gains
+but not its markers, and since that white balance replaces each
+file's own, the file's own markers go with it.
 
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's
@@ -1233,7 +1458,8 @@ run that stops early reports `Stopped — {ok} of {total} files saved;
 the file already running finished` instead. A stop must say it
 stopped. Either summary ends with `; {kept} settings file(s) this version
 could not read kept` when some files had settings this version could
-not read (see
+not read, and with `; {kept} settings file(s) saved by a newer version
+kept` when some had settings saved by a newer version (see
 [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### Queued scan jobs (the job manager)
@@ -1345,7 +1571,10 @@ Four routes lead in:
 that routing is unchanged — and `Open in Edit` there moves it to
 Edit. When a file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
-defaults` and shows the file with default settings.
+defaults` and shows the file with default settings. When they were saved
+by a newer version of Densilume, it toasts `Saved settings for {file}
+were saved by a newer version of Densilume — starting from defaults`
+instead.
 
 A file opens looking exactly as it does on disk. The pane loads only
 the settings saved for that file itself (its own
@@ -1370,17 +1599,24 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
-the same `Adjustments` cards as in the Preview window — `Levels`,
-`Curves`, `Film profile`, `Colour balance`, `Saturation` and
-`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Noise
-reduction`, `Smart Heal` and `White balance` — and every one of them,
-curves, colour and noise reduction included, is
+the same `Adjustments` cards as in the Preview window — `Negative
+conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
+`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
+reduction`, `Noise reduction`, `Smart Heal` and `White balance` — and
+every one of them, curves, colour and noise reduction included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the
 zoom. Each open file keeps its own settings while the app runs —
 switching files never loses unsaved work.
+
+The `White balance` card's `Add Point` and the `Levels` card's `Pick
+Black Point` / `Pick White Point` pipettes work on this canvas too.
+After one click in the image the canvas goes back to the tool it was
+using, including the `Retouch` brush. Neutral-point markers can be
+dragged in any tool except an active `Retouch` brush. Every pick, move
+or removal is one undo step.
 
 `Save Edited Copy` writes **two new files** and leaves the original
 byte-for-byte untouched:
@@ -1399,14 +1635,15 @@ that goes wrong is reported as `Could not save: {message}`. A save
 that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
-as <file>`, the note that a deeper render was not available and
-the 8-bit file was written instead, `Local contrast: PIL fallback —
-CLAHE in the filmscan venv did not run.` when local contrast had to
-run as the fallback, `Noise reduction: median-filter fallback —
-non-local means in the filmscan venv did not run.` when noise
-reduction did (either way the save still happens, and says so rather
-than refusing), or that an archive re-render used
-a different engine than the archived render.
+as <file>` (or `the settings file saved by a newer version of
+Densilume was kept as <file>`), the note that a deeper render was not
+available and the 8-bit file was written instead, `Local contrast: PIL
+fallback — CLAHE in the filmscan venv did not run.` when local contrast
+had to run as the fallback, `Noise reduction: median-filter fallback —
+non-local means in the filmscan venv did not run.` when noise reduction
+did (either way the save still happens, and says so rather than
+refusing), or that an archive re-render used a different engine than
+the archived render.
 
 ### Undo and redo
 
@@ -1493,8 +1730,9 @@ pane shows afterwards. The status line counts the work as
 honestly — the file already running finishes — with `Stopped — {ok} of
 {total} files saved; the file already running finished`. Either
 summary ends with `; {kept} settings file(s) this version could not
-read kept` when some files had settings this version could not read
-(see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+read kept` when some files had settings this version could not read,
+and with `; {kept} settings file(s) saved by a newer version kept` when
+some had settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 ### The guided workflow (`Guide`)
 
@@ -1555,7 +1793,12 @@ The "Ready for Export" row confirms it: `Selected: <file>
    `densilume_<YYYYMMDD_HHMMSS>` inside the destination you
    pick (remembered), so repeated exports never overwrite each other.
 2. **`Embedded profile`** — the ICC profile assigned to the archived
-   positive:
+   positive. The `Color Profile` group says: `The ICC profile to embed
+   in the archived positive. Only an 8-bit TIFF can take one without
+   changing; a JPEG, a 16-bit file or a profile that does not match the
+   picture is archived without it, and the export says so.` The row's
+   tooltip reads `ICC profile to embed in the exported positive, when it
+   can be added without changing the file`.
    - **sRGB** — always available; if no sRGB file exists on the
      system, the app synthesizes a built-in sRGB profile.
    - **Adobe RGB (1998)** / **ProPhoto (ROMM RGB)** — listed only when
@@ -1577,7 +1820,13 @@ The "Ready for Export" row confirms it: `Selected: <file>
    a 16-bit TIFF (NegPy's default), a JPEG, or a greyscale positive
    with an RGB profile (all three built-in profiles are RGB) — is
    archived byte-identical **without** the profile, and the manifest
-   says why (see below).
+   says why (see below). The export says so too: the completion status
+   adds `<profile> was not embedded. <reason>` —
+   for example `The positive has 16 bits per channel: adding a profile
+   would mean re-encoding it, which can lose bit depth and metadata, so
+   the positive was archived unchanged, without the profile.` — and the
+   notification reads `Export complete — no ICC profile embedded`
+   instead of `Export complete`.
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
@@ -1615,7 +1864,10 @@ such as a 16-bit or JPEG positive, or a colour-space mismatch — or
 `embed_error` if the rewrite itself failed); the **other
 adapters** (status, duration, warnings); the **recipe** (issue #74 —
 `status` (`archived`, or `unreadable` for a sidecar that could not be
-read), `schema`, `sha256` (the canonical recipe hash), `steps`,
+read — its `note` says `The settings sidecar was saved by a newer
+version of Densilume (<reason>); it was not archived.` when a newer
+version wrote it, or `The settings sidecar could not be read (<reason>);
+it was not archived.` otherwise), `schema`, `sha256` (the canonical recipe hash), `steps`,
 `archived_as`, `file_sha256`; `null` when the capture has no sidecar,
 and an unreadable sidecar is noted but not archived); the
 **environment** (scanner

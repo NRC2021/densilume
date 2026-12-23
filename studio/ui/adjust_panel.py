@@ -92,6 +92,13 @@ class AdjustmentPanel(Gtk.Box):
             else:
                 raise ValueError(f"no AdjustmentPanel tool for op {op['op']!r}")
         self._source = recipe.source
+        kind = (recipe.source or {}).get("kind")
+        for tool in self.tools.values():
+            # Tools whose starting values depend on the source kind
+            # (the negative conversion, issue #88); never emits.
+            set_kind = getattr(tool, "set_source_kind", None)
+            if callable(set_kind):
+                set_kind(kind)
         self._output = dict(recipe.output)
         self._passthrough = passthrough
         present = {op["op"]: op for op in recipe.ops}
@@ -221,6 +228,20 @@ class AdjustmentPanel(Gtk.Box):
         if not self.show_clipping():
             return image
         return ops.levels.overlay_clipping(image)
+
+    def set_pick_handler(self, handler):
+        """Route every tool's pipette toggle to ``handler(kind_or_None)`` (issue #80).
+
+        The page owns the canvas, so it arms the pick; the panel only
+        forwards the request. None disconnects every pipette.
+        """
+        for tool in self.tools.values():
+            tool.on_pick_request = handler
+
+    def show_armed(self, kind):
+        """Show ``kind``'s pipette on and every other off (None: all off); never emits."""
+        for tool in self.tools.values():
+            tool.show_armed(kind)
 
     def set_description(self, text):
         """The group's description line."""

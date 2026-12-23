@@ -49,6 +49,7 @@ from . import (
     defect_repair,
     film_look,
     grain,
+    invert,
     levels,
     neutral,
     noise_reduction,
@@ -56,6 +57,7 @@ from . import (
     saturation,
     selective_color,
     sharpen,
+    to_grey,
 )
 
 #: The fixed order ops run in. Film looks sit after neutral (white
@@ -93,12 +95,14 @@ REGISTRY = {
     for module in (
         defect_repair,
         retouch,
+        invert,
         neutral,
         film_look,
         levels,
         curves,
         color_balance,
         selective_color,
+        to_grey,
         saturation,
         adaptive_contrast,
         grain,
@@ -108,13 +112,30 @@ REGISTRY = {
 }
 
 
+class NewerOpError(ValueError):
+    """An op this build does not implement: an op id it has no module for,
+    or a version of a known op above the one it has (issue #159).
+
+    A file written by a NEWER build looks like this, so it is told apart
+    from a file that is simply broken. A ``ValueError``, so every caller
+    that catches ``ValueError`` keeps working.
+    """
+
+
 def get(op_id):
-    """The op module for ``op_id``; raises ValueError if there is none."""
+    """The op module for ``op_id``; raises ValueError if there is none.
+
+    A non-empty string with no module (a reserved slot or an id this build
+    has never heard of) raises :class:`NewerOpError`; anything else that
+    cannot be an op id raises a plain ``ValueError``.
+    """
     module = REGISTRY.get(op_id) if isinstance(op_id, str) else None
     if module is not None:
         return module
     if op_id in CANONICAL_ORDER:
-        raise ValueError(f"op {op_id!r} is a reserved slot, not implemented yet")
+        raise NewerOpError(f"op {op_id!r} is a reserved slot, not implemented yet")
+    if isinstance(op_id, str) and op_id:
+        raise NewerOpError(f"unknown op {op_id!r}")
     raise ValueError(f"unknown op {op_id!r}")
 
 
@@ -123,7 +144,10 @@ def validate_op(op):
 
     Returns a new normalised dict in the same flat shape, with every
     param present. Raises ValueError on a non-dict, an unknown or
-    reserved op, a missing or wrong version, or bad params.
+    reserved op, a missing or wrong version, or bad params. An op id
+    this build has no module for, or a version ABOVE the one it has,
+    raises :class:`NewerOpError` (a ``ValueError``) and the params are
+    not checked: a newer build may have changed them.
     """
     if not isinstance(op, dict):
         raise ValueError(f"an op must be a dict, got {op!r}")
@@ -135,6 +159,11 @@ def validate_op(op):
     version = op["v"]
     if isinstance(version, bool) or not isinstance(version, int):
         raise ValueError(f"op {module.ID!r} version must be an int, got {version!r}")
+    if version > module.VERSION:
+        raise NewerOpError(
+            f"op {module.ID!r} version {version} is newer than this build "
+            f"supports (version {module.VERSION})"
+        )
     if version != module.VERSION:
         raise ValueError(
             f"op {module.ID!r} version {version} is not supported "
@@ -166,11 +195,25 @@ def check_order(op_ids):
 
 
 def validate_ops(ops):
-    """Validate a whole ops list (each op, then the order); return it normalised."""
+    """Validate a whole ops list (each op, then the order); return it normalised.
+
+    A newer op (:class:`NewerOpError`) is raised only when nothing else
+    is wrong: every other op is still checked first, and so is the order
+    of the ops this build knows. A broken op or a wrong order wins, so a
+    ``NewerOpError`` means the newer ops are the ONLY problem (issue #159).
+    """
     if not isinstance(ops, (list, tuple)):
         raise ValueError(f"ops must be a list, got {ops!r}")
-    checked = [validate_op(op) for op in ops]
+    checked = []
+    newer = None
+    for op in ops:
+        try:
+            checked.append(validate_op(op))
+        except NewerOpError as exc:
+            newer = newer or exc
     check_order([op["op"] for op in checked])
+    if newer is not None:
+        raise newer
     return checked
 
 
