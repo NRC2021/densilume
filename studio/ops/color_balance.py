@@ -85,6 +85,11 @@ ID = "color_balance"
 VERSION = 1
 LABEL = "colour balance"
 
+#: An ``"L"`` input comes back unchanged at every setting (see
+#: :func:`apply_pil`), so a 16/48-bit render of a one-channel file skips
+#: this op rather than falling back to 8 bits (issue #290).
+LEAVES_GREY_UNCHANGED = True
+
 PARAMS = (
     Param("shadows", "number3", -100.0, 100.0, [0.0, 0.0, 0.0]),
     Param("midtones", "number3", -100.0, 100.0, [0.0, 0.0, 0.0]),

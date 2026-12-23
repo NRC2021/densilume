@@ -108,14 +108,16 @@ def render_proxy(image, recipe, max_edge=1200):
     return render(preview, recipe)[0]
 
 
-def _fused_luts(recipe):
+def _fused_luts(recipe, grey_source=False):
     """Compose every op in ``recipe`` into three unrounded 256-entry float LUTs.
 
     Only per-channel 1-D ops can be carried this way; a spatial or
     cross-channel op is named in the ValueError rather than silently dropped,
     because a high-bit render must never quietly lose part of the recipe.
+    ``grey_source`` (a one-channel source staged as RGB) skips the ops that
+    leave a grey image unchanged, as :func:`_lut_ops` explains.
     """
-    luts = [module.lut(params) for module, params in _lut_ops(recipe)]
+    luts = [module.lut(params) for module, params in _lut_ops(recipe, grey_source)]
     if not luts:
         return [[float(value) for value in range(256)] for _ in range(3)]
     return _compose_luts(luts)
@@ -131,18 +133,28 @@ def _fused_single_band_lut(recipe):
     """
     single = [
         _single_band_luts(module, params, module.lut(params))
-        for module, params in _lut_ops(recipe)
+        for module, params in _lut_ops(recipe, grey_source=True)
     ]
     if not single:
         return [float(value) for value in range(256)]
     return _compose_channel(single)
 
 
-def _lut_ops(recipe):
-    """``(module, params)`` for every op, refusing any op without a LUT."""
+def _lut_ops(recipe, grey_source=False):
+    """``(module, params)`` for every op, refusing any op without a LUT.
+
+    With ``grey_source`` (the source is one grey channel), an op that
+    declares ``LEAVES_GREY_UNCHANGED`` is skipped instead: the 8-bit engine
+    returns an ``L`` image from it unchanged, so leaving it out renders the
+    same picture, and it must not force the 8-bit fallback (issue #290).
+    Every other op without a LUT is still refused. The recipe is not
+    changed.
+    """
     pairs = []
     for op in oplib.validate_ops(recipe.ops):
         module = oplib.get(op["op"])
+        if grey_source and getattr(module, "LEAVES_GREY_UNCHANGED", False) is True:
+            continue
         if not callable(getattr(module, "lut", None)):
             raise ValueError(
                 f"op {op['op']!r} is not a per-channel 1-D op and cannot be "
@@ -176,12 +188,15 @@ def _render_high_bit(source, target, recipe, depth, description):
     with Image.open(source) as opened:
         # A 16-bit grey source is scaled to 8-bit, never clipped (#196).
         image = narrow_to_8bit(opened)
-        grey_source = depth == "16" and image.mode == "L"
+        one_channel = image.mode == "L"
+        grey_source = depth == "16" and one_channel
         if grey_source:
             payload_luts = [_fused_single_band_lut(recipe)]
             mode = "L"
         else:
-            payload_luts = _fused_luts(recipe)
+            # A one-channel source at depth 48 is staged as RGB, but it is
+            # still grey: ops that leave grey unchanged are skipped (#290).
+            payload_luts = _fused_luts(recipe, grey_source=one_channel)
             mode = "RGB"
         handle, staging_name = tempfile.mkstemp(
             suffix=".tif", prefix="densilume-render-"
