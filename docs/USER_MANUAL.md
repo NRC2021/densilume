@@ -582,10 +582,13 @@ written to NEW files at scan time — originals are never modified:
 
 `Adjustments` holds the fourteen SOFTWARE adjustments — `Negative
 conversion`, the `Levels` card, the `Curves` card, `Selective colour`,
-`Convert to black and white`, `Film profile`, the three `Colour balance`
-cards, `Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`,
-`Grain reduction`, `Noise reduction`, `Smart Heal` (with `Heal
-sensitivity`) and `White balance` — in the order listed below.
+`Convert to black and white`, `Film profile`, the three `Colour
+balance` cards, `Saturation` and `Vibrance`, `Adaptive contrast`,
+`Sharpen`, `Grain reduction`, `Noise reduction`, `Smart Heal` (with
+`Heal sensitivity`) and `White balance` — in the order listed below,
+with the `Auto tone` rows between `Negative conversion` and the
+`Levels` card: they work on the conversion's result and fill in
+`Levels` and `Curves`.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -700,6 +703,90 @@ unaffected.
   film. If pasted, preset or saved settings
   switch it on for a greyscale file, its values stay greyed out but the
   switch still works, so you can switch it off; once off it stays off.
+- `Auto tone` (`Sets Levels and Curves below from this image — edit
+  them afterwards`), right below `Negative conversion` — the `Auto
+  tone` button sets the `Levels` and `Curves` cards automatically in
+  one click. (The `Auto` buttons inside `Negative conversion` and
+  `Adaptive contrast` are separate: they set only their own tool's
+  values.) Its tooltip reads `Set levels and
+  curves automatically: per-channel black and white points (0.1 %
+  clipped at each end), mid gamma and colour-cast removal. The values
+  stay editable in Levels and Curves`. It is not a hidden effect: the
+  values it computes land in the cards' own controls, where you can
+  check and change them, and one `Auto tone` click is one step for `Undo`
+  in the Edit pane. What it does:
+  - for each of R, G and B, it sets the black point and white point so
+    that 0.1 % of that channel's pixels are clipped at each end (where
+    the channels differ, they get their own `Red levels` / `Green
+    levels` / `Blue levels`; where all three agree, only the master
+    values are set);
+  - it sets `Mid gamma` to move the picture's average brightness
+    toward mid-grey (128 out of 255), but never by more than 28 levels
+    either way, counted from where the black and white points leave
+    it. A normal picture, within 28 levels of mid-grey, comes out at
+    mid-grey. A dusk or night scene is brightened by 28 levels and
+    stays dark — a dusk frame averaging 87 comes out at about 115, not
+    128 — and a bright, high-key picture comes down by at most 28
+    levels and stays bright. Auto tone cannot tell a dark scene from a
+    daylight frame that simply came out dark, so that frame gets the
+    same limited lift: finish it with `Mid gamma` in the `Levels`
+    card. The shared mid gamma also stays within 0.5 to 2.0, so some
+    pictures move less than 28 levels: one that is almost all pure
+    black or pure white, and also an ordinary bright frame — a snow
+    frame averaging about 222 once the black and white points are set
+    came down 26 levels, with `Mid gamma` at 0.5. No picture moves
+    more than 28 levels.
+    With `Grey world` each channel's own mid gamma runs
+    wider (0.1 to 10), because it is what removes the cast, and the
+    master `Mid gamma` then shows the middle one of the three, so it
+    can read outside 0.5 to 2.0;
+  - it removes a colour cast with the method chosen under `Auto cast
+    removal`: `Grey world` (the default — the picture's average colour
+    becomes neutral, so each channel gets its own mid gamma) or `White
+    patch` (the brightest and darkest parts become neutral; one mid
+    gamma for all three). The tooltip reads `Used by the next Auto
+    tone click. Grey world: the picture's average colour becomes neutral.
+    White patch: its brightest and darkest parts become neutral`;
+  - `Auto style` picks the `Master` curve it writes: `Neutral` (the
+    default — levels only, every curve straight), `Punchy` (a gentle S
+    curve for more contrast) or `Soft` (a gentle curve with less
+    contrast). Its tooltip reads `Used by the next Auto tone click.
+    Neutral: levels only. Punchy: adds a gentle S curve. Soft: adds a
+    gentle contrast-reducing curve`. `Auto tone` resets the `Red`,
+    `Green` and `Blue` curves to straight lines.
+
+  `Auto tone` measures the image the `Levels` card actually receives: the
+  picture after `Negative conversion`, `White balance` and `Film
+  profile`, which run before levels (so with the conversion on, it
+  measures the positive, not the negative) — and it measures the whole image, not a thumbnail, so the
+  saved file clips the same 0.1 % per end the tooltip promises. It
+  measures away from the interface thread: while it works the button is
+  greyed out and the row reads `Measuring this image…`. If the image or
+  its settings change while it measures, that run is dropped and the
+  row says `Auto tone was cancelled: the image or its settings changed
+  while it measured. Click Auto tone again`. Changing `Auto style` or
+  `Auto cast removal` changes nothing until you click `Auto tone`
+  again. With no image (no file open, or no exposure with a preview
+  selected) the
+  button is greyed out and reads `Auto tone needs an image: open a file
+  or select an exposure with a preview`. If the image cannot be
+  measured, the row says `Auto tone could not measure this image: …`
+  and nothing changes. When the picture leaves nothing to change — a
+  single colour, or a pure black-and-white image — nothing is written,
+  the settings already there are left alone, and the row reads `Auto
+  tone found nothing to change in this image`. A channel that holds a
+  single level (a perfectly flat colour) is left alone rather than
+  stretched. A crop that is blank apart from scanner noise is still
+  stretched, though: a grey crop varying by one level either way gets
+  a narrow window (black 125, white 131) that spreads its noise across
+  most of the tonal range, and a black frame with noise in levels 0
+  to 3 is lifted the same way. The live preview shows the result, so
+  a stretched blank crop is plain to see before you scan or save. On a
+  greyscale file in the Edit pane, `Auto tone` measures the grey values and
+  sets the master levels only. The method is a plain statistical one —
+  percentiles, an average and a gamma — not a content-aware or learned
+  model. In the Preview window, scans apply the per-channel values and
+  the curve it writes, as they apply every tool the live preview shows.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
   point, mid gamma and white point. It grades pixels — it does not

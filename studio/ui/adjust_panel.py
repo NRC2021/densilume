@@ -13,11 +13,23 @@ not refused: ``set_recipe`` keeps it (issue #75 seam) and
 panel tool survives a slider move. An op that is not registered still
 raises ``ValueError``.
 
+The ``Auto tone`` rows (issue #79), right below ``Negative
+conversion`` (River, 2026-12-23: they work on its output), measure the panel's
+source image AS LEVELS SEES IT — rendered through the recipe's ops
+before ``levels`` (``studio.auto.auto_tone_for_recipe``) — and write
+the result into the Levels and Curves tools, where it stays visible
+and editable. One click is ONE "changed" emission, so pages record it
+as one undo step. The measurement runs at full resolution on a worker
+thread (``studio.ui.auto_runner``); a run whose image or settings
+changed meanwhile is dropped.
+
 Issue: https://github.com/NRC2021/densilume/issues/73
+Issue: https://github.com/NRC2021/densilume/issues/79
 
 Run from the repo root:
 
     python3 -m unittest tests.test_adjust_panel -v
+    python3 -m unittest tests.test_auto -v
 """
 
 import copy
@@ -28,12 +40,62 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GObject, Gtk  # noqa: E402
 
-from .. import ops  # noqa: E402
+from .. import auto, ops  # noqa: E402
 from ..recipe import DEFAULT_OUTPUT, Recipe  # noqa: E402
+from .auto_runner import AutoToneRunner  # noqa: E402
 from .tools import TOOL_CLASSES  # noqa: E402
+from .tools._common import set_accessible_label, sync_source_button  # noqa: E402
 
 #: The group's title (plan §6).
 PANEL_TITLE = "Adjustments"
+
+#: Auto tone strings (issue #79), documented verbatim in the user manual.
+#: The tooltip names Levels and Curves so this Auto cannot be confused
+#: with any other tool's automatic suggestion.
+AUTO_ROW_TITLE = "Auto tone"
+AUTO_ROW_SUBTITLE = (
+    "Sets Levels and Curves below from this image — edit them afterwards"
+)
+AUTO_BUTTON_LABEL = "Auto tone"
+AUTO_TOOLTIP = (
+    "Set levels and curves automatically: per-channel black and white "
+    f"points ({auto.DEFAULT_CLIP:g} % clipped at each end), mid gamma and "
+    "colour-cast removal. The values stay editable in Levels and Curves"
+)
+AUTO_NO_SOURCE_TOOLTIP = (
+    "Auto tone needs an image: open a file or select an exposure with a preview"
+)
+AUTO_STYLE_TITLE = "Auto style"
+AUTO_STYLE_TOOLTIP = (
+    "Used by the next Auto tone click. Neutral: levels only. Punchy: adds a "
+    "gentle S curve. Soft: adds a gentle contrast-reducing curve"
+)
+AUTO_CAST_TITLE = "Auto cast removal"
+AUTO_CAST_TOOLTIP = (
+    "Used by the next Auto tone click. Grey world: the picture's average colour "
+    "becomes neutral. White patch: its brightest and darkest parts become "
+    "neutral"
+)
+AUTO_FAILED_SUBTITLE = "Auto tone could not measure this image: {message}"
+#: Shown while a run measures, when one is dropped because the image or
+#: its settings changed, and when the image leaves nothing to write
+#: (issue #79's probe fixes).
+AUTO_MEASURING_SUBTITLE = "Measuring this image…"
+AUTO_CANCELLED_SUBTITLE = (
+    "Auto tone was cancelled: the image or its settings changed while it "
+    "measured. Click Auto tone again"
+)
+AUTO_NOTHING_SUBTITLE = "Auto tone found nothing to change in this image"
+
+#: Preset and cast-method ids in ComboRow order (``studio.auto`` owns
+#: the vocabularies and their labels).
+AUTO_PRESET_IDS = tuple(auto.PRESETS)
+AUTO_CAST_IDS = tuple(auto.CAST_METHODS)
+
+#: The Auto tone rows sit right after this tool's rows: Auto measures
+#: the picture the negative conversion produces (River, 2026-12-23).
+#: Without that tool in the panel they come first.
+AUTO_ROWS_AFTER = "invert"
 
 
 class AdjustmentPanel(Gtk.Box):
@@ -48,7 +110,7 @@ class AdjustmentPanel(Gtk.Box):
         "view-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
-    def __init__(self, **kwargs):
+    def __init__(self, auto_start_worker=None, auto_post_to_main=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0, **kwargs)
         self._group = Adw.PreferencesGroup(title=PANEL_TITLE)
         self.append(self._group)
@@ -61,6 +123,27 @@ class AdjustmentPanel(Gtk.Box):
         #: put back by get_recipe (issue #75 seam). Deep copies in,
         #: deep copies out.
         self._passthrough = []
+        #: The unadjusted image the pages feed (set_source_image) and
+        #: whether it is a one-channel grey file (set_single_band):
+        #: Auto tone's inputs (issue #79).
+        self._source_image = None
+        self._single_band = False
+        #: Auto tone measures off-thread (issue #79's probe: full
+        #: resolution must not pause the GTK thread), on one runner
+        #: whose seams are injectable so tests run synchronously.
+        self._auto_runner = AutoToneRunner(
+            self._on_auto_result,
+            self._on_auto_error,
+            start_worker=auto_start_worker,
+            post_to_main=auto_post_to_main,
+        )
+        self._auto_running = False
+        self._auto_outcome = False
+        self._build_auto_rows()
+        auto_rows = (self.auto_row, self.auto_style_row, self.auto_cast_row)
+        if AUTO_ROWS_AFTER not in {tool_class.OP_ID for tool_class in TOOL_CLASSES}:
+            for row in auto_rows:
+                self._group.add(row)
         #: op_id -> Tool, in display order (plan §2.6).
         self.tools = {}
         for tool_class in TOOL_CLASSES:
@@ -69,6 +152,9 @@ class AdjustmentPanel(Gtk.Box):
             for row in tool.rows:
                 self._group.add(row)
             tool.on_view_changed = self._on_tool_view_changed
+            if tool.OP_ID == AUTO_ROWS_AFTER:
+                for row in auto_rows:
+                    self._group.add(row)
 
     # --- recipe I/O -------------------------------------------------------
 
@@ -82,6 +168,13 @@ class AdjustmentPanel(Gtk.Box):
         ``set_params(None)`` (their off state). Every widget update
         runs under the tool's ``_loading`` guard, so no handler can
         echo a change back out.
+
+        An ``Auto tone`` run still measuring is dropped before anything
+        is shown: Undo, Redo, Paste and presets all land here, and a
+        result measured for the settings they replace must not be
+        written over them (PR #306 pre-review). Auto's own result never
+        comes through here; ``_on_auto_result`` uses the tools'
+        ``set_params``.
         """
         passthrough = []
         for op in recipe.ops:
@@ -91,6 +184,7 @@ class AdjustmentPanel(Gtk.Box):
                 passthrough.append(copy.deepcopy(op))
             else:
                 raise ValueError(f"no AdjustmentPanel tool for op {op['op']!r}")
+        self._auto_cancel()
         self._source = recipe.source
         kind = (recipe.source or {}).get("kind")
         for tool in self.tools.values():
@@ -169,8 +263,14 @@ class AdjustmentPanel(Gtk.Box):
 
         Levels and Curves both draw a histogram of the same crop, and
         Selective colour computes its affected-area mask from it (issue
-        #83); a tool without ``set_source_image`` is simply skipped.
+        #83); a tool without ``set_source_image`` is simply skipped. The
+        image is also what ``Auto tone`` measures (issue #79): its button
+        is enabled only while there is one, and a run measuring the
+        previous image is dropped.
         """
+        self._source_image = image
+        if not self._auto_cancel():
+            self._sync_auto_rows()
         for tool in self.tools.values():
             feed = getattr(tool, "set_source_image", None)
             if callable(feed):
@@ -181,8 +281,13 @@ class AdjustmentPanel(Gtk.Box):
 
         ``studio.render`` keeps an ``L`` file grey, so per-channel
         values cannot render there. Tools with ``set_single_band`` lock
-        their per-channel controls while it is True (issue #78 review).
+        their per-channel controls while it is True (issue #78 review),
+        and ``Auto tone`` then measures the luma and writes master
+        values only (issue #79). A run measuring under the old state is
+        dropped.
         """
+        self._single_band = bool(single_band)
+        self._auto_cancel()
         for tool in self.tools.values():
             lock = getattr(tool, "set_single_band", None)
             if callable(lock):
@@ -280,9 +385,138 @@ class AdjustmentPanel(Gtk.Box):
         self.set_sensitive(bool(editable))
         self._group.set_sensitive(bool(editable))
 
+    # --- Auto tone (issue #79) -------------------------------------------
+
+    def _build_auto_rows(self):
+        """Build the ``Auto tone`` row (button) plus its style and cast choices."""
+        self.auto_row = Adw.ActionRow(title=AUTO_ROW_TITLE)
+        self.auto_button = Gtk.Button(label=AUTO_BUTTON_LABEL)
+        self.auto_button.set_valign(Gtk.Align.CENTER)
+        set_accessible_label(self.auto_button, "Auto tone: set levels and curves")
+        self.auto_button.connect("clicked", lambda _button: self.apply_auto_tone())
+        self.auto_row.add_suffix(self.auto_button)
+
+        self.auto_style_row = Adw.ComboRow(
+            title=AUTO_STYLE_TITLE,
+            model=Gtk.StringList.new(
+                [auto.PRESETS[key]["label"] for key in AUTO_PRESET_IDS]
+            ),
+        )
+        self.auto_style_row.set_selected(AUTO_PRESET_IDS.index(auto.DEFAULT_PRESET))
+        self.auto_style_row.set_tooltip_text(AUTO_STYLE_TOOLTIP)
+
+        self.auto_cast_row = Adw.ComboRow(
+            title=AUTO_CAST_TITLE,
+            model=Gtk.StringList.new(
+                [auto.CAST_METHODS[key] for key in AUTO_CAST_IDS]
+            ),
+        )
+        self.auto_cast_row.set_selected(AUTO_CAST_IDS.index(auto.DEFAULT_CAST))
+        self.auto_cast_row.set_tooltip_text(AUTO_CAST_TOOLTIP)
+
+        # The choices only shape the NEXT Auto tone click: never a
+        # recipe change, so they emit nothing. __init__ places the rows
+        # (after AUTO_ROWS_AFTER's tool).
+        self._sync_auto_rows()
+
+    def _sync_auto_rows(self, subtitle=None):
+        has_source = self._source_image is not None
+        sync_source_button(
+            self.auto_button, has_source, AUTO_TOOLTIP, AUTO_NO_SOURCE_TOOLTIP
+        )
+        if subtitle is None:
+            subtitle = AUTO_ROW_SUBTITLE if has_source else AUTO_NO_SOURCE_TOOLTIP
+        self.auto_row.set_subtitle(subtitle)
+
+    def apply_auto_tone(self):
+        """Measure the source image off-thread; True when the run is well.
+
+        Measures the source through the current recipe's ops before
+        ``levels`` (``studio.auto.auto_tone_for_recipe``) at FULL
+        resolution on a worker thread — the 1200 px copy this used to
+        measure clipped 0.7–0.9 % at each end of the saved file against
+        the 0.1 % the tooltip promises (issue #79's probe) — then loads
+        the result into the Levels and Curves tools (whose
+        ``set_params`` never emit) and emits "changed" exactly ONCE on
+        the main thread: one undo step.
+
+        While a run measures, the button is insensitive and the row
+        reads :data:`AUTO_MEASURING_SUBTITLE`. A run whose image or
+        settings changed while it measured is dropped
+        (:data:`AUTO_CANCELLED_SUBTITLE`), and a result that is entirely
+        identity writes nothing (:data:`AUTO_NOTHING_SUBTITLE`), so
+        Auto never clears the levels or a curve already there. With no
+        source image nothing happens; a measurement that fails is
+        reported in the row's subtitle (:data:`AUTO_FAILED_SUBTITLE`)
+        and changes nothing.
+
+        True when a measurement started and — with the synchronous test
+        seams — finished without error. Off-thread the answer is True as
+        soon as the run starts, and a later failure shows in the row.
+        """
+        if self._source_image is None:
+            return False
+        self._auto_cancel()
+        try:
+            preset = AUTO_PRESET_IDS[self.auto_style_row.get_selected()]
+            cast = AUTO_CAST_IDS[self.auto_cast_row.get_selected()]
+            recipe = Recipe.from_dict(self.get_recipe().to_dict())
+        except ValueError as exc:
+            self._sync_auto_rows(AUTO_FAILED_SUBTITLE.format(message=exc))
+            return False
+        source = self._source_image
+        single_band = self._single_band
+
+        def job():
+            return auto.auto_tone_for_recipe(
+                source, recipe, cast=cast, preset=preset, single_band=single_band
+            )
+
+        self._auto_running = True
+        self._auto_outcome = True
+        self._sync_auto_rows(AUTO_MEASURING_SUBTITLE)
+        self.auto_button.set_sensitive(False)
+        self._auto_runner.request(job)
+        return self._auto_outcome
+
+    def _on_auto_result(self, result):
+        """A finished measurement, delivered on the main thread."""
+        self._auto_running = False
+        self._auto_outcome = True
+        if not auto.to_ops(result):
+            # Nothing to write — a single-colour or pure black-and-white
+            # image (issue #79). Say so and leave every setting alone.
+            self._sync_auto_rows(AUTO_NOTHING_SUBTITLE)
+            return
+        self.tools["levels"].set_params(result["levels"])
+        self.tools["curves"].set_params(result["curves"])
+        self._sync_auto_rows()
+        self.emit("changed")
+
+    def _on_auto_error(self, message):
+        """A failed measurement, delivered on the main thread: change nothing."""
+        self._auto_running = False
+        self._auto_outcome = False
+        self._sync_auto_rows(AUTO_FAILED_SUBTITLE.format(message=message))
+
+    def _auto_cancel(self):
+        """Drop a run in flight; True when one was cancelled.
+
+        Called whenever the image or its settings change (issue #79):
+        a measurement taken for settings that no longer hold must not
+        overwrite them.
+        """
+        cancelled = self._auto_running
+        self._auto_running = False
+        self._auto_runner.cancel()
+        if cancelled:
+            self._sync_auto_rows(AUTO_CANCELLED_SUBTITLE)
+        return cancelled
+
     # --- wiring -----------------------------------------------------------
 
     def _on_tool_changed(self):
+        self._auto_cancel()
         self.emit("changed")
 
     def _on_tool_view_changed(self):
