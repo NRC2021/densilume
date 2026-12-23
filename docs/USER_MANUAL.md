@@ -1006,7 +1006,14 @@ The `Saved settings` row in the settings group holds the two buttons:
   The rest of the settings still load. Neutral-point markers belong to
   one photo, so they come back only from this exposure's own capture;
   another capture's settings bring their white-balance gains without
-  the markers. A capture with
+  the markers. If you moved or resized the exposure box since its
+  settings were saved, each marker comes back on the spot of film it
+  was picked from, as when you move a box: a marker the box no longer
+  covers is left out, the status line says `Removed N neutral point(s)
+  now outside the exposure box — white-balance gains unchanged: R … ·
+  G … · B ….`, and the white balance is exactly the saved one. Settings
+  saved by an earlier version bring the markers back at the same
+  places inside the box as before. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using

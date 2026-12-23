@@ -78,6 +78,7 @@ from .. import recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
+from ..ops import neutral as neutral_op
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -561,6 +562,29 @@ def _is_own_sidecar(exposure, loaded):
         return Path(found).resolve() == recipe.sidecar_path(capture).resolve()
     except (OSError, ValueError, TypeError):
         return False
+
+
+def _own_points_in_box(neutral, current_mm):
+    """A ``neutral`` op's points re-expressed in the exposure's box now (issue #318).
+
+    River's rule (2026-12-21), the same as a box drag: each point stays
+    on the spot of film it was picked from. The op's ``points_box_mm``
+    is the box the saved points are fractions of; they become fractions
+    of ``current_mm`` (the exposure's ``mm`` box) through
+    :func:`studio.pipettes.remap_points`, and a point the box no longer
+    covers is dropped. Gains are never touched here. Settings saved
+    without a box (before #318) give their points as saved, exactly as
+    before. A box that cannot be used drops every point, as a drag
+    does. Returns a NEW list, possibly empty; never raises.
+    """
+    points = neutral.get("points") or []
+    saved_box = neutral.get(neutral_op.POINTS_BOX_PARAM)
+    if not points or saved_box is None:
+        return copy.deepcopy(list(points))
+    try:
+        return pipettes.remap_points(points, saved_box, current_mm)
+    except ValueError:
+        return []  # a marker that cannot be placed is removed
 
 
 def _existing_sidecar_recipe(capture):
@@ -2285,13 +2309,18 @@ class PreviewWindow(Adw.Window):
             loaded = {"status": "corrupt", "message": str(exc)}
             values = dict(recipe.EXPOSURE_DEFAULTS)
             extra_ops = []
+        dropped_points = 0
         if _is_own_sidecar(exposure, loaded):
             # Issue #80: merge_transferable_ops drops the neutral op's
             # points (recipe_edit.NON_TRANSFERABLE_PARAMS), but the
-            # exposure's OWN capture brings its markers back.
+            # exposure's OWN capture brings its markers back, on the
+            # spot of film they were picked from (issue #318).
             for op in loaded["recipe"].ops:
                 if op["op"] == "neutral":
-                    values["wb_points"] = copy.deepcopy(op.get("points"))
+                    points = op.get("points") or []
+                    kept = _own_points_in_box(op, exposure.get("mm"))
+                    values["wb_points"] = kept or None
+                    dropped_points = len(points) - len(kept)
         else:
             # Issue #80: neutral points mark spots in ONE image
             # (recipe_edit.NON_TRANSFERABLE_PARAMS), so another
@@ -2301,6 +2330,12 @@ class PreviewWindow(Adw.Window):
         exposure["extra_ops"] = extra_ops
         _note_shown(exposure, recipe.Recipe(ops=list(extra_ops)))
         self._update_exposure_settings()
+        gains = exposure.get("wb_gains")
+        if dropped_points and gains:
+            # Issue #318: the same note as a box drag that drops markers.
+            self.set_status(
+                MARKERS_DROPPED_TEXT.format(count=dropped_points, gains=format_gains(gains))
+            )
         if loaded["status"] == "loaded":
             dropped = _dropped_tool_labels(
                 recipe.Recipe(

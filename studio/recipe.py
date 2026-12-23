@@ -251,6 +251,21 @@ def source_from_file(path, kind="unknown"):
     )
 
 
+def _points_box(mm):
+    """An exposure's ``mm`` box as a ``neutral.points_box_mm`` list, or None.
+
+    None when the exposure has no box or one without an area (the
+    points are then saved without a box and load as they did before
+    issue #318).
+    """
+    if mm is None:
+        return None
+    try:
+        return list(oplib.neutral.check_box(mm, "mm"))
+    except ValueError:
+        return None
+
+
 def exposure_to_recipe(exposure, source=None):
     """Translate a preview-window exposure dict into a :class:`Recipe`.
 
@@ -261,7 +276,9 @@ def exposure_to_recipe(exposure, source=None):
     - ``heal`` truthy: ``defect_repair`` at ``heal_sensitivity`` (default 50);
     - ``wb_gains`` truthy: ``neutral`` with those gains (plus the
       ``wb_points`` neutral-point markers as its ``points``, when the
-      exposure has any — issue #80; they never change pixels);
+      exposure has any — issue #80 — and the exposure's ``mm`` box they
+      belong to as ``points_box_mm``, when it has one with an area —
+      issue #318; neither ever changes pixels);
     - ``profile`` truthy: ``film_look`` at strength 1.0;
     - ``levels`` after ``adjust.clamp_levels``, when not ``(0, 1.0, 255)``;
     - ``int(grain) > 0``: ``grain``;
@@ -283,6 +300,11 @@ def exposure_to_recipe(exposure, source=None):
             # Issue #80: the markers' positions travel with the gains;
             # they never change pixels.
             neutral["points"] = copy.deepcopy(list(points))
+            box = _points_box(exposure.get("mm"))
+            if box is not None:
+                # Issue #318: the box the points are fractions of, so a
+                # reload after the box moved puts them back on the film.
+                neutral[oplib.neutral.POINTS_BOX_PARAM] = box
         ops.append(neutral)
     profile = exposure.get("profile")
     if profile:
