@@ -70,7 +70,10 @@ test may ever touch the real V550):
     (batch + legacy seams), ``hdr.average_passes`` merging into the
     session's target, the merge report surfaced per exposure in the
     session info, multi-pass superseded (controls greyed, stale values
-    hard-ignored), the ``Off`` path byte-identical to before.
+    hard-ignored), the ``Off`` path byte-identical to before. Issue
+    #336: with a deeper output the deep file is averaged from the
+    passes (``hdr.average_passes_deep``), and when that can't run
+    (no venv) the session falls back to today's depth conversion.
 
 13. ``LayoutsWiringTests`` — issue #102 saved frame layouts: the
     toolbar's ``Layouts`` controls wired onto ``studio/layouts.py`` —
@@ -90,6 +93,7 @@ Issue: https://github.com/NRC2021/densilume/issues/105
 Issue: https://github.com/NRC2021/densilume/issues/107
 Issue: https://github.com/NRC2021/densilume/issues/102
 Issue: https://github.com/NRC2021/densilume/issues/75
+Issue: https://github.com/NRC2021/densilume/issues/285
 
 Run from the repo root:
 
@@ -126,6 +130,7 @@ from studio.export import (  # noqa: E402
 )
 
 # The pure mm -> px mapping (issue #107) is headless the same way.
+from studio import depth as studio_depth  # noqa: E402
 from studio.framedetect import mm_box_to_px  # noqa: E402
 
 # The recipe sidecar API (issue #74) is headless the same way.
@@ -186,6 +191,29 @@ def stub_scanner_probes(test_case):
         probe = mock.patch.object(scan_module, name, stub)
         probe.start()
         test_case.addCleanup(probe.stop)
+
+
+def stub_folder_case(test_case, ignores_case):
+    """Issue #285: stub whether output folders ignore letter case.
+
+    Mounting a real case-insensitive folder needs root, so the tests
+    use ``jobs._folder_ignores_case``, the seam the naming code reads.
+    """
+    from studio import jobs as jobs_module
+
+    patcher = mock.patch.object(
+        jobs_module, "_folder_ignores_case", return_value=ignores_case
+    )
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
+
+
+def write_earlier_scan(path) -> Path:
+    """An earlier scan whose bytes no stubbed scan writes (issue #285)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"an earlier scan, never overwritten")
+    return path
 
 
 def _gtk_available() -> bool:
@@ -276,7 +304,7 @@ def default_exposure(**overrides):
     return exposure
 
 
-def write_marker_tiff(path, size) -> Path:
+def write_marker_tiff(path, size, dpi=None) -> Path:
     """A synthetic capture whose every pixel encodes its own (x, y).
 
     RGBA: R/G hold x big-endian 16-bit, B/A hold y likewise. The
@@ -294,7 +322,8 @@ def write_marker_tiff(path, size) -> Path:
             for x in range(width)
         ]
     )
-    im.save(path, format="TIFF")
+    extra = {"dpi": dpi} if dpi else {}
+    im.save(path, format="TIFF", **extra)
     return path
 
 
@@ -1439,17 +1468,37 @@ class ScanSessionTests(_DisplayTestCase):
         self.assertFalse(window._stop_button.get_sensitive())
         self.assertTrue(window._scan_exposures_button.get_sensitive())
 
-    def test_stop_flag_between_passes_skips_the_merge(self):
+    def test_stop_during_pass_one_finishes_the_exposure_then_stops(self):
+        """Issue #313: a multi-pass exposure in progress finishes.
+
+        Stop pressed during its first pass: the second pass still scans
+        and the passes merge, then the session stops before the next
+        exposure.
+        """
         window = self.make_window()
         self.install_scan_stub(window=window, stop_after_call=1)
         self.install_merge_stub()
-        self.add_exposure(window, (0, 0, 100, 100))
-        window._canvas.exposures[0]["multipass"] = -40
+        self.add_exposure(window, (0, 0, 100, 100), multipass=-40)
+        self.add_exposure(window, (0, 150, 100, 250))
 
         self.run_session(window)
 
-        self.assertEqual(len(self.scan_calls), 1)
-        self.assertEqual(self.merge_calls, [])
+        out = self.tmp
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assertEqual(
+            self.merge_calls,
+            [
+                (
+                    [
+                        str(out / "roll_exposure01_p1.tiff"),
+                        str(out / "roll_exposure01_p2.tiff"),
+                    ],
+                    str(out / "roll_exposure01.tiff"),
+                )
+            ],
+        )
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertEqual(list(out.glob("roll_exposure02*")), [])
         self.assertIn("stopped early", window._status_label.get_text())
 
     def test_scan_with_no_selection_is_an_honest_noop(self):
@@ -1551,6 +1600,8 @@ class MultiSampleSessionTests(_DisplayTestCase):
         self.scan_frames_calls = []
         self.merge_calls = []
         self.average_calls = []
+        self.deep_calls = []
+        self.deep_succeeds = False
         self.convert_calls = []
         self.routed = []
         self.session_info = []
@@ -1711,6 +1762,37 @@ class MultiSampleSessionTests(_DisplayTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+        # Issue #336: the deep output made from the passes. By default
+        # it answers as it does without the venv (CI), so the session
+        # falls back to today's depth conversion.
+        def fake_average_passes_deep(input_paths, output_path, depth):
+            inputs = list(input_paths)
+            self.deep_calls.append((inputs, str(output_path), depth))
+            if not self.deep_succeeds:
+                return {
+                    "success": False,
+                    "error": "needs the filmscan venv (stubbed)",
+                    "method": None,
+                    "depth": depth,
+                    "output_path": None,
+                    "report": {},
+                }
+            shutil.copyfile(inputs[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "depth": depth,
+                "output_path": str(output_path),
+                "report": {"depth": depth, "pass_count": len(inputs)},
+            }
+
+        patcher = mock.patch.object(
+            hdr_module, "average_passes_deep", fake_average_passes_deep
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def install_convert_stub(self):
         def fake_convert_depth(input_path, output_path, depth_id):
             self.convert_calls.append((str(input_path), str(output_path), depth_id))
@@ -1856,9 +1938,37 @@ class MultiSampleSessionTests(_DisplayTestCase):
             [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}_capture8.tiff", "mean")],
         )
         self.assertEqual(
+            self.deep_calls,
+            [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}.tiff", "16-gray")],
+        )
+        self.assertEqual(
             self.convert_calls,
             [(f"{stem}_capture8.tiff", f"{stem}.tiff", "16-gray")],
         )
+        self.assertIn("capture8", window._status_label.get_text())
+
+    def test_multisample_plus_depth_writes_the_deep_output_from_the_passes(self):
+        # Issue #336: with the venv, the 16-bit output is averaged from
+        # the passes themselves; today's upconversion is not run.
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        self.install_convert_stub()
+        self.deep_succeeds = True
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "48-rgb"})
+        self.add_exposure(window, (0, 0, 100, 100), multisample=4)
+
+        self.run_session(window)
+
+        stem = self.tmp / "roll_exposure01"
+        passes = [f"{stem}_p{n}.tiff" for n in range(1, 5)]
+        self.assertEqual(
+            self.average_calls, [(passes, f"{stem}_capture8.tiff", "mean")]
+        )
+        self.assertEqual(self.deep_calls, [(passes, f"{stem}.tiff", "48-rgb")])
+        self.assertEqual(self.convert_calls, [])
+        self.assertTrue(Path(f"{stem}.tiff").is_file())
+        self.assertTrue(Path(f"{stem}_capture8.tiff").is_file())
         self.assertIn("capture8", window._status_label.get_text())
 
     def test_multisample_passes_keep_the_exposure_capture_settings(self):
@@ -2559,6 +2669,69 @@ class BatchSessionTests(_DisplayTestCase):
         ]
         self.assertEqual(counters, {"Gig": 4})
 
+    def test_batch_continues_past_a_name_differing_only_in_case(self):
+        """Issue #285: on a folder that ignores letter case, batch
+        ``gig`` beside ``Gig_001.tiff`` continues at ``_002`` (the
+        stored counter too) and the earlier file stays byte-identical."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        folder = self.tmp / "gig"
+        earlier = write_earlier_scan(folder / "Gig_001.tiff")
+        before = earlier.read_bytes()
+        window = self.make_window(batch_name="gig")
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_session(window)
+
+        second = str(folder / "gig_002.tiff")
+        self.assertEqual(self.scan_calls[0]["path"], second)
+        self.assertEqual(self.routed, [[second]])
+        self.assertEqual(earlier.read_bytes(), before)
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"gig": 2})
+
+    def test_no_batch_name_skips_a_name_differing_only_in_case(self):
+        """Issue #285: on a folder that ignores letter case, scanning
+        ``roll`` beside ``Roll_exposure01.tiff`` takes the next free
+        name instead of overwriting it."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "Roll_exposure01.tiff")
+        before = earlier.read_bytes()
+        window = self.make_window(batch_name="")
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_session(window)
+
+        second = str(self.tmp / "roll_exposure02.tiff")
+        self.assertEqual(self.scan_calls[0]["path"], second)
+        self.assertEqual(self.routed, [[second]])
+        self.assertEqual(earlier.read_bytes(), before)
+
+    def test_a_case_sensitive_folder_keeps_todays_names(self):
+        """Issue #285, Assumption 1: on a case-sensitive folder ``roll``
+        and ``Roll`` are different files, so the names are today's."""
+        stub_folder_case(self, False)
+        self.install_scan_stub()
+        write_frame_tiff(self.tmp / "Roll_exposure01.tiff")
+        write_frame_tiff(self.tmp / "gig" / "Gig_001.tiff")
+        plain = self.make_window(batch_name="")
+        self.add_exposure(plain, (0, 0, 100, 100))
+        self.run_session(plain)
+        batch = self.make_window(batch_name="gig")
+        self.add_exposure(batch, (0, 0, 100, 100))
+        self.run_session(batch)
+
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls],
+            [
+                str(self.tmp / "roll_exposure01.tiff"),
+                str(self.tmp / "gig" / "gig_001.tiff"),
+            ],
+        )
+
     @unittest.skipIf(os.geteuid() == 0, "root lists any folder")
     def test_unlistable_batch_folder_gives_a_status(self):
         """Issue #193: the counter seed runs in the worker, so a batch
@@ -2974,6 +3147,46 @@ class ScanPageBatchTests(_DisplayTestCase):
                 name,
             )
 
+    def test_single_scan_batch_continues_past_a_name_differing_only_in_case(self):
+        """Issue #285: Start Scan with batch ``gig`` on a folder that
+        ignores letter case continues after ``Gig_001.tiff``."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "gig" / "Gig_001.tiff")
+        before = earlier.read_bytes()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "scan.tiff")
+        page._batch_row.set_text("gig")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        second = self.tmp / "gig" / "gig_002.tiff"
+        self.assertEqual(self.scan_calls[0]["output_path"], str(second))
+        self.assertEqual(root.scan_completes, [str(second)])
+        self.assertEqual(earlier.read_bytes(), before)
+
+    def test_single_scan_skips_a_name_differing_only_in_case(self):
+        """Issue #285: Start Scan without a batch name, ``roll.tiff``
+        chosen beside an earlier ``Roll.tiff`` on a folder that ignores
+        letter case, takes ``roll_002.tiff`` (the #286 rule)."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "Roll.tiff")
+        before = earlier.read_bytes()
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "roll.tiff")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        second = self.tmp / "roll_002.tiff"
+        self.assertEqual(self.scan_calls[0]["output_path"], str(second))
+        self.assertEqual(root.scan_completes, [str(second)])
+        self.assertEqual(earlier.read_bytes(), before)
+
     def test_single_scan_depth_keeps_the_batch_capture8_name(self):
         self.install_scan_stub()
         self.install_convert_stub()
@@ -3095,8 +3308,14 @@ class SplitScanSessionTests(_DisplayTestCase):
 
     # -- stubs ------------------------------------------------------------
 
-    def install_scan_stub(self, window=None, stop_during_capture=False):
-        """A recording fake whose capture encodes pixel coordinates."""
+    def install_scan_stub(
+        self, window=None, stop_during_capture=False, dpi=None
+    ):
+        """A recording fake whose capture encodes pixel coordinates.
+
+        ``dpi`` (issue #334) is the resolution the fake capture records,
+        as scanimage's TIFF does; None records none.
+        """
 
         def fake_scan_frame(
             output_path,
@@ -3126,7 +3345,7 @@ class SplitScanSessionTests(_DisplayTestCase):
                 int(round(float(width) * resolution / 25.4)),
                 int(round(float(height) * resolution / 25.4)),
             )
-            write_marker_tiff(output_path, size)
+            write_marker_tiff(output_path, size, dpi=dpi)
             self.scan_calls[-1]["md5"] = hashlib.md5(
                 Path(output_path).read_bytes()
             ).hexdigest()
@@ -3237,6 +3456,33 @@ class SplitScanSessionTests(_DisplayTestCase):
         self.assertIn("session error", window._status_label.get_text())
         self.assertEqual(self.scan_calls, [])
 
+    def test_a_split_session_skips_a_name_differing_only_in_case(self):
+        """Issue #285: a split session named ``roll`` on a folder that
+        ignores letter case never takes ``Roll_exposure01``'s base: its
+        capture and crops take the next free numbers."""
+        stub_folder_case(self, True)
+        self.install_scan_stub()
+        earlier = write_earlier_scan(self.tmp / "Roll_exposure01.tiff")
+        before = earlier.read_bytes()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+
+        self.run_session(window)
+
+        self.assertEqual(
+            self.scan_calls[0]["path"],
+            str(self.tmp / "roll_exposure02_splitsource.tiff"),
+        )
+        self.assertEqual(
+            self.routed[0],
+            [
+                str(self.tmp / "roll_exposure02.tiff"),
+                str(self.tmp / "roll_exposure03.tiff"),
+            ],
+        )
+        self.assertEqual(earlier.read_bytes(), before)
+
     def test_a_second_split_session_never_overwrites_the_first(self):
         """Issue #193: a second split session into the same folder and
         name keeps the first session's capture and crops untouched; its
@@ -3316,6 +3562,96 @@ class SplitScanSessionTests(_DisplayTestCase):
         status = window._status_label.get_text()
         self.assertIn("one capture was split into 3 files", status)
         self.assertIn("multi-pass were not applied", status)
+
+    # -- issue #334: the crops keep the scan's dpi -----------------------
+
+    SCAN_DPI = (254.0, 254.0)
+
+    def run_dpi_session(self, depth_id, dpi):
+        """A split of two exposures (the first adjusted); real depth code."""
+        self.install_scan_stub(dpi=dpi)
+        window = self.make_window()
+        window.set_scan_config({"depth_id": depth_id})
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        window._canvas.exposures[0]["levels"] = (0, 0.5, 255)
+        self.run_session(window)
+        return window
+
+    def assert_split_files(self, expected, deep=True):
+        """Every file of both exposures records ``expected`` (or none).
+
+        ``deep=False`` leaves out the final 16/48/64-bit files: a source
+        with no resolution gives those the converter's own default,
+        which is not this issue's to change.
+        """
+        out = self.tmp
+        names = [
+            "roll_exposure01_splitsource.tiff",
+            "roll_exposure01_capture8.tiff",
+            "roll_exposure01_adjusted.tiff",
+            "roll_exposure02_capture8.tiff",
+        ]
+        if deep:
+            names += ["roll_exposure01.tiff", "roll_exposure02.tiff"]
+        for name in names:
+            self.assertTrue((out / name).is_file(), name)
+            self.assertEqual(depth_module.recorded_dpi(out / name), expected, name)
+        self.assertFalse((out / "roll_exposure02_adjusted.tiff").exists())
+
+    def test_split_crops_adjusted_and_16_bit_files_record_the_scans_dpi(self):
+        self.run_dpi_session("16-gray", self.SCAN_DPI)
+        self.assertEqual(self.scan_calls[0]["resolution"], 254)
+        self.assert_split_files(self.SCAN_DPI)
+
+    @unittest.skipUnless(
+        studio_depth.venv_available(), "filmscan venv (tifffile/numpy) not available"
+    )
+    def test_split_48_and_64_bit_outputs_record_the_scans_dpi(self):
+        for depth_id in ("48-rgb", "64-rgba"):
+            with self.subTest(depth=depth_id):
+                for leftover in self.tmp.glob("roll_*"):
+                    leftover.unlink()
+                self.scan_calls.clear()
+                self.run_dpi_session(depth_id, self.SCAN_DPI)
+                self.assert_split_files(self.SCAN_DPI)
+
+    def test_split_8_bit_crops_and_adjusted_file_record_the_scans_dpi(self):
+        self.run_dpi_session("8", self.SCAN_DPI)
+        out = self.tmp
+        for name in (
+            "roll_exposure01_splitsource.tiff",
+            "roll_exposure01.tiff",
+            "roll_exposure01_adjusted.tiff",
+            "roll_exposure02.tiff",
+        ):
+            self.assertEqual(
+                depth_module.recorded_dpi(out / name), self.SCAN_DPI, name
+            )
+
+    def test_a_capture_without_a_resolution_gives_files_without_one(self):
+        self.run_dpi_session("16-gray", None)
+        self.assert_split_files(None, deep=False)
+
+    def test_crop_pixels_are_unchanged_and_the_capture_is_byte_identical(self):
+        """Only the tags change: the same split without a dpi has the same pixels."""
+        self.run_dpi_session("8", self.SCAN_DPI)
+        splitsource = self.tmp / "roll_exposure01_splitsource.tiff"
+        self.assertEqual(
+            hashlib.md5(splitsource.read_bytes()).hexdigest(),
+            self.scan_calls[0]["md5"],
+        )
+        with_dpi = {}
+        for name in ("roll_exposure01.tiff", "roll_exposure02.tiff"):
+            with Image.open(self.tmp / name) as im:
+                with_dpi[name] = (im.size, im.tobytes())
+        for leftover in self.tmp.glob("roll_*"):
+            leftover.unlink()
+        self.scan_calls.clear()
+        self.run_dpi_session("8", None)
+        for name, (size, pixels) in with_dpi.items():
+            with Image.open(self.tmp / name) as im:
+                self.assertEqual((im.size, im.tobytes()), (size, pixels), name)
 
     def test_crops_match_their_mm_boxes_within_one_pixel(self):
         self.install_scan_stub()

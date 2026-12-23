@@ -3,8 +3,9 @@
 GUI-wiring tests against the real ``StudioWindow`` (built without an
 application, as in tests/test_shortcuts.py). Every startup probe is a
 stub that waits on a ``threading.Event``, so each test decides when the
-scanner, converter and 48/64-bit output checks answer. No test touches
-the scanner, the filmscan venv or an installed converter.
+scanner, converter, 48/64-bit output and noise-reduction (issue #97)
+checks answer. No test touches the scanner, the filmscan venv or an
+installed converter.
 
 Covers the issue's acceptance criteria: the window opens with the
 overlay up while the checks are still blocked; no probe runs on the UI
@@ -46,6 +47,7 @@ UNKNOWN_SCANNER = SimpleNamespace(
     device_name="epkowa:interpreter:001:041", model="Epson V550 unknown model"
 )
 ALL_DEPTHS = ("8", "16-gray", "48-rgb", "64-rgba")
+NOISE_AVAILABLE = {"available": True, "engine": "cv2-nlmeans", "reason": None}
 CONVERTERS = {
     "negpy": True,
     "darktable": True,
@@ -128,6 +130,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         cls.Gtk = Gtk
 
     def setUp(self):
+        import studio.denoise as denoise_module
         import studio.depth as depth_module
         import studio.ui.convert_page as convert_module
         import studio.ui.queue_page as queue_module
@@ -146,9 +149,10 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         self.scanner_gate = Gate([READY_SCANNER])
         self.depth_gate = Gate(ALL_DEPTHS)
         self.converter_gate = Gate(None)
+        self.noise_gate = Gate(NOISE_AVAILABLE)
         self.converter_probes = []
         self.converter_threads = []
-        for gate in (self.scanner_gate, self.depth_gate, self.converter_gate):
+        for gate in (self.scanner_gate, self.depth_gate, self.converter_gate, self.noise_gate):
             self.addCleanup(gate.release.set)
 
         def fake_adapters():
@@ -170,6 +174,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
             (depth_module, "available_depths", self.depth_gate.probe),
             (convert_module, "get_all_adapters", fake_adapters),
             (queue_module, "get_all_adapters", fake_adapters),
+            (denoise_module, "check", self.noise_gate.probe),
         ):
             patcher = mock.patch.object(target, name, stub)
             patcher.start()
@@ -182,7 +187,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         return window
 
     def release_all(self):
-        for gate in (self.scanner_gate, self.converter_gate, self.depth_gate):
+        for gate in (self.scanner_gate, self.converter_gate, self.depth_gate, self.noise_gate):
             gate.release.set()
 
     def messages(self, window):
@@ -203,7 +208,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         self.assertEqual(overlay.get_heading(), "Starting Densilume Studio…")
 
         window.present()
-        self.assertTrue(wait_until(lambda: len(self.messages(window)) == 3))
+        self.assertTrue(wait_until(lambda: len(self.messages(window)) == 4))
         pump()
         self.assertTrue(window.is_starting_up())
         self.assertEqual(
@@ -212,6 +217,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
                 ("started", "Looking for the scanner…"),
                 ("started", "Checking the converters…"),
                 ("started", "Checking 48/64-bit output support…"),
+                ("started", "Checking noise reduction…"),
             ],
         )
 
@@ -227,16 +233,23 @@ class LoadingOverlayWindowTests(unittest.TestCase):
                 lambda: self.scanner_gate.threads
                 and self.depth_gate.threads
                 and self.converter_threads
+                and self.noise_gate.threads
             )
         )
         main = threading.main_thread()
-        for thread in self.scanner_gate.threads + self.depth_gate.threads + self.converter_threads:
+        for thread in (
+            self.scanner_gate.threads
+            + self.depth_gate.threads
+            + self.converter_threads
+            + self.noise_gate.threads
+        ):
             self.assertIsNot(thread, main)
 
     def test_results_follow_the_started_lines_in_arrival_order(self):
         window = self.make_window()
-        self.assertTrue(wait_until(lambda: len(self.messages(window)) == 3))
+        self.assertTrue(wait_until(lambda: len(self.messages(window)) == 4))
         order = (
+            (self.noise_gate, ("finished", "Noise reduction: edge-preserving (filmscan venv)")),
             (self.depth_gate, ("finished", "48/64-bit output: available")),
             (self.scanner_gate, ("finished", "Scanner ready: Epson Perfection V550 Photo")),
             (self.converter_gate, ("finished", "Converters: 3 of 5 available")),
@@ -252,7 +265,8 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         window = self.make_window()
         self.scanner_gate.release.set()
         self.depth_gate.release.set()
-        self.assertTrue(wait_until(lambda: len(self.messages(window)) == 5))
+        self.noise_gate.release.set()
+        self.assertTrue(wait_until(lambda: len(self.messages(window)) == 7))
         pump()
         self.assertTrue(window.is_starting_up(), "one check is still running")
 
@@ -283,6 +297,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
             window = self.make_window()
         self.converter_gate.release.set()
         self.depth_gate.release.set()
+        self.noise_gate.release.set()
         # The scanner gate is never released: the deadline answers for it.
         self.assertTrue(wait_until(lambda: not window.is_starting_up()))
         self.assertIn(
@@ -523,6 +538,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
             window = self.make_window()
         self.scanner_gate.release.set()
         self.depth_gate.release.set()
+        self.noise_gate.release.set()
         self.assertTrue(wait_until(lambda: not window.is_starting_up()))
         self.assertIn(
             ("failed", "Converter check failed: no answer after 0.2 s"), self.messages(window)

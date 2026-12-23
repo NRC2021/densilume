@@ -74,10 +74,11 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 from PIL import Image
 
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, pipettes, presets, recipe
-from .. import recipe_edit
+from .. import filmprofiles, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
+from ..ops import neutral as neutral_op
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..export import (
@@ -197,9 +198,27 @@ MARKERS_DROPPED_TEXT = (
 #: never travel to another image (retouch strokes, decision D4) still
 #: loads, and the toast names what was left out rather than claiming it
 #: all applied. Every other tool in it loads and scans apply it (#158).
-SETTINGS_LOADED_PARTIAL = (
-    "Settings loaded from {name} — not applied in this window: {tools}"
+SETTINGS_LOADED = "Settings loaded from {name}"
+LOADED_LEFT_OUT_PART = "not applied in this window: {tools}"
+SETTINGS_LOADED_PARTIAL = SETTINGS_LOADED + " — " + LOADED_LEFT_OUT_PART
+
+#: Load Settings from Capture (issue #300): an exposure holds a film
+#: look at full strength only, so a look saved below full strength loads
+#: at full strength and the toast says so (River, 2026-12-21: the same
+#: rule as Paste and #238's option B). Every other setting still loads.
+LOADED_LOOK_FULL_PART = (
+    "film profile {profile} loaded at full strength (saved at {percent}%)"
 )
+
+#: Save Settings to Capture right after such a load (issue #300): while
+#: the user has not changed the look, the file's own strength is kept
+#: rather than raised to full, and the toast's "kept" part names it.
+LOOK_STRENGTH_KEPT_LABEL = "film profile strength {percent}%"
+
+#: The exposure key remembering the film-look op as Load Settings from
+#: Capture read it below full strength (issue #300). Removed as soon as
+#: the user changes the exposure's look, pastes or loads other settings.
+LOADED_LOOK_KEY = "loaded_film_look"
 
 #: Save Settings to Capture (issue #141): the capture's existing sidecar
 #: may hold tools this window has no control for (e.g. retouch strokes
@@ -209,19 +228,12 @@ SETTINGS_SAVED = "Settings saved beside {name}"
 SAVED_KEPT_PART = "kept from the existing settings: {tools}"
 SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
 
-#: Save Settings to Capture over a sidecar this build cannot read (e.g.
-#: one written by a newer version, issue #144): the old file is kept
-#: under a new name, never overwritten, and the toast names that file.
-SAVED_UNREADABLE_PART = (
-    "the settings file this version could not read was kept as {backup}"
-)
-
 
 def _saved_message(name, kept, backup=None):
     """The Save Settings to Capture toast: the base line plus any parts."""
     parts = [SETTINGS_SAVED.format(name=name)]
     if backup:
-        parts.append(SAVED_UNREADABLE_PART.format(backup=backup))
+        parts.append(recipe.kept_note(backup))
     if kept:
         parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
     return " — ".join(parts)
@@ -321,6 +333,72 @@ def _full_strength_film_look(source_recipe):
             dict(op, strength=1.0) if op["op"] == "film_look" else op
             for op in source_recipe.ops
         ],
+        source=source_recipe.source,
+        output=source_recipe.output,
+        app=source_recipe.app,
+    )
+
+
+def _partial_film_look(source_recipe):
+    """``source_recipe``'s film-look op when it is below full strength, else None.
+
+    A NEW dict. An exposure cannot hold that strength (issue #300).
+    """
+    for op in source_recipe.ops:
+        if op["op"] == "film_look" and op["strength"] != 1.0:
+            return dict(op)
+    return None
+
+
+def _strength_percent(strength):
+    """A film-look strength (0..1) as whole-percent text for the toasts.
+
+    Rounded, but never to a false "0" or "100": only 0.0 reads "0", and
+    a strength below 1.0 reads "99" at most.
+    """
+    value = float(strength) * 100.0
+    percent = int(round(value))
+    if percent >= 100 and strength < 1.0:
+        percent = 99
+    elif percent <= 0 < value:
+        percent = 1
+    return str(percent)
+
+
+def _profile_name(profile_id):
+    """A film profile's display name; its id when the profile is unknown."""
+    try:
+        return filmprofiles.get_profile(profile_id)["name"]
+    except KeyError:
+        return str(profile_id)
+
+
+def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
+    """The loaded partial look Save Settings to Capture keeps, or None (#300).
+
+    Load Settings from Capture brought the look in at full strength and
+    remembered the file's op in ``exposure[LOADED_LOOK_KEY]``; any change
+    the user makes to the look (or a paste or another load) removes it.
+    While it is there, and the settings file about to be replaced still
+    holds exactly that op, and ``new_recipe`` holds the same look at
+    full strength, the save keeps the file's strength rather than
+    writing a changed one over it.
+    """
+    loaded = exposure.get(LOADED_LOOK_KEY)
+    if not loaded or existing_recipe is None:
+        return None
+    if loaded not in existing_recipe.ops:
+        return None
+    shown = next((op for op in new_recipe.ops if op["op"] == "film_look"), None)
+    if shown is None or shown["profile"] != loaded["profile"]:
+        return None
+    return dict(loaded)
+
+
+def _with_film_look(source_recipe, look):
+    """A NEW Recipe: ``source_recipe`` with its film-look op replaced by ``look``."""
+    return recipe.Recipe(
+        ops=[dict(look) if op["op"] == "film_look" else op for op in source_recipe.ops],
         source=source_recipe.source,
         output=source_recipe.output,
         app=source_recipe.app,
@@ -561,6 +639,29 @@ def _is_own_sidecar(exposure, loaded):
         return Path(found).resolve() == recipe.sidecar_path(capture).resolve()
     except (OSError, ValueError, TypeError):
         return False
+
+
+def _own_points_in_box(neutral, current_mm):
+    """A ``neutral`` op's points re-expressed in the exposure's box now (issue #318).
+
+    River's rule (2026-12-21), the same as a box drag: each point stays
+    on the spot of film it was picked from. The op's ``points_box_mm``
+    is the box the saved points are fractions of; they become fractions
+    of ``current_mm`` (the exposure's ``mm`` box) through
+    :func:`studio.pipettes.remap_points`, and a point the box no longer
+    covers is dropped. Gains are never touched here. Settings saved
+    without a box (before #318) give their points as saved, exactly as
+    before. A box that cannot be used drops every point, as a drag
+    does. Returns a NEW list, possibly empty; never raises.
+    """
+    points = neutral.get("points") or []
+    saved_box = neutral.get(neutral_op.POINTS_BOX_PARAM)
+    if not points or saved_box is None:
+        return copy.deepcopy(list(points))
+    try:
+        return pipettes.remap_points(points, saved_box, current_mm)
+    except ValueError:
+        return []  # a marker that cannot be placed is removed
 
 
 def _existing_sidecar_recipe(capture):
@@ -2206,6 +2307,11 @@ class PreviewWindow(Adw.Window):
         reset after the scan stay reset (issue #158), but nothing the
         window didn't show is deleted (#245 assumption 5). The toast
         names the kept tools (issue #141).
+
+        A film look that Load Settings from Capture brought in at full
+        strength from this very file keeps the file's own strength while
+        the user has not changed the look (issue #300), and the toast
+        names it among the kept settings.
         """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
@@ -2215,17 +2321,29 @@ class PreviewWindow(Adw.Window):
         kept = []
         backup = None
         try:
+            existing = _existing_sidecar_recipe(capture)
+            # The Film Type the scan recorded stays with the capture (#92).
+            kind = ((existing.source if existing else None) or {}).get(
+                "kind", "unknown"
+            )
             rec = recipe.exposure_to_recipe(
-                exposure, source=recipe.source_from_file(capture)
+                exposure, source=recipe.source_from_file(capture, kind=kind)
             )
             rec = _with_panel_ops(rec, self._adjust_panel.get_recipe())
-            existing = _existing_sidecar_recipe(capture)
             if existing is not None:
                 shown = set(exposure.get("shown_ops") or ()) | _shown_keys(rec)
                 kept = _kept_labels(rec, existing, shown)
                 rec = _with_kept_ops(rec, existing, shown)
+                look = _loaded_look_to_keep(exposure, rec, existing)
+                if look is not None:
+                    rec = _with_film_look(rec, look)
+                    kept.append(
+                        LOOK_STRENGTH_KEPT_LABEL.format(
+                            percent=_strength_percent(look["strength"])
+                        )
+                    )
             _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
-            backup = kept_as.name if kept_as is not None else None
+            backup = kept_as
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
@@ -2265,18 +2383,26 @@ class PreviewWindow(Adw.Window):
         (``recipe_edit.NON_TRANSFERABLE_OPS``: retouch strokes, decision
         D4) are left out through ``merge_transferable_ops``, the one
         merge for a settings file (issue #165), and the toast names them.
-        A missing or unreadable sidecar falls back to the default
-        settings with a toast; it never raises (issue #74).
+        A film look below full strength loads at full strength, the only
+        strength an exposure holds, and the toast says so (issue #300,
+        River 2026-12-21: the same rule as Paste); the file's op is
+        remembered in ``exposure[LOADED_LOOK_KEY]`` so a following Save
+        Settings to Capture does not raise the file's strength unless the
+        user changes the look. A missing or unreadable sidecar falls back
+        to the default settings with a toast; it never raises (issue
+        #74). The settings file is only ever read.
         """
         exposure = self._selected_exposure()
         if exposure is None:
             return
         name = Path(image_path).name
         loaded = recipe.load_sidecar(image_path)
+        partial_look = None
         try:
+            partial_look = _partial_film_look(loaded["recipe"])
             merged = recipe_edit.merge_transferable_ops(
                 recipe.Recipe(ops=list(exposure.get("extra_ops") or ())),
-                loaded["recipe"].ops,
+                _full_strength_film_look(loaded["recipe"]).ops,
                 replace_all=True,
             )
             values = recipe.recipe_to_exposure(_legacy_exposure_recipe(merged))
@@ -2285,13 +2411,19 @@ class PreviewWindow(Adw.Window):
             loaded = {"status": "corrupt", "message": str(exc)}
             values = dict(recipe.EXPOSURE_DEFAULTS)
             extra_ops = []
+            partial_look = None
+        dropped_points = 0
         if _is_own_sidecar(exposure, loaded):
             # Issue #80: merge_transferable_ops drops the neutral op's
             # points (recipe_edit.NON_TRANSFERABLE_PARAMS), but the
-            # exposure's OWN capture brings its markers back.
+            # exposure's OWN capture brings its markers back, on the
+            # spot of film they were picked from (issue #318).
             for op in loaded["recipe"].ops:
                 if op["op"] == "neutral":
-                    values["wb_points"] = copy.deepcopy(op.get("points"))
+                    points = op.get("points") or []
+                    kept = _own_points_in_box(op, exposure.get("mm"))
+                    values["wb_points"] = kept or None
+                    dropped_points = len(points) - len(kept)
         else:
             # Issue #80: neutral points mark spots in ONE image
             # (recipe_edit.NON_TRANSFERABLE_PARAMS), so another
@@ -2299,9 +2431,20 @@ class PreviewWindow(Adw.Window):
             values["wb_points"] = None
         exposure.update(values)
         exposure["extra_ops"] = extra_ops
+        if partial_look is not None:
+            exposure[LOADED_LOOK_KEY] = partial_look
+        else:
+            exposure.pop(LOADED_LOOK_KEY, None)
         _note_shown(exposure, recipe.Recipe(ops=list(extra_ops)))
         self._update_exposure_settings()
+        gains = exposure.get("wb_gains")
+        if dropped_points and gains:
+            # Issue #318: the same note as a box drag that drops markers.
+            self.set_status(
+                MARKERS_DROPPED_TEXT.format(count=dropped_points, gains=format_gains(gains))
+            )
         if loaded["status"] == "loaded":
+            parts = [SETTINGS_LOADED.format(name=name)]
             dropped = _dropped_tool_labels(
                 recipe.Recipe(
                     ops=[
@@ -2312,15 +2455,19 @@ class PreviewWindow(Adw.Window):
                 )
             )
             if dropped:
-                self._toast(
-                    SETTINGS_LOADED_PARTIAL.format(name=name, tools=", ".join(dropped))
+                parts.append(LOADED_LEFT_OUT_PART.format(tools=", ".join(dropped)))
+            if partial_look is not None:
+                parts.append(
+                    LOADED_LOOK_FULL_PART.format(
+                        profile=_profile_name(partial_look["profile"]),
+                        percent=_strength_percent(partial_look["strength"]),
+                    )
                 )
-            else:
-                self._toast(f"Settings loaded from {name}")
+            self._toast(" — ".join(parts))
         elif loaded["status"] == "missing":
             self._toast(f"No saved settings for {name} — using defaults")
         else:
-            self._toast(f"Saved settings for {name} could not be read — using defaults")
+            self._toast(recipe.unreadable_note(loaded["status"], name, then="using"))
 
     # --- live preview (issue #73) ----------------------------------------
 
@@ -2337,9 +2484,13 @@ class PreviewWindow(Adw.Window):
         if exposure is None:
             return
         panel_recipe = panel.get_recipe()
+        previous_look = exposure.get("profile")
         exposure.update(
             recipe.exposure_settings_from_recipe(_legacy_exposure_recipe(panel_recipe))
         )
+        if exposure.get("profile") != previous_look:
+            # The user changed the look: a later save writes it as shown (#300).
+            exposure.pop(LOADED_LOOK_KEY, None)
         exposure["extra_ops"] = recipe.exposure_extra_ops(panel_recipe)
         _note_shown(exposure, panel_recipe)
         self._request_live_preview()
@@ -2356,7 +2507,12 @@ class PreviewWindow(Adw.Window):
         look at partial strength is shown at full strength here, as it
         always was: the panel's Film look tool now keeps the strength it
         is given (issue #202), and the exposure write-back would refuse it.
+        A paste replaces whatever look Load Settings from Capture brought
+        in, so a later save writes the pasted look as shown (issue #300).
         """
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure.pop(LOADED_LOOK_KEY, None)
         self._adjust_panel.set_recipe(_full_strength_film_look(new_recipe))
         self._on_adjustments_changed(self._adjust_panel)
 
@@ -2370,13 +2526,20 @@ class PreviewWindow(Adw.Window):
         if box != self._live_box:
             self._canvas.clear_overlay()   # never show a result in the wrong place
         self._live_box = box
-        self._live.request(self._selected_crop(exposure), self._adjust_panel.get_recipe())
+        panel_recipe = self._adjust_panel.get_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(
+            self._selected_crop(exposure),
+            panel_recipe,
+            view=self._adjust_panel.live_view(panel_recipe),
+        )
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         if image is None or self._live_box is None:
             self._canvas.clear_overlay()
         else:
-            shown = self._adjust_panel.decorate_live_result(image)
+            shown = self._adjust_panel.decorate_live_result(image, shown)
             self._canvas.set_overlay(pil_to_texture(shown), self._live_box)
 
     def _on_live_error(self, message):
@@ -3088,6 +3251,9 @@ class PreviewWindow(Adw.Window):
                                 adjusted_path
                                 or os.path.join(out_dir, f"{base}_adjusted.tiff"),
                                 steps,
+                                source_kind=recipe.source_kind_for_film_type(
+                                    film_type
+                                ),
                             )
                             if sidecar_error:
                                 errors.append((nn, sidecar_error))
@@ -3395,7 +3561,8 @@ class PreviewWindow(Adw.Window):
         """Ask the running session to stop (Stop / Escape).
 
         Honest like the Convert page's Escape: the flag is consulted
-        between passes/exposures, so the scan in progress finishes.
+        between exposures, so the exposure in progress finishes — all
+        its passes included (issue #313).
         """
         self._stop_requested = True
         if self._session_running:

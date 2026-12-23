@@ -277,6 +277,7 @@ class RegistryTests(unittest.TestCase):
             ops.CANONICAL_ORDER,
             (
                 "geometry",
+                "descreen",
                 "defect_repair",
                 "retouch",
                 "invert",
@@ -290,6 +291,7 @@ class RegistryTests(unittest.TestCase):
                 "saturation",
                 "adaptive_contrast",
                 "grain",
+                "noise_reduction",
                 "sharpen",
                 "densitometer",
             ),
