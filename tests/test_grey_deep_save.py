@@ -72,6 +72,8 @@ SELECTIVE = {
     "blue_lightness": -0.4,
 }
 TO_GREY = {"op": "to_grey", "v": 1, "red": 0.6, "blue": -0.5, "output": "rgb"}
+#: White balance with very different gains (Luz's case on PR #364).
+WHITE_BALANCE = {"op": "neutral", "v": 1, "gains": [1.3, 1.0, 0.7]}
 #: Changes grey pixels and has no 16-bit path (no ``lut``).
 SHARPEN = {"op": "sharpen", "v": 1, "amount": 2.0}
 
@@ -208,6 +210,28 @@ class GreyDeepSaveTests(unittest.TestCase):
                     self.assertEqual(
                         result["steps"], ["levels", "colour to grey"]
                     )
+
+    def test_white_balance_on_grey_at_48_bits_sends_three_equal_tables(self):
+        """PR #364 review. Fails before the fix: three different tables, a tinted file.
+
+        A grey file staged as RGB for a 48-bit save must get the same
+        single-band table in all three channels, the one the 16-bit grey
+        save and the 8-bit engine use, with and without Convert to black
+        and white. Before, white balance's three tables went out as they
+        were, so the saved "grey" came out tinted, with no note.
+        """
+        for ops in ([WHITE_BALANCE, LEVELS], [WHITE_BALANCE, LEVELS, TO_GREY]):
+            names = [op["op"] for op in ops]
+            with self.subTest(ops=names):
+                result, seen = self._requests(deep_recipe(ops, "48-rgb"), "48-rgb")
+                _, grey16 = self._requests(deep_recipe(ops), "16-gray")
+                self.assertTrue(result["success"], result)
+                self.assertEqual(result["backend"], "venv")
+                self.assertEqual(len(seen["luts"]), 3)
+                red, green, blue = seen["luts"]
+                self.assertEqual(red, green)
+                self.assertEqual(green, blue)
+                self.assertEqual(seen["luts"], [grey16["luts"][0]] * 3)
 
     def test_grey_op_that_changes_pixels_still_falls_back_with_its_note(self):
         """An op with no 16-bit path that DOES change grey pixels: 8 bits, noted."""
