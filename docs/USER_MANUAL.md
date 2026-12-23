@@ -363,14 +363,34 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
 - `Draw` (default) — drag empty space to draw an exposure box; drag
   inside a box to move it; drag its corner handles to resize;
   double-click a box to zoom to it. Escape cancels a half-drawn box
-  and Delete removes the selected exposure.
+  and Delete removes the selected exposure. Moving or resizing a box
+  leaves its neutral-point markers (see `White balance` under the
+  adjustment cards) on the spot of film they were picked from: they
+  stay put while you drag, and when you let go each one is stored
+  against the box's new position. A marker the box no longer covers
+  is removed, and the status line says `Removed N neutral point(s) now
+  outside the exposure box — white-balance gains unchanged: R … · G …
+  · B ….` The white balance itself never changes when a box moves,
+  even if every marker is removed: the gains stay, shown without
+  points, until you add, move or remove a point (each of which
+  recomputes them from the points the exposure then has) or press
+  `Reset`.
 - `Pan` — drag to move the view; no Ctrl key or middle button is
   needed (Ctrl+drag and middle-drag still pan in every tool).
 - `Pick Color` — click to read the pixel under the cursor: the status
   bar shows `RGB(r, g, b) at (x mm, y mm)`, and `Use as white balance`
   computes per-channel gains for the selected exposure (with no
   exposure selected they become the default for new ones); `Reset` in
-  the `White balance` row clears them.
+  the `White balance` row clears them. When the picked pixel lies inside
+  the selected exposure's box, `Use as white balance` replaces all of
+  that exposure's neutral points with this one, shown as marker `1`
+  (see `White balance` under the adjustment cards). The gains are
+  computed the same way as before, from that one pixel. Outside the
+  box it stores the gains with no marker, as before. A click reads the
+  spot where the button went down; a press that moves the pointer more
+  than 4 screen pixels before you let go is a drag and reads nothing.
+  The same holds for the `Add Point`, `Pick Black Point` and `Pick
+  White Point` pipettes.
 
 The scroll wheel always zooms at the cursor. The zoom controls are
 zoom out / zoom in (the magnifier icons), `Fit` (the whole preview in
@@ -569,11 +589,31 @@ unaffected.
   rows, to give that channel its own black point, mid gamma and white
   point; tick it again to make the channel follow the master values.
   Levels on one channel leave the other two channels exactly as they
-  were. Per-channel values are applied in the Edit pane and by scans
-  from the Preview window alike. In the Edit pane, a
+  were. Under the histogram, `Pick Black Point` and `Pick White Point`
+  are pipettes. Turn one on, then click the image once. Their tooltips:
+  `Click the darkest spot that should be black: its red, green and blue
+  become each channel's black point` and `Click the brightest spot that
+  should be white: its red, green and blue become each channel's white
+  point`. Either way the spot renders as pure black or
+  pure white, unless a channel can't get there: each channel's black
+  point has to stay below its white point, so a white pick can't lift
+  a channel that is at or below its black point (a white pick on a spot
+  with a channel at 0 can't make that spot white), and a black pick
+  can't darken a channel at or above its white point (a spot with a
+  channel at 255 can't be made black). The values appear in the `Red
+  levels`, `Green levels` and `Blue levels` rows, where you can change
+  them. The pipette reads
+  a 5 × 5 pixel average of the image as the levels step sees it, after
+  white balance and the film profile. The status line says `Click the
+  spot that should be black.` (or `… white.`) while it waits, then
+  `Black point set per channel: R … · G … · B ….` (or `White point set
+  per channel: …`). Per-channel values are applied in the Edit pane and
+  by scans from the Preview window alike. In the Edit pane, a
   greyscale file has one grey channel, so `Channel:` stays on `RGB`,
   the per-channel rows stay hidden, and the tooltip reads `This file
-  has one grey channel, so only the master levels apply`.
+  has one grey channel, so only the master levels apply`. On such a
+  file `Pick Black Point` and `Pick White Point` set the master
+  `Black point` and `White point` rows instead.
 - `Curves — click the curve to add, drag to move, right-click to
   delete` — a gradation curve drawn over a histogram of this
   exposure's preview crop (all three colours behind `Master`, the one
@@ -752,15 +792,46 @@ unaffected.
   so the defects the preview finds can differ slightly from the
   full-resolution scan — the scan itself always renders at full
   resolution.
-- `White balance` — the gains stored by `Use as white balance`;
-  `Reset` removes them.
+- `White balance` — the gains stored by `Use as white balance` or set
+  from up to four neutral points; `Reset` removes them along with the
+  points. `Add Point` is a pipette (`Click a neutral grey in the image
+  to add a neutral point (up to 4). Drag a marker to move it`). Turn it
+  on and click something that should be grey: a numbered marker appears
+  on the image and a `Neutral point N` row (`RGB r · g · b at x% ·
+  y%`) appears under `White balance`. Each row has a remove button
+  (`Remove neutral point N`). Drag a marker to move its point. A press
+  on a marker that moves the pointer 4 screen pixels or less is a
+  click, not a drag: the marker stays where it is, and with a pipette
+  waiting the click picks that spot. Every
+  add, move or removal recomputes the gains at once, as a single change
+  (one undo step in the Edit pane). With one point the gains are
+  exactly what `Use as white balance` gives for that colour. With two
+  to four points they are the least-squares best fit that brings all of
+  them as close to neutral grey as one set of R, G and B gains can, so
+  greys at different brightnesses can be balanced together. Removing
+  the last point removes the white balance. With four points the button
+  is greyed out (`Four neutral points is the most — remove one to add
+  another`). Each point is a 5 × 5 pixel average of the image as the
+  white-balance step sees it, after Smart Heal and retouching. The
+  status line says `Click a neutral grey in the image to add neutral
+  point N.` while it waits, `Click inside the image — the pipette is
+  still waiting.` after a click outside the image, and then `Neutral
+  point N added — white-balance gains R … · G … · B ….` (or `Neutral
+  point N moved — …`). With no file open or no exposure selected it
+  says `Open an image or select an exposure before using a pipette.`;
+  a pick that cannot be used reports `Could not use that pick: …`.
+  Copying or saving the white balance as a preset carries the gains
+  but not the markers, which belong to one image.
 
 **Curves and per-channel levels in scans.** A curve and per-channel
 levels (`Red levels`, `Green levels`, `Blue levels`) drawn in the
 Preview window belong to the selected exposure, like its other
 settings: `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
 Jobs` apply them, and the scan's settings file beside the capture
-records them, so the `Edit` pane opens the scan with them. An exposure
+records them, so the `Edit` pane opens the scan with them. The same
+applies to `Pick Black Point` and `Pick White Point`, which set
+per-channel values. Neutral points and their gains stay with the
+exposure and are applied to its scans as well. An exposure
 that uses only the other tools is scanned exactly as before. If you
 reset a curve or tick `Use master levels` again after scanning, `Save
 Settings to Capture` saves it reset: it never brings a tool back from
@@ -976,7 +1047,10 @@ The `Saved settings` row in the settings group holds the two buttons:
   belong to the file they were painted on and never travel to another
   one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
-  The rest of the settings still load. A capture with
+  The rest of the settings still load. Neutral-point markers belong to
+  one photo, so they come back only from this exposure's own capture;
+  another capture's settings bring their white-balance gains without
+  the markers. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`; an unreadable one
   gives `Saved settings for <name> could not be read — using
@@ -1187,7 +1261,10 @@ different things:
 Retouch strokes are the one exception to both: they belong to the
 file they were painted on. Each file keeps its own strokes, and the
 strokes in a preset or settings file are never applied to any file in
-the list.
+the list. Neutral-point markers belong to one photo in the same way:
+a preset or settings file that holds a white balance brings its gains
+but not its markers, and since that white balance replaces each
+file's own, the file's own markers go with it.
 
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's
@@ -1349,6 +1426,13 @@ buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the
 zoom. Each open file keeps its own settings while the app runs —
 switching files never loses unsaved work.
+
+The `White balance` card's `Add Point` and the `Levels` card's `Pick
+Black Point` / `Pick White Point` pipettes work on this canvas too.
+After one click in the image the canvas goes back to the tool it was
+using, including the `Retouch` brush. Neutral-point markers can be
+dragged in any tool except an active `Retouch` brush. Every pick, move
+or removal is one undo step.
 
 `Save Edited Copy` writes **two new files** and leaves the original
 byte-for-byte untouched:
@@ -1521,7 +1605,12 @@ The "Ready for Export" row confirms it: `Selected: <file>
    `densilume_<YYYYMMDD_HHMMSS>` inside the destination you
    pick (remembered), so repeated exports never overwrite each other.
 2. **`Embedded profile`** — the ICC profile assigned to the archived
-   positive:
+   positive. The `Color Profile` group says: `The ICC profile to embed
+   in the archived positive. Only an 8-bit TIFF can take one without
+   changing; a JPEG, a 16-bit file or a profile that does not match the
+   picture is archived without it, and the export says so.` The row's
+   tooltip reads `ICC profile to embed in the exported positive, when it
+   can be added without changing the file`.
    - **sRGB** — always available; if no sRGB file exists on the
      system, the app synthesizes a built-in sRGB profile.
    - **Adobe RGB (1998)** / **ProPhoto (ROMM RGB)** — listed only when
@@ -1543,7 +1632,13 @@ The "Ready for Export" row confirms it: `Selected: <file>
    a 16-bit TIFF (NegPy's default), a JPEG, or a greyscale positive
    with an RGB profile (all three built-in profiles are RGB) — is
    archived byte-identical **without** the profile, and the manifest
-   says why (see below).
+   says why (see below). The export says so too: the completion status
+   adds `<profile> was not embedded. <reason>` —
+   for example `The positive has 16 bits per channel: adding a profile
+   would mean re-encoding it, which can lose bit depth and metadata, so
+   the positive was archived unchanged, without the profile.` — and the
+   notification reads `Export complete — no ICC profile embedded`
+   instead of `Export complete`.
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
