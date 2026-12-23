@@ -654,9 +654,13 @@ unaffected.
     levels and stays bright. Auto tone cannot tell a dark scene from a
     daylight frame that simply came out dark, so that frame gets the
     same limited lift: finish it with `Mid gamma` in the `Levels`
-    card. The shared mid gamma also stays within 0.5 to 2.0, so a
-    picture that is almost all pure black or pure white may move less
-    than 28 levels. With `Grey world` each channel's own mid gamma runs
+    card. The shared mid gamma also stays within 0.5 to 2.0, so some
+    pictures move less than 28 levels: one that is almost all pure
+    black or pure white, and also an ordinary bright frame — a snow
+    frame averaging about 222 once the black and white points are set
+    came down 26 levels, with `Mid gamma` at 0.5. No picture moves
+    more than 28 levels.
+    With `Grey world` each channel's own mid gamma runs
     wider (0.1 to 10), because it is what removes the cast, and the
     master `Mid gamma` then shows the middle one of the three, so it
     can read outside 0.5 to 2.0;
@@ -694,9 +698,14 @@ unaffected.
   and nothing changes. When the picture leaves nothing to change — a
   single colour, or a pure black-and-white image — nothing is written,
   the settings already there are left alone, and the row reads `Auto
-  tone found nothing to change in this image`. A channel with no tone
-  range of its own (a flat colour) is left alone rather than stretched,
-  so a blank crop can never grade the scan that follows it. On a
+  tone found nothing to change in this image`. A channel that holds a
+  single level (a perfectly flat colour) is left alone rather than
+  stretched. A crop that is blank apart from scanner noise is still
+  stretched, though: a grey crop varying by one level either way gets
+  a narrow window (black 125, white 131) that spreads its noise across
+  most of the tonal range, and a black frame with noise in levels 0
+  to 3 is lifted the same way. The live preview shows the result, so
+  a stretched blank crop is plain to see before you scan or save. On a
   greyscale file in the Edit pane, `Auto tone` measures the grey values and
   sets the master levels only. The method is a plain statistical one —
   percentiles, an average and a gamma — not a content-aware or learned

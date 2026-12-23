@@ -168,6 +168,13 @@ class AdjustmentPanel(Gtk.Box):
         ``set_params(None)`` (their off state). Every widget update
         runs under the tool's ``_loading`` guard, so no handler can
         echo a change back out.
+
+        An ``Auto tone`` run still measuring is dropped before anything
+        is shown: Undo, Redo, Paste and presets all land here, and a
+        result measured for the settings they replace must not be
+        written over them (PR #306 pre-review). Auto's own result never
+        comes through here; ``_on_auto_result`` uses the tools'
+        ``set_params``.
         """
         passthrough = []
         for op in recipe.ops:
@@ -177,6 +184,7 @@ class AdjustmentPanel(Gtk.Box):
                 passthrough.append(copy.deepcopy(op))
             else:
                 raise ValueError(f"no AdjustmentPanel tool for op {op['op']!r}")
+        self._auto_cancel()
         self._source = recipe.source
         kind = (recipe.source or {}).get("kind")
         for tool in self.tools.values():

@@ -901,6 +901,135 @@ class AutoToneUITests(unittest.TestCase):
         self.assertEqual(changes, [])
         self.assertEqual(panel.get_recipe().ops, [])
 
+    def test_a_recipe_shown_while_measuring_drops_the_run(self):
+        # Undo/Redo, Paste and presets reach the panel through set_recipe
+        # (the Edit pane and the Preview window both); a run measured for
+        # the settings it replaced must not land on top (PR #306 pre-review).
+        jobs = []
+        panel = self.make_panel(jobs=jobs)
+        changes = []
+        panel.connect("changed", lambda _p: changes.append(1))
+        panel.set_source_image(self.source)
+        self.assertTrue(panel.apply_auto_tone())
+        shown = Recipe(
+            ops=[{"op": "levels", "v": 1, "black": 30, "mid": 1.4, "white": 220}]
+        )
+        panel.set_recipe(shown)
+        self.assertEqual(
+            panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+        self.assertTrue(panel.auto_button.get_sensitive())
+        jobs[0]()  # the worker finally finishes
+        self.assertEqual(changes, [])
+        self.assertEqual(panel.get_recipe().to_dict(), shown.to_dict())
+        self.assertEqual(
+            panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class AutoToneEditPaneTests(unittest.TestCase):
+    """The Edit pane's Undo and Paste/presets while Auto tone measures.
+
+    PR #306 pre-review: they reach the panel through ``set_recipe``,
+    which used to leave the run going, so the levels measured for the
+    old settings were written onto the new ones afterwards.
+    """
+
+    WB = {"op": "neutral", "v": 1, "gains": [1.6, 1.0, 0.7]}
+
+    @classmethod
+    def setUpClass(cls):
+        AutoToneUITests.setUpClass()
+
+    def setUp(self):
+        from studio.ui.edit_page import EditPage, _dpi_pair
+
+        tmp = Path(tempfile.mkdtemp(prefix="auto_tone_edit_", dir=_SCRATCH_BASE))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.src = tmp / "a.tiff"
+        with_cast(neutral_scene(), CASTS["mixed"]).save(self.src)
+        before = self.src.read_bytes()
+        self.addCleanup(lambda: self.assertEqual(self.src.read_bytes(), before))
+        patch = mock.patch(
+            "studio.render.render_proxy", side_effect=lambda image, recipe: image
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.page = EditPage(presets_dir=tmp / "presets")
+        self.page.open_files([str(self.src)])
+        with Image.open(self.src) as handle:
+            self.base = handle.convert("RGB")
+            dpi = _dpi_pair(handle.info)
+        self.page._on_load_done(
+            self.page._load_generation, str(self.src), self.base, dpi, None, False
+        )
+        # The worker is queued here, so the test acts while it measures;
+        # its result is delivered at once when the job runs.
+        self.jobs = []
+        runner = self.page._panel._auto_runner
+        runner._start_worker = self.jobs.append
+        runner._post = _post_inline
+
+    def panel_ops(self):
+        return {op["op"]: op for op in self.page._panel.get_recipe().ops}
+
+    def test_undo_while_measuring_writes_no_stale_levels_and_keeps_redo(self):
+        page = self.page
+        doc = page._current_doc()
+        page.commit_recipe(Recipe(ops=[self.WB]))  # history: [empty, WB]
+        self.assertTrue(page._panel.apply_auto_tone())  # measures WITH the WB
+        self.assertEqual(len(self.jobs), 1)
+        self.assertTrue(page.undo())  # Ctrl+Z while it measures
+        self.assertEqual(
+            page._panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+        self.jobs.pop(0)()  # the worker finishes
+        page._flush_pending_edit()  # where the debounce timer would fire
+        self.assertEqual(self.panel_ops(), {})
+        self.assertEqual(doc["recipe"].ops, [])
+        self.assertTrue(doc["history"].can_redo)
+        self.assertEqual(
+            page._panel.auto_row.get_subtitle(), panel_module.AUTO_CANCELLED_SUBTITLE
+        )
+        self.assertTrue(page.redo())
+        self.assertEqual(self.panel_ops(), {"neutral": self.WB})
+
+    def test_a_preset_or_paste_while_measuring_keeps_its_own_levels(self):
+        page = self.page
+        self.assertTrue(page._panel.apply_auto_tone())
+        levels_op = {"op": "levels", "v": 1, "black": 30, "mid": 1.4, "white": 220}
+        page.commit_recipe(Recipe(ops=[self.WB, levels_op]))
+        self.jobs.pop(0)()
+        page._flush_pending_edit()
+        shown = self.panel_ops()["levels"]
+        self.assertEqual((shown["black"], shown["mid"], shown["white"]), (30, 1.4, 220))
+        self.assertEqual(
+            page._current_doc()["recipe"].to_dict(),
+            Recipe(ops=[self.WB, levels_op]).to_dict(),
+        )
+
+    def test_a_run_nothing_interrupts_still_lands_as_one_undo_step(self):
+        page = self.page
+        doc = page._current_doc()
+        page.commit_recipe(Recipe(ops=[self.WB]))
+        self.assertTrue(page._panel.apply_auto_tone())
+        self.jobs.pop(0)()
+        page._flush_pending_edit()
+        expected = auto.auto_tone_for_recipe(self.base, Recipe(ops=[self.WB]))
+        shown = {
+            key: value
+            for key, value in self.panel_ops()["levels"].items()
+            if key not in ("op", "v")
+        }
+        self.assertEqual(shown, expected["levels"])
+        self.assertEqual(
+            page._panel.auto_row.get_subtitle(), panel_module.AUTO_ROW_SUBTITLE
+        )
+        self.assertTrue(page.undo())
+        self.assertEqual(self.panel_ops(), {"neutral": self.WB})
+        self.assertTrue(doc["history"].can_redo)
+
 
 class AutoToneRunnerTests(unittest.TestCase):
     """The off-thread run's rules, headless (issue #79's probe fix)."""
