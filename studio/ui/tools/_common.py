@@ -15,10 +15,19 @@ little or no code of its own:
   changes the recipe and never calls ``on_changed``.
 - **Numeric entry**: every op parameter must be reachable through a
   numeric field in Expert mode. ``NUMERIC_CONTROLS`` maps a parameter to
-  the tool's own ``Adw.SpinRow`` / ``Gtk.SpinButton`` attributes. Any
-  ``int``, ``number`` or ``number3`` parameter it does not list gets an
-  automatic Expert-only ``Adw.SpinRow`` built from the op's ``PARAMS``
-  (range from ``lo``/``hi``; one row per component of a ``number3``).
+  the tool's own ``Adw.SpinRow`` / ``Gtk.SpinButton`` attributes; an
+  attribute may hold a list of fields (a ``number3``'s three boxes, in
+  component order) or a dict keyed by parameter name (one field per
+  parameter). Any ``int``, ``number`` or ``number3`` parameter it does
+  not list gets an automatic Expert-only ``Adw.SpinRow`` built from the
+  op's ``PARAMS`` (range from ``lo``/``hi``; one row per component of a
+  ``number3``, titled with ``COMPONENT_TITLES`` or red/green/blue).
+  ``INFO_PARAMS`` are informational records a tool writes itself (the
+  ``auto_clip_pct`` an Auto button used): they get no row. A tool whose
+  one field edits several parameters (Selective colour's range rows)
+  shows the right one through :meth:`Tool.show_param`, and a field that
+  shows a parameter in other units (percent) says so in
+  ``CONTROL_SCALES``.
   ``choice``/``bool`` parameters are a dropdown or a switch, not a
   number, and ``points`` need the tool's own editor: those must be
   declared in ``NUMERIC_CONTROLS`` or appear in the reviewed exemption
@@ -283,6 +292,20 @@ class Tool:
     #: ``_step_for`` says (1.0 for an ``int``).
     PARAM_STEPS = {}
 
+    #: op param name -> the three titles of its automatic ``number3``
+    #: rows (default: ``COMPONENT_NAMES``, red/green/blue). Colour
+    #: balance names its axes instead (Luz, PR #166 review).
+    COMPONENT_TITLES = {}
+
+    #: Informational op params the tool records itself, never edits by
+    #: hand (the ``auto_clip_pct`` an Auto button used, decision P3):
+    #: no automatic row and no numeric control (Luz, PR #154 note).
+    INFO_PARAMS = ()
+
+    #: op param name -> the factor its numeric field shows it at
+    #: (100 for a 0..1 param shown as percent). Default: 1.
+    CONTROL_SCALES = {}
+
     #: Instance attribute name of the widget the tool's ``Reset`` button
     #: goes on: an ``Adw.ActionRow`` (suffix) or a ``Gtk.Box`` (appended).
     #: None means the first row.
@@ -472,14 +495,37 @@ class Tool:
         return [getattr(self, name) for name in self.ESSENTIAL_ROWS]
 
     def numeric_controls(self):
-        """op param name -> its numeric widgets: declared, then automatic."""
-        controls = {
-            name: [getattr(self, attr) for attr in attrs]
-            for name, attrs in self.NUMERIC_CONTROLS.items()
-        }
+        """op param name -> its numeric widgets: declared, then automatic.
+
+        A declared attribute holding a dict contributes its entry for the
+        param; one holding a list or tuple contributes every field in it.
+        """
+        controls = {}
+        for name, attrs in self.NUMERIC_CONTROLS.items():
+            widgets = []
+            for attr in attrs:
+                value = getattr(self, attr)
+                if isinstance(value, dict):
+                    value = value[name]
+                if isinstance(value, (list, tuple)):
+                    widgets.extend(value)
+                else:
+                    widgets.append(value)
+            controls[name] = widgets
         for name, rows in self._auto_by_param.items():
             controls.setdefault(name, []).extend(rows)
         return controls
+
+    def show_param(self, name):
+        """Make the tool's numeric field for ``name`` edit that param; never emits.
+
+        For a tool whose one field edits several params, depending on a
+        view choice (Selective colour's range). Default: nothing to do.
+        """
+
+    def control_scale(self, name):
+        """The factor ``name``'s numeric field shows it at (``CONTROL_SCALES``)."""
+        return float(self.CONTROL_SCALES.get(name, 1.0))
 
     # --- issue #87: building the Expert controls ------------------------------
 
@@ -493,7 +539,7 @@ class Tool:
         if self._expert_ready:
             return
         self._expert_ready = True
-        declared = set(self.NUMERIC_CONTROLS)
+        declared = set(self.NUMERIC_CONTROLS) | set(self.INFO_PARAMS)
         for param in self._param_schema():
             if param.name in declared or param.kind not in AUTO_NUMERIC_KINDS:
                 continue
@@ -513,7 +559,9 @@ class Tool:
         label = ops.get(self.OP_ID).LABEL
         title = self.PARAM_TITLES.get(param.name, param.name.replace("_", " ").capitalize())
         components = (
-            list(enumerate(COMPONENT_NAMES)) if param.kind == "number3" else [(None, None)]
+            list(enumerate(self.COMPONENT_TITLES.get(param.name, COMPONENT_NAMES)))
+            if param.kind == "number3"
+            else [(None, None)]
         )
         for index, component in components:
             row = Adw.SpinRow(

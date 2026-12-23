@@ -334,6 +334,103 @@ class ExpertModeRegistryTests(_DisplayTestCase):
                 self.assertEqual(row.get_digits(), 2)
 
 
+def _bare_tool(op_id, **declarations):
+    """A Tool subclass for ``op_id`` with no widgets of its own.
+
+    ``set_params`` / ``_params`` keep the params in a dict, so the
+    automatic rows are the only controls; ``declarations`` become class
+    attributes (``INFO_PARAMS``, ``COMPONENT_TITLES``, ...).
+    """
+
+    def set_params(self, params):
+        self.values = dict(params) if params else None
+
+    def _params(self):
+        return self.values
+
+    def init(self, on_changed):
+        tools_common.Tool.__init__(self, on_changed)
+        self.values = None
+        holder = Adw.ActionRow(title=op_id)
+        self.rows = [holder]
+
+    attrs = {
+        "OP_ID": op_id,
+        "__init__": init,
+        "set_params": set_params,
+        "_params": _params,
+        **declarations,
+    }
+    return type(f"Bare_{op_id}", (tools_common.Tool,), attrs)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SharedMechanismTests(_DisplayTestCase):
+    """The ``Tool`` declarations added for the tools merged from main
+    (Luz's PR #166 review): each has a default that changes nothing.
+    """
+
+    def test_a_list_attribute_maps_every_component(self):
+        class Gains(_bare_tool("neutral", NUMERIC_CONTROLS={"gains": ("spins",)})):
+            def __init__(self, on_changed):
+                super().__init__(on_changed)
+                self.spins = [Gtk.SpinButton.new_with_range(0, 255, 0.01) for _ in range(3)]
+
+        tool = Gains(lambda: None)
+        tool.setup_expert_controls()
+        self.assertEqual(tool.numeric_controls()["gains"], tool.spins)
+        self.assertEqual(tool._auto_rows, [])   # declared: no automatic rows
+
+    def test_a_dict_attribute_maps_one_field_per_param(self):
+        names = ("saturation", "vibrance")
+
+        class Rows(_bare_tool(
+            "saturation", NUMERIC_CONTROLS={name: ("by_param",) for name in names}
+        )):
+            def __init__(self, on_changed):
+                super().__init__(on_changed)
+                self.by_param = {name: Adw.SpinRow() for name in names}
+
+        tool = Rows(lambda: None)
+        tool.setup_expert_controls()
+        controls = tool.numeric_controls()
+        for name in names:
+            self.assertEqual(controls[name], [tool.by_param[name]])
+        self.assertEqual(tool._auto_rows, [])
+
+    def test_info_params_get_no_row(self):
+        tool = _bare_tool("adaptive_contrast", INFO_PARAMS=("auto_clip_pct",))(
+            lambda: None
+        )
+        tool.setup_expert_controls()
+        controls = tool.numeric_controls()
+        self.assertNotIn("auto_clip_pct", controls)
+        self.assertIn("shadow_lift", controls)   # the other params still do
+
+    def test_component_titles_name_the_number3_rows(self):
+        titles = ("Cyan–Red", "Magenta–Green", "Yellow–Blue")
+        tool = _bare_tool(
+            "color_balance", COMPONENT_TITLES={"shadows": titles}
+        )(lambda: None)
+        tool.setup_expert_controls()
+        controls = tool.numeric_controls()
+        self.assertEqual(
+            [row.get_title() for row in controls["shadows"]],
+            ["Shadows (Cyan–Red)", "Shadows (Magenta–Green)", "Shadows (Yellow–Blue)"],
+        )
+        # Unlisted number3 params keep red / green / blue.
+        self.assertEqual(controls["midtones"][0].get_title(), "Midtones (red)")
+
+    def test_defaults_change_nothing(self):
+        tool = _bare_tool("grain")(lambda: None)
+        tool.setup_expert_controls()
+        self.assertIsNone(tool.show_param("strength"))
+        self.assertEqual(tool.control_scale("strength"), 1.0)
+        self.assertEqual(tool.INFO_PARAMS, ())
+        self.assertEqual(tool.COMPONENT_TITLES, {})
+        self.assertEqual(len(tool.numeric_controls()["strength"]), 1)
+
+
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class BeginnerModeTests(_DisplayTestCase):
     """Beginner shows the essentials; a mode switch is view-only."""
