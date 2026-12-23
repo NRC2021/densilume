@@ -25,7 +25,11 @@ The ``Selective colour`` rows of the reusable AdjustmentPanel:
 
 The mask is computed on the image the op actually receives: the live
 crop rendered through the recipe's ops that run BEFORE
-``selective_color`` (cached until that crop or those ops change).
+``selective_color`` (cached until that crop or those ops change). That
+render can take most of a second (Smart Heal), so it runs on the
+live-preview worker, never on the GTK thread: ``affected_area_view``
+snapshots the settings on the GTK thread and returns the drawing for the
+worker (issue #295).
 
 Issue: https://github.com/NRC2021/densilume/issues/83
 """
@@ -41,7 +45,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from ... import ops, render  # noqa: E402
 from ...ops import selective_color as sc  # noqa: E402
 from ...recipe import Recipe  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import Tool, set_accessible_label, spin_row  # noqa: E402
 
 #: The group heading row's title.
 TITLE = "Selective colour"
@@ -73,17 +77,27 @@ MASK_TOOLTIP = (
 CUSTOM_RANGES = tuple(name for name, _ in sc.CUSTOM_DEFAULTS)
 
 
-def _spin_row(title, subtitle, value, lower, upper, step, page):
-    row = Adw.SpinRow(title=title)
-    row.set_subtitle(subtitle)
-    row.set_adjustment(
-        Gtk.Adjustment(
-            value=value, lower=lower, upper=upper,
-            step_increment=step, page_increment=page, page_size=0,
-        )
-    )
-    row.set_digits(0)
-    return row
+class _UpstreamCache:
+    """One crop's render through the ops before ``selective_color`` (issue #295).
+
+    Live-preview workers read and fill it. The ``(key, image)`` pair is
+    replaced as one tuple, so a reader never pairs one key with another
+    key's image; two workers that both miss just render twice. Cached
+    until those ops change; ``set_source_image`` starts a new cache.
+    """
+
+    def __init__(self):
+        self.entry = None
+
+    def render(self, source, upstream):
+        """``source`` rendered through the ``upstream`` ops (proxy size)."""
+        key = json.dumps(upstream, sort_keys=True)
+        entry = self.entry
+        if entry is not None and entry[0] == key:
+            return entry[1]
+        image = render.render_proxy(source, Recipe(ops=upstream))
+        self.entry = (key, image)
+        return image
 
 
 class SelectiveColorTool(Tool):
@@ -95,8 +109,7 @@ class SelectiveColorTool(Tool):
         self._values = sc.validate({})
         #: The live crop the panel was fed and the cached pre-op render.
         self._source = None
-        self._cache_key = None
-        self._cache_image = None
+        self._upstream_cache = _UpstreamCache()
 
         self.range_row = Adw.ComboRow(title=TITLE)
         self.range_row.set_subtitle("Colour range")
@@ -107,7 +120,7 @@ class SelectiveColorTool(Tool):
 
         # Bounds are ±hue_shift_cap(width), set by _sync_rows.
         cap = sc.hue_shift_cap(sc.DEFAULT_WIDTH)
-        self.hue_row = _spin_row(
+        self.hue_row = spin_row(
             "Hue shift", "Degrees; positive turns red toward yellow",
             0, -cap, cap, 1, 10,
         )
@@ -115,14 +128,14 @@ class SelectiveColorTool(Tool):
             "Rotate the selected range's hue; the wider the range, the further it can turn"
         )
         set_accessible_label(self.hue_row, "Selective colour hue shift")
-        self.saturation_row = _spin_row(
+        self.saturation_row = spin_row(
             "Saturation", "Percent; -100 turns the range grey", 0, -100, 100, 1, 10
         )
         self.saturation_row.set_tooltip_text(
             "Change the selected range's saturation, -100 to 100 percent"
         )
         set_accessible_label(self.saturation_row, "Selective colour saturation")
-        self.lightness_row = _spin_row(
+        self.lightness_row = spin_row(
             "Lightness", "Percent; toward white or black", 0, -100, 100, 1, 10
         )
         self.lightness_row.set_tooltip_text(
@@ -132,7 +145,7 @@ class SelectiveColorTool(Tool):
         for key, row in self._adjust_rows():
             row.connect("notify::value", self._make_adjust_handler(key))
 
-        self.center_row = _spin_row(
+        self.center_row = spin_row(
             "Custom hue", "Centre of the custom range, in degrees",
             0, 0, 359, 1, 10,
         )
@@ -143,7 +156,7 @@ class SelectiveColorTool(Tool):
         set_accessible_label(self.center_row, "Selective colour custom hue")
         self.center_row.connect("notify::value", self._on_center_changed)
 
-        self.width_row = _spin_row(
+        self.width_row = spin_row(
             "Range width", "Degrees each range reaches from its centre",
             sc.DEFAULT_WIDTH, 10, 180, 5, 15,
         )
@@ -237,8 +250,7 @@ class SelectiveColorTool(Tool):
         try:
             if single_band:
                 self.mask_row.set_active(False)
-            for row in self.rows:
-                row.set_sensitive(not single_band)
+            self._set_rows_locked(single_band)
             self.range_row.set_tooltip_text(
                 SINGLE_BAND_TOOLTIP if single_band else RANGE_TOOLTIP
             )
@@ -250,42 +262,46 @@ class SelectiveColorTool(Tool):
     def set_source_image(self, image):
         """The live crop (a PIL image or None); never emits."""
         self._source = image
-        self._cache_key = None
-        self._cache_image = None
+        # A new cache: a worker still drawing the old crop fills only the old one.
+        self._upstream_cache = _UpstreamCache()
 
     def show_affected_area(self):
         """True while ``Show affected area`` is on (view only)."""
         return bool(self.mask_row.get_active())
 
-    def _upstream_image(self, image, recipe):
-        """The live crop rendered through the ops before ``selective_color``.
+    def affected_area_view(self, recipe):
+        """The mask drawing for a live result, safe to run on a worker thread.
 
-        Falls back to ``image`` (the live result) when the panel has no
-        crop. Cached until the crop or those ops change.
+        Called on the GTK thread: it snapshots the crop, the op's values,
+        the selected range and the ops before ``selective_color`` in
+        ``recipe`` (the panel's recipe), and returns ``draw(image)``, which
+        gives a NEW RGB image: the selected range's weight mask at
+        ``image``'s size, ``image`` being the live result. ``draw`` reads
+        no widget and no later edit, so the live-preview worker runs it
+        (issue #295). With no crop, ``image`` itself is weighed. Display
+        only — the recipe and every saved file are unaffected.
         """
-        if self._source is None:
-            return image
+        source = self._source
+        cache = self._upstream_cache
+        values = dict(self._values)
+        ranges = (self.selected_range(),)
         position = ops.CANONICAL_ORDER.index(self.OP_ID)
         upstream = [
             op for op in recipe.ops if ops.CANONICAL_ORDER.index(op["op"]) < position
         ]
-        key = json.dumps(upstream, sort_keys=True)
-        if key != self._cache_key or self._cache_image is None:
-            self._cache_image = render.render_proxy(self._source, Recipe(ops=upstream))
-            self._cache_key = key
-        return self._cache_image
+
+        def draw(image):
+            base = image if source is None else cache.render(source, upstream)
+            shown = sc.mask_preview(base, values, ranges=ranges)
+            if shown.size != image.size:
+                shown = shown.resize(image.size)
+            return shown
+
+        return draw
 
     def affected_area_preview(self, image, recipe):
-        """A NEW RGB image: the selected range's weight mask at ``image``'s size.
-
-        ``image`` is the live result; ``recipe`` the panel's recipe.
-        Display only — the recipe and every saved file are unaffected.
-        """
-        base = self._upstream_image(image, recipe)
-        shown = sc.mask_preview(base, self._values, ranges=(self.selected_range(),))
-        if shown.size != image.size:
-            shown = shown.resize(image.size)
-        return shown
+        """:meth:`affected_area_view` drawn at once, on the calling thread."""
+        return self.affected_area_view(recipe)(image)
 
     # --- handlers ---------------------------------------------------------
 
