@@ -776,6 +776,21 @@ unaffected.
   point N moved — …`). With no file open or no exposure selected it
   says `Open an image or select an exposure before using a pipette.`;
   a pick that cannot be used reports `Could not use that pick: …`.
+  In the `Edit` pane a pick (or a marker drag) that has to run Smart
+  Heal or retouching on the full-size file first is read in the
+  background, so the window keeps responding: the status line says
+  `Reading the picked spot…` until the result is applied. A click with
+  a pipette waiting while that runs is not used and the pipette keeps
+  waiting (`Still reading the last pick — click again when it is
+  done.`); a marker dragged meanwhile goes back to its point. If the
+  file or a step before the picked one changes while the pick is read
+  (another file selected, Smart Heal changed, or an undo that changes
+  such a step), the pick is not
+  used: `The picture changed before the pick was read, so it was not
+  used — pick again.` A pick that comes back when four neutral points
+  already exist says `Could not use that pick: Four neutral points is
+  the most — remove one to add another`. The values are the same as a
+  pick read at once.
   Copying or saving the white balance as a preset carries the gains
   but not the markers, which belong to one image.
 
