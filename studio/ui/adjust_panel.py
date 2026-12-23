@@ -13,7 +13,8 @@ not refused: ``set_recipe`` keeps it (issue #75 seam) and
 panel tool survives a slider move. An op that is not registered still
 raises ``ValueError``.
 
-The ``Auto tone`` rows at the top (issue #79) measure the panel's
+The ``Auto tone`` rows (issue #79), right below ``Negative
+conversion`` (River, 2026-12-23: they work on its output), measure the panel's
 source image AS LEVELS SEES IT — rendered through the recipe's ops
 before ``levels`` (``studio.auto.auto_tone_for_recipe``) — and write
 the result into the Levels and Curves tools, where it stays visible
@@ -55,7 +56,7 @@ AUTO_ROW_TITLE = "Auto tone"
 AUTO_ROW_SUBTITLE = (
     "Sets Levels and Curves below from this image — edit them afterwards"
 )
-AUTO_BUTTON_LABEL = "Auto"
+AUTO_BUTTON_LABEL = "Auto tone"
 AUTO_TOOLTIP = (
     "Set levels and curves automatically: per-channel black and white "
     f"points ({auto.DEFAULT_CLIP:g} % clipped at each end), mid gamma and "
@@ -66,12 +67,12 @@ AUTO_NO_SOURCE_TOOLTIP = (
 )
 AUTO_STYLE_TITLE = "Auto style"
 AUTO_STYLE_TOOLTIP = (
-    "Used by the next Auto click. Neutral: levels only. Punchy: adds a "
+    "Used by the next Auto tone click. Neutral: levels only. Punchy: adds a "
     "gentle S curve. Soft: adds a gentle contrast-reducing curve"
 )
 AUTO_CAST_TITLE = "Auto cast removal"
 AUTO_CAST_TOOLTIP = (
-    "Used by the next Auto click. Grey world: the picture's average colour "
+    "Used by the next Auto tone click. Grey world: the picture's average colour "
     "becomes neutral. White patch: its brightest and darkest parts become "
     "neutral"
 )
@@ -82,7 +83,7 @@ AUTO_FAILED_SUBTITLE = "Auto tone could not measure this image: {message}"
 AUTO_MEASURING_SUBTITLE = "Measuring this image…"
 AUTO_CANCELLED_SUBTITLE = (
     "Auto tone was cancelled: the image or its settings changed while it "
-    "measured. Click Auto again"
+    "measured. Click Auto tone again"
 )
 AUTO_NOTHING_SUBTITLE = "Auto tone found nothing to change in this image"
 
@@ -90,6 +91,11 @@ AUTO_NOTHING_SUBTITLE = "Auto tone found nothing to change in this image"
 #: the vocabularies and their labels).
 AUTO_PRESET_IDS = tuple(auto.PRESETS)
 AUTO_CAST_IDS = tuple(auto.CAST_METHODS)
+
+#: The Auto tone rows sit right after this tool's rows: Auto measures
+#: the picture the negative conversion produces (River, 2026-12-23).
+#: Without that tool in the panel they come first.
+AUTO_ROWS_AFTER = "invert"
 
 
 class AdjustmentPanel(Gtk.Box):
@@ -134,6 +140,10 @@ class AdjustmentPanel(Gtk.Box):
         self._auto_running = False
         self._auto_outcome = False
         self._build_auto_rows()
+        auto_rows = (self.auto_row, self.auto_style_row, self.auto_cast_row)
+        if AUTO_ROWS_AFTER not in {tool_class.OP_ID for tool_class in TOOL_CLASSES}:
+            for row in auto_rows:
+                self._group.add(row)
         #: op_id -> Tool, in display order (plan §2.6).
         self.tools = {}
         for tool_class in TOOL_CLASSES:
@@ -142,6 +152,9 @@ class AdjustmentPanel(Gtk.Box):
             for row in tool.rows:
                 self._group.add(row)
             tool.on_view_changed = self._on_tool_view_changed
+            if tool.OP_ID == AUTO_ROWS_AFTER:
+                for row in auto_rows:
+                    self._group.add(row)
 
     # --- recipe I/O -------------------------------------------------------
 
@@ -367,7 +380,7 @@ class AdjustmentPanel(Gtk.Box):
     # --- Auto tone (issue #79) -------------------------------------------
 
     def _build_auto_rows(self):
-        """The ``Auto tone`` row (button) plus its style and cast choices."""
+        """Build the ``Auto tone`` row (button) plus its style and cast choices."""
         self.auto_row = Adw.ActionRow(title=AUTO_ROW_TITLE)
         self.auto_button = Gtk.Button(label=AUTO_BUTTON_LABEL)
         self.auto_button.set_valign(Gtk.Align.CENTER)
@@ -393,10 +406,9 @@ class AdjustmentPanel(Gtk.Box):
         self.auto_cast_row.set_selected(AUTO_CAST_IDS.index(auto.DEFAULT_CAST))
         self.auto_cast_row.set_tooltip_text(AUTO_CAST_TOOLTIP)
 
-        # The choices only shape the NEXT Auto click: never a recipe
-        # change, so they emit nothing.
-        for row in (self.auto_row, self.auto_style_row, self.auto_cast_row):
-            self._group.add(row)
+        # The choices only shape the NEXT Auto tone click: never a
+        # recipe change, so they emit nothing. __init__ places the rows
+        # (after AUTO_ROWS_AFTER's tool).
         self._sync_auto_rows()
 
     def _sync_auto_rows(self, subtitle=None):

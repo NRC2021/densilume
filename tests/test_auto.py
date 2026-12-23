@@ -9,7 +9,9 @@ Headless and scanner-free, except the display-canary GUI class:
 - ``ClipTests`` — the clip % is honoured within ±0.05 %: the fraction
   of pixels rendered at 0 and at 255 in each channel (acceptance
   criterion 2), plus hand-computed ``clip_points`` fixtures;
-- ``GammaTests`` — the midtone gamma estimate and its clamps;
+- ``GammaTests`` — the midtone gamma estimate, the 28-level limit on
+  how far it moves the average (River's option B, 2026-12-23) and the
+  gamma clamp;
 - ``LevelsShapeTests`` / ``PresetTests`` — the result is ordinary,
   valid op params: master-only levels when the channels agree, per-
   channel overrides where they differ, and the presets table;
@@ -327,12 +329,81 @@ class GammaTests(unittest.TestCase):
         ) / 3
         self.assertAlmostEqual(mean, auto.MID_GREY, delta=1.0)
 
+    @staticmethod
+    def _key_and_mean(image, mids):
+        """Mean output over R, G, B after the stretch alone, and after ``mids``."""
+        hist = auto.channel_histograms(image)
+        points = [auto.clip_points(h) for h in hist]
+        key = sum(auto._mean_output(h, b, w, 1.0) for h, (b, w) in zip(hist, points)) / 3
+        mean = sum(
+            auto._mean_output(h, b, w, mid) for h, (b, w), mid in zip(hist, points, mids)
+        ) / 3
+        return key, mean
+
+    @staticmethod
+    def _mids(levels_params):
+        """The R, G, B mid gammas a levels result renders with."""
+        master = levels_params["mid"]
+        return [levels_params[k][1] if k in levels_params else master for k in "rgb"]
+
     def test_shared_gamma_is_clamped(self):
-        # A very dark picture would need a huge gamma; the shared
-        # estimate stops at GAMMA_LIMITS[1].
-        dark = with_cast(neutral_scene(), [lambda v: 255 * (v / 255) ** 4] * 3)
-        result = auto.auto_tone(dark, cast="white_patch")
+        # A picture that is mostly pure black: even the MAX_SHIFT move
+        # toward mid-grey would need a gamma far above 2, so the shared
+        # estimate stops at GAMMA_LIMITS[1] and the average moves less
+        # than MAX_SHIFT.
+        image = Image.new("L", (100, 100), 0)
+        pixels = image.load()
+        for y in range(10):
+            for x in range(100):
+                pixels[x, y] = int(x * 2.55)
+        result = auto.auto_tone(image, cast="white_patch")
         self.assertEqual(result["levels"]["mid"], auto.GAMMA_LIMITS[1])
+        key, mean = self._key_and_mean(image, self._mids(result["levels"]))
+        self.assertLess(mean - key, auto.MAX_SHIFT)
+
+    def test_the_average_moves_at_most_max_shift_levels(self):
+        # River's decision on PR #306 (2026-12-23, option B): Auto moves
+        # the average toward mid-grey by at most MAX_SHIFT (28) levels.
+        # A dark frame is lifted 28 levels and stays dark; a bright one
+        # comes down 28 and stays bright; a normal frame reaches 128.
+        shift = 28.0
+        scenes = {
+            "dark": (4.0, +1),
+            "bright": (0.25, -1),
+            "normal_dark": (1.2, 0),
+            "normal_light": (0.7, 0),
+        }
+        for name, (exponent, direction) in scenes.items():
+            image = with_cast(
+                neutral_scene(), [lambda v, e=exponent: 255 * (v / 255) ** e] * 3
+            )
+            for cast in auto.CAST_METHODS:
+                with self.subTest(scene=name, cast=cast):
+                    levels_params = auto.auto_tone(image, cast=cast)["levels"]
+                    key, mean = self._key_and_mean(image, self._mids(levels_params))
+                    if direction:
+                        # The scene's key is more than 28 levels from 128 …
+                        self.assertGreater(abs(auto.MID_GREY - key), shift + 5)
+                        # … so the average moves exactly 28 levels (gammas
+                        # are rounded to two places) and no further.
+                        self.assertAlmostEqual(
+                            mean, key + direction * shift, delta=1.0
+                        )
+                        # The shift limit binds, not the gamma clamp.
+                        self.assertTrue(
+                            auto.GAMMA_LIMITS[0] < levels_params["mid"] < auto.GAMMA_LIMITS[1]
+                        )
+                    else:
+                        self.assertLess(abs(auto.MID_GREY - key), shift)
+                        self.assertAlmostEqual(mean, auto.MID_GREY, delta=1.0)
+                    hist = auto.channel_histograms(image)
+                    points = [auto.clip_points(h) for h in hist]
+                    self.assertAlmostEqual(
+                        auto.midtone_target(hist, points),
+                        key + max(-shift, min(shift, auto.MID_GREY - key)),
+                        places=9,
+                    )
+        self.assertEqual(auto.MAX_SHIFT, shift)
 
     def test_nothing_to_move_gives_gamma_one(self):
         hist = [0] * 256
@@ -568,6 +639,8 @@ class ContractTests(unittest.TestCase):
             auto.solve_gamma([[1] * 256], [])
         with self.assertRaises(ValueError):
             auto.solve_gamma([[1] * 256], [(0, 255)], target=300)
+        with self.assertRaises(ValueError):
+            auto.midtone_target([[1] * 256], [])
 
     def test_in_memory_image_is_untouched(self):
         source = with_cast(neutral_scene(), CASTS["mixed"])
@@ -649,6 +722,31 @@ class AutoToneUITests(unittest.TestCase):
         self.panel.set_source_image(None)
         self.assertFalse(button.get_sensitive())
         self.assertEqual(self.changes, [])
+
+    def test_the_rows_sit_below_negative_conversion_with_an_auto_tone_button(self):
+        # River's decision on PR #306 (2026-12-23): the button reads
+        # "Auto tone" (the panel holds two other Auto buttons), and the
+        # rows sit right below Negative conversion, whose output they
+        # measure, and right above the Levels card they write.
+        self.assertEqual(self.panel.auto_button.get_label(), "Auto tone")
+        self.assertEqual(panel_module.AUTO_BUTTON_LABEL, "Auto tone")
+        listbox = self.panel.auto_row.get_parent()
+        rows = []
+        child = listbox.get_first_child()
+        while child is not None:
+            rows.append(child)
+            child = child.get_next_sibling()
+        # (Only list rows are in this list; non-row widgets such as the
+        # Levels histogram card live in the group's box, not here.)
+        invert_rows = [row for row in rows if row in self.panel.tools["invert"].rows]
+        start = rows.index(self.panel.auto_row)
+        self.assertTrue(invert_rows)
+        self.assertEqual(rows[:start], invert_rows)  # Negative conversion first
+        self.assertEqual(
+            rows[start : start + 3],
+            [self.panel.auto_row, self.panel.auto_style_row, self.panel.auto_cast_row],
+        )
+        self.assertIn(rows[start + 3], self.panel.tools["levels"].rows)
 
     def test_click_fills_levels_and_curves_with_one_change(self):
         self.panel.set_source_image(self.source)

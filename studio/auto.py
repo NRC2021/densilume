@@ -20,10 +20,14 @@ The estimate, per channel R, G and B:
    ``(0, 255)``, with gamma 1.0: a flat crop must never grade the
    full-resolution scan.
 2. **Midtone gamma** (:func:`solve_gamma`): the levels ``mid`` gamma
-   that brings the mean output of the stretched channels to the mid-
-   grey target :data:`MID_GREY` (128), clamped to
-   :data:`GAMMA_LIMITS` so a deliberately dark or light picture is
-   nudged, not flattened to grey.
+   that moves the mean output of the stretched channels toward the
+   mid-grey target :data:`MID_GREY` (128) — but by at most
+   :data:`MAX_SHIFT` (28) levels from where the black and white points
+   alone leave it (:func:`midtone_target`), and inside
+   :data:`GAMMA_LIMITS`. A normal frame reaches mid-grey; a dusk or
+   night scene is lifted but stays dark, and a bright scene stays
+   bright, instead of being flattened to grey (River's decision on
+   PR #306, 2026-12-23).
 3. **Cast removal** (:data:`CAST_METHODS`):
 
    - ``grey_world`` — assume the picture averages to a neutral grey:
@@ -80,8 +84,16 @@ CLIP_LIMITS = (0.0, 5.0)
 #: The mean output level the midtone gamma aims for (mid-grey).
 MID_GREY = 128.0
 
-#: Clamp for the shared midtone gamma estimate (levels ``mid``), so a
-#: low-key or high-key picture is nudged rather than forced to grey.
+#: The most the shared midtone estimate may move the picture's average,
+#: in levels out of 255, toward :data:`MID_GREY` (see
+#: :func:`midtone_target`), so a low-key or high-key picture keeps its
+#: mood: the dusk test frame goes 87 -> 115, not 128. Normal frames,
+#: whose average is within this of mid-grey, still reach it.
+MAX_SHIFT = 28.0
+
+#: Outer clamp for the shared midtone gamma estimate (levels ``mid``),
+#: for frames where even a :data:`MAX_SHIFT` move would need a steeper
+#: gamma (a picture that is mostly pure black or pure white).
 GAMMA_LIMITS = (0.5, 2.0)
 
 #: The levels op's own gamma range (``ops/levels.py``); per-channel
@@ -299,6 +311,25 @@ def solve_gamma(histograms, points, target=MID_GREY, limits=_OP_GAMMA_LIMITS):
     return round(math.exp((lo + hi) / 2.0), GAMMA_DIGITS)
 
 
+def midtone_target(histograms, points):
+    """The mean output level the shared midtone gamma aims for.
+
+    ``key`` is the mean output of ``histograms`` (with their ``(black,
+    white)`` ``points``) after the black/white stretch alone, at gamma
+    1. The target is :data:`MID_GREY`, moved no further than
+    :data:`MAX_SHIFT` levels from ``key``: a frame within 28 levels of
+    mid-grey reaches it, a darker or lighter one moves 28 levels toward
+    it and keeps its key. Raises ValueError on bad arguments.
+    """
+    if len(histograms) != len(points) or not histograms:
+        raise ValueError("midtone_target needs one (black, white) pair per histogram")
+    key = sum(
+        _mean_output(hist, black, white, 1.0)
+        for hist, (black, white) in zip(histograms, points)
+    ) / len(histograms)
+    return key + max(-MAX_SHIFT, min(MAX_SHIFT, MID_GREY - key))
+
+
 # --- params builders ----------------------------------------------------------
 
 
@@ -365,11 +396,14 @@ def auto_tone(image, clip=DEFAULT_CLIP, cast=DEFAULT_CAST, preset=DEFAULT_PRESET
     gammas = [1.0, 1.0, 1.0]
     if movable:
         # The shared midtone estimate: one gamma over the movable
-        # channels, clamped so the picture's own key survives.
+        # channels, moving their average toward mid-grey by at most
+        # MAX_SHIFT levels, so the picture's own key survives.
+        moving = [histograms[i] for i in movable]
+        moving_points = [points[i] for i in movable]
         shared = solve_gamma(
-            [histograms[i] for i in movable],
-            [points[i] for i in movable],
-            MID_GREY,
+            moving,
+            moving_points,
+            midtone_target(moving, moving_points),
             GAMMA_LIMITS,
         )
         if cast == "white_patch":
