@@ -2321,11 +2321,15 @@ class PreviewWindow(Adw.Window):
         kept = []
         backup = None
         try:
+            existing = _existing_sidecar_recipe(capture)
+            # The Film Type the scan recorded stays with the capture (#92).
+            kind = ((existing.source if existing else None) or {}).get(
+                "kind", "unknown"
+            )
             rec = recipe.exposure_to_recipe(
-                exposure, source=recipe.source_from_file(capture)
+                exposure, source=recipe.source_from_file(capture, kind=kind)
             )
             rec = _with_panel_ops(rec, self._adjust_panel.get_recipe())
-            existing = _existing_sidecar_recipe(capture)
             if existing is not None:
                 shown = set(exposure.get("shown_ops") or ()) | _shown_keys(rec)
                 kept = _kept_labels(rec, existing, shown)
@@ -3247,6 +3251,9 @@ class PreviewWindow(Adw.Window):
                                 adjusted_path
                                 or os.path.join(out_dir, f"{base}_adjusted.tiff"),
                                 steps,
+                                source_kind=recipe.source_kind_for_film_type(
+                                    film_type
+                                ),
                             )
                             if sidecar_error:
                                 errors.append((nn, sidecar_error))

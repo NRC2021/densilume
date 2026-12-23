@@ -192,7 +192,9 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(
             invert.default_params("negative-color")["density_max"], [1.5, 1.5, 1.5]
         )
-        for kind in ("positive", "unknown", "negative-bw", None):
+        # "positive" and "negative-bw" have their own since issue #92
+        # (tests.test_invert_kinds).
+        for kind in ("unknown", None):
             with self.subTest(kind=kind):
                 with self.assertRaises(ValueError):
                     invert.default_params(kind)

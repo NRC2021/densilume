@@ -181,7 +181,9 @@ def apply_exposure_adjustments(image, exposure):
     return current, steps
 
 
-def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path, steps):
+def write_adjusted_outputs(
+    exposure, capture_path, adjusted_image, adjusted_path, steps, source_kind="unknown"
+):
     """Write the capture's recipe sidecar and the ``_adjusted`` TIFF (issue #74).
 
     The sidecar ``<capture>.densilume.json`` is a NEW file holding the
@@ -198,7 +200,9 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
     as ``render.render_file`` does (``; engines adaptive_contrast=…``,
     issue #85), so a scan that fell back says so in the file. Returns
     ``(sidecar_path_or_None, error_or_None)``; a sidecar failure never
-    stops the adjusted file.
+    stops the adjusted file. ``source_kind`` is the sidecar's
+    ``source.kind``: the scan's Film Type
+    (``recipe.source_kind_for_film_type``, issue #92).
     """
     existing = recipe.sidecar_path(capture_path)
     if not steps and not existing.is_file():
@@ -206,7 +210,7 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
     sidecar, error = None, None
     try:
         rec = recipe.exposure_full_recipe(
-            exposure, source=recipe.source_from_file(capture_path)
+            exposure, source=recipe.source_from_file(capture_path, kind=source_kind)
         )
         sidecar = recipe.save_sidecar(rec, capture_path)
     except OSError as exc:
@@ -440,6 +444,7 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
             adjusted_image,
             adjusted_path or os.path.join(out_dir, f"{base_name}_adjusted.tiff"),
             steps,
+            source_kind=recipe.source_kind_for_film_type(film_type),
         )
         result["capture"] = target_path
         result["sidecar"] = sidecar
