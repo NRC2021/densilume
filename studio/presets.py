@@ -232,8 +232,34 @@ def save_preset_keeping(directory, name, ops) -> tuple:
     return path, backup
 
 
-def load_preset(directory, name) -> dict:
+def _preset_path(directory, name, file):
+    """The file a preset call acts on: ``file`` when given, else by ``name``.
+
+    ``file`` is a :func:`list_preset_entries` entry's ``"file"``: a bare
+    ``*.json`` file name inside ``directory``, so each list entry acts on
+    its OWN file even when its file name does not match its name (a newer
+    preset dropped in by hand, issue #304). Anything else raises
+    ``ValueError``, so it can never reach outside the folder.
+    """
+    if file is None:
+        return Path(directory) / preset_filename(name)
+    if (
+        not isinstance(file, str)
+        or not file.endswith(".json")
+        or Path(file).name != file
+        or os.sep in file
+        or (os.altsep and os.altsep in file)
+    ):
+        raise ValueError(f"{file!r} is not a preset file name")
+    return Path(directory) / file
+
+
+def load_preset(directory, name, file=None) -> dict:
     """Load one preset by name: ``{"name", "ops"}``.
+
+    With ``file`` (a :func:`list_preset_entries` entry's ``"file"``) the
+    preset is read from that file instead of the file its name maps to,
+    so a list entry always loads its own file.
 
     Raises ``ValueError`` when the file is missing, unparseable, of the
     wrong schema or holds bad ops (JSON errors are normalized to
@@ -241,7 +267,7 @@ def load_preset(directory, name) -> dict:
     :class:`studio.recipe.NewerRecipeError`, a ``ValueError`` whose message
     names the preset and says so (issue #304).
     """
-    path = Path(directory) / preset_filename(name)
+    path = _preset_path(directory, name, file)
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError as exc:
@@ -256,10 +282,13 @@ def load_preset(directory, name) -> dict:
 
 
 def list_preset_entries(directory) -> list:
-    """Every readable preset as ``{"name", "newer"}``, sorted by name.
+    """Every readable preset as ``{"name", "newer", "file"}``, sorted by name.
 
     ``newer`` marks a preset saved by a newer version: listed so it is
     never hidden, but it cannot be applied (:func:`load_preset` says why).
+    ``file`` is the entry's own file name; pass it to :func:`load_preset`
+    and :func:`delete_preset` so the entry acts on that file, even when two
+    entries share a name (issue #304). Equal names sort by file name.
     A corrupt file (bad JSON, wrong schema, bad ops) is silently skipped,
     and raises ``ValueError`` only when loaded explicitly. A missing
     directory yields ``[]``.
@@ -271,8 +300,9 @@ def list_preset_entries(directory) -> list:
     for path in directory.glob("*.json"):
         entry = _inspect(path)
         if entry is not None:
+            entry["file"] = path.name
             entries.append(entry)
-    return sorted(entries, key=lambda entry: entry["name"].lower())
+    return sorted(entries, key=lambda entry: (entry["name"].lower(), entry["file"]))
 
 
 def list_presets(directory) -> list:
@@ -285,9 +315,13 @@ def list_presets(directory) -> list:
     return [entry["name"] for entry in list_preset_entries(directory)]
 
 
-def delete_preset(directory, name) -> bool:
-    """Delete one preset; True when removed, False when it was absent."""
-    path = Path(directory) / preset_filename(name)
+def delete_preset(directory, name, file=None) -> bool:
+    """Delete one preset; True when removed, False when it was absent.
+
+    With ``file`` (a :func:`list_preset_entries` entry's ``"file"``) that
+    file is deleted instead of the file ``name`` maps to (issue #304).
+    """
+    path = _preset_path(directory, name, file)
     try:
         path.unlink()
     except FileNotFoundError:

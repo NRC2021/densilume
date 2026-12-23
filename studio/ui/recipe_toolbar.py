@@ -91,6 +91,7 @@ class RecipeToolbar(Gtk.Box):
         self._copy_checks = []
         self._preset_buttons = []
         self._preset_labels = []
+        self._preset_files = []
         self._build_buttons()
         self.refresh_presets()
 
@@ -192,14 +193,16 @@ class RecipeToolbar(Gtk.Box):
         self._notify(f"Pasted {len(self._clipboard.op_ids())} setting(s)")
         return True
 
-    def apply_preset(self, name) -> bool:
+    def apply_preset(self, name, file=None) -> bool:
         """Merge the named preset into the current recipe; toast the result.
 
-        Retouch strokes in a hand-written preset are never applied, and
-        the current recipe keeps its own (decision D4, issue #165).
+        ``file`` is the menu entry's own preset file (issue #304), so a
+        click always loads the file it lists. Retouch strokes in a
+        hand-written preset are never applied, and the current recipe keeps
+        its own (decision D4, issue #165).
         """
         try:
-            loaded = presets.load_preset(self._presets_dir, name)
+            loaded = presets.load_preset(self._presets_dir, name, file=file)
             merged = merge_transferable_ops(self._get_recipe(), loaded["ops"])
             self._set_recipe(merged)
         except (ValueError, OSError) as exc:
@@ -225,10 +228,10 @@ class RecipeToolbar(Gtk.Box):
         self._notify(message)
         return path
 
-    def delete_preset(self, name) -> bool:
-        """Delete the named preset; toast whether it was removed."""
+    def delete_preset(self, name, file=None) -> bool:
+        """Delete the named preset (``file``: that entry's own file, #304)."""
         try:
-            removed = presets.delete_preset(self._presets_dir, name)
+            removed = presets.delete_preset(self._presets_dir, name, file=file)
         except (ValueError, OSError) as exc:
             self._notify(str(exc))
             return False
@@ -247,13 +250,15 @@ class RecipeToolbar(Gtk.Box):
             entries = []
         names = [entry["name"] for entry in entries]
         self._preset_labels = [presets.preset_label(entry) for entry in entries]
+        # Each entry acts on its own file, even when two share a name (#304).
+        self._preset_files = [entry["file"] for entry in entries]
         for button in self._preset_buttons:
             self._preset_box.remove(button)
         self._preset_buttons = []
-        for name, label in zip(names, self._preset_labels):
+        for name, label, file in zip(names, self._preset_labels, self._preset_files):
             button = Gtk.Button(label=label)
             button.set_halign(Gtk.Align.FILL)
-            button.connect("clicked", self._on_preset_clicked, name)
+            button.connect("clicked", self._on_preset_clicked, name, file)
             self._preset_box.append(button)
             self._preset_buttons.append(button)
         return names
@@ -299,8 +304,8 @@ class RecipeToolbar(Gtk.Box):
         self.copy_selected(op_ids)
         self._copy_popover.popdown()
 
-    def _on_preset_clicked(self, _button, name):
-        self.apply_preset(name)
+    def _on_preset_clicked(self, _button, name, file=None):
+        self.apply_preset(name, file=file)
         self._presets_popover.popdown()
 
     def _on_save_preset_clicked(self, _button):
@@ -342,7 +347,10 @@ class RecipeToolbar(Gtk.Box):
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
         dropdown.connect("notify::selected", self._on_delete_dropdown_selected, dialog, names)
-        dialog.connect("response", self._on_delete_preset_response, dropdown, names)
+        dialog.connect(
+            "response", self._on_delete_preset_response, dropdown, names,
+            list(self._preset_files),
+        )
         self._present(dialog)
 
     def _on_delete_dropdown_selected(self, dropdown, _pspec, dialog, names):
@@ -351,12 +359,13 @@ class RecipeToolbar(Gtk.Box):
         if 0 <= index < len(names):
             dialog.set_heading(f'Delete preset "{names[index]}"?')
 
-    def _on_delete_preset_response(self, dialog, response, dropdown, names):
+    def _on_delete_preset_response(self, dialog, response, dropdown, names, files=None):
         try:
             if response == "delete":
                 index = dropdown.get_selected()
                 if 0 <= index < len(names):
-                    self.delete_preset(names[index])
+                    file = files[index] if files is not None else None
+                    self.delete_preset(names[index], file=file)
         finally:
             self._close_dialog(dialog)
 

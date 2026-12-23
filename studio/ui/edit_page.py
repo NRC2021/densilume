@@ -910,6 +910,8 @@ class EditPage(Gtk.Box):
         except (ValueError, OSError):
             entries = []
         names = [entry["name"] for entry in entries]
+        # Each entry acts on its own file, even when two share a name (#304).
+        files = [entry["file"] for entry in entries]
         if not names:
             self._set_status(NO_PRESETS_TEXT)
             return
@@ -924,22 +926,23 @@ class EditPage(Gtk.Box):
         dialog.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
         dialog.set_default_response("apply")
         dialog.set_close_response("cancel")
-        dialog.connect("response", self._on_apply_all_response, dropdown, names)
+        dialog.connect("response", self._on_apply_all_response, dropdown, names, files)
         root = self.get_root()
         if root is not None:
             dialog.present(root)
 
-    def _on_apply_all_response(self, dialog, response, dropdown, names):
+    def _on_apply_all_response(self, dialog, response, dropdown, names, files=None):
         try:
             if response == "apply":
                 index = dropdown.get_selected()
                 if 0 <= index < len(names):
-                    self.apply_preset_to_all(names[index])
+                    file = files[index] if files is not None else None
+                    self.apply_preset_to_all(names[index], file=file)
         finally:
             if dialog.get_root() is not None:
                 dialog.close()
 
-    def apply_preset_to_all(self, name, run_sync=False) -> list:
+    def apply_preset_to_all(self, name, run_sync=False, file=None) -> list:
         """Merge the preset into every open file's settings and save.
 
         Runs ``edit_io.apply_preset_to_files`` over every open file with
@@ -952,11 +955,12 @@ class EditPage(Gtk.Box):
         (tests use this); otherwise it runs on a worker thread and ``[]``
         is returned. Open documents get the same merge applied to their
         session recipe (one undoable step each), so the pane and the
-        sidecar never disagree.
+        sidecar never disagree. ``file`` is the chosen entry's own preset
+        file (issue #304).
         """
         self._flush_pending_edit()
         try:
-            ops = presets.load_preset(self._presets_dir, name)["ops"]
+            ops = presets.load_preset(self._presets_dir, name, file=file)["ops"]
         except (ValueError, OSError) as exc:
             self._set_status(str(exc))
             return []

@@ -93,6 +93,20 @@ def write_newer_preset(directory, name="Future Look", ops=None):
     return path
 
 
+def write_newer_preset_file(directory, file_name, name="Warm"):
+    """A newer preset whose FILE name does not match its ``name`` field.
+
+    The kind of file River's QA step makes by hand: dropped into the
+    presets folder under any file name.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / file_name
+    payload = {"schema": presets.SCHEMA, "name": name, "ops": [LEVELS, FUTURE_OP]}
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 class IsolationTests(unittest.TestCase):
     """The tests in this module can never reach River's real presets."""
 
@@ -133,6 +147,35 @@ class NewerPresetListTests(unittest.TestCase):
     def test_a_newer_op_version_counts_as_newer_too(self):
         write_newer_preset(self.dir, "Future Look", ops=[dict(LEVELS, v=99)])
         self.assertTrue(presets.list_preset_entries(self.dir)[0]["newer"])
+
+    def test_each_entry_acts_on_its_own_file(self):
+        """A newer file whose file name differs from its name loads as newer."""
+        newer = write_newer_preset_file(self.dir, "future-test.json", name="Warm")
+        plain = presets.save_preset(self.dir, "Warm", [GRAIN])
+        entries = presets.list_preset_entries(self.dir)
+        # Equal names sort by file name ("Warm.json" before "future-test.json").
+        self.assertEqual(
+            [(entry["name"], entry["newer"], entry["file"]) for entry in entries],
+            [("Warm", False, plain.name), ("Warm", True, newer.name)],
+        )
+        with self.assertRaises(recipes.NewerRecipeError) as caught:
+            presets.load_preset(self.dir, "Warm", file=entries[1]["file"])
+        self.assertIn(NEWER_TEXT, str(caught.exception))
+        self.assertEqual(
+            presets.load_preset(self.dir, "Warm", file=entries[0]["file"])["ops"],
+            [GRAIN],
+        )
+        self.assertTrue(presets.delete_preset(self.dir, "Warm", file=entries[1]["file"]))
+        self.assertFalse(newer.exists())
+        self.assertTrue(plain.exists())
+
+    def test_an_entry_file_outside_the_folder_is_refused(self):
+        for bad in ("../Warm.json", "/tmp/Warm.json", "Warm.txt", "", ".."):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    presets.load_preset(self.dir, "Warm", file=bad)
+                with self.assertRaises(ValueError):
+                    presets.delete_preset(self.dir, "Warm", file=bad)
 
     def test_a_damaged_preset_is_still_skipped(self):
         """Assumption 2: damage keeps today's behaviour."""
@@ -286,6 +329,119 @@ class ToolbarNewerPresetTests(_ToolbarCase):
         self.assertEqual(self.messages[-1], 'Saved preset "Cool"')
 
 
+class ToolbarEntryFileTests(_ToolbarCase):
+    """Each Presets menu entry and Delete choice acts on its OWN file (#304).
+
+    A newer preset dropped in by hand can have a file name that does not
+    match its name, and can share its name with an ordinary preset.
+    """
+
+    def _button(self, newer):
+        for button in self.toolbar._preset_buttons:
+            if (NEWER_TEXT in button.get_label()) == newer:
+                return button
+        raise AssertionError("no such preset button")
+
+    def _delete_choice(self, newer):
+        """Open ``Delete Preset…``, pick the newer or the plain entry, confirm."""
+        self.toolbar.delete_preset_button.emit("clicked")
+        dialog = self.toolbar._dialog
+        dropdown = dialog.get_extra_child()
+        model = dropdown.get_model()
+        labels = [model.get_string(i) for i in range(model.get_n_items())]
+        index = next(i for i, label in enumerate(labels) if (NEWER_TEXT in label) == newer)
+        dropdown.set_selected(index)
+        dialog.emit("response", "delete")
+
+    def test_clicking_a_newer_preset_with_another_file_name_says_newer(self):
+        write_newer_preset_file(self.presets_dir, "future-test.json", name="Warm")
+        self.toolbar.refresh_presets()
+        before = self.holder["recipe"]
+        self._button(newer=True).emit("clicked")
+        self.assertIs(self.holder["recipe"], before)
+        self.assertIn(NEWER_TEXT, self.messages[-1])
+        self.assertIn("Warm", self.messages[-1])
+        self.assertNotIn("not found", self.messages[-1])
+
+    def test_a_newer_and_a_plain_preset_of_one_name_each_apply_their_own_file(self):
+        write_newer_preset_file(self.presets_dir, "future-test.json", name="Warm")
+        presets.save_preset(self.presets_dir, "Warm", [GRAIN])
+        self.toolbar.refresh_presets()
+        before = self.holder["recipe"]
+        self._button(newer=True).emit("clicked")
+        self.assertIs(self.holder["recipe"], before)
+        self.assertIn(NEWER_TEXT, self.messages[-1])
+        self._button(newer=False).emit("clicked")
+        self.assertEqual(self.messages[-1], 'Applied preset "Warm"')
+        self.assertIn(GRAIN, self.holder["recipe"].ops)
+
+    def test_deleting_the_newer_entry_removes_its_own_file(self):
+        newer = write_newer_preset_file(self.presets_dir, "future-test.json", name="Warm")
+        plain = presets.save_preset(self.presets_dir, "Warm", [GRAIN])
+        self.toolbar.refresh_presets()
+        self._delete_choice(newer=True)
+        self.assertFalse(newer.exists())
+        self.assertTrue(plain.exists())
+
+    def test_deleting_the_plain_entry_removes_its_own_file(self):
+        newer = write_newer_preset_file(self.presets_dir, "future-test.json", name="Warm")
+        plain = presets.save_preset(self.presets_dir, "Warm", [GRAIN])
+        newer_bytes = newer.read_bytes()
+        self.toolbar.refresh_presets()
+        self._delete_choice(newer=False)
+        self.assertFalse(plain.exists())
+        self.assertEqual(newer.read_bytes(), newer_bytes)
+
+
+class EditApplyAllEntryFileTests(_GuiMixin, unittest.TestCase):
+    """``Apply Preset to All Files…`` maps the chosen entry to its own file."""
+
+    def setUp(self):
+        import studio.ui.edit_page as edit_module
+
+        self.tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.presets_dir = self.tmp / "presets"
+        patch = mock.patch(
+            "studio.render.render_proxy", side_effect=lambda image, recipe: image
+        )
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.page = edit_module.EditPage(presets_dir=self.presets_dir)
+        self.statuses = []
+        self.page._set_status = self.statuses.append
+        self.dialogs = []
+        dialogs = self.dialogs
+
+        class CapturedDialog(self.Adw.AlertDialog):
+            """Kept instead of shown (the page has no window in a test)."""
+
+            def present(self_inner, _parent):
+                dialogs.append(self_inner)
+
+        for patch in (
+            mock.patch.object(edit_module.Adw, "AlertDialog", CapturedDialog),
+            mock.patch.object(self.page, "get_root", return_value=object()),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_newer_entry_says_newer_even_beside_a_plain_one(self):
+        write_newer_preset_file(self.presets_dir, "future-test.json", name="Warm")
+        presets.save_preset(self.presets_dir, "Warm", [GRAIN])
+        self.page._on_apply_all_clicked(None)
+        dialog = self.dialogs[-1]
+        dropdown = dialog.get_extra_child()
+        model = dropdown.get_model()
+        labels = [model.get_string(i) for i in range(model.get_n_items())]
+        dropdown.set_selected(
+            next(i for i, label in enumerate(labels) if NEWER_TEXT in label)
+        )
+        dialog.emit("response", "apply")
+        self.assertIn(NEWER_TEXT, self.statuses[-1])
+        self.assertIn("Warm", self.statuses[-1])
+
+
 class QueueNewerTests(_GuiMixin, unittest.TestCase):
     """The Queue pane: the preset picker and ``Settings File…``."""
 
@@ -344,6 +500,21 @@ class QueueNewerTests(_GuiMixin, unittest.TestCase):
         self.page._preset_apply_button.emit("clicked")
         self.assertIn(NEWER_TEXT, self._summary())
         self.assertIn("Future Look", self._summary())
+        self.assertFalse(recipes.sidecar_path(self.src).exists())
+
+    def test_the_dropdown_maps_a_newer_entry_to_its_own_file(self):
+        write_newer_preset_file(self.preset_dir, "future-test.json", name="Warm")
+        presets.save_preset(self.preset_dir, "Warm", [GRAIN])
+        self.page._refresh_preset_choices()
+        self.page._add_preset_file(str(self.src))
+        model = self.page._preset_dropdown.get_model()
+        labels = [model.get_string(i) for i in range(model.get_n_items())]
+        self.page._preset_dropdown.set_selected(
+            next(i for i, label in enumerate(labels) if NEWER_TEXT in label)
+        )
+        self.page._preset_apply_button.emit("clicked")
+        self.assertIn(NEWER_TEXT, self._summary())
+        self.assertIn("Warm", self._summary())
         self.assertFalse(recipes.sidecar_path(self.src).exists())
 
     def test_settings_file_with_a_newer_recipe_says_newer(self):
