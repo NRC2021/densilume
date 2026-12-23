@@ -107,8 +107,33 @@ class _UpstreamCache:
         return image
 
 
+def _numeric_controls():
+    """Every range's params map to the shared rows (issue #87).
+
+    The rows edit the range ``Colour range`` selects, so Expert mode
+    builds no per-range rows: :meth:`SelectiveColorTool.show_param`
+    selects the range a param belongs to.
+    """
+    controls = {}
+    for name in sc.RANGES:
+        controls[f"{name}_hue"] = ("hue_row",)
+        controls[f"{name}_saturation"] = ("saturation_row",)
+        controls[f"{name}_lightness"] = ("lightness_row",)
+    for name in CUSTOM_RANGES:
+        controls[f"{name}_center"] = ("center_row",)
+    controls["width"] = ("width_row",)
+    return controls
+
+
 class SelectiveColorTool(Tool):
     OP_ID = sc.ID
+    NUMERIC_CONTROLS = _numeric_controls()
+    #: Saturation and Lightness show percent (the op stores -1..1).
+    CONTROL_SCALES = {
+        f"{name}_{key}": 100
+        for name in sc.RANGES
+        for key in ("saturation", "lightness")
+    }
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -232,6 +257,25 @@ class SelectiveColorTool(Tool):
             load_spin(self.width_row, self._values["width"], sender)
         finally:
             self._loading = was_loading
+
+    # --- Expert mode (issue #87) -------------------------------------------
+
+    def show_param(self, name):
+        """Select the range ``name`` belongs to (view only; never emits)."""
+        range_name = name.rsplit("_", 1)[0]
+        if range_name in sc.RANGES:
+            self.range_row.set_selected(sc.RANGES.index(range_name))
+
+    def _add_control_reset(self, row, action=None):
+        """``Custom hue`` resets to the selected custom range's own centre."""
+        if row is self.center_row:
+            action = self._reset_center
+        super()._add_control_reset(row, action)
+
+    def _reset_center(self, _button):
+        default = dict(sc.CUSTOM_DEFAULTS).get(self.selected_range())
+        if default is not None:
+            self._reset_control(self.center_row, default)
 
     # --- state I/O --------------------------------------------------------
 

@@ -80,6 +80,10 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 NO_PANEL_TOOL = {
     "retouch": "clone/heal strokes painted on the Edit pane's canvas "
     "(studio/ui/retouch_brush.py); its PARAMS are empty",
+    "densitometer": "pinned points, edited by the densitometer view "
+    "(studio/ui/densitometer_view.py), measurement-only",
+    "descreen": "no panel tool on main yet (issue #99 landed the op only); "
+    "a loaded step is kept as it is (the panel's passthrough)",
 }
 
 #: (op, param) pairs that are not numbers, so Expert mode has no number
@@ -88,16 +92,31 @@ NO_PANEL_TOOL = {
 NOT_NUMERIC = {
     ("film_look", "profile"): "choice: picked in the Film profile dropdown",
     ("color_balance", "preserve_luminosity"): "bool: the Preserve luminosity switch",
+    ("to_grey", "output"): "choice: the Grey output row",
+}
+
+#: (op, param) pairs that are informational records, never typed: the
+#: tool writes them itself, so they get no row (each must be a ``number``
+#: param listed in that tool's ``INFO_PARAMS``). Reviewed list (Luz's
+#: PR #166 note on #154).
+INFORMATIONAL = {
+    ("invert", "auto_clip_pct"): "the clip % Auto used; shown on the Auto row",
+    ("adaptive_contrast", "auto_clip_pct"): "the clip % Auto used; shown on "
+    "the Auto row",
 }
 
 #: Ops whose identity ignores some params: Selective colour's ``width``
 #: and custom-range centres change nothing until a range has a hue,
-#: saturation or lightness, so the op is off and an edit to them alone
-#: puts no op in the recipe (issue #83). The numeric-entry and reset tests
-#: start these ops from the params below (an active range) instead of
-#: the schema defaults. Reviewed list (merge of main into #166).
+#: saturation or lightness (issue #83); Adaptive contrast's ``Mask size``
+#: changes nothing while every strength is 0 (issue #85); Noise
+#: reduction's ``detail`` changes nothing while both strengths are 0.
+#: An edit to them alone puts no op in the recipe, so the numeric-entry
+#: and reset tests start these ops from the params below instead of the
+#: schema defaults. Reviewed list (merge of main into #166).
 ACTIVE_START = {
     "selective_color": {"red_hue": 10.0},
+    "adaptive_contrast": {"shadow_lift": 0.5},
+    "noise_reduction": {"luminance": 50.0},
 }
 
 
@@ -109,17 +128,22 @@ def start_params(op_id):
 NOT_NUMERIC_KINDS = ("choice", "bool", "points")
 
 #: River's decision (issue #87): the rows Beginner mode shows, per tool
-#: on main — the Levels histogram card and master rows, White balance and
-#: Sharpen. (The histogram joined Beginner by River's decision on PR #166.)
+#: on main — the Levels histogram card and master rows, White balance,
+#: Saturation and Sharpen. (The histogram joined Beginner by River's
+#: decision on PR #166.) Negative conversion's switch and Auto row, and
+#: Saturation without Vibrance, are the PR #166 plan's defaults for
+#: River's Q1 and Q2.
 BEGINNER_ROWS = {
+    "invert": ("switch_row", "auto_row"),
     "levels": ("card", "black_row", "mid_row", "white_row"),
+    "saturation": ("saturation_row",),
     "neutral": ("row",),
     "sharpen": ("row",),
 }
 
-#: Ops River also named for Beginner whose tools arrive in open PRs
-#: (Saturation, #153; Auto tone rows, #160): they may opt rows in.
-BEGINNER_OPS_PENDING = frozenset(("saturation", "auto_tone"))
+#: Ops River also named for Beginner that have no panel tool yet: the
+#: Auto tone rows are the panel's own, not a tool's.
+BEGINNER_OPS_PENDING = frozenset(("auto_tone",))
 
 #: The numeric widget types that count as a "numeric control".
 #: (Resolved lazily: Gtk/Adw are only importable with GTK.)
@@ -128,7 +152,9 @@ def _numeric_types():
 
 
 def full_recipe():
-    """Every tool on: the six legacy ops, a curve and the colour tools."""
+    """Every tool on: the six legacy ops, a curve, the colour tools, the
+    negative conversion, black and white, adaptive contrast and noise
+    reduction. (No densitometer: it has no panel tool.)"""
     built = recipe_module.exposure_to_recipe(
         {
             "levels": (10, 2.0, 200),
@@ -152,6 +178,10 @@ def full_recipe():
         {"op": "color_balance", "v": 1, "shadows": [10.0, 0.0, -10.0]},
         {"op": "saturation", "v": 1, "saturation": 0.25, "vibrance": 0.5},
         {"op": "selective_color", "v": 1, "red_hue": 10.0},
+        {"op": "invert", "v": 1},
+        {"op": "to_grey", "v": 1},
+        {"op": "adaptive_contrast", "v": 1, "shadow_lift": 0.3},
+        {"op": "noise_reduction", "v": 1, "luminance": 20.0},
     ]
     ops_list = sorted(
         [*built.ops, ops.validate_op(curve), *(ops.validate_op(op) for op in colour)],
@@ -213,7 +243,11 @@ class ExpertModeRegistryTests(_DisplayTestCase):
                 with self.subTest(op=op_id, param=param.name):
                     if (op_id, param.name) in NOT_NUMERIC:
                         continue
+                    if (op_id, param.name) in INFORMATIONAL:
+                        self.assertNotIn(param.name, controls)
+                        continue
                     widgets = controls.get(param.name, [])
+                    tool.show_param(param.name)   # a shared field shows this param
                     self.assertTrue(
                         widgets,
                         f"{op_id}.{param.name} ({param.kind}) has no numeric "
@@ -250,6 +284,30 @@ class ExpertModeRegistryTests(_DisplayTestCase):
                 NOT_NUMERIC_KINDS,
                 f"{op_id}.{name} is a {params[name].kind}: it needs a number field",
             )
+        for (op_id, name), _reason in INFORMATIONAL.items():
+            params = {param.name: param for param in ops.get(op_id).PARAMS}
+            self.assertIn(name, params, f"INFORMATIONAL names {op_id}.{name}")
+            self.assertEqual(params[name].kind, "number", f"{op_id}.{name}")
+            self.assertIn(
+                name,
+                self.panel.tools[op_id].INFO_PARAMS,
+                f"INFORMATIONAL names {op_id}.{name}, which the tool does "
+                "not list in INFO_PARAMS",
+            )
+        for op_id, tool in self.panel.tools.items():
+            for name in tool.INFO_PARAMS:
+                self.assertIn(
+                    (op_id, name),
+                    INFORMATIONAL,
+                    f"{type(tool).__name__}.INFO_PARAMS names {name!r}: "
+                    "review it into INFORMATIONAL with its reason",
+                )
+            schema = {param.name: param for param in ops.get(op_id).PARAMS}
+            for name in tool.CONTROL_SCALES:
+                self.assertIn(name, schema, f"CONTROL_SCALES names {op_id}.{name}")
+            for name, titles in tool.COMPONENT_TITLES.items():
+                self.assertEqual(schema[name].kind, "number3", f"{op_id}.{name}")
+                self.assertEqual(len(titles), 3, f"{op_id}.{name}")
         for op_id, tool in self.panel.tools.items():
             params = {param.name for param in ops.get(op_id).PARAMS}
             for name in tool.PARAM_STEPS:
@@ -261,7 +319,13 @@ class ExpertModeRegistryTests(_DisplayTestCase):
                 )
 
     def test_each_numeric_control_edits_its_param_once(self):
-        """Typing a value in any scalar control changes that param, one emit."""
+        """Typing a value in any scalar control changes that param, one emit.
+
+        The value is typed in the field's own units and range (a percent
+        field, a Hue shift limited by the range width) and read back in
+        the op's (``CONTROL_SCALES``); ``show_param`` first makes a
+        shared field edit the param under test.
+        """
         for op_id, tool in self.panel.tools.items():
             module = ops.get(op_id)
             schema = {param.name: param for param in module.PARAMS}
@@ -272,16 +336,20 @@ class ExpertModeRegistryTests(_DisplayTestCase):
                 for index, widget in enumerate(widgets):
                     with self.subTest(op=op_id, param=name, control=index):
                         tool.load_params(start_params(op_id))
-                        target = param.lo + (param.hi - param.lo) / 4.0
+                        tool.show_param(name)
+                        adjustment = widget.get_adjustment()
+                        lower, upper = adjustment.get_lower(), adjustment.get_upper()
+                        typed = round(lower + (upper - lower) / 4.0, widget.get_digits())
+                        target = typed / tool.control_scale(name)
                         if param.kind == "int":
                             target = round(target)
                         self.changes.clear()
-                        widget.set_value(target)
+                        widget.set_value(typed)
                         self.assertEqual(len(self.changes), 1)
                         value = tool.get_op()[name]
                         if param.kind == "number3":
                             value = value[index]
-                        self.assertAlmostEqual(value, target, places=1)
+                        self.assertAlmostEqual(value, target, places=2)
 
     def test_a_new_tool_gets_an_automatic_numeric_row(self):
         """A Tool with only a slider still gets Expert numeric entry."""
@@ -432,6 +500,76 @@ class SharedMechanismTests(_DisplayTestCase):
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class MergedToolMetadataTests(_DisplayTestCase):
+    """The tools merged from main map their own rows (Luz's PR #166 review)."""
+
+    def setUp(self):
+        self.panel = self.make_panel()
+        self.panel.set_mode("expert")
+
+    def auto_titles(self, op_id):
+        return [row.get_title() for row, _param, _index in self.panel.tools[op_id]._auto_rows]
+
+    def test_colour_balance_rows_are_titled_by_axis(self):
+        titles = self.auto_titles("color_balance")
+        self.assertEqual(len(titles), 9)
+        self.assertEqual(titles[0], "Shadows (Cyan–Red)")
+        self.assertEqual(titles[4], "Midtones (Magenta–Green)")
+        self.assertEqual(titles[8], "Highlights (Yellow–Blue)")
+        row = self.panel.tools["color_balance"]._auto_rows[0][0]
+        self.assertEqual(row.get_subtitle(), "Colour balance · -100 to 100")
+
+    def test_colour_balance_reset_sits_on_the_first_card_header(self):
+        tool = self.panel.tools["color_balance"]
+        self.assertIs(tool.tool_reset_button.get_parent(), tool.header)
+        self.assertIs(tool.header.get_parent(), tool.rows[0])
+
+    def test_selective_colour_has_no_automatic_rows(self):
+        tool = self.panel.tools["selective_color"]
+        self.assertEqual(tool._auto_rows, [])
+        controls = tool.numeric_controls()
+        self.assertEqual(controls["red_hue"], [tool.hue_row])
+        self.assertEqual(controls["custom2_center"], [tool.center_row])
+        self.assertEqual(controls["width"], [tool.width_row])
+
+    def test_selective_colour_custom_hue_resets_to_its_range_centre(self):
+        tool = self.panel.tools["selective_color"]
+        tool.load_params({"red_hue": 10.0, "custom2_center": 100.0})
+        tool.show_param("custom2_center")
+        self.assertEqual(tool.selected_range(), "custom2")
+        self.changes.clear()
+        tool.control_reset_buttons[tool.center_row].emit("clicked")
+        self.assertEqual(self.changes, [1])
+        self.assertEqual(tool.get_op()["custom2_center"], 210.0)
+
+    def test_show_param_is_view_only(self):
+        tool = self.panel.tools["selective_color"]
+        tool.load_params({"red_hue": 10.0})
+        before = tool.get_op()
+        tool.show_param("blue_lightness")
+        self.assertEqual(tool.selected_range(), "blue")
+        self.assertEqual(tool.get_op(), before)
+        self.assertEqual(self.changes, [])
+
+    def test_no_auto_clip_row(self):
+        for op_id in ("invert", "adaptive_contrast"):
+            with self.subTest(op=op_id):
+                self.assertNotIn("Auto clip pct", self.auto_titles(op_id))
+                self.assertEqual(self.panel.tools[op_id]._auto_rows, [])
+
+    def test_merged_tools_build_no_duplicate_rows(self):
+        for op_id in ("invert", "noise_reduction", "to_grey", "adaptive_contrast"):
+            with self.subTest(op=op_id):
+                self.assertEqual(self.panel.tools[op_id]._auto_rows, [])
+
+    def test_negative_conversion_boxes_have_no_reset_of_their_own(self):
+        tool = self.panel.tools["invert"]
+        for spin in tool.base_spins + tool.black_spins + tool.white_spins:
+            self.assertNotIn(spin, tool.control_reset_buttons)
+        self.assertIn(tool.gamma_row, tool.control_reset_buttons)
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class BeginnerModeTests(_DisplayTestCase):
     """Beginner shows the essentials; a mode switch is view-only."""
 
@@ -556,26 +694,33 @@ class ResetTests(_DisplayTestCase):
                             self.assertIn(widget, tool.control_reset_buttons)
 
     def test_per_control_reset_restores_the_default_with_one_change(self):
-        defaults = {
-            widget: widget.get_value()
-            for tool in self.panel.tools.values()
-            for widget in tool.control_reset_buttons
-        }
+        """A field's default is what it shows in the tool's off state, for
+        the param it edits (``show_param``: Selective colour's ``Custom
+        hue`` defaults to the selected custom range's own centre).
+        """
         for op_id, tool in self.panel.tools.items():
+            param_of = {}
+            for name, widgets in tool.numeric_controls().items():
+                for widget in widgets:
+                    param_of.setdefault(widget, name)
             for widget, button in tool.control_reset_buttons.items():
                 with self.subTest(op=op_id, control=widget.get_title()):
+                    if widget in param_of:
+                        tool.show_param(param_of[widget])
+                    tool.load_params(None)
+                    default = widget.get_value()
                     tool.load_params(start_params(op_id))
                     adjustment = widget.get_adjustment()
                     other = (
                         adjustment.get_lower()
-                        if defaults[widget] != adjustment.get_lower()
+                        if default != adjustment.get_lower()
                         else adjustment.get_upper()
                     )
                     widget.set_value(other)
                     self.changes.clear()
                     button.emit("clicked")
                     self.assertEqual(len(self.changes), 1)
-                    self.assertEqual(widget.get_value(), defaults[widget])
+                    self.assertEqual(widget.get_value(), default)
                     self.changes.clear()
                     button.emit("clicked")   # already at the default
                     self.assertEqual(self.changes, [])
