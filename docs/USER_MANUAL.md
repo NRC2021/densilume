@@ -755,9 +755,9 @@ unaffected.
     and blue, so colours stay as they were. The one exception: where
     a strong setting pushes a light, saturated colour (or a dark one)
     past white (or black), the clipped pixels shift colour slightly.
-    In the Edit pane a new edit starts with it on; settings saved
-    before this version open with it off, so they look exactly as
-    they did.
+    In the Edit pane and the Preview window a new edit starts with it
+    on; settings saved before this version open with it off, so they
+    look exactly as they did.
 
   The radius, threshold and brightness-only rows grey out while the
   amount is 0. With sharpening on, a note reads `Judge sharpening at
@@ -826,21 +826,20 @@ reset a curve or tick `Use master levels` again after scanning, `Save
 Settings to Capture` saves it reset: it never brings a tool back from
 the settings saved by the scan.
 
-**Sharpening detail and scanning — a limitation of this build.** An
-exposure stores the sharpening amount only. In the Preview window new
-sharpening starts with `Brightness only` off, as scans from this window
-sharpen every channel. A `Sharpen radius`, `Sharpen threshold` or
-`Brightness only` setting other than 2.0, 3 and off shows in the live
-preview, but `Test Scan` and `Scan Selected Exposures…` sharpen with
-the amount only, at radius 2.0 and threshold 3 on every channel, and
-the setting is cleared when you select another exposure. `Load
-Settings from Capture…` names it as `sharpen radius, threshold and
-brightness-only` in its `not applied in this window` list. `Save
-Settings to Capture` saves it (naming it in its `saved but not applied
-to scans from this window` list) and keeps one already saved beside
-the capture when the window sets none (naming it in its `kept from the
-existing settings` list). Set the sharpening detail in the Edit pane,
-where it is saved with the file and rendered into the saved copy.
+**Sharpening in scans.** All of the Preview window's sharpening
+belongs to the selected exposure: the amount, `Sharpen radius`,
+`Sharpen threshold` and `Brightness only`, however they were set (a
+`Sharpen preset`, the rows, a paste or `Load Settings from
+Capture…`). `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
+Jobs` apply them, and the scan's settings file records them, so the
+scan matches what the `Edit` pane renders from its capture with the
+same settings. New sharpening in this window starts with `Brightness
+only` on, as in the Edit pane. An exposure that sets only the amount
+(for example from settings saved before this version) is scanned
+exactly as before, at radius 2.0 and threshold 3 on every channel. The
+radius is counted in pixels of the scanned file, and the live preview
+is made from the lower-resolution preview scan, so there the same
+radius looks wider than it will in the scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -1022,8 +1021,9 @@ The `Saved settings` row in the settings group holds the two buttons:
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
   `Settings saved beside <name>`. The file holds what the
-  `Adjustments` panel shows, curves and per-channel levels included,
-  and the panel's version wins when both hold a tool. A tool this
+  `Adjustments` panel shows, curves, per-channel levels and the
+  sharpening radius, threshold and `Brightness only` included, and the
+  panel's version wins when both hold a tool. A tool this
   window never showed for the exposure is never deleted: when the
   settings already saved beside that capture hold one (for example a
   curve, per-channel levels or Retouch strokes added in the `Edit`
@@ -1031,7 +1031,12 @@ The `Saved settings` row in the settings group holds the two buttons:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
   A tool the window did show and that you reset or removed there (for
   example a curve, or a channel set back to `Use master levels`) is
-  left out of the file, even when the saved settings held it. A failure toasts
+  left out of the file, even when the saved settings held it. The
+  sharpening radius, threshold and `Brightness only` follow the same
+  rule: one saved beside the capture (for example in the `Edit` pane)
+  that this window never showed is kept, without being named in the
+  confirmation, since scans from this window apply it; one you set
+  back to its default here stays at the default. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
@@ -1047,8 +1052,9 @@ The `Saved settings` row in the settings group holds the two buttons:
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
   exposure. `Settings loaded from <name>` confirms it. Every tool in
-  them loads, curves and per-channel levels included, and scans of the
-  exposure apply them. Retouch strokes painted in the `Edit` pane
+  them loads, curves, per-channel levels and the sharpening radius,
+  threshold and `Brightness only` included, and scans of the exposure
+  apply them. Retouch strokes painted in the `Edit` pane
   belong to the file they were painted on and never travel to another
   one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.

@@ -292,11 +292,6 @@ LEGACY_EXPOSURE_OPS = recipe.LEGACY_EXPOSURE_OPS
 #: ``extra_ops`` (issue #158).
 PER_CHANNEL_LEVELS_LABEL = "per-channel levels"
 
-#: How the toasts name a ``sharpen`` op's radius, threshold and
-#: brightness-only mode (issue #98): the exposure dict holds the amount
-#: only, so like per-channel levels they are beyond this window's scans.
-SHARPEN_DETAIL_LABEL = "sharpen radius, threshold and brightness-only"
-
 
 def _channel_overrides(op):
     """The set ``r``/``g``/``b`` overrides of a ``levels`` op, else ``{}``."""
@@ -310,26 +305,24 @@ def _channel_overrides(op):
 
 
 def _sharpen_detail(op):
-    """A ``sharpen`` op's radius/threshold/mode keys when they differ from v1, else ``{}``.
-
-    Issue #98: the exposure dict stores the amount only, so these are
-    what a scan from this window leaves out.
-    """
-    if op["op"] != sharpen_op.ID or not sharpen_op.has_detail(_params_of(op)):
+    """The radius/threshold/mode keys a ``sharpen`` op sets (issue #98), else ``{}``."""
+    if op["op"] != sharpen_op.ID:
         return {}
     return {key: op[key] for key in sharpen_op.DETAIL_KEYS if key in op}
 
 
-def _params_of(op):
-    return {key: value for key, value in op.items() if key not in ("op", "v")}
+def _sharpen_shown_key(key):
+    """How ``exposure["shown_ops"]`` records a sharpen detail key (issue #98)."""
+    return f"{sharpen_op.ID}.{key}"
 
 
 def _master_only(op):
-    """``op`` without the keys an exposure dict cannot hold (a NEW dict).
+    """``op`` without the keys an exposure's six settings cannot hold (a NEW dict).
 
     Per-channel levels keys (issue #77) and a ``sharpen`` op's radius,
-    threshold and mode (issue #98) are dropped; other ops come back as
-    they are.
+    threshold and mode (issue #98) are dropped: the exposure keeps them
+    in its ``extra_ops`` (``recipe.exposure_extra_ops``). Other ops come
+    back as they are.
     """
     if op["op"] == levels_op.ID:
         dropped = levels_op.CHANNEL_PARAMS
@@ -369,9 +362,10 @@ def _legacy_exposure_recipe(source_recipe):
     (``recipe.exposure_extra_ops``, issue #158), so the exposure still
     holds the whole recipe and scans apply all of it.
 
-    A ``levels`` op keeps only its master black/mid/white: the
-    per-channel values (issue #77) go into ``extra_ops`` too. A
-    ``sharpen`` op keeps only its amount (issue #98).
+    A ``levels`` op keeps only its master black/mid/white, and a
+    ``sharpen`` op only its amount: the per-channel values (issue #77)
+    and the radius, threshold and mode (issue #98) go into
+    ``extra_ops`` too.
     """
     return recipe.Recipe(
         ops=[
@@ -396,8 +390,6 @@ def _dropped_tool_labels(source_recipe):
             labels.extend(step_labels([op]))
         elif _channel_overrides(op):
             labels.append(PER_CHANNEL_LEVELS_LABEL)
-        elif _sharpen_detail(op):
-            labels.append(SHARPEN_DETAIL_LABEL)
     return list(dict.fromkeys(labels))
 
 
@@ -409,22 +401,19 @@ def _recipe_sharpen_detail(source_recipe):
     return found
 
 
-def _with_sharpen_detail(ops_list, detail, fill_only):
-    """NEW op dicts: ``ops_list`` with ``detail`` on its ``sharpen`` op (issue #98).
+def _with_sharpen_detail(ops_list, detail):
+    """NEW op dicts: ``ops_list`` with ``detail`` filled in on its ``sharpen`` op.
 
-    With no ``sharpen`` op (amount 0) there is nothing to carry the
-    detail, so the list comes back unchanged. With ``fill_only`` a
-    ``sharpen`` op that already has detail of its own keeps it.
+    Issue #98. Each key the ``sharpen`` op already sets keeps its own
+    value. With no ``sharpen`` op (amount 0) there is nothing to carry
+    the detail, so the list comes back unchanged.
     """
     new_ops = [dict(op) for op in ops_list]
-    if not detail:
-        return new_ops
     target = next((op for op in new_ops if op["op"] == sharpen_op.ID), None)
-    if target is None or (fill_only and _sharpen_detail(target)):
+    if target is None:
         return new_ops
-    for key in sharpen_op.DETAIL_KEYS:
-        target.pop(key, None)
-    target.update(detail)
+    for key, value in detail.items():
+        target.setdefault(key, value)
     return new_ops
 
 
@@ -483,18 +472,17 @@ def _with_panel_ops(new_recipe, panel_recipe):
     as ``recipe.exposure_full_recipe`` (issue #158). Source, output and
     app come from ``new_recipe``.
     """
-    merged = recipe.with_extra_ops(new_recipe, recipe.exposure_extra_ops(panel_recipe))
-    ops_list = _with_sharpen_detail(
-        merged.ops, _recipe_sharpen_detail(panel_recipe), fill_only=False
-    )
-    return _sorted_recipe(ops_list, merged)
+    return recipe.with_extra_ops(new_recipe, recipe.exposure_extra_ops(panel_recipe))
 
 
 def _shown_keys(shown_recipe):
     """What ``shown_recipe`` holds beyond the six exposure settings.
 
-    The op ids of its other tools (a curve, say) plus the per-channel
-    levels keys (``"r"``, ``"g"``, ``"b"``) its ``levels`` op overrides.
+    The op ids of its other tools (a curve, say), the per-channel
+    levels keys (``"r"``, ``"g"``, ``"b"``) its ``levels`` op overrides,
+    and ``"sharpen.radius"``, ``"sharpen.threshold"`` and
+    ``"sharpen.mode"`` for each of those its ``sharpen`` op sets
+    (issue #98).
     The Preview window records these per exposure in
     ``exposure["shown_ops"]`` (see :func:`_note_shown`), so Save
     Settings to Capture can tell a tool the window removed from one it
@@ -504,6 +492,7 @@ def _shown_keys(shown_recipe):
         op["op"] for op in shown_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS
     }
     keys.update(_panel_overrides(shown_recipe))
+    keys.update(_sharpen_shown_key(key) for key in _recipe_sharpen_detail(shown_recipe))
     return keys
 
 
@@ -567,17 +556,30 @@ def _kept_labels(new_recipe, existing_recipe, shown):
     )
     if _overrides_to_keep(new_recipe, existing_recipe, shown):
         labels.append(PER_CHANNEL_LEVELS_LABEL)
-    if _sharpen_detail_to_keep(new_recipe, existing_recipe):
-        labels.append(SHARPEN_DETAIL_LABEL)
     return labels
 
 
-def _sharpen_detail_to_keep(new_recipe, existing_recipe):
-    """The saved sharpen radius/threshold/mode, when ``new_recipe`` sharpens without its own."""
-    has_sharpen = any(op["op"] == sharpen_op.ID for op in new_recipe.ops)
-    if not has_sharpen or _recipe_sharpen_detail(new_recipe):
+def _sharpen_detail_to_keep(new_recipe, existing_recipe, shown):
+    """The saved sharpen radius/threshold/mode the window never showed.
+
+    Issue #98, following :func:`_overrides_to_keep`: a detail key in
+    ``shown`` was shown by the window's Sharpen tool, so one
+    ``new_recipe`` leaves at its default was set so on purpose and is
+    not kept. A saved value the window never showed (set in the Edit
+    pane) is kept for each key ``new_recipe``'s ``sharpen`` op leaves
+    unset. With no ``sharpen`` op in ``new_recipe`` (amount 0) there is
+    nothing to keep it on. The toast does not name it: scans from this
+    window apply it, so it is not "beyond this window" (River's option
+    A, 2026-12-22).
+    """
+    if not any(op["op"] == sharpen_op.ID for op in new_recipe.ops):
         return {}
-    return _recipe_sharpen_detail(existing_recipe)
+    current = _recipe_sharpen_detail(new_recipe)
+    return {
+        key: value
+        for key, value in _recipe_sharpen_detail(existing_recipe).items()
+        if key not in current and _sharpen_shown_key(key) not in shown
+    }
 
 
 def _with_kept_ops(new_recipe, existing_recipe, shown):
@@ -603,8 +605,9 @@ def _with_kept_ops(new_recipe, existing_recipe, shown):
     ``new_recipe``'s ``levels`` op (whose master values come from the
     exposure), or on a master-identity ``levels`` op when it has none,
     for each channel ``new_recipe`` leaves unset. A saved sharpen
-    radius/threshold/mode (issue #98) goes back onto ``new_recipe``'s
-    ``sharpen`` op when that op has none of its own.
+    radius, threshold or mode (issue #98) the window never showed goes
+    back onto ``new_recipe``'s ``sharpen`` op the same way
+    (:func:`_sharpen_detail_to_keep`).
     """
     ops_list = _with_overrides(
         new_recipe.ops,
@@ -612,7 +615,7 @@ def _with_kept_ops(new_recipe, existing_recipe, shown):
         fill_only=True,
     )
     ops_list = _with_sharpen_detail(
-        ops_list, _sharpen_detail_to_keep(new_recipe, existing_recipe), fill_only=True
+        ops_list, _sharpen_detail_to_keep(new_recipe, existing_recipe, shown)
     )
     merged = _sorted_recipe(
         ops_list + _kept_from_existing(new_recipe, existing_recipe, shown),
@@ -1115,10 +1118,10 @@ class PreviewWindow(Adw.Window):
         self._settings_group.add(self._multisample_row)
 
         # --- adjustments: a reusable recipe panel (issue #73) -----------
+        # New sharpening starts brightness-only, as in the Edit pane: a
+        # scan applies its radius, threshold and mode too (issue #98,
+        # River's option A, 2026-12-22).
         self._adjust_panel = AdjustmentPanel()
-        # A scan from this window applies the sharpen amount only, so a
-        # new edit here starts all-channel, as the scan does (issue #98).
-        self._adjust_panel.tools["sharpen"].set_new_edit_mode(sharpen_op.MODE_RGB)
         self._adjust_panel.connect("changed", self._on_adjustments_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current recipe and box.
@@ -2393,9 +2396,6 @@ class PreviewWindow(Adw.Window):
                     ]
                 )
             )
-            if _recipe_sharpen_detail(loaded["recipe"]):
-                # Issue #98: the exposure keeps the sharpen amount only.
-                dropped.append(SHARPEN_DETAIL_LABEL)
             if dropped:
                 self._toast(
                     SETTINGS_LOADED_PARTIAL.format(name=name, tools=", ".join(dropped))

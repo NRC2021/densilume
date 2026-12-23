@@ -6,9 +6,9 @@ switch. The tool writes only the settings that differ from the v1
 defaults (radius 2.0, threshold 3, every channel), so an op it writes
 with those values is exactly a v1 op.
 
-A new edit starts brightness-only (River, 2026-12-21). The Preview
-window starts all-channel instead (:meth:`SharpenTool.set_new_edit_mode`),
-because a scan from that window applies the amount only.
+A new edit starts brightness-only (River, 2026-12-21), in the Edit pane
+and the Preview window alike: a scan from the Preview window applies the
+radius, threshold and mode too (River's option A, 2026-12-22).
 
 Issue: https://github.com/NRC2021/densilume/issues/98
 """
@@ -21,6 +21,9 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from ...ops import sharpen as sharpen_op  # noqa: E402
 from ._common import Tool, set_accessible_label  # noqa: E402
+
+#: The mode a fresh (off) tool starts in (River, 2026-12-21).
+NEW_EDIT_MODE = sharpen_op.MODE_LUMINANCE
 
 #: The preset menu's first entry: the rows hold values no preset has.
 CUSTOM_PRESET = "Custom"
@@ -59,7 +62,6 @@ class SharpenTool(Tool):
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
-        self._new_edit_mode = sharpen_op.MODE_LUMINANCE
 
         self.row = _spin_row(
             "Sharpen", "Unsharp-mask amount (0 = off)", "Sharpening amount, 0 to 10",
@@ -116,21 +118,6 @@ class SharpenTool(Tool):
             self.note_label,
         ]
         self._update_state()
-
-    # --- host configuration ----------------------------------------------
-
-    def set_new_edit_mode(self, mode):
-        """The mode a fresh (off) tool starts in; the Preview window uses "rgb"."""
-        if mode not in sharpen_op.MODES:
-            raise ValueError(f"unknown sharpen mode {mode!r}")
-        self._new_edit_mode = mode
-        if self._params() is None:
-            self._loading = True
-            try:
-                self.luminance_switch.set_active(mode == sharpen_op.MODE_LUMINANCE)
-                self._update_state()
-            finally:
-                self._loading = False
 
     # --- widgets -----------------------------------------------------------
 
@@ -204,7 +191,7 @@ class SharpenTool(Tool):
         try:
             if params is None:
                 self._show(
-                    {"amount": 0.0, **sharpen_op.DETAIL_DEFAULTS, "mode": self._new_edit_mode}
+                    {"amount": 0.0, **sharpen_op.DETAIL_DEFAULTS, "mode": NEW_EDIT_MODE}
                 )
             else:
                 self._show(params)

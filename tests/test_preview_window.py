@@ -4309,8 +4309,10 @@ class LivePreviewTests(_DisplayTestCase):
         self.assertTrue(wait_until(lambda: self.render_calls))
         wait_until(lambda: False, timeout=0.3)  # pump 300 ms more
         self.assertEqual(len(self.render_calls), 1)
+        # New sharpening starts brightness-only (#98, River's option A).
         self.assertEqual(
-            self.render_calls[0], [{"op": "sharpen", "v": 1, "amount": 3.0}]
+            self.render_calls[0],
+            [{"op": "sharpen", "v": 1, "amount": 3.0, "mode": "luminance"}],
         )
 
     def test_stale_result_is_discarded(self):

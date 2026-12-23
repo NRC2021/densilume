@@ -379,8 +379,12 @@ class AdjustmentSeamTests(_DisplayTestCase):
 
         # No new key: the op the six keys cannot express is kept in the
         # exposure's extra_ops (issue #158), and the panel still holds it.
+        # The new sharpening starts brightness-only, and that mode is
+        # kept there too (#98, River's option A).
         self.assertEqual(set(exposure), keys_before)
-        self.assertEqual([op["op"] for op in exposure["extra_ops"]], ["retouch"])
+        self.assertEqual(
+            [op["op"] for op in exposure["extra_ops"]], ["retouch", "sharpen"]
+        )
         self.assertIn("retouch", [op["op"] for op in window._adjust_panel.get_recipe().ops])
 
     def test_pasted_partial_film_look_lands_at_full_strength(self):
@@ -428,7 +432,11 @@ class AdjustmentSeamTests(_DisplayTestCase):
 
         self.assertEqual(exposure["sharpen"], 2.5)
         self.assertEqual(set(exposure), keys_before)
-        self.assertEqual([op["op"] for op in exposure["extra_ops"]], ["curves"])
+        # The brightness-only start of the new sharpening travels too
+        # (#98, River's option A).
+        self.assertEqual(
+            [op["op"] for op in exposure["extra_ops"]], ["curves", "sharpen"]
+        )
         panel_ops = [op["op"] for op in window._adjust_panel.get_recipe().ops]
         self.assertIn("curves", panel_ops)
         self.assertIn("sharpen", panel_ops)

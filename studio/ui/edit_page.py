@@ -139,6 +139,10 @@ def _render_full(image, recipe, show_clipping=False):
     rendered = render.render(image, recipe)[0]
     if show_clipping:
         rendered = ops.levels.overlay_clipping(rendered)
+    if rendered.mode != "RGB":
+        # A grey file renders as "L"; the RGB copy for the texture is
+        # made here too, so the GTK thread only makes the texture.
+        rendered = rendered.convert("RGB")
     return rendered
 
 
@@ -806,10 +810,14 @@ class EditPage(Gtk.Box):
         """``(path, recipe JSON, Show clipping)`` when the full view applies now, else None.
 
         It applies at :data:`FULL_RES_MIN_ZOOM` or closer, for a file
-        larger than the live-preview copy, with at least one op set.
+        larger than the live-preview copy, with at least one op set. It
+        steps aside while Selective colour's ``Show affected area`` is on,
+        so the mask view (drawn on the live copy) is never covered.
         """
         doc = self._current_doc()
         if doc is None or doc["base"] is None:
+            return None
+        if self._panel.show_affected_area():
             return None
         zoom = self._canvas.get_zoom()
         if zoom is None or zoom < FULL_RES_MIN_ZOOM:
@@ -852,7 +860,11 @@ class EditPage(Gtk.Box):
         self._full_pending = key
         self._full_clipping = key[2]
         self._set_full_label(FULL_RES_RENDERING_TEXT)
-        self._full_live.request(self._current_doc()["base"], self._get_panel_recipe())
+        # A grey file renders as "L", exactly as its saved file and the
+        # live preview do (see :meth:`_request_render`).
+        doc = self._current_doc()
+        render_base = doc.get("render_base") or doc["base"]
+        self._full_live.request(render_base, self._get_panel_recipe())
 
     def _render_full_view(self, image, recipe):
         """The full view's render, on the worker thread, with Show clipping as requested.

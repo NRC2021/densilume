@@ -3,10 +3,11 @@
 The ``sharpen`` op keeps ``VERSION`` 1 and gains three optional params
 (``radius``, ``threshold``, ``mode``) whose absence means exactly the v1
 behaviour (River, 2026-12-21). The Sharpen tool gets a preset menu, the
-two rows and a ``Brightness only`` switch; the Preview window keeps a
-scan's amount-only sharpening and names the rest in its toasts; the Edit
-pane renders the whole file at full resolution when it is shown at
-pixel size or closer.
+two rows and a ``Brightness only`` switch; the Edit pane renders the
+whole file at full resolution when it is shown at pixel size or closer
+(a grey file as grey, and never over Selective colour's ``Show affected
+area`` view). Preview-window scans carry the radius, threshold and mode
+too (River's option A, 2026-12-22): ``tests/test_sharpen_preview_scan.py``.
 
 Acceptance (the issue's "## Tests" boxes):
 
@@ -409,27 +410,18 @@ class SharpenToolTests(unittest.TestCase):
         self.assertEqual(self.tool.get_op()["radius"], 1.0)
         self.assertEqual(self.tool.preset_row.get_selected(), 1)  # Scan default
 
-    def test_the_preview_window_mode_starts_all_channel(self):
-        self.tool.set_new_edit_mode("rgb")
-        self.assertFalse(self.tool.luminance_switch.get_active())
-        self.tool.row.set_value(2.0)
-        self.assertEqual(self.tool.get_op(), {"op": "sharpen", "v": 1, "amount": 2.0})
-        with self.assertRaises(ValueError):
-            self.tool.set_new_edit_mode("chroma")
-
 
 @unittest.skipUnless(GTK_READY, "PyGObject/GTK4 with a display unavailable")
 class ManualStringsTests(unittest.TestCase):
     """Every new UI string is quoted in docs/USER_MANUAL.md."""
 
     def test_the_manual_quotes_every_new_string(self):
-        from studio.ui import edit_page, preview_window
+        from studio.ui import edit_page
         from studio.ui.tools.sharpen_tool import PRESET_NAMES, SHARPEN_NOTE, SharpenTool
 
         manual = " ".join((REPO_ROOT / "docs" / "USER_MANUAL.md").read_text().split())
         tool = SharpenTool(lambda: None)
-        strings = [SHARPEN_NOTE, *PRESET_NAMES, preview_window.SHARPEN_DETAIL_LABEL,
-                   edit_page.FULL_RES_RENDERING_TEXT, edit_page.FULL_RES_SHOWN_TEXT,
+        strings = [SHARPEN_NOTE, *PRESET_NAMES, edit_page.FULL_RES_RENDERING_TEXT, edit_page.FULL_RES_SHOWN_TEXT,
                    edit_page.FULL_RES_FAILED_TEXT.split("{")[0].strip()]
         for row in (tool.row, tool.preset_row, tool.radius_row, tool.threshold_row,
                     tool.luminance_switch):
@@ -440,62 +432,6 @@ class ManualStringsTests(unittest.TestCase):
         for text in strings:
             with self.subTest(text=text):
                 self.assertIn(" ".join(text.split()), manual)
-
-
-# --- the Preview window --------------------------------------------------------
-
-
-@unittest.skipUnless(GTK_READY, "PyGObject/GTK4 with a display unavailable")
-class PreviewWindowTests(unittest.TestCase):
-    """A scan from the Preview window applies the amount only, and says so."""
-
-    def setUp(self):
-        from studio.ui import preview_window
-
-        self.pw = preview_window
-        self.detail_op = {"op": "sharpen", "v": 1, "amount": 1.5, "radius": 1.0, "mode": "luminance"}
-
-    def test_the_exposure_keeps_the_amount_only(self):
-        legacy = self.pw._legacy_exposure_recipe(recipes.Recipe(ops=[self.detail_op]))
-        self.assertEqual(legacy.ops, [{"op": "sharpen", "v": 1, "amount": 1.5}])
-
-    def test_toasts_name_what_scans_leave_out(self):
-        self.assertEqual(
-            self.pw._dropped_tool_labels(recipes.Recipe(ops=[self.detail_op])),
-            ["sharpen radius, threshold and brightness-only"],
-        )
-        v1_defaults = {"op": "sharpen", "v": 1, "amount": 1.5, "radius": 2.0, "mode": "rgb"}
-        self.assertEqual(self.pw._dropped_tool_labels(recipes.Recipe(ops=[v1_defaults])), [])
-
-    def test_save_settings_keeps_the_panel_detail(self):
-        from_exposure = recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 1.5}])
-        saved = self.pw._with_panel_ops(from_exposure, recipes.Recipe(ops=[self.detail_op]))
-        self.assertEqual(saved.ops, [self.detail_op])
-
-    def test_save_settings_keeps_the_sidecars_detail_and_names_it(self):
-        new = recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}])
-        existing = recipes.Recipe(ops=[self.detail_op])
-        merged = self.pw._with_kept_ops(new, existing, set())
-        self.assertEqual(
-            merged.ops,
-            [{"op": "sharpen", "v": 1, "amount": 2.0, "radius": 1.0, "mode": "luminance"}],
-        )
-        self.assertEqual(
-            self.pw._kept_labels(new, existing, set()),
-            ["sharpen radius, threshold and brightness-only"],
-        )
-
-    def test_no_sharpen_op_means_nothing_to_carry(self):
-        saved = self.pw._with_panel_ops(recipes.Recipe(ops=[]), recipes.Recipe(ops=[self.detail_op]))
-        self.assertEqual(saved.ops, [])
-
-    def test_the_window_starts_new_sharpening_all_channel(self):
-        from studio.ui.adjust_panel import AdjustmentPanel
-
-        source = Path(self.pw.__file__).read_text()
-        self.assertIn('tools["sharpen"].set_new_edit_mode(sharpen_op.MODE_RGB)', source)
-        panel = AdjustmentPanel()
-        self.assertTrue(panel.tools["sharpen"].luminance_switch.get_active())
 
 
 # --- the full-resolution view in the Edit pane -----------------------------------
@@ -550,6 +486,7 @@ class FullResolutionViewTests(unittest.TestCase):
         proxy.start()
         self.addCleanup(proxy.stop)
         self.full_calls = []
+        self.full_modes = []
         self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")
         #: The page's own worker-thread render for the full view.
         self.page_full_render = self.page._full_live._render
@@ -582,6 +519,7 @@ class FullResolutionViewTests(unittest.TestCase):
 
     def fake_full(self, image, recipe):
         self.full_calls.append((image.size, [op["op"] for op in recipe.ops]))
+        self.full_modes.append(image.mode)
         return image.copy()
 
     def open_at(self, path, zoom_100):
@@ -738,6 +676,52 @@ class FullResolutionViewTests(unittest.TestCase):
         self.assertNotEqual(expected.tobytes(), plain.tobytes())  # pixels really are marked
         shown = [image for image in textures if image.size == full]
         self.assertEqual(shown[-1].tobytes(), expected.tobytes())
+        self.assertEqual(self.page._full_res_label.get_label(), "Full resolution")
+
+    def test_a_grey_file_renders_grey_at_full_resolution(self):
+        """The full view renders a grey file's one grey channel, as the live
+        preview and the saved file do (#194/#196), not its RGB display copy."""
+        grey = self.tmp / "grey.tiff"
+        coloured_edge(*EDGE_PAIRS[0], size=(1600, 1000)).convert("L").save(grey)
+        self.before[grey] = grey.read_bytes()
+        self.page.open_files([str(grey)])
+        with Image.open(grey) as handle:
+            single = handle.convert("L")
+        self.page._on_load_done(
+            self.page._load_generation, str(grey), single.convert("RGB"), (300, 300),
+            None, True, single,
+        )
+        canvas = self.page._canvas
+        canvas._fit_pending = False
+        canvas._zoom = 0.5
+        canvas.zoom_100()
+        self.page.commit_recipe(recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 1.0}]))
+        self.page._request_render()
+        self.assertEqual(self.full_calls[-1], ((1600, 1000), ["sharpen"]))
+        self.assertEqual(self.full_modes[-1], "L")
+        # The worker hands the GTK thread an RGB image, ready for the texture.
+        out = self.edit_page._render_full(single, recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 1.0}]))
+        self.assertEqual(out.mode, "RGB")
+        self.assertEqual(out.size, (1600, 1000))
+
+    def test_the_full_view_steps_aside_for_show_affected_area(self):
+        """Selective colour's mask view is never covered by the full render."""
+        self.open_at(self.big, zoom_100=True)
+        self.assertEqual(self.overlay_size()[0], (1600, 1000))
+        calls = len(self.full_calls)
+        self.page._panel.tools["selective_color"].mask_row.set_active(True)
+        self.assertEqual(len(self.full_calls), calls)  # no full render for the mask
+        size, _box = self.overlay_size()
+        self.assertEqual(max(size), render.PROXY_MAX_EDGE)
+        self.assertFalse(self.page._full_res_label.get_visible())
+        self.page.commit_recipe(recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}]))
+        self.page._request_render()
+        self.assertEqual(len(self.full_calls), calls)  # still aside while it is on
+        self.assertEqual(max(self.overlay_size()[0]), render.PROXY_MAX_EDGE)
+        # Off again: the full view comes back.
+        self.page._panel.tools["selective_color"].mask_row.set_active(False)
+        self.assertEqual(len(self.full_calls), calls + 1)
+        self.assertEqual(self.overlay_size()[0], (1600, 1000))
         self.assertEqual(self.page._full_res_label.get_label(), "Full resolution")
 
     def test_the_real_full_render_is_render_render(self):
