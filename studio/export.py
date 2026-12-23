@@ -391,7 +391,7 @@ def export_scan(
             "archived_as": sidecar_dest.name,
             "file_sha256": sidecar_file_hash,
         }
-    elif loaded["status"] == "corrupt":
+    elif loaded["status"] in ("corrupt", "newer"):
         recipe_entry = {
             "status": "unreadable",
             "schema": None,
@@ -401,7 +401,10 @@ def export_scan(
             "archived_as": None,
             "file_sha256": None,
             "note": (
-                f"The settings sidecar could not be read ({loaded['message']}); "
+                "The settings sidecar was saved by a newer version of "
+                f"Densilume ({loaded['message']}); it was not archived."
+                if loaded["status"] == "newer"
+                else f"The settings sidecar could not be read ({loaded['message']}); "
                 "it was not archived."
             ),
         }

@@ -117,6 +117,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
 | `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
+| `denoise.py` / `denoise_venv_script.py` | `noise_reduction` op engine: OpenCV non-local means in the venv with an edge-detail blend; cached, off-GTK-thread `check()` probe that runs the real calls (a fourth startup check); labelled median-filter fallback with a reason (#97) |
 | `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
 | `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (#96) |
@@ -127,7 +128,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (#112) |
-| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags. It indexes files and never writes one (#114) |
+| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags, and `relink_roll` for a renamed or moved roll folder (#316). It indexes files and never writes one (#114) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
@@ -167,10 +168,11 @@ byte-identical in every environment. Strokes are file-specific
 presets, and one drag is one undo step. They never enter the exposure dict, so the scan
 path above is unchanged.
 
-Several things don't exist yet:
-- per-channel levels (`levels` applies one LUT to R, G and B);
-- curves;
-- in-house inversion (negatives are inverted only by the adapters);
+Per-channel levels (#77), curves (#78) and an in-house colour-negative
+conversion (the `invert` op, #88) exist as recipe ops. An exposure keeps
+every tool beyond the six legacy settings in its `extra_ops` (#158), so a
+scan from the Preview window renders the whole recipe, as the Edit pane
+does. Still missing:
 - 16-bit processing.
 
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from

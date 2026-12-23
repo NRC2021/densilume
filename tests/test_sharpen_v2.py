@@ -597,7 +597,7 @@ class FullResolutionViewTests(unittest.TestCase):
         """Issue #203's rule holds for the copy kept for zooming back out."""
         self.open_at(self.big, zoom_100=False)
         self.open_at(self.small, zoom_100=False)  # its adjusted copy is now kept
-        self.page._live.request = lambda image, recipe: None  # big's render never lands
+        self.page._live.request = lambda image, recipe, view=None: None  # big's render never lands
         self.page._select_path(str(self.big))  # already loaded: shown at once
         self.assertIsNone(self.page._canvas.get_overlay())
 
@@ -731,6 +731,42 @@ class FullResolutionViewTests(unittest.TestCase):
             self.edit_page._render_full(image, rec).tobytes(),
             render.render(image, rec)[0].tobytes(),
         )
+
+    def test_the_full_render_records_its_engines_for_the_notes(self):
+        """The full view records the engines its render ran, as the live
+        preview does (#85 review), and its result sets each tool's engine
+        note on the GTK thread, with the clipping marks kept intact."""
+        image = coloured_edge(*EDGE_PAIRS[0], size=(40, 30))
+        rec = recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 1.0}])
+        real_render = render.render
+
+        def recording_render(img, recipe, upto=None):
+            ops.record_engine("noise_reduction", "pil-median")
+            return real_render(img, recipe, upto)
+
+        with mock.patch("studio.render.render", side_effect=recording_render):
+            out = self.edit_page._render_full(image, rec, show_clipping=True)
+        self.assertEqual(out.info[ops.ENGINES_INFO_KEY], {"noise_reduction": "pil-median"})
+        self.assertNotIn(ops.ENGINES_INFO_KEY, image.info)
+        self.assertEqual(
+            out.tobytes(), ops.levels.overlay_clipping(real_render(image, rec)[0]).tobytes()
+        )
+        # No engine ran: nothing is attached.
+        self.assertNotIn(ops.ENGINES_INFO_KEY, self.edit_page._render_full(image, rec).info)
+
+        self.open_at(self.big, zoom_100=True)
+        from studio.ops import levels
+
+        tool = self.page._panel.tools["noise_reduction"]
+        result = Image.new("RGB", (1600, 1000))
+        result.info[ops.ENGINES_INFO_KEY] = {"noise_reduction": "pil-median"}
+        self.page._full_pending = self.page._full_view_key()
+        with mock.patch.object(tool, "set_live_engines") as report, \
+                mock.patch.object(levels, "overlay_clipping") as draw:
+            self.page._on_full_result(result)
+        report.assert_called_once_with({"noise_reduction": "pil-median"})
+        draw.assert_not_called()  # nothing is drawn on the GTK thread
+        self.assertEqual(self.overlay_size()[0], (1600, 1000))
 
 
 if __name__ == "__main__":

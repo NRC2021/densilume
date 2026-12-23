@@ -64,8 +64,10 @@ UNDO_TOOLTIP = "Undo (Ctrl+Z)"
 REDO_TOOLTIP = "Redo (Ctrl+Shift+Z)"
 SAVE_OK_TEXT = "Saved {render_name} and its settings"
 #: A save that succeeded with a note: the renderer's honest fallback
-#: (e.g. a deep render written as 8-bit) or a kept unreadable settings
-#: file (issue #144). Before #144 a successful save dropped the note.
+#: (e.g. a deep render written as 8-bit), a kept unreadable settings
+#: file (issue #144), or an archive re-render that used a different
+#: engine (issue #85 review). Before #144 a successful save dropped the
+#: note.
 SAVE_OK_NOTE_TEXT = SAVE_OK_TEXT + " — {message}"
 SAVE_FAIL_TEXT = "Could not save: {message}"
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
@@ -136,13 +138,20 @@ def _render_full(image, recipe, show_clipping=False):
     """
     from .. import ops, render
 
-    rendered = render.render(image, recipe)[0]
+    # The engines each op ran are recorded, as the live preview's render
+    # does (issue #85 review), so the page can name what really ran.
+    with ops.recording_engines() as engines:
+        rendered = render.render(image, recipe)[0]
     if show_clipping:
         rendered = ops.levels.overlay_clipping(rendered)
     if rendered.mode != "RGB":
         # A grey file renders as "L"; the RGB copy for the texture is
         # made here too, so the GTK thread only makes the texture.
         rendered = rendered.convert("RGB")
+    if engines:
+        if rendered is image:  # never tag the caller's own image
+            rendered = image.copy()
+        rendered.info[ops.ENGINES_INFO_KEY] = dict(engines)
     return rendered
 
 
@@ -789,17 +798,22 @@ class EditPage(Gtk.Box):
         # A grey file renders as "L", exactly as its saved file does
         # (studio.render); the RGB base is for display only (PR #153 probe).
         render_base = doc.get("render_base") or doc["base"]
-        self._live.request(render_base, self._get_panel_recipe())
+        recipe = self._get_panel_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(render_base, recipe, view=self._panel.live_view(recipe))
         self._update_full_view()
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
             self._proxy_overlay = None
             self._canvas.clear_overlay()
             return
         width, height = doc["base"].size
-        shown = self._panel.decorate_live_result(image)
+        # The render stays ``image`` and the worker's drawing ``shown``, in
+        # that order: the engine notes read the render (issue #295 review).
+        shown = self._panel.decorate_live_result(image, shown)
         self._proxy_overlay = (pil_to_texture(shown), (0, 0, width, height))
         if not self._full_view_current():
             self._canvas.set_overlay(*self._proxy_overlay)
@@ -891,7 +905,11 @@ class EditPage(Gtk.Box):
         if image is None or key is None or doc is None or doc["base"] is None:
             return
         # The worker already marked the clipped pixels when this key had
-        # Show clipping on, so the GTK thread only makes the texture.
+        # Show clipping on, so the GTK thread only makes the texture. The
+        # engine notes are set here, on the GTK thread, from the engines
+        # this render recorded: passing the result as its own ``shown``
+        # means nothing is drawn here.
+        self._panel.decorate_live_result(image, image)
         self._full_shown = (key, pil_to_texture(image))
         if self._full_view_key() == key:
             width, height = doc["base"].size
