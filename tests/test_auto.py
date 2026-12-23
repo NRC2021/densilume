@@ -495,6 +495,19 @@ class MeasurementTests(unittest.TestCase):
             render(source, recipe)[0].tobytes(),
         )
 
+    def test_with_negative_conversion_on_it_measures_the_positive(self):
+        # Negative conversion (#88) runs before levels, so Auto measures
+        # the converted positive, never the raw negative (merge check
+        # with #155; the raw-negative case is #177's).
+        source = with_cast(neutral_scene(), CASTS["mixed"]).convert("RGB")
+        params = ops.REGISTRY["invert"].default_params("negative-color")
+        params["base_rgb"] = [250.0, 200.0, 150.0]
+        recipe = Recipe(ops=[{"op": "invert", "v": 1, **params}, self.WB])
+        positive = render(source, recipe)[0]
+        self.assertNotEqual(positive.tobytes(), source.tobytes())
+        self.assertEqual(auto.measurement_image(source, recipe).tobytes(), positive.tobytes())
+        self.assertEqual(auto.auto_tone_for_recipe(source, recipe), auto.auto_tone(positive))
+
     def test_max_edge_measures_a_reduced_copy(self):
         source = neutral_scene()
         measured = auto.measurement_image(source, Recipe(), max_edge=128)
