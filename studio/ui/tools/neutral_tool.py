@@ -237,6 +237,31 @@ class NeutralTool(Tool):
         finally:
             self._loading = False
 
+    def _current_params(self):
+        """The op's params for an Expert gain edit: gains only.
+
+        A typed gain replaces the neutral points' least-squares gains, so
+        the points go, as ``Use as white balance`` removes them (issue
+        #87, River Q7 default): one edit, one change.
+        """
+        params = super()._current_params()
+        params.pop("points", None)
+        params.pop(neutral_op.POINTS_BOX_PARAM, None)
+        return params
+
+    def _typed_params(self, params):
+        """Gains typed to 1.00 / 1.00 / 1.00 turn White balance off.
+
+        They leave the image as it is (issue #87, River Q5 default), so
+        resetting the three gains one by one ends with no white balance,
+        as ``Reset`` does. Only the Expert gain rows go through here: a
+        ``Use as white balance`` pick of a neutral grey still stores its
+        gains.
+        """
+        if not params.get("points") and all(g == 1.0 for g in params["gains"]):
+            return None
+        return params
+
     def _params(self):
         if self._gains is None:
             return None

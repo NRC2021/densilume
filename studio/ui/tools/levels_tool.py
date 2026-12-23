@@ -107,6 +107,9 @@ class LevelsTool(Tool):
         #: True on a grey file (``set_single_band``): only the master
         #: levels apply, so the pipettes set those (issue #80).
         self._single_band = False
+        #: True while Beginner mode holds back a Show clipping that was on
+        #: in Expert (issue #87); Expert turns it back on.
+        self._clipping_suspended = False
         self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.card.add_css_class("card")
         self.card.add_css_class("levels-card")
@@ -413,9 +416,20 @@ class LevelsTool(Tool):
         Expert brings back the view the ``Channel:`` dropdown selects.
         View only: never emits.
         """
+        was_expert = self.is_expert()
         super().set_expert(expert)
         self.view_row.set_visible(self.is_expert())
         self.histogram.set_channel(self._histogram_view())
+        # Beginner hides Show clipping, so it must not leave the overlay
+        # on with no way to turn it off: suspend it and bring it back in
+        # Expert (issue #87, River Q4 default). The toggle's handler is
+        # view-only (_emit_view_changed), never a recipe change.
+        if was_expert and not self.is_expert():
+            self._clipping_suspended = self.clipping_toggle.get_active()
+            self.clipping_toggle.set_active(False)
+        elif not was_expert and self.is_expert() and self._clipping_suspended:
+            self._clipping_suspended = False
+            self.clipping_toggle.set_active(True)
 
     def _histogram_view(self):
         """The histogram's view: the dropdown's in Expert, RGB in Beginner."""

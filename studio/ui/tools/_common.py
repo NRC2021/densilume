@@ -635,11 +635,19 @@ class Tool:
             return
         self._loading = True
         try:
-            self.set_params(params)
+            self.set_params(self._typed_params(params))
             self._sync_auto_rows(sender=row)
         finally:
             self._loading = False
         self._on_changed()
+
+    def _typed_params(self, params):
+        """The params an automatic-row edit loads; default: ``params`` as they are.
+
+        A tool may return None here to load its off state instead, when
+        the typed values mean "off" (White balance at 1.00 / 1.00 / 1.00).
+        """
+        return params
 
     def _add_control_reset(self, row, action=None):
         """Add ``row``'s reset button (issue #87).

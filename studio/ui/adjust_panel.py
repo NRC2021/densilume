@@ -148,6 +148,8 @@ class AdjustmentPanel(Gtk.Box):
         self._settings = settings
         self._mode = MODE_EXPERT
         self._mode_loading = False
+        #: False while set_editable greys the adjustments out.
+        self._editable = True
         #: Carried over by set_recipe; get_recipe puts them on the
         #: recipe it returns (source may be None — it exists before
         #: the capture does).
@@ -500,13 +502,33 @@ class AdjustmentPanel(Gtk.Box):
         self._group.set_description(text)
 
     def set_editable(self, editable):
-        """Grey the whole panel out (no exposure selected).
+        """Grey every adjustment out (no exposure selected; plan §2.6).
 
-        Sets both the panel widget (so callers can check it) and its
-        group (plan §2.6).
+        Greys the boxes that hold the rows, not the panel or its group,
+        so the ``Beginner`` / ``Expert`` switch in the group header stays
+        usable with no exposure selected (Luz, PR #166 review). The rows'
+        own sensitivity (a tool greying a row while it is off) is left
+        alone, so it is still right when the panel is editable again.
         """
-        self.set_sensitive(bool(editable))
-        self._group.set_sensitive(bool(editable))
+        self._editable = bool(editable)
+        for holder in self._row_holders():
+            holder.set_sensitive(self._editable)
+
+    def is_editable(self):
+        """False while :meth:`set_editable` has the adjustments greyed out."""
+        return self._editable
+
+    def _row_holders(self):
+        """The group's boxes that hold the Auto tone and tool rows, once each."""
+        rows = [self.auto_row, self.auto_style_row, self.auto_cast_row]
+        for tool in self.tools.values():
+            rows.extend(tool.rows)
+        holders = []
+        for row in rows:
+            parent = row.get_parent()
+            if parent is not None and parent not in holders:
+                holders.append(parent)
+        return holders
 
     # --- Auto tone (issue #79) -------------------------------------------
 

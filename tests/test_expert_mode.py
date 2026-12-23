@@ -570,6 +570,82 @@ class MergedToolMetadataTests(_DisplayTestCase):
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ReviewFollowUpTests(_DisplayTestCase):
+    """Luz's smaller PR #166 review points, with the plan's defaults for
+    River's Q4, Q5 and Q7.
+    """
+
+    def setUp(self):
+        self.panel = self.make_panel()
+        self.panel.set_mode("expert")
+        self.view_changes = []
+        self.panel.connect("view-changed", lambda _p: self.view_changes.append(1))
+
+    def test_a_typed_gain_removes_the_neutral_points(self):
+        neutral = self.panel.tools["neutral"]
+        marker_redraws = []
+        neutral.on_points_changed = lambda: marker_redraws.append(1)
+        neutral.add_point({"x": 0.25, "y": 0.5, "rgb": [240, 100, 38]})
+        self.assertTrue(neutral.points())
+        self.changes.clear()
+        marker_redraws.clear()
+        neutral.numeric_controls()["gains"][1].set_value(1.5)
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(neutral.points(), [])
+        self.assertTrue(marker_redraws)          # the canvas drops the markers
+        op = neutral.get_op()
+        self.assertNotIn("points", op)
+        self.assertEqual(op["gains"][1], 1.5)
+
+    def test_resetting_each_gain_to_one_turns_white_balance_off(self):
+        neutral = self.panel.tools["neutral"]
+        neutral.set_gains([1.2, 0.9, 1.1])
+        rows = neutral.numeric_controls()["gains"]
+        for row in rows:
+            neutral.control_reset_buttons[row].emit("clicked")
+        self.assertIsNone(neutral.get_op())
+        self.assertEqual(
+            [op["op"] for op in self.panel.get_recipe().ops if op["op"] == "neutral"], []
+        )
+
+    def test_show_clipping_is_suspended_in_beginner_and_back_in_expert(self):
+        levels = self.panel.tools["levels"]
+        levels.clipping_toggle.set_active(True)
+        self.assertTrue(self.panel.show_clipping())
+        self.view_changes.clear()
+        self.panel.set_mode("beginner")
+        self.assertFalse(self.panel.show_clipping())
+        self.assertEqual(self.view_changes, [1])     # the overlay is redrawn off
+        self.panel.set_mode("expert")
+        self.assertTrue(self.panel.show_clipping())
+        self.assertEqual(self.view_changes, [1, 1])
+        self.assertEqual(self.changes, [])           # view only
+
+    def test_show_clipping_left_off_stays_off(self):
+        self.panel.set_mode("beginner")
+        self.panel.set_mode("expert")
+        self.assertFalse(self.panel.show_clipping())
+        self.assertEqual(self.view_changes, [])
+
+    def test_the_mode_switch_works_while_the_panel_is_not_editable(self):
+        invert = self.panel.tools["invert"]
+        self.assertFalse(invert.gamma_row.get_sensitive())   # off: its own grey
+        self.panel.set_editable(False)
+        self.assertFalse(self.panel.is_editable())
+        for button in self.panel.mode_buttons.values():
+            self.assertTrue(button.is_sensitive())
+        self.assertFalse(self.panel.tools["sharpen"].row.is_sensitive())
+        self.assertFalse(self.panel.auto_row.is_sensitive())
+        self.panel.mode_buttons["beginner"].set_active(True)
+        self.assertEqual(self.panel.get_mode(), "beginner")
+        self.panel.set_editable(True)
+        self.assertTrue(self.panel.is_editable())
+        self.assertTrue(self.panel.tools["sharpen"].row.is_sensitive())
+        self.assertFalse(invert.gamma_row.get_sensitive())   # still the tool's call
+        self.assertEqual(self.changes, [])
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class BeginnerModeTests(_DisplayTestCase):
     """Beginner shows the essentials; a mode switch is view-only."""
 
