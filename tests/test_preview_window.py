@@ -70,7 +70,10 @@ test may ever touch the real V550):
     (batch + legacy seams), ``hdr.average_passes`` merging into the
     session's target, the merge report surfaced per exposure in the
     session info, multi-pass superseded (controls greyed, stale values
-    hard-ignored), the ``Off`` path byte-identical to before.
+    hard-ignored), the ``Off`` path byte-identical to before. Issue
+    #336: with a deeper output the deep file is averaged from the
+    passes (``hdr.average_passes_deep``), and when that can't run
+    (no venv) the session falls back to today's depth conversion.
 
 13. ``LayoutsWiringTests`` — issue #102 saved frame layouts: the
     toolbar's ``Layouts`` controls wired onto ``studio/layouts.py`` —
@@ -1551,6 +1554,8 @@ class MultiSampleSessionTests(_DisplayTestCase):
         self.scan_frames_calls = []
         self.merge_calls = []
         self.average_calls = []
+        self.deep_calls = []
+        self.deep_succeeds = False
         self.convert_calls = []
         self.routed = []
         self.session_info = []
@@ -1711,6 +1716,37 @@ class MultiSampleSessionTests(_DisplayTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+        # Issue #336: the deep output made from the passes. By default
+        # it answers as it does without the venv (CI), so the session
+        # falls back to today's depth conversion.
+        def fake_average_passes_deep(input_paths, output_path, depth):
+            inputs = list(input_paths)
+            self.deep_calls.append((inputs, str(output_path), depth))
+            if not self.deep_succeeds:
+                return {
+                    "success": False,
+                    "error": "needs the filmscan venv (stubbed)",
+                    "method": None,
+                    "depth": depth,
+                    "output_path": None,
+                    "report": {},
+                }
+            shutil.copyfile(inputs[0], output_path)
+            return {
+                "success": True,
+                "error": None,
+                "method": "stub",
+                "depth": depth,
+                "output_path": str(output_path),
+                "report": {"depth": depth, "pass_count": len(inputs)},
+            }
+
+        patcher = mock.patch.object(
+            hdr_module, "average_passes_deep", fake_average_passes_deep
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def install_convert_stub(self):
         def fake_convert_depth(input_path, output_path, depth_id):
             self.convert_calls.append((str(input_path), str(output_path), depth_id))
@@ -1856,9 +1892,37 @@ class MultiSampleSessionTests(_DisplayTestCase):
             [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}_capture8.tiff", "mean")],
         )
         self.assertEqual(
+            self.deep_calls,
+            [([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}.tiff", "16-gray")],
+        )
+        self.assertEqual(
             self.convert_calls,
             [(f"{stem}_capture8.tiff", f"{stem}.tiff", "16-gray")],
         )
+        self.assertIn("capture8", window._status_label.get_text())
+
+    def test_multisample_plus_depth_writes_the_deep_output_from_the_passes(self):
+        # Issue #336: with the venv, the 16-bit output is averaged from
+        # the passes themselves; today's upconversion is not run.
+        self.install_scan_frames_stub()
+        self.install_average_stub()
+        self.install_convert_stub()
+        self.deep_succeeds = True
+        window = self.make_window()
+        window.set_scan_config({"depth_id": "48-rgb"})
+        self.add_exposure(window, (0, 0, 100, 100), multisample=4)
+
+        self.run_session(window)
+
+        stem = self.tmp / "roll_exposure01"
+        passes = [f"{stem}_p{n}.tiff" for n in range(1, 5)]
+        self.assertEqual(
+            self.average_calls, [(passes, f"{stem}_capture8.tiff", "mean")]
+        )
+        self.assertEqual(self.deep_calls, [(passes, f"{stem}.tiff", "48-rgb")])
+        self.assertEqual(self.convert_calls, [])
+        self.assertTrue(Path(f"{stem}.tiff").is_file())
+        self.assertTrue(Path(f"{stem}_capture8.tiff").is_file())
         self.assertIn("capture8", window._status_label.get_text())
 
     def test_multisample_passes_keep_the_exposure_capture_settings(self):

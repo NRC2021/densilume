@@ -12,6 +12,8 @@ Command line (see studio/hdr.py for the parent-side contract):
     hdr_venv_script.py merge OUTPUT [--ref INDEX] INPUT INPUT [INPUT ...]
     hdr_venv_script.py average OUTPUT [--ref INDEX] [--mode MODE]
             INPUT INPUT [INPUT ...]
+    hdr_venv_script.py average-deep OUTPUT --depth DEPTH [--ref INDEX]
+            INPUT INPUT [INPUT ...]
 
 Protocol: the machine-readable JSON report is the LAST non-empty
 STDOUT line; human chatter, cv2 errors and warnings go to STDERR so
@@ -64,7 +66,24 @@ records ``method: "reference"`` and zero shift, aligned passes record
 stddev of ``pass_i − pass_j`` over the aligned pass pairs, divided by
 √2) and ``noise_expected_merged`` (``noise_single_pass / √N``).
 
+Average-deep (issue #336): the same N passes, aligned with the SAME
+``align_to_reference`` registration, written as ONE 16-bit file that
+keeps the precision the mean measured — the 8-bit ``average`` file
+rounds it away. Each 16-bit value is ``round(S × 257 / N)`` (half to
+even, exact integer arithmetic), where ``S`` is the per-pixel sum of
+the N aligned 8-bit passes: a pixel all N passes agree on lands on
+``v × 257``, exactly where ``depth_venv_script.py``'s upconversion
+puts it. ``--depth 16-gray`` writes 16-bit grey from the per-pass
+grey values (Pillow's ``convert("L")`` weights, rounded per pass, so
+identical passes give exactly today's grey file); ``48-rgb`` writes
+16-bit RGB and ``64-rgba`` adds an opaque alpha. The passes are
+accumulated into ONE running integer sum — never N full arrays — and
+the description (``AVERAGED_DEEP_DESCRIPTION``, kept in sync with
+``studio.hdr``) says the file was averaged from N 8-bit passes. The
+JSON report carries ``depth``, ``pass_count`` and ``alignments``.
+
 Issue: https://github.com/NRC2021/densilume/issues/34
+Issue: https://github.com/NRC2021/densilume/issues/336
 """
 
 import json
@@ -102,12 +121,43 @@ WEIGHT_FLOOR = 0.02
 #: answer is identity + converged=False.
 MIN_WORKING_EDGE = 64
 
+#: Output depths ``average-deep`` writes (issue #336): the
+#: ``studio.depth`` ids, so the caller passes its own id through.
+DEEP_DEPTHS = ("16-gray", "48-rgb", "64-rgba")
+
+#: 8-bit v widened to 16-bit: v * 257 maps 0..255 onto 0..65535 (the
+#: same factor as ``depth_venv_script.WIDEN_FACTOR``).
+WIDEN_FACTOR = 257
+
+#: Alpha of a 64-bit RGBA output: fully opaque.
+ALPHA_OPAQUE = 65535
+
+#: Pillow's ``convert("L")`` integer luma weights (sum 65536), so a
+#: 16-gray file made here matches the one ``studio.depth`` makes.
+LUMA_WEIGHTS = (19595, 38470, 7471)
+
+#: Rows per block when the running sum becomes 16-bit values: bounds
+#: the temporary arrays on a large scan.
+DEEP_ROW_BLOCK = 256
+
+#: ImageDescription of an ``average-deep`` file (issue #336). Must stay
+#: in sync with ``studio.hdr.AVERAGED_DEEP_DESCRIPTION``. Honest
+#: labelling (ADR-0006): averaged from N 8-bit passes, never a 16-bit
+#: capture.
+AVERAGED_DEEP_DESCRIPTION = (
+    "Averaged from {count} aligned 8-bit passes (mean, Densilume "
+    "Studio). Capture is 8-bit (verified V550/epkowa limit); the extra "
+    "precision comes from averaging the passes after the scan."
+)
+
 USAGE = (
     "usage: hdr_venv_script.py align REFERENCE MOVING OUTPUT\n"
     "       hdr_venv_script.py merge OUTPUT [--ref INDEX] "
     "INPUT INPUT [INPUT ...]\n"
     "       hdr_venv_script.py average OUTPUT [--ref INDEX] [--mode MODE] "
-    "INPUT INPUT [INPUT ...]"
+    "INPUT INPUT [INPUT ...]\n"
+    "       hdr_venv_script.py average-deep OUTPUT --depth DEPTH "
+    "[--ref INDEX] INPUT INPUT [INPUT ...]"
 )
 
 
@@ -538,6 +588,107 @@ def cmd_average(output_path, ref_index, input_paths, mode):
     }))
 
 
+def luma8(rgb):
+    """8-bit grey of an RGB uint8 array, exactly as Pillow's ``convert("L")``.
+
+    ``(R·19595 + G·38470 + B·7471 + 0x8000) >> 16`` per pixel, in
+    32-bit integers.
+    """
+    wide = rgb.astype(np.uint32)
+    grey = (
+        wide[..., 0] * LUMA_WEIGHTS[0]
+        + wide[..., 1] * LUMA_WEIGHTS[1]
+        + wide[..., 2] * LUMA_WEIGHTS[2]
+        + 0x8000
+    ) >> 16
+    return grey.astype(np.uint8)
+
+
+def deep_from_sum(total, count):
+    """16-bit values ``round(total × 257 / count)``, half to even.
+
+    Exact integer arithmetic (``total × 257`` stays below 2³² for any
+    pass count the sum's dtype allows), worked in blocks of
+    ``DEEP_ROW_BLOCK`` rows so the temporaries stay small. A pixel all
+    passes agree on (``total == count × v``) becomes exactly
+    ``v × 257``.
+    """
+    deep = np.empty(total.shape, dtype=np.uint16)
+    for start in range(0, total.shape[0], DEEP_ROW_BLOCK):
+        block = total[start:start + DEEP_ROW_BLOCK].astype(np.uint64)
+        block *= WIDEN_FACTOR
+        quotient, remainder = np.divmod(block, count)
+        twice = remainder * 2
+        quotient += (twice > count) | ((twice == count) & (quotient % 2 == 1))
+        deep[start:start + DEEP_ROW_BLOCK] = np.minimum(quotient, ALPHA_OPAQUE)
+    return deep
+
+
+def cmd_average_deep(output_path, ref_index, input_paths, depth):
+    """Align every pass onto the reference and write the 16-bit mean.
+
+    Issue #336. The SAME ``align_to_reference`` registration as
+    ``cmd_average``; each aligned pass is added to ONE running integer
+    sum and dropped, so memory holds the reference, one moving pass,
+    its aligned copy and the sum — never the N-pass stack.
+    """
+    if depth not in DEEP_DEPTHS:
+        raise ValueError(f"unknown depth {depth!r}; expected one of {DEEP_DEPTHS}")
+    if not 0 <= ref_index < len(input_paths):
+        raise ValueError(f"--ref index {ref_index} out of range")
+    count = len(input_paths)
+    reference = load_rgb(input_paths[ref_index])
+    shape = reference.shape
+    height, width = shape[:2]
+    grey = depth == "16-gray"
+    sum_dtype = np.uint16 if count * 255 <= 65535 else np.uint32
+    total = np.zeros(shape[:2] if grey else shape, dtype=sum_dtype)
+
+    alignment_reports = []
+    for index, path in enumerate(input_paths):
+        if index == ref_index:
+            aligned = reference
+            alignment_reports.append(_average_report(index, None, None, True))
+        else:
+            moving = load_rgb(path)
+            if moving.shape != shape:
+                raise ValueError(
+                    "passes differ in size; merge needs a common frame"
+                )
+            warp, converged = align_to_reference(reference, moving)
+            aligned = apply_warp(moving, warp, width, height)
+            del moving
+            alignment_reports.append(
+                _average_report(index, "venv-ecc", warp, converged)
+            )
+        total += luma8(aligned) if grey else aligned
+        del aligned
+
+    resolution = _resolution_of(input_paths[ref_index])
+    del reference
+    deep = deep_from_sum(total, count)
+    del total
+    if depth == "64-rgba":
+        deep = np.concatenate(
+            [deep, np.full((height, width, 1), ALPHA_OPAQUE, dtype=np.uint16)],
+            axis=2,
+        )
+    _ensure_parent(output_path)
+    # metadata=None keeps tifffile's own JSON out of ImageDescription.
+    tifffile.imwrite(
+        str(output_path),
+        deep,
+        description=AVERAGED_DEEP_DESCRIPTION.format(count=count),
+        metadata=None,
+        **resolution,
+    )
+    print(json.dumps({
+        "depth": depth,
+        "pass_count": count,
+        "alignments": alignment_reports,
+    }))
+
+
 def _resolution_of(input_path):
     """``imwrite`` keywords carrying INPUT's resolution (issue #283).
 
@@ -632,6 +783,37 @@ def main(argv):
                 log(USAGE)
                 return 2
             cmd_average(output_path, ref_index, inputs, mode)
+            return 0
+        if command == "average-deep":
+            rest = argv[2:]
+            if not rest:
+                log(USAGE)
+                return 2
+            output_path = rest[0]
+            ref_index = 0
+            depth = None
+            inputs = []
+            index = 1
+            while index < len(rest):
+                if rest[index] == "--ref":
+                    if index + 1 >= len(rest):
+                        log("--ref needs an index value")
+                        return 2
+                    ref_index = int(rest[index + 1])
+                    index += 2
+                elif rest[index] == "--depth":
+                    if index + 1 >= len(rest):
+                        log("--depth needs a 16-gray|48-rgb|64-rgba value")
+                        return 2
+                    depth = rest[index + 1]
+                    index += 2
+                else:
+                    inputs.append(rest[index])
+                    index += 1
+            if depth is None or len(inputs) < 2:
+                log(USAGE)
+                return 2
+            cmd_average_deep(output_path, ref_index, inputs, depth)
             return 0
         log(f"unknown command {command!r}")
         log(USAGE)
