@@ -86,7 +86,7 @@ import os
 
 from PIL import Image
 
-from .depth import narrow_to_8bit
+from .depth import narrow_to_8bit, recorded_dpi
 
 #: Hard cap on detected frames (one 36-exposure roll, worst case).
 MAX_FRAMES = 36
@@ -240,6 +240,12 @@ def extract_frame(image_path, box, output_path):
     project's "originals are sacred" rule). Parent directories of
     ``output_path`` are created as needed.
 
+    Issue #334: the crop records the dpi the scan file records
+    (:func:`studio.depth.recorded_dpi`, the reader #283 uses), so the
+    crop's adjusted file and its 16/48/64-bit outputs carry it on. A
+    scan that records no resolution gives a crop that records none —
+    no dpi is invented. Only the tags change, never the pixels.
+
     Never raises. Returns ``{"success": bool, "error": None|str,
     "path": str|None}``.
     """
@@ -257,7 +263,9 @@ def extract_frame(image_path, box, output_path):
             parent = os.path.dirname(os.path.abspath(output_path))
             if parent:
                 os.makedirs(parent, exist_ok=True)
-            crop.save(output_path, format="TIFF")
+            dpi = recorded_dpi(image_path)
+            extra = {"dpi": dpi} if dpi else {}
+            crop.save(output_path, format="TIFF", **extra)
         return {"success": True, "error": None, "path": str(output_path)}
     except Exception as e:
         return {"success": False, "error": str(e), "path": None}

@@ -21,6 +21,13 @@ Layers (scanner never involved; GUI classes use the display canary):
    every preset and output, ``"L"`` output and ``"L"`` input, and
    inputs (pixels in memory and a TIFF on disk) untouched.
 
+   ``RowStripTests`` (headless, issue #351) -- the conversion runs in
+   strips of rows (``_rows``): strip output is byte-identical to
+   whole-image output on an image taller than two strips with a ragged
+   last strip, for every preset, custom weights and both outputs; the
+   float planes are only ever built one strip at a time; an image one
+   strip tall runs in one piece; the input is untouched.
+
 2. ``RenderIntegrationTests`` (headless) -- ``studio.render.render``
    runs the op between LUT runs and matches sequential ``apply_pil``;
    a 16/48-bit render refuses the op BY NAME and ``render_file`` falls
@@ -49,6 +56,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -575,6 +583,114 @@ class ToGreyOpTests(unittest.TestCase):
             with Image.open(path) as image:
                 to_grey.apply_pil(image, {**to_grey.preset(name), "output": "l"})
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+
+class RowStripTests(unittest.TestCase):
+    """Issue #351: the conversion runs in strips of rows, byte-identical.
+
+    The mix kept selective colour's hue planes plus its own brightness,
+    weight and lighten/darken bands alive at full size at once (2.1 GB
+    at 24 MP with the red filter). It works pixel by pixel, so strips of
+    ``_rows.STRIP_ROWS`` (512) rows give the same bytes, as for
+    selective colour (#297). The fixture is taller than two strips with
+    a ragged last strip (1101 = 2 x 512 + 77 rows), mixing random
+    colours, a hue wheel and neutral greys.
+    """
+
+    HEIGHT = 2 * 512 + 77
+
+    #: Every preset (the neutral mix among them), custom weights, and
+    #: each with both outputs.
+    CASES = tuple(
+        {**weights, "output": output}
+        for weights in (
+            *(to_grey.preset(name) for name in to_grey.PRESETS),
+            random_weights(351),
+        )
+        for output in to_grey.OUTPUTS
+    )
+
+    def scene(self, height=HEIGHT, width=40):
+        image = random_rgb((width, height), seed=351)
+        wheel = hue_wheel(width)
+        for top in range(0, height, 97):
+            image.paste(wheel, (0, top))
+        ramp = grey_ramp().resize((width, 1))
+        for top in range(50, height, 131):
+            image.paste(ramp, (0, top))
+        return image
+
+    def whole_and_strips(self, image, params):
+        from studio.ops import _rows
+
+        self.assertEqual(_rows.STRIP_ROWS, 512)
+        before = image.tobytes()
+        with mock.patch.object(_rows, "STRIP_ROWS", 10**6):
+            whole = to_grey.apply_pil(image, params)
+        strips = to_grey.apply_pil(image, params)
+        self.assertEqual(image.tobytes(), before)  # the input is untouched
+        return whole, strips
+
+    def test_strips_give_the_whole_image_bytes(self):
+        scene = self.scene()
+        for params in self.CASES:
+            with self.subTest(params=params):
+                whole, strips = self.whole_and_strips(scene, params)
+                mode = "L" if params["output"] == "l" else "RGB"
+                self.assertEqual((whole.mode, whole.size), (mode, scene.size))
+                self.assertEqual((strips.mode, strips.size), (mode, scene.size))
+                self.assertEqual(strips.tobytes(), whole.tobytes())
+
+    def test_non_rgb_input_in_strips_gives_the_whole_image_bytes(self):
+        scene = self.scene().convert("RGBA")
+        whole, strips = self.whole_and_strips(scene, to_grey.preset("red_filter"))
+        self.assertEqual(strips.mode, "RGB")
+        self.assertEqual(strips.tobytes(), whole.tobytes())
+
+    def test_l_input_is_still_an_equal_copy(self):
+        scene = self.scene().convert("L")
+        for params in ({}, {**to_grey.preset("red_filter"), "output": "rgb"}):
+            with self.subTest(params=params):
+                with mock.patch.object(to_grey, "_grey", wraps=to_grey._grey) as spy:
+                    out = to_grey.apply_pil(scene, params)
+                self.assertEqual(spy.call_count, 0)
+                self.assertIsNot(out, scene)
+                self.assertEqual(out.mode, "L")
+                self.assertEqual(out.tobytes(), scene.tobytes())
+
+    def test_the_float_planes_are_built_one_strip_at_a_time(self):
+        scene = self.scene()
+        with mock.patch.object(sc, "HuePlanes", wraps=sc.HuePlanes) as spy:
+            to_grey.apply_pil(scene, to_grey.preset("red_filter"))
+        heights = [c.args[0].size[1] for c in spy.call_args_list]
+        self.assertEqual(heights, [512, 512, 77])
+        # The neutral mix builds no hue planes, but its float bands are
+        # per strip too.
+        for params in (to_grey.preset("neutral"), to_grey.preset("red_filter")):
+            with self.subTest(params=params):
+                with mock.patch.object(to_grey, "_grey", wraps=to_grey._grey) as spy:
+                    to_grey.apply_pil(scene, params)
+                heights = [c.args[0].size[1] for c in spy.call_args_list]
+                self.assertEqual(heights, [512, 512, 77])
+
+    def test_an_image_one_strip_tall_runs_in_one_piece(self):
+        image = self.scene(height=512, width=30)
+        with mock.patch.object(sc, "HuePlanes", wraps=sc.HuePlanes) as planes:
+            with mock.patch.object(to_grey, "_grey", wraps=to_grey._grey) as grey:
+                to_grey.apply_pil(image, to_grey.preset("red_filter"))
+        self.assertEqual([c.args[0].size[1] for c in planes.call_args_list], [512])
+        self.assertEqual([c.args[0].size[1] for c in grey.call_args_list], [512])
+
+    def test_one_row_either_side_of_a_strip_gives_the_whole_image_bytes(self):
+        for height in (511, 513):
+            image = self.scene(height=height, width=30)
+            for params in (
+                to_grey.preset("red_filter"),
+                {**to_grey.preset("neutral"), "output": "l"},
+            ):
+                with self.subTest(height=height, params=params):
+                    whole, strips = self.whole_and_strips(image, params)
+                    self.assertEqual(strips.tobytes(), whole.tobytes())
 
 
 class RenderIntegrationTests(unittest.TestCase):
