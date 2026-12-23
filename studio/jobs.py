@@ -388,11 +388,13 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
                 pass_paths = (target_path,)
                 pass_settings = ((brightness, contrast),)
 
+            # Honest stop (issue #313): Stop is checked once, before the
+            # first pass (above). Once an exposure has started, every
+            # pass is scanned and merged; the stop lands before the
+            # NEXT exposure, exactly as for single-pass and
+            # multi-sampled exposures.
             scanned = []
             for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
-                if stopped_now():
-                    result["stopped"] = True
-                    return result
                 status(f"Scanning exposure {index} of {total}…")
                 acquire.scan_frame(
                     pass_path,
@@ -485,10 +487,12 @@ def run_exposure(exposure, out_dir, base_name, options, stop_check=None, on_stat
     brightness/contrast, multi-pass / multi-sampling, adjustments) and
     is never mutated; ``options`` carries ``"depth"``, ``"resolution"``,
     ``"source"``, ``"film_type"`` and the optional narration counters
-    ``"index"`` / ``"total"``. ``stop_check`` is honest: the scan in
-    progress finishes, the stop lands between passes and before the
-    first one — a file being written is never cut. ``on_status`` gets
-    the plain narration strings.
+    ``"index"`` / ``"total"``. ``stop_check`` is honest: it is checked
+    once, before the first pass; once the exposure has started, all its
+    passes are scanned and merged (multi-pass and multi-sampling alike,
+    issue #313) — an exposure is never left half-done and a file being
+    written is never cut. ``on_status`` gets the plain narration
+    strings.
 
     Takes :data:`SCANNER_LOCK` for the single exposure — one-shot
     callers get mutual exclusion for free. A caller that already runs

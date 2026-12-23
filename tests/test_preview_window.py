@@ -1463,17 +1463,37 @@ class ScanSessionTests(_DisplayTestCase):
         self.assertFalse(window._stop_button.get_sensitive())
         self.assertTrue(window._scan_exposures_button.get_sensitive())
 
-    def test_stop_flag_between_passes_skips_the_merge(self):
+    def test_stop_during_pass_one_finishes_the_exposure_then_stops(self):
+        """Issue #313: a multi-pass exposure in progress finishes.
+
+        Stop pressed during its first pass: the second pass still scans
+        and the passes merge, then the session stops before the next
+        exposure.
+        """
         window = self.make_window()
         self.install_scan_stub(window=window, stop_after_call=1)
         self.install_merge_stub()
-        self.add_exposure(window, (0, 0, 100, 100))
-        window._canvas.exposures[0]["multipass"] = -40
+        self.add_exposure(window, (0, 0, 100, 100), multipass=-40)
+        self.add_exposure(window, (0, 150, 100, 250))
 
         self.run_session(window)
 
-        self.assertEqual(len(self.scan_calls), 1)
-        self.assertEqual(self.merge_calls, [])
+        out = self.tmp
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assertEqual(
+            self.merge_calls,
+            [
+                (
+                    [
+                        str(out / "roll_exposure01_p1.tiff"),
+                        str(out / "roll_exposure01_p2.tiff"),
+                    ],
+                    str(out / "roll_exposure01.tiff"),
+                )
+            ],
+        )
+        self.assertTrue((out / "roll_exposure01.tiff").is_file())
+        self.assertEqual(list(out.glob("roll_exposure02*")), [])
         self.assertIn("stopped early", window._status_label.get_text())
 
     def test_scan_with_no_selection_is_an_honest_noop(self):
