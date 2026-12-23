@@ -2240,6 +2240,48 @@ class StubAdapter:
         )
 
 
+class FixedNameAdapter:
+    """A converter stub that names its output like minilab (issue #287).
+
+    minilab always writes ``minilab.tif`` and Negative Vibes always
+    ``negative_vibes.<ext>``, and the real adapters report only the
+    files that are NEW in their output folder (``_common.new_files``).
+    This stub does the same, so a shared folder reproduces the bug: the
+    second scan overwrites the first one's positive and reports no
+    output. It writes the scan's own pixels, so each positive can be
+    traced back to its scan. No installed tool is touched.
+    """
+
+    def __init__(self, name="minilab", filename="minilab.tif"):
+        self.name = name
+        self.filename = filename
+        self.description = "stub converter with a fixed output name"
+        self.tool_path = f"/stub/bin/{name}"
+        self.calls = []
+
+    def is_available(self):
+        return True
+
+    def convert(self, input_path, output_dir, options=None):
+        from studio.adapters._common import new_files, snapshot_files
+
+        self.calls.append((str(input_path), str(output_dir)))
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        before = snapshot_files(out)
+        shutil.copyfile(input_path, out / self.filename)
+        outputs = [str(path) for path in new_files(out, before)]
+        return ConversionResult(
+            adapter_name=self.name,
+            tool_version="0",
+            command=f"{self.name} (stubbed)",
+            exit_code=0,
+            duration_seconds=0.01,
+            outputs=outputs,
+            warnings=[] if outputs else ["exited successfully but produced no output files"],
+        )
+
+
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class BatchSessionTests(_DisplayTestCase):
     """Named batches (issue #105): folder, numbering, aux suffixes."""
@@ -2456,6 +2498,86 @@ class BatchSessionTests(_DisplayTestCase):
         )
         self.assertEqual(counters, {})
 
+    def test_a_second_session_never_overwrites_the_first(self):
+        """Issue #193: no batch name, the next strip scanned into the
+        same folder and name takes the next free numbers, and every
+        file of the first session stays byte-identical."""
+        self.install_scan_stub()
+        window = self.make_window(batch_name="")
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+        self.run_session(window)
+        out = self.tmp
+        first = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in out.glob("roll_exposure*")
+        }
+        self.assertIn("roll_exposure02.tiff", first)
+
+        self.run_session(window)  # the next strip, same output path
+
+        third = str(out / "roll_exposure03.tiff")
+        fourth = str(out / "roll_exposure04.tiff")
+        self.assertEqual(
+            [call["path"] for call in self.scan_calls[2:]], [third, fourth]
+        )
+        self.assertEqual(self.routed[1], [third, fourth])
+        for name, digest in first.items():
+            self.assertEqual(
+                hashlib.md5((out / name).read_bytes()).hexdigest(), digest, name
+            )
+
+    def test_batch_numbering_starts_after_files_already_in_the_folder(self):
+        """Issue #193: a batch folder that Scan Jobs filled (or one left
+        from before the settings were reset) continues after its highest
+        index instead of starting again at 001."""
+        self.install_scan_stub()
+        folder = self.tmp / "Gig"
+        folder.mkdir()
+        for index in (1, 2, 3):
+            write_frame_tiff(folder / f"Gig_{index:03d}.tiff")
+        before = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in folder.iterdir()
+        }
+        window = self.make_window(batch_name="Gig")
+        self.add_exposure(window, (0, 0, 100, 100))
+
+        self.run_session(window)
+
+        fourth = str(folder / "Gig_004.tiff")
+        self.assertEqual(self.scan_calls[0]["path"], fourth)
+        self.assertEqual(self.routed, [[fourth]])
+        for name, digest in before.items():
+            self.assertEqual(
+                hashlib.md5((folder / name).read_bytes()).hexdigest(),
+                digest,
+                name,
+            )
+        counters = json.loads((self.tmp / "settings.json").read_text())[
+            "batch_counters"
+        ]
+        self.assertEqual(counters, {"Gig": 4})
+
+    @unittest.skipIf(os.geteuid() == 0, "root lists any folder")
+    def test_unlistable_batch_folder_gives_a_status(self):
+        """Issue #193: the counter seed runs in the worker, so a batch
+        folder that cannot be listed ends the session with a status
+        instead of a click that does nothing and says nothing."""
+        self.install_scan_stub()
+        folder = self.tmp / "Gig"
+        folder.mkdir()
+        os.chmod(folder, 0o300)  # writable, not listable
+        self.addCleanup(os.chmod, folder, 0o700)
+        window = self.make_window(batch_name="Gig")
+        self.add_exposure(window, (0, 0, 100, 100))
+        window.set_status("")
+
+        self.run_session(window)
+
+        self.assertIn("session error", window._status_label.get_text())
+        self.assertEqual(self.scan_calls, [])
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class ScanAndArchiveTests(_DisplayTestCase):
@@ -2607,9 +2729,11 @@ class ScanAndArchiveTests(_DisplayTestCase):
 
         folder = self.tmp / "Gig-2026"
         scan = folder / "Gig-2026_001.tiff"
-        positive = folder / "converted" / "Gig-2026_001_positive.tiff"
+        positive = folder / "converted" / "stubconv" / "Gig-2026_001_positive.tiff"
         self.assertTrue(scan.is_file())
-        self.assertTrue(positive.is_file(), "conversion lands in converted/")
+        self.assertTrue(
+            positive.is_file(), "conversion lands in converted/<engine>/ (issue #287)"
+        )
 
         manifest = self.read_manifest(folder, "Gig-2026_001")
         self.assertEqual(
@@ -2622,6 +2746,71 @@ class ScanAndArchiveTests(_DisplayTestCase):
         status = window._status_label.get_text()
         self.assertIn("converted with stubconv", status)
         self.assertIn("archived 1 scan(s)", status)
+
+    def test_each_scan_keeps_its_own_fixed_name_positive(self):
+        """Issue #287: two scans, one engine that always writes minilab.tif.
+
+        Each scan converts into its own numbered folder, as Convert does
+        since #212 (converted/minilab/, converted/minilab-2/), so both
+        positives survive and each archive holds its own scan's positive.
+        """
+        self.engine = FixedNameAdapter()
+        window = self.make_window(batch_name="Gig 2026")
+        self.install_scan_stub()
+        window._engine_dropdown.set_selected(1)
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.add_exposure(window, (0, 150, 100, 250))
+
+        self.run_archive(window)
+
+        folder = self.tmp / "Gig-2026"
+        converted = folder / "converted"
+        self.assertEqual(
+            sorted(p.name for p in converted.iterdir()), ["minilab", "minilab-2"]
+        )
+        status = window._status_label.get_text()
+        self.assertNotIn("failed", status)
+        self.assertIn("archived 2 scan(s)", status)
+        for index, (base, run) in enumerate(
+            (("Gig-2026_001", "minilab"), ("Gig-2026_002", "minilab-2"))
+        ):
+            scan = folder / f"{base}.tiff"
+            positive = converted / run / "minilab.tif"
+            # Each positive is its own scan's conversion, and the scans
+            # themselves are untouched.
+            self.assertEqual(positive.read_bytes(), scan.read_bytes())
+            self.assertEqual(
+                hashlib.md5(scan.read_bytes()).hexdigest(), self.scan_calls[index]["md5"]
+            )
+            manifest = self.read_manifest(folder, base)
+            self.assertEqual(manifest["selected_positive"]["path"], str(positive))
+            self.assertEqual(
+                manifest["selected_positive"]["sha256"],
+                hashlib.sha256(scan.read_bytes()).hexdigest(),
+            )
+            archived = folder / "archive" / base / "minilab.tif"
+            self.assertEqual(archived.read_bytes(), scan.read_bytes())
+
+    def test_a_second_session_never_reuses_a_converter_folder(self):
+        """Issue #287: a later Scan & Archive into the same batch folder."""
+        self.engine = FixedNameAdapter(name="negative_vibes", filename="negative_vibes.tif")
+        window = self.make_window(batch_name="Gig 2026")
+        self.install_scan_stub()
+        window._engine_dropdown.set_selected(1)
+        self.add_exposure(window, (0, 0, 100, 100))
+        self.run_archive(window)
+        self.run_archive(window)
+
+        converted = self.tmp / "Gig-2026" / "converted"
+        self.assertEqual(
+            sorted(p.name for p in converted.iterdir()),
+            ["negative_vibes", "negative_vibes-2"],
+        )
+        first, second = (converted / run / "negative_vibes.tif"
+                         for run in ("negative_vibes", "negative_vibes-2"))
+        self.assertTrue(first.is_file())
+        self.assertTrue(second.is_file())
+        self.assertNotIn("failed", window._status_label.get_text())
 
     def test_convert_failure_keeps_the_scans_and_reports(self):
         self.install_scan_stub()
@@ -2753,6 +2942,37 @@ class ScanPageBatchTests(_DisplayTestCase):
             "batch_counters"
         ]
         self.assertEqual(counters, {"Band-2026": 2})
+
+    def test_single_scan_batch_continues_after_files_already_in_the_folder(self):
+        """Issue #193: Start Scan with a batch name whose folder Scan
+        Jobs already filled continues after the highest index on disk
+        instead of overwriting ``<batch>_001``."""
+        self.install_scan_stub()
+        folder = self.tmp / "roll"
+        folder.mkdir()
+        for index in (1, 2):
+            write_frame_tiff(folder / f"roll_{index:03d}.tiff")
+        before = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in folder.iterdir()
+        }
+        page, root = self.make_page()
+        page._output_path = str(self.tmp / "scan.tiff")
+        page._batch_row.set_text("roll")
+
+        page._scan_button.emit("clicked")
+        ok = wait_until(lambda: bool(root.scan_completes))
+        self.assertTrue(ok, "the stubbed scan never completed")
+
+        third = folder / "roll_003.tiff"
+        self.assertEqual(self.scan_calls[0]["output_path"], str(third))
+        self.assertEqual(root.scan_completes, [str(third)])
+        for name, digest in before.items():
+            self.assertEqual(
+                hashlib.md5((folder / name).read_bytes()).hexdigest(),
+                digest,
+                name,
+            )
 
     def test_single_scan_depth_keeps_the_batch_capture8_name(self):
         self.install_scan_stub()
@@ -2997,6 +3217,57 @@ class SplitScanSessionTests(_DisplayTestCase):
         self.assertTrue(ok, "the stubbed split session never completed")
 
     # -- the tests --------------------------------------------------------
+
+    @unittest.skipIf(os.geteuid() == 0, "root lists any folder")
+    def test_unlistable_batch_folder_gives_a_status(self):
+        """Issue #193: in split mode too, a batch folder that cannot be
+        listed ends the session with a status, never a silent click."""
+        self.install_scan_stub()
+        folder = self.tmp / "Gig"
+        folder.mkdir()
+        os.chmod(folder, 0o300)  # writable, not listable
+        self.addCleanup(os.chmod, folder, 0o700)
+        window = self.make_window(batch_name="Gig")
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        window.set_status("")
+
+        self.run_session(window)
+
+        self.assertIn("session error", window._status_label.get_text())
+        self.assertEqual(self.scan_calls, [])
+
+    def test_a_second_split_session_never_overwrites_the_first(self):
+        """Issue #193: a second split session into the same folder and
+        name keeps the first session's capture and crops untouched; its
+        own capture and crops take the next free numbers."""
+        self.install_scan_stub()
+        window = self.make_window()
+        window._split_check.set_active(True)
+        self.set_exposures(window, *self.THREE_BOXES[:2])
+        self.run_session(window)
+        out = self.tmp
+        first = {
+            path.name: hashlib.md5(path.read_bytes()).hexdigest()
+            for path in out.glob("roll_exposure*")
+        }
+        self.assertIn("roll_exposure01_splitsource.tiff", first)
+        self.assertIn("roll_exposure02.tiff", first)
+
+        self.run_session(window)  # the next strip, same output path
+
+        self.assertEqual(
+            self.scan_calls[1]["path"],
+            str(out / "roll_exposure03_splitsource.tiff"),
+        )
+        self.assertEqual(
+            self.routed[1],
+            [str(out / "roll_exposure03.tiff"), str(out / "roll_exposure04.tiff")],
+        )
+        for name, digest in first.items():
+            self.assertEqual(
+                hashlib.md5((out / name).read_bytes()).hexdigest(), digest, name
+            )
 
     def test_three_exposures_make_one_scan_over_the_union_box(self):
         self.install_scan_stub()
@@ -3818,18 +4089,47 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         self.run_session(window)
         self.assertEqual(list(self.tmp.glob("*.densilume.json")), [])
 
-    def test_stale_sidecar_rewritten_without_ops(self):
-        recipe_module.save_sidecar(
+    def test_stale_sidecar_left_alone_and_scan_takes_next_name(self):
+        """Issue #193: a leftover sidecar owns its name, so the session
+        never writes over it; the scan takes the next free number."""
+        stale = recipe_module.save_sidecar(
             recipe_module.exposure_to_recipe({"levels": (10, 1.4, 240)}),
             self.tmp / "roll_exposure01.tiff",
         )
+        before = stale.read_bytes()
         self.install_scan_stub()
         window = self.make_window()
         self.add_exposure(window, (0, 0, 100, 100))
         self.run_session(window)
-        got = recipe_module.load_sidecar(self.tmp / "roll_exposure01.tiff")
+        self.assertEqual(stale.read_bytes(), before)
+        self.assertEqual(
+            self.scan_calls[0]["path"], str(self.tmp / "roll_exposure02.tiff")
+        )
+        self.assertEqual(list(self.tmp.glob("roll_exposure02*.json")), [])
+
+    def test_stale_sidecar_rewritten_without_ops(self):
+        """Issue #74's guard, called directly: a capture written over an
+        old name never keeps a sidecar describing the previous capture,
+        even with no adjustments to record."""
+        from studio import jobs as jobs_module
+
+        capture = write_frame_tiff(self.tmp / "roll_exposure01.tiff")
+        recipe_module.save_sidecar(
+            recipe_module.exposure_to_recipe({"levels": (10, 1.4, 240)}),
+            capture,
+        )
+        sidecar, error = jobs_module.write_adjusted_outputs(
+            default_exposure(),
+            str(capture),
+            None,
+            str(self.tmp / "roll_exposure01_adjusted.tiff"),
+            [],
+        )
+        self.assertIsNone(error)
+        got = recipe_module.load_sidecar(capture)
         self.assertEqual(got["status"], "loaded")
         self.assertEqual(got["recipe"].ops, [])
+        self.assertFalse((self.tmp / "roll_exposure01_adjusted.tiff").exists())
 
     def test_deep_output_sidecar_beside_capture8(self):
         self.install_scan_stub()

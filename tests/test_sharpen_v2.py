@@ -475,13 +475,13 @@ class PreviewWindowTests(unittest.TestCase):
     def test_save_settings_keeps_the_sidecars_detail_and_names_it(self):
         new = recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}])
         existing = recipes.Recipe(ops=[self.detail_op])
-        merged = self.pw._with_kept_ops(new, existing)
+        merged = self.pw._with_kept_ops(new, existing, set())
         self.assertEqual(
             merged.ops,
             [{"op": "sharpen", "v": 1, "amount": 2.0, "radius": 1.0, "mode": "luminance"}],
         )
         self.assertEqual(
-            self.pw._kept_labels(new, existing),
+            self.pw._kept_labels(new, existing, set()),
             ["sharpen radius, threshold and brightness-only"],
         )
 

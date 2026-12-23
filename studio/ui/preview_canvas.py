@@ -123,6 +123,26 @@ MARK_BORDER_COLORS = {
 }
 MARK_LINE_PX = 2.0
 
+#: Neutral-point markers (issue #80): numbered pins drawn above
+#: everything else, in WIDGET px so they stay the same size at any
+#: zoom. A press within ``PIN_HIT_PX`` of a pin grabs it (every tool
+#: except "custom"); dragging moves it and ``on_pin_moved`` fires once,
+#: at the end of the drag. The pointer must first travel more than
+#: ``PIN_DRAG_THRESHOLD_PX`` widget px from the press: a smaller wobble
+#: leaves the pin where it was and the press stays a click (Luz, #163
+#: review: a 1 px wobble used to move the marker instead of picking).
+PIN_RADIUS_PX = 7.0
+PIN_HIT_PX = 10.0
+PIN_DRAG_THRESHOLD_PX = 4.0
+
+#: A pick-tool press that travels more than this many widget px is a
+#: drag and picks nothing; within it the press is a click and picks the
+#: spot where it was pressed (the same rule as ``PIN_DRAG_THRESHOLD_PX``).
+PICK_CLICK_SLOP_PX = PIN_DRAG_THRESHOLD_PX
+PIN_BORDER = (1.0, 1.0, 1.0, 1.0)
+PIN_SHADOW = (0.0, 0.0, 0.0, 0.85)
+PIN_DOT_PX = 3.0
+
 #: Fallback canvas size when the widget has no allocation yet (tests,
 #: pre-layout fit) — mirrors the widget's size request.
 FALLBACK_WIDTH = 240
@@ -362,14 +382,33 @@ class PreviewCanvas(Gtk.Widget):
     - pan tool: left-drag pans (no Ctrl or middle button required;
       Ctrl+left-drag pans in the draw and pick tools, and middle-drag
       pans in every tool).
-    - pick tool: left-click fires ``on_pick(x, y)`` with PREVIEW-px
-      coordinates; no box is drawn and no selection changes.
+    - pick tool: left-click fires ``on_pick(x, y)`` ONCE with the
+      PREVIEW-px point where it was pressed; no box is drawn and no
+      selection changes. A press that travels more than
+      ``PICK_CLICK_SLOP_PX`` widget px is a drag and picks nothing.
+      GTK emits drag-end for every press, a click with no movement
+      included, and runs the drag gesture before the click gesture, so
+      drag-end normally comes before ``released``: both deliver the
+      pick through ``_finish_pick``, and the first one wins.
     - custom tool (issue #75): the primary button drives the handler
       installed with ``set_custom_handler`` — ``press(x, y, state)``,
       ``drag(x, y)`` and ``release(x, y)``, all PREVIEW-px — and
       nothing else happens: no exposure editing, no pan. A handler
       missing one of those methods is skipped silently. Middle-drag
       pan and scroll zoom keep working, and ``on_motion`` still fires.
+    - neutral-point pins (issue #80, ``set_pins``): in every tool but
+      "custom" a press on a pin grabs it, a drag moves it and
+      ``on_pin_moved(index, x, y)`` fires ONCE at the end of the drag;
+      a click on a pin without moving is a plain click (in the pick
+      tool it still fires ``on_pick``), and so is a press that never
+      travels more than ``PIN_DRAG_THRESHOLD_PX`` widget px.
+    - box edits (issue #80): a move or resize drag fires
+      ``on_box_edited(index, old_px, new_px)`` ONCE when it ends, with
+      the box it started from and the box it ended with, preview px
+      ``(x0, y0, x1, y1)``, and only when the box changed. A
+      ``move_exposure``/``resize_exposure`` call outside a drag fires
+      it once per call. ``box_drag_start()`` gives the held start box
+      while such a drag runs.
     - in every tool the scroll wheel zooms centered on the cursor
       (clamped ``MIN_ZOOM``..``MAX_ZOOM``).
 
@@ -418,6 +457,9 @@ class PreviewCanvas(Gtk.Widget):
         self._pan_start = None       # pan captured at pan-grab time
         self._custom_handler = None  # issue #75 custom-tool handler, or None
         self._marks = []             # issue #75 tool marks, preview px
+        self._pins = []              # issue #80 neutral-point pins, preview px
+        self._pin_grab = None        # [index, moved] while a pin is held
+        self._box_drag = None        # issue #80: (index, start px) while a box is dragged
 
         #: default multipass offset for NEW exposures (set by the page)
         self.default_multipass = None
@@ -429,6 +471,12 @@ class PreviewCanvas(Gtk.Widget):
         self.on_selection_changed = None
         self.on_pick = None
         self.on_motion = None
+        #: issue #80: called as ``on_pin_moved(index, x, y)`` (preview
+        #: px) once at the end of a pin drag.
+        self.on_pin_moved = None
+        #: issue #80: called as ``on_box_edited(index, old_px, new_px)``
+        #: once per move/resize drag that changed exposure ``index``'s box.
+        self.on_box_edited = None
 
         click = Gtk.GestureClick()
         click.set_button(Gdk.BUTTON_PRIMARY)
@@ -582,6 +630,10 @@ class PreviewCanvas(Gtk.Widget):
             box = rubber_band((bx0, by0), (bx1, by1))
             self._stroke_box(snapshot, box, zoom, pan, BAND_BORDER, 2.0)
 
+        # Neutral-point pins (issue #80) sit on top of everything.
+        for pin in self._pins:
+            self._draw_pin(snapshot, pin, zoom, pan)
+
         snapshot.pop()
 
     @staticmethod
@@ -613,6 +665,41 @@ class PreviewCanvas(Gtk.Widget):
         rgba = Gdk.RGBA(*MARK_BORDER_COLORS[mark["kind"]])
         snapshot.append_border(outline, [MARK_LINE_PX] * 4, [rgba] * 4)
 
+    def _draw_pin(self, snapshot, pin, zoom, pan):
+        """One numbered neutral-point pin (issue #80, never cairo).
+
+        A dark ring under a white ring (visible on any colour), a white
+        centre dot on the exact picked pixel, and the pin's label just
+        up and to the right of the ring.
+        """
+        cx, cy = preview_to_widget((pin["x"], pin["y"]), zoom, pan)
+        for radius, width, color in (
+            (PIN_RADIUS_PX + 1.0, 3.0, PIN_SHADOW),
+            (PIN_RADIUS_PX, 1.5, PIN_BORDER),
+        ):
+            rect = Graphene.Rect().init(cx - radius, cy - radius, radius * 2.0, radius * 2.0)
+            outline = Gsk.RoundedRect()
+            outline.init_from_rect(rect, radius)
+            rgba = Gdk.RGBA(*color)
+            snapshot.append_border(outline, [width] * 4, [rgba] * 4)
+        dot = Graphene.Rect().init(
+            cx - PIN_DOT_PX / 2.0, cy - PIN_DOT_PX / 2.0, PIN_DOT_PX, PIN_DOT_PX
+        )
+        snapshot.append_color(Gdk.RGBA(*PIN_BORDER), dot)
+        label = pin.get("label")
+        if label:
+            layout = self.create_pango_layout(str(label))
+            for offset, color in ((1.0, PIN_SHADOW), (0.0, PIN_BORDER)):
+                snapshot.save()
+                snapshot.translate(
+                    Graphene.Point().init(
+                        cx + PIN_RADIUS_PX + 1.0 + offset,
+                        cy - PIN_RADIUS_PX * 2.0 + offset,
+                    )
+                )
+                snapshot.append_layout(layout, Gdk.RGBA(*color))
+                snapshot.restore()
+
     # --- preview image ---------------------------------------------------
 
     def set_preview(self, texture, px_size, dpi):
@@ -634,6 +721,9 @@ class PreviewCanvas(Gtk.Widget):
         self._selected = None
         self._band = None
         self._grab = None
+        self._pins = []          # issue #80: pins belong to the old image
+        self._pin_grab = None
+        self._box_drag = None
         self._fire_exposures_changed()
         self._fire_selection_changed()
         self.queue_draw()
@@ -690,6 +780,7 @@ class PreviewCanvas(Gtk.Widget):
         self._selected = None
         self._band = None
         self._grab = None
+        self._box_drag = None
         self._fire_exposures_changed()
         self._fire_selection_changed()
         self.queue_draw()
@@ -740,6 +831,73 @@ class PreviewCanvas(Gtk.Widget):
         self._marks = []
         self.queue_draw()
 
+    # --- neutral-point pins (issue #80) ----------------------------------
+
+    def set_pins(self, pins):
+        """Show neutral-point pins, replacing any previous ones (issue #80).
+
+        Each pin is ``{"x", "y"}`` in PREVIEW px with an optional
+        ``"label"`` (drawn beside it, e.g. ``"1"``). Pins are a layer of
+        their own: tool marks (``set_marks``) never replace them. A pin
+        being dragged is not replaced mid-drag. Raises ValueError on a
+        malformed pin; use ``clear_pins()`` to remove them.
+        """
+        checked = []
+        for pin in pins:
+            if not isinstance(pin, dict) or "x" not in pin or "y" not in pin:
+                raise ValueError(f"each pin must be a dict with x and y, got {pin!r}")
+            checked.append({
+                "x": float(pin["x"]),
+                "y": float(pin["y"]),
+                "label": str(pin.get("label") or ""),
+            })
+        self._pins = checked
+        self._pin_grab = None
+        self.queue_draw()
+
+    def get_pins(self):
+        return [dict(pin) for pin in self._pins]
+
+    def clear_pins(self):
+        """Remove every neutral-point pin (issue #80)."""
+        self._pins = []
+        self._pin_grab = None
+        self.queue_draw()
+
+    def hit_test_pin(self, px, py):
+        """Index of the topmost pin within ``PIN_HIT_PX`` widget px, or None."""
+        radius = PIN_HIT_PX / max(self._zoom, 1e-6)
+        for index in range(len(self._pins) - 1, -1, -1):
+            pin = self._pins[index]
+            if (pin["x"] - px) ** 2 + (pin["y"] - py) ** 2 <= radius * radius:
+                return index
+        return None
+
+    def _finish_pin(self, x, y):
+        """End a pin grab at widget point ``(x, y)``: exactly once per press.
+
+        A moved pin fires ``on_pin_moved(index, px, py)``; an unmoved
+        one is a plain click, which in the pick tool still fires
+        ``on_pick`` (a click ON a marker picks that spot).
+        """
+        grab = self._pin_grab
+        self._pin_grab = None
+        self._grab = None
+        self._press = None
+        if grab is None:
+            return
+        index, moved = grab
+        px, py = self._to_preview(x, y)
+        if moved:
+            if 0 <= index < len(self._pins):
+                # The clamped spot the pin is drawn at.
+                px, py = self._pins[index]["x"], self._pins[index]["y"]
+            if self.on_pin_moved is not None:
+                self.on_pin_moved(index, px, py)
+        elif self._tool == "pick" and self.on_pick is not None:
+            self.on_pick(px, py)
+        self.queue_draw()
+
     # --- exposure lifecycle ---------------------------------------------
 
     def make_exposure(self, px_box, multipass=None):
@@ -751,9 +909,12 @@ class PreviewCanvas(Gtk.Widget):
         ``multipass``, and the issue #55 software-adjustment keys
         ``levels`` (black, mid gamma, white), ``profile`` (film stock
         id or None), ``sharpen`` (amount), ``grain`` (strength),
-        ``heal`` (bool), ``heal_sensitivity`` (0..100) and
+        ``heal`` (bool), ``heal_sensitivity`` (0..100),
         ``wb_gains`` ((r, g, b) floats or None — seeded from
-        ``default_wb_gains`` for new exposures).
+        ``default_wb_gains`` for new exposures) and ``extra_ops``
+        (issue #158: the recipe ops those keys cannot hold, such as a
+        curve or per-channel levels — see
+        ``studio.recipe.exposure_extra_ops``; empty for a new exposure).
         """
         px = self._clamp_box(px_box)
         mm = px_to_mm_v2(px, self._dpi[0], self._dpi[1])
@@ -771,6 +932,7 @@ class PreviewCanvas(Gtk.Widget):
             "heal": False,
             "heal_sensitivity": 50,
             "wb_gains": self.default_wb_gains,
+            "extra_ops": [],
         }
 
     def set_exposures(self, exposures):
@@ -778,6 +940,7 @@ class PreviewCanvas(Gtk.Widget):
         self.exposures = list(exposures)
         self._selected = None
         self._band = None
+        self._box_drag = None
         self._fire_exposures_changed()
         self._fire_selection_changed()
         self.queue_draw()
@@ -853,6 +1016,7 @@ class PreviewCanvas(Gtk.Widget):
         if 0 <= index < len(self.exposures):
             del self.exposures[index]
             self._selected = None
+            self._box_drag = None
             self._fire_exposures_changed()
             self._fire_selection_changed()
             self.queue_draw()
@@ -879,14 +1043,49 @@ class PreviewCanvas(Gtk.Widget):
         return None
 
     def _commit_box(self, index, px):
-        """Store a new px box for one exposure and refresh its mm."""
+        """Store a new px box for one exposure and refresh its mm.
+
+        Outside a drag this is a one-shot edit and fires
+        ``on_box_edited`` (issue #80); during a move or resize drag the
+        start box is held and ``_finish_box_drag`` fires it once, at
+        the end, never on a motion step.
+        """
         exposure = self.exposures[index]
+        old_px = exposure["px"]
         exposure["px"] = self._clamp_box(px)
         exposure["mm"] = px_to_mm_v2(
             exposure["px"], self._dpi[0], self._dpi[1]
         )
         self._fire_exposures_changed()
+        if self._box_drag is None:
+            self._fire_box_edited(index, old_px, exposure["px"])
         self.queue_draw()
+
+    # --- box edits (issue #80) --------------------------------------------
+
+    def box_drag_start(self):
+        """``(index, px)`` of the box a running move/resize drag started from, or None."""
+        if self._box_drag is None:
+            return None
+        index, px = self._box_drag
+        return (index, tuple(px))
+
+    def _finish_box_drag(self):
+        """End a move/resize drag: ``on_box_edited`` exactly once per drag.
+
+        Both end signals route here (``_on_released`` for a drag short
+        enough to still count as a click, ``_on_drag_end`` otherwise);
+        whichever runs first clears the held box, so the other is a
+        no-op. The held box is cleared BEFORE the hook runs, so the
+        page already sees the drag as over.
+        """
+        held = self._box_drag
+        self._box_drag = None
+        if held is None:
+            return
+        index, old_px = held
+        if 0 <= index < len(self.exposures):
+            self._fire_box_edited(index, old_px, self.exposures[index]["px"])
 
     def _clamp_box(self, box):
         bx0, by0, bx1, by1 = _unpack_box(box)
@@ -1038,10 +1237,21 @@ class PreviewCanvas(Gtk.Widget):
                 state = gesture.get_current_event_state() or 0
             self._call_custom("press", *self._to_preview(x, y), state)
             return
+        if n_press == 1 and self._pins:
+            # Issue #80: a press on a neutral-point pin grabs it in every
+            # tool but "custom" (pins win over boxes, pan and picks).
+            index = self.hit_test_pin(*self._to_preview(x, y))
+            if index is not None:
+                self._grab = "pin"
+                self._press = (x, y)
+                self._pin_grab = [index, False]
+                return
         if self._tool == "pick":
-            # Pick tool: a click fires on_pick at release; no boxes.
+            # Pick tool: a click fires on_pick when the button comes up
+            # (``_finish_pick``); no boxes.
             if n_press == 1:
                 self._grab = "pick"
+                self._press = (x, y)
             return
         if n_press >= 2:
             # Double-click zooms to the clicked exposure (draw tool).
@@ -1074,32 +1284,39 @@ class PreviewCanvas(Gtk.Widget):
             if corner is not None:
                 self._grab = corner
                 self._grab_box = self.exposures[selected]["px"]
+                self._box_drag = (selected, self._grab_box)
                 return
         index = hit_test_exposures(self.exposures, px, py)
         if index is not None:
             self.set_selected(index)
             self._grab = "move"
             self._grab_box = self.exposures[index]["px"]
+            self._box_drag = (index, self._grab_box)
         else:
             self.set_selected(None)
             self._grab = "band"
             self._band = ((px, py), (px, py))
 
     def _on_released(self, gesture, n_press, x, y):
-        # A pure click never fires drag-end: close out the grab here.
+        # Close out whatever grab drag-end has not already closed. GTK
+        # emits drag-end for every press, a click included, and usually
+        # BEFORE this signal, so each grab must survive either order.
+        if self._grab == "pin":
+            # Issue #80: a click on a pin (a drag ends in drag-end).
+            press = self._press if self._press is not None else (x, y)
+            self._finish_pin(*press)
+            return
         if self._grab == "custom":
             # Custom tool (issue #75): release at the release point. A
             # drag never reaches here because drag-end releases first.
             self._fire_custom_release(*self._to_preview(x, y))
         elif self._grab == "pick":
-            # A click (no drag) in pick mode fires the hook with the
-            # PREVIEW-px point; a drag never reaches here because
-            # drag-end clears the grab first.
-            if self.on_pick is not None:
-                self.on_pick(*self._to_preview(x, y))
+            # A pick-tool click, if drag-end has not delivered it yet.
+            self._finish_pick(x, y)
         elif self._grab == "band":
             self._band = None
             self.queue_draw()
+        self._finish_box_drag()
         self._grab = None
 
     def _on_drag_update(self, gesture, dx, dy):
@@ -1123,9 +1340,35 @@ class PreviewCanvas(Gtk.Widget):
             self.resize_exposure(self._selected, self._grab, (px, py))
         elif self._grab == "custom":
             self._call_custom("drag", px, py)
+        elif self._grab == "pin" and self._pin_grab is not None:
+            # Issue #80: past the drag threshold the pin follows the
+            # pointer (clamped to the image); the page hears about it
+            # once, at drag-end. A smaller wobble leaves it in place,
+            # so the press is still a click.
+            index, moved = self._pin_grab
+            beyond = dx * dx + dy * dy > PIN_DRAG_THRESHOLD_PX * PIN_DRAG_THRESHOLD_PX
+            if (moved or beyond) and 0 <= index < len(self._pins):
+                if self._preview_px_size:
+                    width, height = self._preview_px_size
+                    px = min(max(px, 0.0), float(width))
+                    py = min(max(py, 0.0), float(height))
+                self._pins[index]["x"] = px
+                self._pins[index]["y"] = py
+                self._pin_grab[1] = True
         self.queue_draw()
 
     def _on_drag_end(self, gesture, dx, dy):
+        if self._grab == "pin" and self._press is not None:
+            if self._pin_grab is not None and not self._pin_grab[1]:
+                # Never past the threshold: a click where it was pressed.
+                self._finish_pin(*self._press)
+            else:
+                self._finish_pin(self._press[0] + dx, self._press[1] + dy)
+            return
+        if self._grab == "pick" and self._press is not None:
+            # A pick-tool press ends here first in the running app (see
+            # ``_finish_pick``): a click picks, a drag picks nothing.
+            self._finish_pick(self._press[0] + dx, self._press[1] + dy)
         if self._grab == "custom" and self._press is not None:
             # Custom tool (issue #75): a drag ends here, so deliver the
             # handler's release at the end point; ``_fire_custom_release``
@@ -1140,6 +1383,7 @@ class PreviewCanvas(Gtk.Widget):
             widget_dy = abs(by - ay) * self._zoom
             if widget_dx >= BAND_MIN_PX and widget_dy >= BAND_MIN_PX:
                 self.add_exposure_px(rubber_band((ax, ay), (bx, by)))
+        self._finish_box_drag()
         self._band = None
         self._grab = None
         self._press = None
@@ -1198,6 +1442,31 @@ class PreviewCanvas(Gtk.Widget):
         self._grab = None
         self._call_custom("release", x, y)
 
+    def _finish_pick(self, x, y):
+        """End a pick-tool press at widget point ``(x, y)``: exactly once.
+
+        GTK emits drag-end for EVERY primary press, a click with no
+        movement included, and runs a widget's controllers newest first,
+        so the drag gesture (added after the click gesture) normally
+        delivers drag-end before the click gesture's ``released``. Both
+        route here; whichever runs first clears the grab, so the other
+        is a no-op. (Before this, drag-end cleared the grab silently and
+        ``released`` found nothing, so in the running app no pick-tool
+        click ever reached ``on_pick``.) A press that travelled more
+        than ``PICK_CLICK_SLOP_PX`` widget px is a drag and picks
+        nothing; a click picks the spot where it was pressed.
+        """
+        if self._grab != "pick":
+            return
+        press = self._press if self._press is not None else (x, y)
+        self._grab = None
+        self._press = None
+        dx, dy = x - press[0], y - press[1]
+        if dx * dx + dy * dy > PICK_CLICK_SLOP_PX * PICK_CLICK_SLOP_PX:
+            return
+        if self.on_pick is not None:
+            self.on_pick(*self._to_preview(*press))
+
     # --- change notifications --------------------------------------------
 
     def _fire_exposures_changed(self):
@@ -1209,3 +1478,10 @@ class PreviewCanvas(Gtk.Widget):
         callback = self.on_selection_changed
         if callback is not None:
             callback()
+
+    def _fire_box_edited(self, index, old_px, new_px):
+        """``on_box_edited(index, old_px, new_px)`` when the box changed (issue #80)."""
+        callback = self.on_box_edited
+        if callback is None or tuple(old_px) == tuple(new_px):
+            return
+        callback(index, tuple(old_px), tuple(new_px))

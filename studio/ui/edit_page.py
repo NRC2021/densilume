@@ -49,6 +49,7 @@ from ..depth import narrow_to_8bit  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
+from .pipette_controller import PipetteController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
 
@@ -246,6 +247,15 @@ class EditPage(Gtk.Box):
         )
 
         self._build_ui()
+        # Issue #80: the panel's pipettes (neutral points, black/white
+        # points) pick on this canvas; preview px == base px here.
+        self._pipettes = PipetteController(
+            self._canvas,
+            self._panel,
+            get_image=self.get_current_base,
+            get_box=self._pipette_box,
+            set_status=self._set_status,
+        )
         self._load_extensions()
 
     # --- UI construction -------------------------------------------------
@@ -423,6 +433,7 @@ class EditPage(Gtk.Box):
                 "recipe": target.recipe,
                 "history": RecipeHistory(target.recipe),
                 "base": None,
+                "render_base": None,
                 "dpi": _DEFAULT_DPI,
             }
             self._order.append(key)
@@ -730,10 +741,17 @@ class EditPage(Gtk.Box):
         return False
 
     def _flush_pending_edit(self):
-        """Push any debounced edit now, before the state is left behind."""
-        if self._edit_timer is not None:
-            GLib.source_remove(self._edit_timer)
-            self._edit_timer = None
+        """Push any debounced edit now, before the state is left behind.
+
+        With no edit pending nothing is pushed and the file's recipe is
+        left exactly as it was opened or committed, so opening,
+        switching files, painting a stroke or saving never records a
+        history step on its own (issue #202).
+        """
+        if self._edit_timer is None:
+            return
+        GLib.source_remove(self._edit_timer)
+        self._edit_timer = None
         doc = self._current_doc()
         if doc is None:
             return
@@ -764,7 +782,10 @@ class EditPage(Gtk.Box):
             self._canvas.clear_overlay()
             self._update_full_view()
             return
-        self._live.request(doc["base"], self._get_panel_recipe())
+        # A grey file renders as "L", exactly as its saved file does
+        # (studio.render); the RGB base is for display only (PR #153 probe).
+        render_base = doc.get("render_base") or doc["base"]
+        self._live.request(render_base, self._get_panel_recipe())
         self._update_full_view()
 
     def _on_live_result(self, image):
@@ -888,24 +909,35 @@ class EditPage(Gtk.Box):
                 with Image.open(image_path) as handle:
                     dpi = _dpi_pair(handle.info)
                     # A single-band "L" file renders as one grey channel
-                    # (studio.render); the live preview works on RGB.
+                    # (studio.render), so the live render gets that grey
+                    # image too; the canvas and histograms show RGB.
                     # A 16-bit grey file is scaled to 8-bit first, never
                     # clipped to white (#196), and is single-band too.
                     eight_bit = narrow_to_8bit(handle)
                     single_band = eight_bit.mode == "L"
                     base = eight_bit.convert("RGB")
+                    render_base = eight_bit.convert("L") if single_band else base
             except Exception as exc:
                 GLib.idle_add(
                     self._on_load_done, generation, path, None, None, str(exc)
                 )
                 return
             GLib.idle_add(
-                self._on_load_done, generation, path, base, dpi, None, single_band
+                self._on_load_done,
+                generation,
+                path,
+                base,
+                dpi,
+                None,
+                single_band,
+                render_base,
             )
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_load_done(self, generation, path, base, dpi, error, single_band=False):
+    def _on_load_done(
+        self, generation, path, base, dpi, error, single_band=False, render_base=None
+    ):
         if generation != self._load_generation:
             return False
         doc = self._docs.get(path)
@@ -920,6 +952,7 @@ class EditPage(Gtk.Box):
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
+        doc["render_base"] = render_base if render_base is not None else base
         doc["dpi"] = dpi
         doc["single_band"] = bool(single_band)
         self._show_base(doc)
@@ -939,6 +972,15 @@ class EditPage(Gtk.Box):
         # the per-channel controls (issue #78 review).
         self._panel.set_source_image(base)
         self._panel.set_single_band(doc.get("single_band", False))
+        # set_preview cleared the pins; the loaded base can carry them.
+        self._pipettes.refresh_markers()
+
+    def _pipette_box(self):
+        """Where the current base sits on the canvas: all of it (issue #80)."""
+        base = self.get_current_base()
+        if base is None:
+            return None
+        return (0, 0, base.size[0], base.size[1])
 
     def _active_view_mode(self):
         if self._view_buttons["before"].get_active():

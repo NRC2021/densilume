@@ -35,6 +35,50 @@ class Tool:
         self._loading = False
         #: Widgets the panel adds to its PreferencesGroup, in order.
         self.rows = []
+        #: Called with no arguments when a VIEW-only setting the page
+        #: must redraw for changes (the Levels card's clipping overlay,
+        #: issue #77; Selective colour's affected-area mask, issue #83).
+        #: Set by the AdjustmentPanel; never a recipe change.
+        self.on_view_changed = None
+        #: Issue #80: ``on_pick_request(kind)`` asks the page to arm a
+        #: canvas pipette (``kind`` in ``studio.pipettes.KINDS``) or,
+        #: with None, to disarm it. Set by the AdjustmentPanel.
+        self.on_pick_request = None
+        #: kind -> the tool's pipette ToggleButton (issue #80).
+        self._pipettes = {}
+        self._showing_armed = False
+
+    # --- pipettes (issue #80; shared by White balance and Levels) -----------
+
+    def _make_pipette(self, kind, label, tooltip, accessible):
+        """A pipette ToggleButton: active while the canvas waits for a click.
+
+        Toggling it on asks the page to arm ``kind``; toggling it off
+        disarms. The page reflects the armed state back through
+        :meth:`show_armed`, so only one pipette in the panel is ever on.
+        """
+        button = Gtk.ToggleButton(label=label)
+        button.set_valign(Gtk.Align.CENTER)
+        button.set_tooltip_text(tooltip)
+        set_accessible_label(button, accessible)
+        button.connect("toggled", self._on_pipette_toggled, kind)
+        self._pipettes[kind] = button
+        return button
+
+    def _on_pipette_toggled(self, button, kind):
+        if self._showing_armed:
+            return
+        if callable(self.on_pick_request):
+            self.on_pick_request(kind if button.get_active() else None)
+
+    def show_armed(self, kind):
+        """Show ``kind``'s pipette as on and every other one as off; never emits."""
+        self._showing_armed = True
+        try:
+            for name, button in self._pipettes.items():
+                button.set_active(name == kind)
+        finally:
+            self._showing_armed = False
 
     def set_params(self, params):
         """Show ``params`` (normalised op params without "op"/"v"), or the
@@ -56,3 +100,29 @@ class Tool:
         """Call from widget handlers; silent while set_params is loading."""
         if not self._loading:
             self._on_changed()
+
+    def _emit_view_changed(self):
+        """Tell the page to redraw the live result: a view-only change.
+
+        Never touches the recipe, so ``on_changed`` is not called.
+        Silent while ``set_params`` is loading.
+        """
+        if not self._loading and callable(self.on_view_changed):
+            self.on_view_changed()
+
+    def _lock_rows(self, single_band, tooltip):
+        """Grey out every row on a one-channel grey file; never emits.
+
+        For a tool whose op cannot change a grey (``L``) image, so its
+        controls cannot do anything there. Each row's values are kept;
+        while locked its tooltip is ``tooltip`` (why), and unlocking
+        restores the tooltip it had before. Shared by the colour tools
+        (PR #153 review): behaviour two or more tools need lives here,
+        never copied between them.
+        """
+        single_band = bool(single_band)
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_sensitive(not single_band)
+            row.set_tooltip_text(tooltip if single_band else row._densilume_tooltip)

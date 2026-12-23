@@ -28,6 +28,26 @@ from ..icc import (
 from .plain_text import plain_row
 
 
+# --- the ICC profile wording (issues #4, #205, #284) ---------------------
+
+#: The Color Profile group's description: a profile is embedded only when
+#: that leaves the positive unchanged (issue #205).
+PROFILE_GROUP_DESCRIPTION = (
+    "The ICC profile to embed in the archived positive. Only an 8-bit TIFF "
+    "can take one without changing; a JPEG, a 16-bit file or a profile that "
+    "does not match the picture is archived without it, and the export says so."
+)
+PROFILE_ROW_TOOLTIP = (
+    "ICC profile to embed in the exported positive, when it can be added "
+    "without changing the file"
+)
+#: The completion status line when the profile was left out; ``reason``
+#: is the plain-language reason from ``studio.icc`` (issue #284).
+PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
+EXPORT_COMPLETE_TOAST = "Export complete"
+EXPORT_COMPLETE_NO_PROFILE_TOAST = "Export complete — no ICC profile embedded"
+
+
 def _set_accessible_label(widget, label):
     """Best-effort screen-reader label for a widget (issue #8).
 
@@ -69,6 +89,8 @@ class ExportPage(Gtk.Box):
         self._exporting = False
         self._custom_path = None
         self._profile_note = None
+        #: The label of the profile the last export tried to embed.
+        self._profile_label = None
 
         self._build_ui()
         self._apply_settings()
@@ -130,7 +152,7 @@ class ExportPage(Gtk.Box):
         # --- Color profile (issue #4) ---
         profile_frame = Adw.PreferencesGroup(
             title="Color Profile",
-            description="The ICC profile embedded into the archived positive.",
+            description=PROFILE_GROUP_DESCRIPTION,
         )
         self.append(profile_frame)
 
@@ -150,7 +172,7 @@ class ExportPage(Gtk.Box):
                 else CUSTOM_LABEL
             )
         self._profile_row.set_model(labels)
-        self._profile_row.set_tooltip_text("ICC profile embedded into the exported positive")
+        self._profile_row.set_tooltip_text(PROFILE_ROW_TOOLTIP)
         saved_profile = (
             self._settings.get("export_profile", "srgb") if self._settings else "srgb"
         )
@@ -468,6 +490,7 @@ class ExportPage(Gtk.Box):
             None if profile["available"] and profile["bytes"]
             else f"ICC profile not assigned: {profile['error']}"
         )
+        self._profile_label = profile["label"]
         options = {"jpeg_quality": jpeg_quality, "icc_profile": icc_entry}
 
         def do_export():
@@ -514,7 +537,9 @@ class ExportPage(Gtk.Box):
         """Handle export completion.
 
         A raw-archive result (issue #112) reports the archive folder
-        and its manifest: there is no rendered positive to report.
+        and its manifest: there is no rendered positive to report. It
+        also names the capture it archived, which for a scan's
+        ``_adjusted`` or deep file is not the file shown (issue #195).
         """
         self._exporting = False
         self._progress_bar.set_visible(False)
@@ -527,16 +552,27 @@ class ExportPage(Gtk.Box):
                 done = result.get("archive_dir", "")
             else:
                 done = result.get("positive_path", "")
-            status = (
-                f"Export complete: {done}\n"
-                f"Manifest: {manifest}"
-            )
+            status = f"Export complete: {done}\n"
+            # The capture a raw archive holds can differ from the file
+            # shown here (issue #195): name the one actually archived.
+            capture = result.get("capture_path") if raw_archive else None
+            if capture:
+                status += f"Archived capture: {os.path.basename(capture)}\n"
+            status += f"Manifest: {manifest}"
+            skipped = None if raw_archive else result.get("icc_skip_reason")
             if self._profile_note:
                 status += f"\n{self._profile_note}"
             elif result.get("errors"):
                 status += f"\n{'; '.join(result['errors'])}"
+            if skipped:
+                status += "\n" + PROFILE_SKIPPED_TEXT.format(
+                    label=self._profile_label or "The profile", reason=skipped
+                )
             self._status_label.set_text(status)
-            _notify(self, "Export complete")
+            _notify(
+                self,
+                EXPORT_COMPLETE_NO_PROFILE_TOAST if skipped else EXPORT_COMPLETE_TOAST,
+            )
         else:
             errors = result.get("errors", ["unknown error"])
             self._status_label.set_text(
