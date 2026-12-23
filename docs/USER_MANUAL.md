@@ -296,6 +296,12 @@ capture takes the same number (`densilume_scan_002_capture8.tiff`), so
 a deep file and its capture always come from the same scan. The
 completion status names the file actually written, and that file is
 the one handed to Convert. Nothing already on disk is overwritten.
+On a drive that ignores letter case (a USB stick or memory card
+formatted exFAT or FAT, for example), a file whose name differs
+only in case is the same file, so it counts as taken: scanning
+`roll.tiff` beside an earlier `Roll.tiff` saves `roll_002.tiff`. On a
+drive that keeps case apart, `roll.tiff` and `Roll.tiff` stay two
+different files, as before.
 With a batch name, scans are numbered inside the batch folder instead
 (see [Named batches](#named-batches)).
 
@@ -1103,7 +1109,10 @@ scan never overwrites an earlier one: scanning the next strip into
 the same folder and name carries on from the first free number
 (`<stem>_exposure03.tiff`, … after `01` and `02`), and a named batch
 carries on after the highest `<name>_NNN` already in its folder,
-the same rule Scan Jobs follows. The
+the same rule Scan Jobs follows. On a drive that ignores letter case,
+names that differ only in case count as the same name: scanning `roll`
+beside `Roll_exposure01.tiff` takes `roll_exposure02.tiff`, and batch
+`gig` beside `Gig_001.tiff` carries on at `gig_002.tiff`. The
 completion status summarizes
 the run (`1 exposure scanned to …` or `N exposures scanned to …`, the
 settings used per exposure, `multi-pass exposures were
