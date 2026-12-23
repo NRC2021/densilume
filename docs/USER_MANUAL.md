@@ -791,7 +791,10 @@ unaffected.
     nearly grey pixels change only a little.
   - `Grey output` picks how the grey picture is stored: `RGB (three
     equal channels)` (the default) or `Greyscale (one channel)`, a
-    smaller single-channel file.
+    smaller single-channel file. A scan's 48- or 64-bit output is
+    still RGB or RGBA, as its `Output Bit Depth` name says, with three
+    equal channels; for a single-channel deep file, choose `16-bit
+    grayscale`.
 
   It runs after `Selective colour`, so a colour you change there feeds
   the grey mix. In the Edit pane a greyscale file is already black and
