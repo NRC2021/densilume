@@ -4,7 +4,13 @@ A tool owns the widgets for ONE recipe op. It never knows about exposures,
 scanners or windows, so the same tools serve the Preview window now and
 the Edit workspace later (#75).
 
+Canvas tools that take over the canvas's left button (the Edit pane's
+Retouch brush and the densitometer's Pick, issue #81) share
+:func:`claim_canvas` / :func:`release_canvas`, so only one of them is
+ever active.
+
 Issue: https://github.com/NRC2021/densilume/issues/73
+Issue: https://github.com/NRC2021/densilume/issues/79
 """
 
 import gi
@@ -16,12 +22,57 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from ... import ops  # noqa: E402
 
 
+#: The canvas attribute naming the canvas tool that owns its left button
+#: (issue #81). A plain attribute, not a module-level weak map: each owner
+#: holds a strong reference back to its canvas, so a weak-keyed map kept
+#: discarded canvases alive (Luz, PR #164 review). On the canvas itself the
+#: entry lives exactly as long as the canvas does.
+_OWNER_ATTR = "_densilume_tool_owner"
+
+
+def claim_canvas(canvas, owner):
+    """Make ``owner`` the one canvas tool in charge of ``canvas`` (issue #81).
+
+    A canvas tool calls this BEFORE it switches the canvas's tool mode.
+    The previous owner, if any, gets ``owner.release_canvas()`` first,
+    so it turns its own toggle off (and may reset the canvas) before the
+    new owner sets its mode; two tool groups never both show as active.
+    """
+    previous = getattr(canvas, _OWNER_ATTR, None)
+    setattr(canvas, _OWNER_ATTR, owner)
+    if previous is not None and previous is not owner:
+        previous.release_canvas()
+
+
+def release_canvas(canvas, owner):
+    """Forget ``owner`` as ``canvas``'s tool, if it still is (issue #81)."""
+    if getattr(canvas, _OWNER_ATTR, None) is owner:
+        setattr(canvas, _OWNER_ATTR, None)
+
+
+def canvas_owner(canvas):
+    """The canvas tool that owns ``canvas``'s left button, or None."""
+    return getattr(canvas, _OWNER_ATTR, None)
+
+
 def set_accessible_label(widget, label):
     """Best-effort screen-reader label for a widget (issue #8)."""
     try:
         widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
     except Exception:
         pass
+
+
+def sync_source_button(button, has_source, tooltip, missing_tooltip):
+    """Enable a button that measures the panel's source image, or explain why not.
+
+    Shared by every control that computes settings from the image (the
+    panel's Auto tone, issue #79): with a source the button is
+    sensitive and shows ``tooltip``; without one it is insensitive and
+    its tooltip says what is missing (``missing_tooltip``).
+    """
+    button.set_sensitive(bool(has_source))
+    button.set_tooltip_text(tooltip if has_source else missing_tooltip)
 
 
 def spin_row(title, subtitle, value, lower, upper, step, page):

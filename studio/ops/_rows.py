@@ -5,7 +5,8 @@ about twenty 32-bit float bands alive at once, which is 2.7 GB at
 24 MP. Both work pixel by pixel, so running them over strips of rows
 gives the same bytes with a fraction of the memory. ``selective_color``
 (about forty planes, issue #297) and its ``Show affected area`` mask
-run the same way.
+run the same way, and so does ``to_grey`` (issue #351), whose strips
+are ``"L"``.
 """
 
 from PIL import Image

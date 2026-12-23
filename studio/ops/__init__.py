@@ -11,6 +11,10 @@ Every edit is an *op*: a module in this package that declares
   touches its input;
 - optionally ``lut(params)``, per-channel float LUTs for later fusion
   (PAR-02);
+- optionally ``MEASUREMENT_ONLY = True`` for an op that only stores
+  data and never renders (the ``densitometer``, issue #81):
+  :func:`apply_ops`, :func:`step_labels` and :mod:`studio.render` skip
+  it, so it is never a processing step (:func:`is_measurement_only`).
 - optionally ``LEAVES_GREY_UNCHANGED = True``, a promise that the op
   returns a single-band ``"L"`` image unchanged at every setting. A
   16/48-bit render of a one-channel file skips such an op instead of
@@ -54,7 +58,8 @@ then derives its invalid cases).
 The ops call those functions through the module attribute at call time, so
 tests can patch ``studio.adjust.X`` as before. The ``retouch`` op
 (issue #96) has no pre-recipe function: it is a native op with a
-custom ``validate`` (see ``studio/ops/retouch.py``).
+custom ``validate`` (see ``studio/ops/retouch.py``). The
+``densitometer`` op (issue #81) is measurement-only.
 
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
@@ -71,6 +76,8 @@ from . import (
     color_balance,
     curves,
     defect_repair,
+    descreen,
+    densitometer,
     film_look,
     grain,
     invert,
@@ -87,13 +94,16 @@ from . import (
 #: The fixed order ops run in. Film looks sit after neutral (white
 #: balance) and before levels (owner decision, 2026-11-30). Retouch
 #: strokes run right after defect repair (decision D1, issue #96), so
-#: they act on raw scan pixels, before inversion and tone. The single
+#: they act on raw scan pixels, before inversion and tone. Descreen
+#: runs before both (issue #99): Smart Heal would take a print's
+#: halftone dots for dust. The single
 #: "color" slot of the first round is split into the colour group
 #: (balance -> selective -> to grey -> saturation) for the tone/colour
 #: milestone, and "densitometer" is measurement-only (PAR-14): its op
 #: never renders. Slots without a module yet stay reserved.
 CANONICAL_ORDER = (
     "geometry",
+    "descreen",
     "defect_repair",
     "retouch",
     "invert",
@@ -117,6 +127,7 @@ CANONICAL_ORDER = (
 REGISTRY = {
     module.ID: module
     for module in (
+        descreen,
         defect_repair,
         retouch,
         invert,
@@ -132,6 +143,7 @@ REGISTRY = {
         grain,
         noise_reduction,
         sharpen,
+        densitometer,
     )
 }
 
@@ -161,6 +173,16 @@ def get(op_id):
     if isinstance(op_id, str) and op_id:
         raise NewerOpError(f"unknown op {op_id!r}")
     raise ValueError(f"unknown op {op_id!r}")
+
+
+def is_measurement_only(op_id):
+    """True when ``op_id``'s op never renders (``MEASUREMENT_ONLY``, issue #81).
+
+    Such an op only stores data in the recipe (the densitometer's pinned
+    points): it is skipped by :func:`apply_ops`, :func:`step_labels` and
+    :mod:`studio.render`. Raises ValueError for an unknown or reserved id.
+    """
+    return bool(getattr(get(op_id), "MEASUREMENT_ONLY", False))
 
 
 def validate_op(op):
@@ -242,8 +264,16 @@ def validate_ops(ops):
 
 
 def step_labels(ops):
-    """The step names ``ops`` would report, in order; raises ValueError."""
-    return [get(op["op"]).LABEL for op in validate_ops(ops)]
+    """The step names ``ops`` would report, in order; raises ValueError.
+
+    Measurement-only ops (issue #81) are not processing steps and are
+    left out.
+    """
+    return [
+        get(op["op"]).LABEL
+        for op in validate_ops(ops)
+        if not is_measurement_only(op["op"])
+    ]
 
 
 def apply_ops(image, ops):
@@ -253,12 +283,16 @@ def apply_ops(image, ops):
     image; the input is never mutated or closed. Everything is
     validated before the first op runs. With no ops the input image
     itself is returned with ``[]``, so callers write no file.
+    Measurement-only ops (issue #81) are validated but skipped: they
+    never run and report no step.
     """
     checked = validate_ops(ops)
     current = image
     steps = []
     for op in checked:
         module = get(op["op"])
+        if is_measurement_only(module.ID):
+            continue
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         current = module.apply_pil(current, params)
         steps.append(module.LABEL)
