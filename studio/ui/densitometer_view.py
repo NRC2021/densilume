@@ -107,17 +107,15 @@ def _notify(widget, title):
 
 
 def _modifier_state(widget):
-    """The keyboard's current modifier mask, or 0 when it cannot be read.
+    """The modifier keys held for the press that fired this pick, or 0.
 
-    The canvas's Pick callback carries only the point, so Shift is read
-    from the seat's keyboard at the click (tests patch this function).
+    The canvas's Pick callback carries only the point, so the canvas
+    records the press's modifier mask as ``pick_state`` and Shift is read
+    from that. Reading the seat's keyboard when the button came up missed
+    a Shift let go just before it (Luz's review). A widget without
+    ``pick_state`` reads 0. Tests patch this function.
     """
-    try:
-        seat = widget.get_display().get_default_seat()
-        keyboard = seat.get_keyboard() if seat is not None else None
-        return keyboard.get_modifier_state() if keyboard is not None else 0
-    except Exception:
-        return 0
+    return getattr(widget, "pick_state", 0) or 0
 
 
 def attach_to_edit_page(page):

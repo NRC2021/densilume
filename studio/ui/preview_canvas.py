@@ -391,7 +391,9 @@ class PreviewCanvas(Gtk.Widget):
       GTK emits drag-end for every press, a click with no movement
       included, and runs the drag gesture before the click gesture, so
       drag-end normally comes before ``released``: both deliver the
-      pick through ``_finish_pick``, and the first one wins.
+      pick through ``_finish_pick``, and the first one wins. While
+      ``on_pick`` runs, ``pick_state`` holds the modifier keys the
+      press carried (issue #81).
     - custom tool (issue #75): the primary button drives the handler
       installed with ``set_custom_handler`` — ``press(x, y, state)``,
       ``drag(x, y)`` and ``release(x, y)``, all PREVIEW-px — and
@@ -474,6 +476,10 @@ class PreviewCanvas(Gtk.Widget):
         self.on_pick = None
         self.on_motion = None
         self.on_leave = None  # issue #81
+        #: issue #81: the modifier keys the latest primary press carried.
+        #: ``on_pick`` fires when the button comes up, by which time a key
+        #: may already be let go, so a pick handler reads this instead.
+        self.pick_state = 0
         #: issue #80: called as ``on_pin_moved(index, x, y)`` (preview
         #: px) once at the end of a pin drag.
         self.on_pin_moved = None
@@ -1197,6 +1203,12 @@ class PreviewCanvas(Gtk.Widget):
 
     def _on_pressed(self, gesture, n_press, x, y):
         self.grab_focus()
+        # Issue #81: the keys held for THIS press, recorded before any
+        # branch, so every pick (a click on a pin included) reads the
+        # press that made it, not the keyboard at the release.
+        self.pick_state = (
+            (gesture.get_current_event_state() or 0) if gesture is not None else 0
+        )
         if self._tool == "custom":
             # Custom tool (issue #75): the press goes to the installed
             # handler in preview px and NOTHING else happens — no

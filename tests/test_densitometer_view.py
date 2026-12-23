@@ -110,6 +110,9 @@ class DensitometerViewTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self._proxy_patcher = patcher
         self.shift = False
+        # The real function, for the tests that drive a click the way GTK
+        # delivers it (``_gtk_click``) instead of using the seam below.
+        self._real_modifier_state = densitometer_view._modifier_state
         modifier = mock.patch.object(
             densitometer_view,
             "_modifier_state",
@@ -238,6 +241,44 @@ class DensitometerViewTests(unittest.TestCase):
             self.shift = False
         self._pump(0.15)
 
+    def _gtk_click(self, x, y, held, keyboard, page=None):
+        """A primary click at preview px ``(x, y)``, in the order GTK delivers it.
+
+        ``held`` is the modifier mask the press event carries, and
+        ``keyboard`` is what the seat's keyboard reports afterwards, when
+        the button comes up. The module's real ``_modifier_state`` runs,
+        not the setUp seam, so this shows which of the two it reads.
+        """
+        from studio.ui.preview_canvas import preview_to_widget
+
+        page = page or self.page
+        canvas = page.canvas
+
+        class _Press:
+            def get_current_event_state(self):
+                return held
+
+        class _Keyboard:
+            def get_modifier_state(self):
+                return keyboard
+
+        class _Seat:
+            def get_keyboard(self):
+                return _Keyboard()
+
+        class _Display:
+            def get_default_seat(self):
+                return _Seat()
+
+        wx, wy = preview_to_widget((x, y), canvas._zoom, canvas._pan)
+        with mock.patch.object(
+            self.view, "_modifier_state", self._real_modifier_state
+        ), mock.patch.object(canvas, "get_display", return_value=_Display()):
+            canvas._on_pressed(_Press(), 1, wx, wy)
+            canvas._on_drag_end(None, 0.0, 0.0)
+            canvas._on_released(None, 1, wx, wy)
+        self._pump(0.15)
+
     def _units(self, units):
         dropdown = self._find(
             self.page._header_slot,
@@ -278,6 +319,31 @@ class DensitometerViewTests(unittest.TestCase):
         self._toggle("Pick").set_active(True)
         self.page.canvas.on_pick(16.0, 12.0)
         self._pump(0.1)
+        self.assertEqual(self._points(), [])
+        self.assertFalse(self.page.undo())
+        self.assertIn("Cursor: R 120 G 90 B 60 → R 120 G 90 B 60", self._labels())
+
+    def test_shift_held_for_the_click_pins_even_when_let_go_before_the_release(self):
+        # Luz's review: Shift is read from the press itself, so a Shift
+        # let go just before the button comes up still pins.
+        self._toggle("Pick").set_active(True)
+        self._gtk_click(
+            16.0, 12.0, held=self.Gdk.ModifierType.SHIFT_MASK, keyboard=0
+        )
+        points = self._points()
+        self.assertEqual(len(points), 1, "the Shift+click did not pin")
+        self.assertAlmostEqual(points[0][0], 0.25, places=6)
+        self.assertAlmostEqual(points[0][1], 0.25, places=6)
+        self.assertTrue(self.page.undo())
+        self.assertFalse(self.page.undo())  # one pin, one undo step
+
+    def test_shift_pressed_only_after_the_click_does_not_pin(self):
+        # The other side of the same rule: a plain press reads, even if
+        # Shift is down on the keyboard by the time the button comes up.
+        self._toggle("Pick").set_active(True)
+        self._gtk_click(
+            16.0, 12.0, held=0, keyboard=self.Gdk.ModifierType.SHIFT_MASK
+        )
         self.assertEqual(self._points(), [])
         self.assertFalse(self.page.undo())
         self.assertIn("Cursor: R 120 G 90 B 60 → R 120 G 90 B 60", self._labels())
