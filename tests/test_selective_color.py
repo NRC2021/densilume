@@ -711,14 +711,14 @@ class RowStripTests(unittest.TestCase):
             ("mask preview", lambda: sc.mask_preview(scene, {}, ("red",))),
         ):
             with self.subTest(call=label):
-                with mock.patch.object(sc, "_Planes", wraps=sc._Planes) as spy:
+                with mock.patch.object(sc, "HuePlanes", wraps=sc.HuePlanes) as spy:
                     call()
                 heights = [c.args[0].size[1] for c in spy.call_args_list]
                 self.assertEqual(heights, [512, 512, 77])
 
     def test_an_image_one_strip_tall_runs_in_one_piece(self):
         image = random_rgb((30, 512), seed=7)
-        with mock.patch.object(sc, "_Planes", wraps=sc._Planes) as spy:
+        with mock.patch.object(sc, "HuePlanes", wraps=sc.HuePlanes) as spy:
             sc.apply_pil(image, EVERYTHING)
         self.assertEqual([c.args[0].size[1] for c in spy.call_args_list], [512])
 
