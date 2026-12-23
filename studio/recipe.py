@@ -266,6 +266,21 @@ def source_from_file(path, kind="unknown"):
     )
 
 
+def _points_box(mm):
+    """An exposure's ``mm`` box as a ``neutral.points_box_mm`` list, or None.
+
+    None when the exposure has no box or one without an area (the
+    points are then saved without a box and load as they did before
+    issue #318).
+    """
+    if mm is None:
+        return None
+    try:
+        return list(oplib.neutral.check_box(mm, "mm"))
+    except ValueError:
+        return None
+
+
 def exposure_to_recipe(exposure, source=None):
     """Translate a preview-window exposure dict into a :class:`Recipe`.
 
@@ -276,7 +291,9 @@ def exposure_to_recipe(exposure, source=None):
     - ``heal`` truthy: ``defect_repair`` at ``heal_sensitivity`` (default 50);
     - ``wb_gains`` truthy: ``neutral`` with those gains (plus the
       ``wb_points`` neutral-point markers as its ``points``, when the
-      exposure has any — issue #80; they never change pixels);
+      exposure has any — issue #80 — and the exposure's ``mm`` box they
+      belong to as ``points_box_mm``, when it has one with an area —
+      issue #318; neither ever changes pixels);
     - ``profile`` truthy: ``film_look`` at strength 1.0;
     - ``levels`` after ``adjust.clamp_levels``, when not ``(0, 1.0, 255)``;
     - ``int(grain) > 0``: ``grain``;
@@ -298,6 +315,11 @@ def exposure_to_recipe(exposure, source=None):
             # Issue #80: the markers' positions travel with the gains;
             # they never change pixels.
             neutral["points"] = copy.deepcopy(list(points))
+            box = _points_box(exposure.get("mm"))
+            if box is not None:
+                # Issue #318: the box the points are fractions of, so a
+                # reload after the box moved puts them back on the film.
+                neutral[oplib.neutral.POINTS_BOX_PARAM] = box
         ops.append(neutral)
     profile = exposure.get("profile")
     if profile:
@@ -550,26 +572,26 @@ def _is_unreadable(target):
     return unreadable_kind(target) is not None
 
 
+#: The one wording for "written by a newer build" (issues #159, #304). Every
+#: message and label about a newer file is built from these two, so the
+#: sentence never exists in two copies.
+NEWER_MARK = "saved by a newer version"
+NEWER_VERSION = NEWER_MARK + " of Densilume"
+
 #: What the app says when a capture's settings cannot be used, by
 #: :func:`load_sidecar` status. ``{then}`` is the follow-on ("starting
 #: from" in the Edit pane, "using" elsewhere); the toast always ends
 #: "… defaults".
 OPEN_NOTES = {
     "corrupt": "Saved settings for {file} could not be read — {then} defaults",
-    "newer": (
-        "Saved settings for {file} were saved by a newer version of "
-        "Densilume — {then} defaults"
-    ),
+    "newer": "Saved settings for {file} were " + NEWER_VERSION + " — {then} defaults",
 }
 
 #: A save that replaced a sidecar this build could not use: the old file
 #: was kept as ``{backup}``, by what was wrong with it (issue #144, #159).
 KEPT_NOTES = {
     "corrupt": "the settings file this version could not read was kept as {backup}",
-    "newer": (
-        "the settings file saved by a newer version of Densilume was kept "
-        "as {backup}"
-    ),
+    "newer": "the settings file " + NEWER_VERSION + " was kept as {backup}",
 }
 
 #: The end of an Apply-preset batch summary: ``{kept}`` files kept, by kind.
@@ -586,6 +608,12 @@ def unreadable_note(status, file, then="starting from"):
     corrupt). ``file`` is the capture's file name.
     """
     return OPEN_NOTES.get(status, OPEN_NOTES["corrupt"]).format(file=file, then=then)
+
+
+def newer_file_note(file):
+    """The line for a settings file ``file`` that cannot be applied because
+    it was saved by a newer version (the Queue pane's ``Settings File…``)."""
+    return f"{file} was {NEWER_VERSION} — nothing was applied"
 
 
 def kept_note(backup):

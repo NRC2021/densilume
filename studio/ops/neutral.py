@@ -26,8 +26,19 @@ saved recipe. ``points`` is deliberately NOT declared in :data:`PARAMS`
 absent ``points`` stays absent from :func:`validate`'s result, so a
 recipe without points normalises — and hashes — exactly as before.
 
+Issue #318 adds a second optional, purely additive param,
+``points_box_mm``: ``[left, top, width, height]``, the box the
+``points`` are fractions of, in mm on the scanner bed (the Preview
+window's exposure box when the settings were saved). It lets Load
+Settings from Capture put each marker back on the spot of film it was
+picked from after the box moved (:func:`studio.pipettes.remap_points`).
+It is only valid next to ``points``, never affects pixels, is not in
+:data:`PARAMS`, and an absent box stays absent, exactly like
+``points``; ``VERSION`` stays 1.
+
 Issue: https://github.com/NRC2021/densilume/issues/71
 Issue: https://github.com/NRC2021/densilume/issues/80
+Issue: https://github.com/NRC2021/densilume/issues/318
 """
 
 from .. import adjust
@@ -42,6 +53,9 @@ PARAMS = (Param("gains", "number3", 0.0, 255.0, (1.0, 1.0, 1.0)),)
 POINTS_PARAM = "points"
 MAX_POINTS = adjust.MAX_NEUTRAL_POINTS
 _POINT_KEYS = ("x", "y", "rgb")
+
+#: The optional, additive box the points belong to (issue #318).
+POINTS_BOX_PARAM = "points_box_mm"
 
 
 def _check_point(point, index):
@@ -76,19 +90,43 @@ def _check_points(value):
     return [_check_point(point, index) for index, point in enumerate(value)]
 
 
+def check_box(value, name):
+    """``(left, top, width, height)`` floats with a positive size; ValueError naming ``name``.
+
+    Every value must be a finite number (not a bool); ``width`` and
+    ``height`` must be above 0. Shared with :func:`studio.pipettes.remap_points`.
+    """
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        raise ValueError(f"{name} must be (left, top, width, height), got {value!r}")
+    inf = float("inf")
+    left, top = (adjust._number(v, name, -inf, inf) for v in value[:2])
+    width, height = (adjust._number(v, name, 0.0, inf) for v in value[2:])
+    if width <= 0.0 or height <= 0.0:
+        raise ValueError(f"{name} must have a positive width and height, got {value!r}")
+    return left, top, width, height
+
+
 def validate(params):
     """Normalised params; raises ValueError.
 
     ``gains`` is checked exactly as in v1. A present ``points`` is
-    validated by :func:`_check_points`; an absent one stays absent, so
-    ``validate({"gains": g})`` still returns exactly ``{"gains": [...]}``.
+    validated by :func:`_check_points`, and a present ``points_box_mm``
+    (only valid with ``points``, issue #318) by :func:`check_box`; an
+    absent one stays absent, so ``validate({"gains": g})`` still returns
+    exactly ``{"gains": [...]}``.
     """
     if not isinstance(params, dict):
         raise ValueError(f"{ID} params must be a dict, got {params!r}")
-    rest = {key: value for key, value in params.items() if key != POINTS_PARAM}
+    optional = (POINTS_PARAM, POINTS_BOX_PARAM)
+    rest = {key: value for key, value in params.items() if key not in optional}
     p = check_params(ID, rest, PARAMS)
     if POINTS_PARAM in params:
         p[POINTS_PARAM] = _check_points(params[POINTS_PARAM])
+    if POINTS_BOX_PARAM in params:
+        name = f"{ID}.{POINTS_BOX_PARAM}"
+        if POINTS_PARAM not in params:
+            raise ValueError(f"{name} needs {ID}.{POINTS_PARAM}: it is the box they belong to")
+        p[POINTS_BOX_PARAM] = list(check_box(params[POINTS_BOX_PARAM], name))
     return p
 
 

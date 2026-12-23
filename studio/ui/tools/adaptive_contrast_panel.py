@@ -27,7 +27,13 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from ... import venv_worker  # noqa: E402
 from ...ops import adaptive_contrast  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 #: Which local-contrast path runs: guessed from the venv probe until a
 #: live render reports the engine that really ran. The wording is the
@@ -165,15 +171,15 @@ class AdaptiveContrastTool(Tool):
             return
         self._loading = True
         try:
-            self.shadow_row.set_value(suggested["shadow_lift"])
-            self.highlight_row.set_value(suggested["highlight_comp"])
+            load_spin(self.shadow_row, suggested["shadow_lift"])
+            load_spin(self.highlight_row, suggested["highlight_comp"])
             # Auto leaves a hand-set mask size alone (River's decision,
             # PR #154): the suggestion is the default 5 % of the long
             # edge, so writing it back would silently discard the
             # photographer's choice. An untouched row is still Auto's
             # to fill.
             if abs(self.radius_row.get_value() - _default_mask_size()) < 0.05:
-                self.radius_row.set_value(suggested["mask_size"])
+                load_spin(self.radius_row, suggested["mask_size"])
             self._auto_clip_pct = suggested["auto_clip_pct"]
             self._refresh_auto_subtitle()
         finally:
@@ -207,7 +213,7 @@ class AdaptiveContrastTool(Tool):
         self.note_label.set_visible(float(row.get_value()) > 0.0)
         self._on_value_edited(row, param)
 
-    def _on_value_edited(self, _row, _pspec):
+    def _on_value_edited(self, row, _pspec):
         """A hand edit of any value: the numbers are the photographer's.
 
         ``auto_clip_pct`` records "these values came from the Auto
@@ -216,7 +222,7 @@ class AdaptiveContrastTool(Tool):
         claiming a clip percentage (River's decision, PR #154). One
         "changed", as always.
         """
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
         if self._auto_clip_pct > 0.0:
             self._auto_clip_pct = 0.0
@@ -229,10 +235,10 @@ class AdaptiveContrastTool(Tool):
         self._loading = True
         try:
             values = params or {}
-            self.shadow_row.set_value(float(values.get("shadow_lift", 0.0)))
-            self.highlight_row.set_value(float(values.get("highlight_comp", 0.0)))
-            self.radius_row.set_value(float(values.get("mask_size", 5.0)))
-            self.local_row.set_value(float(values.get("local_contrast", 0.0)))
+            load_spin(self.shadow_row, float(values.get("shadow_lift", 0.0)))
+            load_spin(self.highlight_row, float(values.get("highlight_comp", 0.0)))
+            load_spin(self.radius_row, float(values.get("mask_size", 5.0)))
+            load_spin(self.local_row, float(values.get("local_contrast", 0.0)))
             self._auto_clip_pct = float(values.get("auto_clip_pct", 0.0))
             self._refresh_auto_subtitle()
             self.note_label.set_visible(float(self.local_row.get_value()) > 0.0)
@@ -240,15 +246,15 @@ class AdaptiveContrastTool(Tool):
             self._loading = False
 
     def _params(self):
-        shadow = float(self.shadow_row.get_value())
-        highlight = float(self.highlight_row.get_value())
-        local = float(self.local_row.get_value())
+        shadow = spin_value(self.shadow_row)
+        highlight = spin_value(self.highlight_row)
+        local = spin_value(self.local_row)
         if shadow == 0.0 and highlight == 0.0 and local == 0.0:
             return None
         params = {
             "shadow_lift": shadow,
             "highlight_comp": highlight,
-            "mask_size": float(self.radius_row.get_value()),
+            "mask_size": spin_value(self.radius_row),
             "local_contrast": local,
         }
         if self._auto_clip_pct > 0.0:

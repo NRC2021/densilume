@@ -28,7 +28,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from ...ops import to_grey  # noqa: E402
-from ._common import Tool, set_accessible_label, spin_row  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_row,
+    spin_value,
+)
 
 #: The on/off switch row, documented verbatim in the user manual.
 TITLE = "Convert to black and white"
@@ -115,7 +122,7 @@ class ToGreyTool(Tool):
         self._loading = True
         try:
             for name, row in self.range_rows.items():
-                row.set_value(self._values[name] * 100.0)
+                load_spin(row, self._values[name] * 100.0)
             self._sync_preset()
             self.output_row.set_selected(to_grey.OUTPUTS.index(self._values["output"]))
             self._sync_sensitivity()
@@ -198,9 +205,9 @@ class ToGreyTool(Tool):
 
     def _make_range_handler(self, name):
         def handler(row, _pspec):
-            if self._loading:
+            if self._loading or not spin_edited(row):
                 return
-            self._values[name] = float(row.get_value()) / 100.0
+            self._values[name] = spin_value(row) / 100.0
             self._sync_preset()
             if self.is_active():
                 self._emit()

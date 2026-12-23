@@ -401,8 +401,8 @@ def export_scan(
             "archived_as": None,
             "file_sha256": None,
             "note": (
-                "The settings sidecar was saved by a newer version of "
-                f"Densilume ({loaded['message']}); it was not archived."
+                f"The settings sidecar was {recipes.NEWER_VERSION} "
+                f"({loaded['message']}); it was not archived."
                 if loaded["status"] == "newer"
                 else f"The settings sidecar could not be read ({loaded['message']}); "
                 "it was not archived."
