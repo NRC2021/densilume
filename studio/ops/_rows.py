@@ -15,13 +15,18 @@ STRIP_ROWS = 512
 def apply_in_row_strips(function, rgb, *args):
     """``function(rgb, *args)`` run strip by strip on an RGB image; a NEW image.
 
-    ``function`` must be per-pixel (no neighbourhood) and return RGB.
+    ``function`` must be per-pixel (no neighbourhood) and return an image
+    of the strip's size, in the same mode for every strip (RGB, or e.g.
+    ``"L"`` for a mask); the result has that mode.
     """
     width, height = rgb.size
     if height <= STRIP_ROWS:
         return function(rgb, *args)
-    out = Image.new("RGB", rgb.size)
+    out = None
     for top in range(0, height, STRIP_ROWS):
         box = (0, top, width, min(top + STRIP_ROWS, height))
-        out.paste(function(rgb.crop(box), *args), box[:2])
+        strip = function(rgb.crop(box), *args)
+        if out is None:
+            out = Image.new(strip.mode, rgb.size)
+        out.paste(strip, box[:2])
     return out
