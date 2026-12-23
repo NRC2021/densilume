@@ -30,7 +30,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from PIL import Image, ImageDraw  # noqa: E402
+from PIL import Image, ImageDraw, TiffImagePlugin  # noqa: E402
+from PIL.TiffImagePlugin import IFDRational  # noqa: E402
 
 from studio import depth, edit_io, raw_archive, venv_worker  # noqa: E402
 from studio import render as render_module  # noqa: E402
@@ -53,6 +54,20 @@ def make_scan(path, dpi=DPI, mode="RGB"):
         image = image.convert(mode)
     extra = {"dpi": dpi} if dpi else {}
     image.save(path, format="TIFF", **extra)
+    return Path(path)
+
+
+def make_bad_resolution_scan(path, numerator, denominator):
+    """A scan whose resolution tags hold ``numerator/denominator`` (e.g. 0/0).
+
+    Densilume never writes one, but TIFFs from other programs can. Pillow
+    reads such a tag as NaN or fails on it, depending on its version.
+    """
+    ifd = TiffImagePlugin.ImageFileDirectory_v2()
+    ifd[282] = IFDRational(numerator, denominator)
+    ifd[283] = IFDRational(numerator, denominator)
+    ifd[296] = 2  # inches
+    Image.new("RGB", (48, 32), (70, 90, 110)).save(path, format="TIFF", tiffinfo=ifd)
     return Path(path)
 
 
@@ -143,6 +158,22 @@ class EightBitCopyTests(_Scratch):
         scan = make_scan(self.tmp / "scan.tiff", dpi=None)
         self.render(scan, self.tmp / "out.tiff")
         self.assertFalse(has_resolution_tags(self.tmp / "out.tiff"))
+
+    def test_a_source_with_a_zero_resolution_still_saves(self):
+        """PR #366 review: a 0/0 or 1/0 resolution counts as none, never an error."""
+        for numerator, denominator in ((0, 0), (1, 0), (0, 1)):
+            with self.subTest(resolution=f"{numerator}/{denominator}"):
+                scan = make_bad_resolution_scan(
+                    self.tmp / f"bad-{numerator}-{denominator}.tiff",
+                    numerator,
+                    denominator,
+                )
+                before = scan.read_bytes()
+                self.assertIsNone(depth.recorded_dpi(scan))
+                result = edit_io.save_edit(str(scan), self.recipe)
+                self.assertTrue(result["ok"], result)
+                self.assertFalse(has_resolution_tags(result["render"]))
+                self.assertEqual(scan.read_bytes(), before)
 
     def test_pixels_and_description_are_as_before(self):
         """Same pixels and recipe hash as a copy of the same scan with no dpi."""
