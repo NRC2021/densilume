@@ -124,14 +124,7 @@ REMAP_EPSILON = 1e-9
 
 def _box(value, name):
     """``(left, top, width, height)`` floats with a positive size."""
-    if not isinstance(value, (list, tuple)) or len(value) != 4:
-        raise ValueError(f"{name} must be (left, top, width, height), got {value!r}")
-    inf = float("inf")
-    left, top = (adjust._number(v, name, -inf, inf) for v in value[:2])
-    width, height = (adjust._number(v, name, 0.0, inf) for v in value[2:])
-    if width <= 0.0 or height <= 0.0:
-        raise ValueError(f"{name} must have a positive width and height, got {value!r}")
-    return left, top, width, height
+    return neutral_op.check_box(value, name)
 
 
 def remap_points(points, old_box, new_box):
@@ -145,7 +138,8 @@ def remap_points(points, old_box, new_box):
     point that lands outside ``new_box`` (beyond 0..1; the edges count
     as inside) is dropped. ``rgb`` stays as it was sampled: nothing is
     re-sampled and the gains are never re-fitted here (River's decision
-    of 2026-12-21).
+    of 2026-12-21). Equal boxes give the points back as they are, with
+    no float round trip (issue #318: a reload into an unmoved box).
 
     Returns a NEW list, possibly empty, in the original order. Raises
     ValueError on a bad point or box.
@@ -154,8 +148,11 @@ def remap_points(points, old_box, new_box):
     new_left, new_top, new_width, new_height = _box(new_box, "new_box")
     if not points:
         return []
+    checked = neutral_op.validate({"points": list(points)})["points"]
+    if (old_left, old_top, old_width, old_height) == (new_left, new_top, new_width, new_height):
+        return checked
     kept = []
-    for point in neutral_op.validate({"points": list(points)})["points"]:
+    for point in checked:
         fx = (old_left + point["x"] * old_width - new_left) / new_width
         fy = (old_top + point["y"] * old_height - new_top) / new_height
         if not (

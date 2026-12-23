@@ -10,7 +10,8 @@ Issue: https://github.com/NRC2021/densilume/issues/73
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk  # noqa: E402
 
 from ... import ops  # noqa: E402
 
@@ -21,6 +22,117 @@ def set_accessible_label(widget, label):
         widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
     except Exception:
         pass
+
+
+def spin_row(title, subtitle, value, lower, upper, step, page):
+    """A whole-number ``Adw.SpinRow`` (Selective colour #83, Colour to grey #84)."""
+    row = Adw.SpinRow(title=title)
+    row.set_subtitle(subtitle)
+    row.set_adjustment(
+        Gtk.Adjustment(
+            value=value, lower=lower, upper=upper,
+            step_increment=step, page_increment=page, page_size=0,
+        )
+    )
+    row.set_digits(0)
+    return row
+
+
+#: The attribute a number field carries while it holds a loaded value.
+_LOADED = "_densilume_loaded"
+
+#: Slack for comparing a value GTK parsed from the box's text.
+_SHOWN_TOLERANCE = 1e-9
+
+
+def _shown(spin, value):
+    """What ``spin`` shows for ``value``: rounded to its digits, within its range."""
+    rounded = float(f"{value:.{int(spin.get_digits())}f}")
+    adjustment = spin.get_adjustment()
+    return min(max(rounded, adjustment.get_lower()), adjustment.get_upper())
+
+
+def _shows_loaded(spin, loaded):
+    """True while ``spin`` holds ``loaded`` or its rounded display (GTK's write-back)."""
+    value = spin.get_value()
+    return (
+        abs(value - loaded) < _SHOWN_TOLERANCE
+        or abs(value - _shown(spin, loaded)) < _SHOWN_TOLERANCE
+    )
+
+
+def load_spin(spin, value, sender=None):
+    """Put a LOADED ``value`` into a number field and remember it exactly.
+
+    A ``Gtk.SpinButton`` or ``Adw.SpinRow`` shows its value rounded to
+    its digits, and when it loses focus (or Enter is pressed) GTK parses
+    that rounded text back into the field, even if the user never
+    touched it. Loading through here keeps the exact value, so
+    :func:`spin_edited` can tell that write-back from a real edit and
+    :func:`spin_value` can hand the exact value back (issue #296).
+    A value outside the field's range is shown clamped and not kept, as
+    the field always did. Call it inside the tool's ``_loading`` guard
+    (it emits ``notify::value`` like ``set_value``).
+
+    ``sender`` is the field whose own ``notify::value`` handler is
+    running, when a handler re-shows stored values. That field is not
+    written back when it already shows ``value`` (only rounding apart,
+    e.g. it holds 1.247 and shows the stored 1.25): writing it from
+    inside its own handler makes GTK announce the change twice (PR #155
+    review). It still remembers ``value``, so GTK's later write-back of
+    the shown text is not taken for an edit. A value the field does
+    not show (a clamp) is still set.
+    """
+    value = float(value)
+    adjustment = spin.get_adjustment()
+    held = adjustment.get_lower() <= value <= adjustment.get_upper()
+    setattr(spin, _LOADED, value if held else None)
+    if (
+        spin is sender
+        and abs(_shown(spin, value) - _shown(spin, spin.get_value()))
+        < _SHOWN_TOLERANCE
+    ):
+        return
+    spin.set_value(value)
+
+
+def spin_edited(spin):
+    """True when the user changed ``spin``; False for GTK's rounding write-back.
+
+    Call it first in a field's ``notify::value`` handler (after the
+    ``_loading`` check) and return when it is False: the loaded value
+    only differs from the display by rounding, so there is nothing to
+    store and no undo step to add. A real edit forgets the loaded value,
+    so the box is then an ordinary number field again. Never corrects
+    the field from inside its own signal handler (issue #296).
+    """
+    loaded = getattr(spin, _LOADED, None)
+    if loaded is not None and _shows_loaded(spin, loaded):
+        return False
+    setattr(spin, _LOADED, None)
+    return True
+
+
+def spin_value(spin, ndigits=None):
+    """The value to store for ``spin``.
+
+    The exact loaded value while the user has not changed the field.
+    After an edit, the field's value rounded to ``ndigits`` places
+    (default: the field's own digits, the number it shows), so a typed
+    ``1.2349`` in a two-digit box stores ``1.23`` and arrow steps lose
+    their float noise. A value stopped at the field's own limit is not
+    rounded: Selective colour's Hue shift limit is 34.377..., not 34.
+    """
+    loaded = getattr(spin, _LOADED, None)
+    if loaded is not None and _shows_loaded(spin, loaded):
+        return loaded
+    value = float(spin.get_value())
+    adjustment = spin.get_adjustment()
+    if value in (adjustment.get_lower(), adjustment.get_upper()):
+        return value
+    if ndigits is None:
+        ndigits = int(spin.get_digits())
+    return round(value, ndigits)
 
 
 class Tool:
@@ -101,6 +213,38 @@ class Tool:
         if not self._loading:
             self._on_changed()
 
+    def _set_rows_locked(self, locked, rows=None):
+        """Make ``rows`` (default: every row) insensitive while ``locked``.
+
+        Shared by the tools that have nothing to edit on a one-channel
+        grey file (Selective colour, issue #83; Colour to grey, issue
+        #84). Runs under the ``_loading`` guard, so it never emits.
+        Sensitivity only: unlike ``_lock_rows`` (issue #82), which also
+        swaps every row's tooltip, the caller sets whatever tooltip
+        explains the lock.
+        """
+        was_loading = self._loading
+        self._loading = True
+        try:
+            for row in self.rows if rows is None else rows:
+                row.set_sensitive(not locked)
+        finally:
+            self._loading = was_loading
+
+    def _set_lock_tooltips(self, locked, tooltip):
+        """Swap every row's tooltip for ``tooltip`` while ``locked``.
+
+        Unlocking restores the tooltip each row had before the first
+        lock. Sensitivity is left to the caller: a tool whose rows lock
+        all together uses :meth:`_lock_rows`; one that keeps some row
+        usable (the negative conversion's switch, PR #155 review) calls
+        this and sets sensitivity itself.
+        """
+        for row in self.rows:
+            if not hasattr(row, "_densilume_tooltip"):
+                row._densilume_tooltip = row.get_tooltip_text()
+            row.set_tooltip_text(tooltip if locked else row._densilume_tooltip)
+
     def _emit_view_changed(self):
         """Tell the page to redraw the live result: a view-only change.
 
@@ -122,7 +266,20 @@ class Tool:
         """
         single_band = bool(single_band)
         for row in self.rows:
-            if not hasattr(row, "_densilume_tooltip"):
-                row._densilume_tooltip = row.get_tooltip_text()
             row.set_sensitive(not single_band)
-            row.set_tooltip_text(tooltip if single_band else row._densilume_tooltip)
+        self._set_lock_tooltips(single_band, tooltip)
+
+    def _show_engine_note(self, engines, notes):
+        """Show on ``self.note_label`` the engine a live render used; never emits.
+
+        For a tool whose op picks an engine at render time (issue #85's
+        engine log). ``engines`` is the render's ``{op_id: engine}``
+        record and ``notes`` maps this op's engine ids to the sentence to
+        show. A render that recorded nothing for the op (the op was off,
+        or ran nothing that varies) leaves the note as it was. Shared by
+        Adaptive contrast and Noise reduction: behaviour two or more
+        tools need lives here, never copied between them.
+        """
+        note = notes.get((engines or {}).get(self.OP_ID))
+        if note:
+            self.note_label.set_label(note)

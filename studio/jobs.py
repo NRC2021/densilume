@@ -36,6 +36,7 @@ import copy
 import errno
 import os
 import re
+import string
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -157,10 +158,21 @@ def apply_exposure_adjustments(image, exposure):
     steps in order. With NO adjustments set the input image is
     returned alongside ``[]`` and the caller writes NO file. Invalid
     settings raise ValueError before any step runs.
+
+    An op that picks its engine at render time (adaptive contrast's
+    local contrast, issue #85) is recorded: a non-empty
+    ``{op_id: engine}`` rides on the new image's
+    ``info[ops.ENGINES_INFO_KEY]``, as in the live preview, so
+    :func:`write_adjusted_outputs` can name it in the file.
     """
     exposure_recipe = recipe.exposure_full_recipe(exposure)
     if exposure.get("extra_ops"):
-        return render.render(image, exposure_recipe)
+        rendered, steps, engines = render.render_recording(image, exposure_recipe)
+        if engines:
+            if rendered is image:  # never tag the caller's own image
+                rendered = image.copy()
+            rendered.info[ops.ENGINES_INFO_KEY] = dict(engines)
+        return rendered, steps
     current = image
     steps = []
     for op in exposure_recipe.ops:
@@ -181,8 +193,12 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
     ``adjusted_path`` is written with an ImageDescription naming the
     recipe hash and the capture's dpi (issue #283: the 16/48/64-bit file
     made from it then carries that dpi too; a capture with none gives a
-    file with none). Returns ``(sidecar_path_or_None, error_or_None)``; a
-    sidecar failure never stops the adjusted file.
+    file with none). When the render recorded engines (see
+    :func:`apply_exposure_adjustments`) the description also names them
+    as ``render.render_file`` does (``; engines adaptive_contrast=…``,
+    issue #85), so a scan that fell back says so in the file. Returns
+    ``(sidecar_path_or_None, error_or_None)``; a sidecar failure never
+    stops the adjusted file.
     """
     existing = recipe.sidecar_path(capture_path)
     if not steps and not existing.is_file():
@@ -203,10 +219,14 @@ def write_adjusted_outputs(exposure, capture_path, adjusted_image, adjusted_path
         dpi = depth.recorded_dpi(capture_path)
         if dpi:
             extra["dpi"] = dpi
+        engines = getattr(adjusted_image, "info", {}).get(ops.ENGINES_INFO_KEY)
         adjusted_image.save(
             adjusted_path,
             format="TIFF",
-            description=recipe.image_description(rec),
+            description=render._with_engines(
+                recipe.image_description(rec),
+                engines if isinstance(engines, dict) else {},
+            ),
             **extra,
         )
     return sidecar, error
@@ -371,11 +391,13 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
                 pass_paths = (target_path,)
                 pass_settings = ((brightness, contrast),)
 
+            # Honest stop (issue #313): Stop is checked once, before the
+            # first pass (above). Once an exposure has started, every
+            # pass is scanned and merged; the stop lands before the
+            # NEXT exposure, exactly as for single-pass and
+            # multi-sampled exposures.
             scanned = []
             for pass_path, (pass_b, pass_c) in zip(pass_paths, pass_settings):
-                if stopped_now():
-                    result["stopped"] = True
-                    return result
                 status(f"Scanning exposure {index} of {total}…")
                 acquire.scan_frame(
                     pass_path,
@@ -480,10 +502,12 @@ def run_exposure(exposure, out_dir, base_name, options, stop_check=None, on_stat
     brightness/contrast, multi-pass / multi-sampling, adjustments) and
     is never mutated; ``options`` carries ``"depth"``, ``"resolution"``,
     ``"source"``, ``"film_type"`` and the optional narration counters
-    ``"index"`` / ``"total"``. ``stop_check`` is honest: the scan in
-    progress finishes, the stop lands between passes and before the
-    first one — a file being written is never cut. ``on_status`` gets
-    the plain narration strings.
+    ``"index"`` / ``"total"``. ``stop_check`` is honest: it is checked
+    once, before the first pass; once the exposure has started, all its
+    passes are scanned and merged (multi-pass and multi-sampling alike,
+    issue #313) — an exposure is never left half-done and a file being
+    written is never cut. ``on_status`` gets the plain narration
+    strings.
 
     Takes :data:`SCANNER_LOCK` for the single exposure — one-shot
     callers get mutual exclusion for free. A caller that already runs
@@ -584,6 +608,69 @@ class JobQueue:
             self._jobs.clear()
 
 
+#: Swaps the case of ASCII letters only, for the folder case check (#285).
+_ASCII_CASE_SWAP = str.maketrans(
+    string.ascii_lowercase + string.ascii_uppercase,
+    string.ascii_uppercase + string.ascii_lowercase,
+)
+
+
+def _folder_ignores_case(directory, names=None):
+    """Whether ``directory`` treats names differing only in case as one (#285).
+
+    exFAT and FAT drives, NTFS mounted without case and casefolded ext4
+    folders do; most Linux folders do not. ``names`` is the folder's
+    listing, read here when not given.
+
+    The check is read-only and never writes into the folder. It takes
+    the first listed name holding an ASCII letter and looks that name up
+    with those letters' case swapped. When the lookup finds a file the
+    listing does not hold, the folder folded the case: it ignores case.
+    Not found, or listed too (both spellings exist, which only a
+    case-sensitive folder allows), and it does not. An empty or missing
+    folder, or one with no lettered names, says no: nothing in it can
+    collide with a new name. Never raises.
+
+    The naming helpers below all ask this one function, so tests stub it
+    (mounting a real case-insensitive folder needs root).
+    """
+    if names is None:
+        try:
+            names = _listing(directory)
+        except OSError:
+            return False
+    for name in names:
+        swapped = name.translate(_ASCII_CASE_SWAP)
+        if swapped == name:
+            continue
+        if swapped in names:
+            return False
+        try:
+            os.lstat(os.path.join(directory, swapped))
+        except OSError:
+            return False
+        return True
+    return False
+
+
+def _name_key(directory, names):
+    """How two names compare in ``directory`` (issue #285).
+
+    Casefolded when the folder ignores letter case
+    (:func:`_folder_ignores_case`), so ``Roll_exposure01.tiff`` takes
+    ``roll_exposure01``'s name there; exact otherwise, so a
+    case-sensitive folder keeps ``roll`` and ``Roll`` apart as before.
+    """
+    if _folder_ignores_case(directory, names):
+        return str.casefold
+    return str
+
+
+def _listing(directory):
+    """``directory``'s entry names, as a list (raises ``OSError``)."""
+    return [entry.name for entry in Path(directory).iterdir()]
+
+
 def _existing_batch_index(out_dir, batch_name):
     """Highest batch index already on disk for ``batch_name`` (issue #103).
 
@@ -595,21 +682,25 @@ def _existing_batch_index(out_dir, batch_name):
     count — the one ``batch_base_name`` writes (the name as given) and
     the sanitised one the preview session writes — and every auxiliary
     product (``_pN``, ``_capture8``, ``_adjusted``, sidecars) counts
-    through its base's index. Returns 0 when nothing matches.
+    through its base's index. Returns 0 when nothing matches. On a
+    folder that ignores letter case, ``Gig_001.tiff`` counts for batch
+    ``gig`` too (issue #285, :func:`_name_key`).
     """
     directory = Path(out_dir)
     if not directory.is_dir():
         return 0
+    names = _listing(directory)
+    key = _name_key(directory, names)
     prefixes = [batch_name]
     cleaned = sanitize_batch_name(batch_name)
     if cleaned and cleaned != batch_name:
         prefixes.append(cleaned)
     pattern = re.compile(
-        r"^(?:%s)_(\d+)" % "|".join(re.escape(name) for name in prefixes)
+        r"^(?:%s)_(\d+)" % "|".join(re.escape(key(name)) for name in prefixes)
     )
     highest = 0
-    for entry in directory.iterdir():
-        match = pattern.match(entry.name)
+    for name in names:
+        match = pattern.match(key(name))
         if match:
             highest = max(highest, int(match.group(1)))
     return highest
@@ -644,16 +735,41 @@ def _base_taken(out_dir, base):
     EVERY product one exposure writes counts — ``<base>.tiff``,
     ``<base>_capture8.tiff``, ``<base>_adjusted.tiff``, ``<base>_pN.tiff``
     and the recipe sidecars — so a base is handed out only when none of
-    them exists (originals are never overwritten).
+    them exists (originals are never overwritten). On a folder that
+    ignores letter case a product whose name differs only in case counts
+    too (issue #285, :func:`_name_key`).
     """
     directory = Path(out_dir) / Path(base).parent
     if not directory.is_dir():
         return False
-    prefix = Path(base).name
-    for entry in directory.iterdir():
-        if entry.name.startswith(prefix + ".") or entry.name.startswith(prefix + "_"):
+    names = _listing(directory)
+    key = _name_key(directory, names)
+    prefix = key(Path(base).name)
+    for name in names:
+        name = key(name)
+        if name.startswith(prefix + ".") or name.startswith(prefix + "_"):
             return True
     return False
+
+
+def _file_exists(path):
+    """Whether ``path`` exists, in any letter case its folder ignores (#285).
+
+    ``Path.exists`` already finds ``Roll.tiff`` for ``roll.tiff`` on a
+    folder that ignores case; this asks :func:`_folder_ignores_case` as
+    well, so every naming helper follows the same rule. A folder that
+    cannot be listed falls back to ``Path.exists`` alone.
+    """
+    path = Path(path)
+    if path.exists():
+        return True
+    try:
+        names = _listing(path.parent)
+    except OSError:
+        return False
+    key = _name_key(path.parent, names)
+    wanted = key(path.name)
+    return any(key(name) == wanted for name in names)
 
 
 def _first_free_exposure_index(out_dir, job_name, start):
@@ -681,7 +797,8 @@ def free_scan_paths(chosen, depth_id, reuse_chosen=False):
     with its ``_capture8`` companion on the same base, so a repeat scan
     never overwrites an earlier one and a pair never mixes two scans.
     A base counts as taken when any of its products exists
-    (:func:`_base_taken`, the issue #103 rule).
+    (:func:`_base_taken`, the issue #103 rule). On a folder that ignores
+    letter case, ``Roll.tiff`` takes ``roll.tiff``'s name (issue #285).
     """
     chosen = Path(chosen)
     folder = chosen.parent
@@ -693,7 +810,7 @@ def free_scan_paths(chosen, depth_id, reuse_chosen=False):
         return str(scan), str(final)
 
     scan, final = paths(chosen.stem)
-    if reuse_chosen or not (Path(scan).exists() or Path(final).exists()):
+    if reuse_chosen or not (_file_exists(scan) or _file_exists(final)):
         return scan, final
     index = 2
     while _base_taken(folder, batch_base_name(chosen.stem, index)):
