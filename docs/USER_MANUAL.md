@@ -1716,10 +1716,10 @@ otherwise take the printed dots for dust), Retouch and everything that
 changes tone or colour.
 
 It is a plain smoothing step, not a pattern-removal filter, and it has
-limits. A screen scanned at too low a resolution (fewer than about four scan
-pixels per screen line, dpi ÷ `lpi` below 4) is under-sampled: the
-scanner has already folded the pattern into moiré, and smoothing cannot
-fully take it out. A picture that records no resolution is left unchanged,
+limits. Below about 2 scan pixels per screen line (dpi ÷ `lpi` below 2),
+the scanner has already folded the pattern into moiré, and the step
+cannot undo that. Between 2 and 4 the step still removes the screen, but
+less predictably. A picture that records no resolution is left unchanged,
 because the step cannot tell how large the screen is. The live preview
 works on a reduced copy and smooths it by the same distance on the page,
 so it shows what the saved file will look like. A 16-bit or 48-bit output

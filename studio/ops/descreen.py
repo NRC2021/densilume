@@ -21,8 +21,9 @@ distance as the saved file (Luz's review of PR #294).
 A picture with no resolution tag cannot place the screen, so the op leaves
 it unchanged; :func:`picture_dpi` returns ``None`` for it, for the panel
 tool to say so. The op cannot undo a screen the scan has under-sampled (an
-``lpi`` above ``dpi / 4`` or so). An FFT notch filter in the venv is the
-stretch goal (plan §4) and not part of version 1.
+``lpi`` above about ``dpi / 2``); between ``dpi / 4`` and ``dpi / 2`` it
+still removes the screen, but less predictably. An FFT notch filter in the
+venv is the stretch goal (plan §4) and not part of version 1.
 
 It runs straight after geometry and before Smart Heal (``defect_repair``),
 which would otherwise take the printed dots for dust.
