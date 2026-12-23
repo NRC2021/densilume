@@ -13,8 +13,10 @@ test may ever touch the real V550):
 2. ``PreviewCanvasTests`` — the canvas widget's exposure lifecycle
    through its pure geometry path (add/move/resize/remove/select,
    callbacks, zoom methods) plus gesture-level simulation of the
-   rubber-band flow and the issue #55 tool modes (draw / pan / pick),
-   the MIN_ZOOM fit fix for a 3815-px-tall TPU preview, and the
+   rubber-band flow and the issue #55 tool modes (draw / pan / pick:
+   one pick per click whichever of drag-end and ``released`` comes
+   first, since GTK sends drag-end for a click too; a drag picks
+   nothing), the MIN_ZOOM fit fix for a 3815-px-tall TPU preview, and the
    per-exposure settings dict defaults. No display beyond widget
    construction.
 
@@ -80,6 +82,7 @@ if GTK_AVAILABLE:
         MAX_ZOOM,
         MIN_EXPOSURE_PX,
         MIN_ZOOM,
+        PICK_CLICK_SLOP_PX,
         PreviewCanvas,
         TOOL_MODES,
         compare_layout,
@@ -498,6 +501,54 @@ class PreviewCanvasTests(_DisplayTestCase):
         canvas._on_released(None, 1, 50, 50)
         self.assertEqual(picks, [])
         self.assertEqual(canvas.exposures, [])
+
+    def test_pick_tool_click_fires_once_whichever_end_signal_comes_first(self):
+        """A click delivers ONE pick in either signal order (issue #80).
+
+        In the running app GTK emits drag-end for a click too, and
+        before ``released``: the canvas adds its click gesture first and
+        GTK runs a widget's controllers newest first. drag-end used to
+        clear the pick, so no Pick Color, ``Add Point`` or black/white
+        pipette click ever reached ``on_pick`` (River, 2026-12-21).
+        """
+        orders = {
+            "drag-end first, as GTK delivers it": ("drag-end", "released"),
+            "released first": ("released", "drag-end"),
+        }
+        for label, order in orders.items():
+            with self.subTest(label):
+                canvas = self.make_canvas()
+                picks = []
+                canvas.on_pick = lambda x, y: picks.append((x, y))
+                canvas.set_tool("pick")
+                canvas._on_pressed(None, 1, 10, 10)
+                for signal in order:
+                    if signal == "drag-end":
+                        canvas._on_drag_end(None, 0.0, 0.0)
+                    else:
+                        canvas._on_released(None, 1, 10, 10)
+                self.assertEqual(len(picks), 1)
+                expected = widget_to_preview((10, 10), canvas._zoom, canvas._pan)
+                self.assertAlmostEqual(picks[0][0], expected[0])
+                self.assertAlmostEqual(picks[0][1], expected[1])
+
+    def test_pick_tool_wobble_picks_the_pressed_spot_and_a_drag_picks_nothing(self):
+        """Within ``PICK_CLICK_SLOP_PX`` a press is a click; beyond, a drag."""
+        for move, count in ((PICK_CLICK_SLOP_PX - 1.0, 1), (PICK_CLICK_SLOP_PX + 1.0, 0)):
+            with self.subTest(move=move):
+                canvas = self.make_canvas()
+                picks = []
+                canvas.on_pick = lambda x, y: picks.append((x, y))
+                canvas.set_tool("pick")
+                canvas._on_pressed(None, 1, 10, 10)
+                canvas._on_drag_update(None, move, 0.0)
+                canvas._on_drag_end(None, move, 0.0)
+                canvas._on_released(None, 1, 10 + move, 10)
+                self.assertEqual(len(picks), count)
+                if count:
+                    expected = widget_to_preview((10, 10), canvas._zoom, canvas._pan)
+                    self.assertAlmostEqual(picks[0][0], expected[0])
+                    self.assertAlmostEqual(picks[0][1], expected[1])
 
     def test_pan_tool_left_drag_pans_without_exposures(self):
         canvas = self.make_canvas(size=(600, 300))

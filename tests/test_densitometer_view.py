@@ -540,11 +540,56 @@ class DensitometerViewTests(unittest.TestCase):
         self.assertEqual(self.page.canvas.get_tool(), "pan")
 
     def test_turning_pick_off_returns_to_pan(self):
+        # Pick off hands the click back to the page's own handler (the
+        # pipettes', issue #80), never leaving the densitometer's behind.
+        before = self.page.canvas.on_pick
         pick = self._toggle("Pick")
         pick.set_active(True)
         pick.set_active(False)
         self.assertEqual(self.page.canvas.get_tool(), "pan")
-        self.assertIsNone(self.page.canvas.on_pick)
+        self.assertEqual(self.page.canvas.on_pick, before)
+
+    def test_a_pipette_armed_over_pick_takes_one_click_then_pick_resumes(self):
+        # Issue #80's pipettes interrupt Pick for one click, as they do
+        # the Retouch brush: the click samples for the pipette, not the
+        # densitometer, and Pick then keeps working.
+        neutral = self.page._panel.tools["neutral"]
+        pick = self._toggle("Pick")
+        pick.set_active(True)
+        neutral.add_point_button.set_active(True)
+        self.assertEqual(self.page._pipettes.armed, "neutral")
+        self._pin(20.0, 20.0)  # Shift held: Pick alone would pin this
+        self.assertEqual(len(neutral.points()), 1)
+        self.assertEqual(self._points(), [])
+        self.assertIsNone(self.page._pipettes.armed)
+        self.assertTrue(pick.get_active())
+        self.assertEqual(self.page.canvas.get_tool(), "pick")
+        self._pin(10.0, 10.0)
+        self.assertEqual(len(self._points()), 1)
+        self.assertEqual(len(neutral.points()), 1)
+        pick.set_active(False)
+        self.assertEqual(self.page.canvas.get_tool(), "pan")
+
+    def test_pick_turned_on_while_a_pipette_waits_stays_on(self):
+        # Pick chosen while a pipette waits is the newer choice: turning
+        # the pipette off leaves Pick on the pick tool with its clicks.
+        neutral = self.page._panel.tools["neutral"]
+        neutral.add_point_button.set_active(True)
+        pick = self._toggle("Pick")
+        pick.set_active(True)
+        neutral.add_point_button.set_active(False)
+        self.assertIsNone(self.page._pipettes.armed)
+        self.assertTrue(pick.get_active())
+        self.assertEqual(self.page.canvas.get_tool(), "pick")
+        self._pin(10.0, 10.0)
+        self.assertEqual(len(self._points()), 1)
+        self.assertEqual(neutral.points(), [])
+        pick.set_active(False)
+        self.assertEqual(self.page.canvas.get_tool(), "pan")
+        # The page's own pick handler is back: a pipette works again.
+        neutral.add_point_button.set_active(True)
+        self.page.canvas.on_pick(20.0, 20.0)
+        self.assertEqual(len(neutral.points()), 1)
 
 
 class DocumentedNoteTests(unittest.TestCase):
