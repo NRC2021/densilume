@@ -11,7 +11,10 @@ the first. Both now follow one rule, ``depth.usable_dpi``: every value
 positive and finite, else the whole resolution counts as none. The Edit
 pane then uses its default resolution, and the edited copy is saved
 without a dpi, as for any file with no usable one. A normal 1600 dpi scan
-is unchanged.
+is unchanged. The archive catalogue reads the same tag (PR #387 review):
+it lost a dated file's date and scanner name on the first reading and
+stored NaN as the resolution on the second; it now keeps the date,
+scanner name, size and mode and records no resolution.
 
 Each reading is forced on whichever Pillow runs the tests by patching
 ``IFDRational.__float__``, and the file is also read as this Pillow reads
@@ -26,6 +29,7 @@ Run from the repo root:
 """
 
 import contextlib
+import json
 import math
 import numbers
 import os
@@ -44,7 +48,7 @@ if str(REPO_ROOT) not in sys.path:
 from PIL import Image, TiffImagePlugin  # noqa: E402
 from PIL.TiffImagePlugin import IFDRational  # noqa: E402
 
-from studio import depth, edit_io, render  # noqa: E402
+from studio import archive_db, depth, edit_io, render  # noqa: E402
 from studio.ops import descreen  # noqa: E402
 from studio.recipe import Recipe  # noqa: E402
 
@@ -71,12 +75,18 @@ LEVELS = {"op": "levels", "v": 1, "black": 12, "mid": 1.3, "white": 235}
 DEFAULT_DPI = (300.0, 300.0)
 
 
-def make_scan(path, numerator, denominator, unit=INCHES):
-    """A small TIFF whose resolution tags hold ``numerator/denominator``."""
+DATED = {271: "EPSON", 272: "Perfection V550", 306: "2026:12:01 09:30:00"}
+
+
+def make_scan(path, numerator, denominator, unit=INCHES, tags=None):
+    """A small TIFF whose resolution tags hold ``numerator/denominator``,
+    plus any other TIFF ``tags`` (such as :data:`DATED`)."""
     ifd = TiffImagePlugin.ImageFileDirectory_v2()
     ifd[282] = IFDRational(numerator, denominator)
     ifd[283] = IFDRational(numerator, denominator)
     ifd[296] = unit
+    for tag, value in (tags or {}).items():
+        ifd[tag] = value
     Image.new("RGB", SIZE, (70, 90, 110)).save(path, format="TIFF", tiffinfo=ifd)
     return Path(path)
 
@@ -162,6 +172,41 @@ class DescreenSmallFileTests(_Scratch):
                         result = edit_io.save_edit(str(scan), Recipe(ops=[DESCREEN]))
                         self.assertTrue(result["ok"], result["message"])
                         self.assertIsNone(depth.recorded_dpi(result["render"]))
+
+
+class ArchiveCatalogueTests(_Scratch):
+    """A dated file with a damaged tag keeps its details in the catalogue."""
+
+    def ingest(self, folder):
+        db = archive_db.open_archive(self.tmp / f"{folder.name}.sqlite")
+        try:
+            report = db.ingest_folder(folder)
+            return report, [dict(frame) for frame in db.frames()]
+        finally:
+            db.close()
+
+    def test_date_scanner_size_and_mode_are_kept_without_a_resolution(self):
+        for name, context in READINGS:
+            for numerator, denominator in DAMAGED:
+                with self.subTest(reading=name, resolution=f"{numerator}/{denominator}"):
+                    folder = self.tmp / f"roll-{name[:3]}-{numerator}-{denominator}"
+                    folder.mkdir()
+                    scan = make_scan(
+                        folder / "dated.tiff", numerator, denominator, tags=DATED
+                    )
+                    before = scan.read_bytes()
+                    with context():
+                        report, frames = self.ingest(folder)
+                    self.assertEqual(report["added"], [str(scan)])
+                    self.assertEqual(len(frames), 1)
+                    frame = frames[0]
+                    self.assertEqual(frame["capture_time"], "2026:12:01 09:30:00")
+                    self.assertEqual(frame["device"], "EPSON Perfection V550")
+                    self.assertEqual(
+                        json.loads(frame["scan_settings"]),
+                        {"size": list(SIZE), "mode": "RGB"},
+                    )
+                    self.assertEqual(scan.read_bytes(), before)
 
 
 class NormalResolutionTests(_Scratch):
