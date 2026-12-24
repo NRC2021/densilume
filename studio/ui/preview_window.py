@@ -1260,7 +1260,7 @@ class PreviewWindow(Adw.Window):
         # New sharpening starts brightness-only, as in the Edit pane: a
         # scan applies its radius, threshold and mode too (issue #98,
         # River's option A, 2026-12-22).
-        self._adjust_panel = AdjustmentPanel()
+        self._adjust_panel = AdjustmentPanel(settings=self._settings)
         self._adjust_panel.connect("changed", self._on_adjustments_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current recipe and box.
@@ -1281,6 +1281,10 @@ class PreviewWindow(Adw.Window):
             set_tool=self._select_canvas_tool,
             get_marker_box=self._marker_box,
         )
+        # An exposure stores only a full-strength film profile, so this
+        # window does not offer Profile strength (River, 2026-12-07; the
+        # Edit pane keeps it).
+        self._adjust_panel.tools["film_look"].set_strength_offered(False)
 
         # --- copy/paste/presets of exposure settings (issue #75) --------
         # Placed ABOVE the Adjustments panel: the toolbar edits the SAME

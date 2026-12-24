@@ -10,7 +10,9 @@ implementation unchanged.
 8-bit TIFF with the recipe's canonical-JSON SHA-256 in ImageDescription. Its
 result dictionary follows :func:`studio.depth.convert_depth`: failures are
 reported, never raised, and overwriting the source is refused. Deeper render
-outputs belong to PAR-06 and fail honestly in this build.
+outputs belong to PAR-06 and fail honestly in this build. Every output records
+the dpi its source file records, and none when the source records none
+(issue #353, read as #283 does).
 
 The scan path (``studio.jobs.apply_exposure_adjustments``) is a
 compatibility exception for an exposure that holds only its six original
@@ -29,7 +31,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import ops as oplib
-from .depth import narrow_to_8bit
+from .depth import narrow_to_8bit, recorded_dpi
 from .recipe import SCHEMA, Recipe, recipe_hash
 
 #: Single-band conversion used by the existing white-balance operation.
@@ -225,7 +227,7 @@ def _lut_ops(recipe, grey_source=False):
     return pairs
 
 
-def _render_high_bit(source, target, recipe, depth, description):
+def _render_high_bit(source, target, recipe, depth, description, dpi=None):
     """Write a 16/48-bit TIFF through the filmscan venv; return a result dict.
 
     Raises :class:`studio.venv_worker.VenvWorkerError` when the venv is
@@ -242,6 +244,10 @@ def _render_high_bit(source, target, recipe, depth, description):
     them (``grey_output``). Converting first and sending one table would drop
     every per-channel difference in the recipe (issue #156). An ``L`` source
     renders single-band, as the 8-bit engine does.
+
+    ``dpi`` is the source's resolution (issue #353). The staged copy is
+    saved with it, and the worker copies the staged copy's resolution into
+    the deep file; None stages and writes none, as before.
     """
     from . import venv_worker
 
@@ -255,8 +261,15 @@ def _render_high_bit(source, target, recipe, depth, description):
             mode = "L"
         else:
             # A one-channel source at depth 48 is staged as RGB, but it is
-            # still grey: ops that leave grey unchanged are skipped (#290).
-            payload_luts = _fused_luts(recipe, grey_source=one_channel)
+            # still grey: it gets the single-band table in all three
+            # channels, as the 8-bit engine and the 16-bit grey save render
+            # it, so white balance can't tint it (PR #364 review). Ops that
+            # leave grey unchanged are skipped there too (#290).
+            payload_luts = (
+                [_fused_single_band_lut(recipe)] * 3
+                if one_channel
+                else _fused_luts(recipe)
+            )
             mode = "RGB"
         handle, staging_name = tempfile.mkstemp(
             suffix=".tif", prefix="densilume-render-"
@@ -265,7 +278,7 @@ def _render_high_bit(source, target, recipe, depth, description):
         staging = Path(staging_name)
         try:
             prepared = image if image.mode == mode else image.convert(mode)
-            prepared.save(str(staging), format="TIFF")
+            prepared.save(str(staging), format="TIFF", **_dpi_kwargs(dpi))
         except BaseException:
             _unlink_quietly(staging)
             raise
@@ -282,6 +295,11 @@ def _render_high_bit(source, target, recipe, depth, description):
         )
     finally:
         _unlink_quietly(staging)
+
+
+def _dpi_kwargs(dpi):
+    """``save`` keywords for ``dpi`` (issue #353); empty for None."""
+    return {"dpi": dpi} if dpi else {}
 
 
 def _unlink_quietly(path):
@@ -313,6 +331,11 @@ def render_file(src, recipe, out, depth="8"):
 
     Deeper files are honest upconversions: capture is 8-bit (ADR-0006), and
     their ImageDescription says so next to the recipe hash.
+
+    Every output, 8-bit, deep or fallback, records the dpi ``src`` records
+    (:func:`studio.depth.recorded_dpi`, issue #353), and none when ``src``
+    records none. Only the resolution tags depend on it: the pixels and the
+    description are the same either way.
 
     ``engines`` is ``{op_id: engine}`` for every op that picked an engine at
     render time (``adaptive_contrast``'s local contrast: ``cv2-clahe`` or
@@ -363,6 +386,8 @@ def render_file(src, recipe, out, depth="8"):
 
         digest = recipe_hash(recipe)
         result["recipe_hash"] = digest
+        # The source's own resolution, or None when it records none (#353).
+        dpi = recorded_dpi(source)
         parent = os.path.dirname(os.path.abspath(str(target)))
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -377,7 +402,9 @@ def render_file(src, recipe, out, depth="8"):
                     f"sha256:{digest}",
                     engines,
                 )
-                rendered.save(str(target), format="TIFF", description=description)
+                rendered.save(
+                    str(target), format="TIFF", description=description, **_dpi_kwargs(dpi)
+                )
             result["success"] = True
             result["backend"] = "pil"
             result["bits_per_sample"] = 8
@@ -388,7 +415,7 @@ def render_file(src, recipe, out, depth="8"):
             "Capture is 8-bit; this deeper file is an upconversion."
         )
         try:
-            remote = _render_high_bit(source, target, recipe, depth, description)
+            remote = _render_high_bit(source, target, recipe, depth, description, dpi)
         except Exception as exc:
             # An honest fallback, never a silent downgrade: the caller is told
             # exactly why the deeper file was not written.
@@ -411,6 +438,7 @@ def render_file(src, recipe, out, depth="8"):
                         f"sha256:{digest}",
                         engines,
                     ),
+                    **_dpi_kwargs(dpi),
                 )
             result["success"] = True
             result["backend"] = "pil"

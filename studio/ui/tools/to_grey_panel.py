@@ -68,6 +68,12 @@ OUTPUT_LABELS = ("RGB (three equal channels)", "Greyscale (one channel)")
 
 class ToGreyTool(Tool):
     OP_ID = to_grey.ID
+    #: One row per colour range, keyed by param name; the rows show
+    #: percent (the op stores -1..1).
+    NUMERIC_CONTROLS = {name: ("range_rows",) for name in to_grey.RANGES}
+    CONTROL_SCALES = {name: 100 for name in to_grey.RANGES}
+    #: The tool's Reset sits on the on/off switch row.
+    RESET_ANCHOR = "switch_row"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)

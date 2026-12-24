@@ -257,7 +257,7 @@ class EditPage(Gtk.Box):
         self._canvas.add_zoom_listener(
             lambda _zoom: GLib.idle_add(self._on_zoom_changed)
         )
-        self._panel = AdjustmentPanel()
+        self._panel = AdjustmentPanel(settings=settings)
         self._panel.connect("changed", self._on_panel_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current file and recipe.
@@ -291,10 +291,22 @@ class EditPage(Gtk.Box):
         self._stack.set_hexpand(True)
         self.append(self._stack)
 
-        empty = Gtk.Label(label=EMPTY_STATE_TEXT)
+        # The empty pane carries its own ``Open Files…`` (issue #372): the
+        # file-list button lives inside the editor, which stays hidden
+        # until a file is open. Both buttons run the same chooser.
+        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         empty.set_halign(Gtk.Align.CENTER)
         empty.set_valign(Gtk.Align.CENTER)
-        empty.add_css_class("dim-label")
+        message = Gtk.Label(label=EMPTY_STATE_TEXT)
+        message.add_css_class("dim-label")
+        empty.append(message)
+        empty_open = Gtk.Button(label=OPEN_FILES_LABEL)
+        empty_open.set_halign(Gtk.Align.CENTER)
+        empty_open.add_css_class("suggested-action")
+        empty_open.add_css_class("pill")
+        empty_open.connect("clicked", self._on_open_files_clicked)
+        _set_accessible_label(empty_open, OPEN_FILES_LABEL)
+        empty.append(empty_open)
         self._stack.add_named(empty, "empty")
 
         editor = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
