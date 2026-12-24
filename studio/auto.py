@@ -56,7 +56,8 @@ It returns ordinary ``curves`` (a per-channel robust black and white
 stretch of the faded dye layers, straight in between),
 ``color_balance`` (set to neutral: it never assumes the picture
 averages to grey) and ``saturation`` (a lift sized by how muted the
-stretched picture is) params: a preset over the curves and
+stretched picture is, and capped by how faded it was: how much its
+colours had to be stretched) params: a preset over the curves and
 global-colour tools, so its effect stays inspectable (plan §4). Its steps and every
 constant are documented on :func:`restore_faded`. :func:`to_ops` and
 :func:`apply_to_recipe` serve both estimators.
@@ -557,8 +558,32 @@ SATURATION_FLOOR = 48
 MIN_CHROMA = 4
 
 #: The saturation lift's range: never a reduction, at most +0.5 (every
-#: colour's chroma × 1.5), so the lift is modest by construction.
+#: colour's chroma × 1.5), so the lift is modest by construction. The
+#: +0.5 is what a badly faded picture may get: :func:`fade_amount`
+#: scales it down for a picture that is less faded.
 SATURATION_LIMITS = (0.0, 0.5)
+
+#: How faded a picture is (:func:`fade_amount`) is judged by how much its
+#: colours had to be stretched (River's decision on PR #369,
+#: 2026-12-24): the mean of the stretched channels' ranges
+#: ``(white − black) / 255``. At or above this mean the picture counts
+#: as not faded and gets no saturation lift. Unfaded pictures with
+#: ordinary colours measure about this or more at full size: the three
+#: V550 colour-negative conversions of PR #369's real-scan check
+#: 0.97-0.98 (each got the full +0.5 before), the test's unfaded
+#: fixtures 0.93-0.98, and the forest and the lightning among the five
+#: photographs 0.95 and 0.90. Strongly coloured photographs measure less
+#: (the leaf 0.58, the aurora 0.76) but need little or no lift anyway.
+UNFADED_RANGE = 0.90
+
+#: At or below this mean the picture counts as badly faded and may get
+#: the whole lift :data:`SATURATION_LIMITS` allows; in between, the
+#: allowed lift grows linearly. River's faded check picture measures
+#: 0.65, and the test's fade at full strength 0.57-0.61 on the fixtures
+#: and on the conversions. A dark picture with no highlights measures
+#: low too (the night sky among the five photographs, 0.73): it looks
+#: faded to this measure, as it does to the stretch.
+FADED_RANGE = 0.65
 
 #: The long edge of the reduced copy the saturation statistics are
 #: measured on (the stretch end points are measured at full
@@ -661,7 +686,44 @@ def _needed_factor(saturation, chroma, luma, high, target):
     return target * luma / (chroma - target * (high - luma))
 
 
-def _saturation_lift(image):
+def fade_amount(points):
+    """How faded a picture is, from 0 (not at all) to 1 (badly).
+
+    ``points`` are the ``(black, white)`` stretch points
+    (:func:`clip_points`) of the channels that hold more than one level
+    — R, G and B for an ordinary picture. Fading squeezes each dye
+    layer's range, so the measure is how much those colours had to be
+    stretched: their mean range ``(white − black) / 255``. A mean at or
+    above :data:`UNFADED_RANGE` gives 0, one at or below
+    :data:`FADED_RANGE` gives 1, and in between the amount rises
+    linearly as the mean narrows. The mean, not the widest or the
+    narrowest channel, so every colour counts: a print whose cyan and
+    yellow dyes faded is faded even if its magenta kept its range, and
+    one colour that the content keeps narrow does not decide alone.
+    Deterministic; raises ValueError on bad points.
+    """
+    if not isinstance(points, (list, tuple)) or not points:
+        raise ValueError(
+            f"points must be a non-empty list of (black, white) pairs, got {points!r}"
+        )
+    total = 0.0
+    for pair in points:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError(f"each point must be a (black, white) pair, got {pair!r}")
+        black = adjust._integer(pair[0], "black", 0, 254)
+        white = adjust._integer(pair[1], "white", 1, 255)
+        if black >= white:
+            raise ValueError(f"black must be below white, got {black} and {white}")
+        total += (white - black) / 255.0
+    mean = total / len(points)
+    if mean >= UNFADED_RANGE:
+        return 0.0
+    if mean <= FADED_RANGE:
+        return 1.0
+    return (UNFADED_RANGE - mean) / (UNFADED_RANGE - FADED_RANGE)
+
+
+def _saturation_lift(image, fade=1.0):
     """Step 3 of :func:`restore_faded`: the ``saturation`` value for ``image``.
 
     The smallest uniform factor ``k`` at which
@@ -670,10 +732,16 @@ def _saturation_lift(image):
     ``n`` counted pixels (``p`` = :data:`SATURATION_PERCENTILE` / 100),
     so it reaches the target once the top ``m = n − ceil(p · n) + 1``
     pixels do: ``k`` is the ``m``-th smallest of the per-pixel factors
-    :func:`_needed_factor`. The lift is ``k − 1``, clamped to
-    :data:`SATURATION_LIMITS` and rounded to two decimals (what the
-    slider shows). No counted pixels, or too few with any colour, give 0.
+    :func:`_needed_factor`. The lift is ``k − 1``, at least
+    ``SATURATION_LIMITS[0]`` and at most ``SATURATION_LIMITS[1]`` times
+    ``fade`` (:func:`fade_amount`, 0..1; the default 1 allows the whole
+    range), rounded to two decimals (what the slider shows). No counted
+    pixels, too few with any colour, or ``fade`` 0 give 0. Raises
+    ValueError on a ``fade`` outside 0..1.
     """
+    fade = adjust._number(fade, "fade", 0.0, 1.0)
+    if fade == 0.0:
+        return 0.0  # not faded: nothing may be lifted
     values = _saturation_values(image)
     if not values:
         return 0.0
@@ -686,7 +754,7 @@ def _saturation_lift(image):
     if math.isinf(factor):
         return 0.0
     low, high = SATURATION_LIMITS
-    return round(min(high, max(low, factor - 1.0)), 2)
+    return round(min(high * fade, max(low, factor - 1.0)), 2)
 
 
 def _stats_copy(image):
@@ -737,20 +805,33 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None, between=None):
        ``preserve_luminosity`` stays on, so the tool is written (and a
        second click gives the same values) but changes nothing. Any
        cast is for the user to judge and set.
-    3. **Saturation — lift what the fading muted.** On the image after
-       the curves and the ``between`` ops (still the reduced copy;
-       the neutral colour balance changes nothing), the smallest
-       uniform factor ``k`` that brings the picture's
-       :data:`SATURATION_PERCENTILE` HSV saturation
+    3. **Saturation — lift what the fading muted, as far as it
+       faded.** On the image after the curves and the ``between`` ops
+       (still the reduced copy; the neutral colour balance changes
+       nothing), the smallest uniform factor ``k`` that brings the
+       picture's :data:`SATURATION_PERCENTILE` HSV saturation
        (:func:`saturation_percentile`) up to :data:`TARGET_SATURATION`:
        each counted pixel's own factor is solved exactly from the op's
        formula (it keeps ``Y`` and scales ``c − Y`` by ``k``), and ``k``
        is the one 10 % of them need no more than. ``saturation = k −
-       1``, clamped to :data:`SATURATION_LIMITS` and rounded to two
-       decimals (what the slider shows). A picture already that
-       saturated gets 0, and so does a neutral one (too few pixels with
-       :data:`MIN_CHROMA` levels of colour: nothing to lift).
-       ``vibrance`` stays 0, so the lift is one uniform factor.
+       1``, at least 0 and at most the +0.5 of
+       :data:`SATURATION_LIMITS` times :func:`fade_amount` of step 1's
+       black and white points — how much the colours had to be
+       stretched (River's decision on PR #369, 2026-12-24) — rounded
+       to two decimals (what the slider shows). A badly faded picture
+       may get the whole +0.5, a barely faded one little, and one whose
+       colours already span nearly the full range nothing, however
+       muted it looks: a picture that lost colour but kept its full
+       range of tones gets no lift, and Saturation stays the user's to
+       raise. The fade scales the CAP, not the lift: the lift stays the
+       least that reaches the target and only how far it may go follows
+       the fade, so a badly faded picture keeps exactly the lift the
+       rule before gave, a picture that needs less than its cap still
+       gets just what it needs, and no result exceeds the rule before.
+       A picture already that saturated gets 0, and so does a neutral
+       one (too few pixels with :data:`MIN_CHROMA` levels of colour:
+       nothing to lift). ``vibrance`` stays 0, so the lift is one
+       uniform factor.
 
     Deterministic: the same image and arguments give identical params.
     Raises ValueError on bad parameters; the image is never modified.
@@ -773,13 +854,16 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None, between=None):
     for key, (black, white) in zip(("r", "g", "b"), points):
         curves[key] = stretch_curve_points(black, white)
     curves = curves_op.validate(curves)
+    # How faded the picture is caps step 3's lift: how much the colours
+    # that hold a range had to be stretched (River, 2026-12-24).
+    amount = fade_amount([points[index] for index in movable])
 
     stats = _stats_copy(curves_op.apply_pil(image, curves))
     if between:
         stats = render(stats, Recipe(ops=between))[0]
         if stats.mode != "RGB":
             stats = stats.convert("RGB")
-    return _restore_result(curves, _no_balance(), _saturation_lift(stats))
+    return _restore_result(curves, _no_balance(), _saturation_lift(stats, amount))
 
 
 def _between_ids():

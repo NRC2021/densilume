@@ -864,10 +864,11 @@ unaffected.
   sets the `Colour balance` sliders to neutral. Its tooltip
   reads `Restore faded colour: stretches each colour channel between
   its own black and white points (0.5 % clipped at each end), straight
-  in between, then lifts saturation. It does not even out the
-  channels, so a picture's own colours stay, and it sets Colour balance
-  to neutral. The values stay editable in Curves, Colour balance and
-  Saturation`. Like `Auto tone`, it is a preset, not a hidden effect: every
+  in between, then lifts saturation as much as the picture has faded:
+  the more its colours had to be stretched, the bigger the lift. It
+  does not even out the channels, so a picture's own colours stay, and
+  it sets Colour balance to neutral. The values stay editable in
+  Curves, Colour balance and Saturation`. Like `Auto tone`, it is a preset, not a hidden effect: every
   value it computes lands in those cards' own controls, where you can
   check and change it, and one click is one step for `Undo` in the
   Edit pane. Each step measures the picture its own card receives:
@@ -891,13 +892,22 @@ unaffected.
     same values.
   - **Saturation.** `Saturation` is raised just enough for the most
     saturated tenth of the picture to reach the saturation of a
-    normally coloured photograph (an HSV saturation of 0.75), and never
-    by more than 0.5. A picture already that colourful gets 0, and so
-    does a black-and-white or nearly neutral one. `Selective colour`
-    and `Convert to black and white` run between `Colour balance` and
-    `Saturation`, so this is measured after them: a selective-colour
-    boost leaves less to lift, and with `Convert to black and white` on
-    `Saturation` is set to 0. `Vibrance` is set to 0.
+    normally coloured photograph (an HSV saturation of 0.75), but only
+    as far as the picture has faded. How faded it is comes from the
+    `Curves` step: how much its colours had to be stretched. If red,
+    green and blue already spanned 90 % of the levels or more on
+    average, the picture counts as not faded and `Saturation` is not
+    raised at all; at 65 % or less it counts as badly faded and may be
+    raised by up to 0.5; in between, the most it may be raised grows
+    evenly from 0 to 0.5. A picture already that colourful gets 0, and
+    so does a black-and-white or nearly neutral one. A picture that
+    lost colour but kept its full range of tones — its blacks still
+    black and its whites still white — gets little or no lift: raise
+    `Saturation` yourself. `Selective colour` and `Convert to black and
+    white` run between `Colour balance` and `Saturation`, so this is
+    measured after them: a selective-colour boost leaves less to lift,
+    and with `Convert to black and white` on `Saturation` is set to 0.
+    `Vibrance` is set to 0.
 
   It replaces the `Red`, `Green` and `Blue` curves, the colour balance
   and the saturation already there. `Levels`, the `Master` curve and
