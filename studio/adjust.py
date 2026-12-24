@@ -348,6 +348,39 @@ def unsharp_mask(image, radius=2.0, amount=1.0, threshold=3) -> Image:
     )
 
 
+def unsharp_mask_luminance(image, radius=2.0, amount=1.0, threshold=3) -> Image:
+    """Unsharp mask on brightness only, on a NEW image (issue #98).
+
+    The brightness (ITU-R 601 luma, PIL's ``"L"``) is sharpened with
+    :func:`unsharp_mask`'s filter, and the change at each pixel is added
+    equally to R, G and B. An equal shift moves luma by exactly that
+    amount and leaves the colour-difference channels where they were,
+    so sharpening adds no colour fringes; pixels the filter leaves alone
+    are returned unchanged. Only where the shift would push a channel
+    past 0 or 255 does the clip change that pixel's colour. A greyscale
+    work copy is sharpened as it is. Parameters and errors as
+    :func:`unsharp_mask`.
+    """
+    radius_v = _number(radius, "radius", 0.1, 100.0)
+    amount_v = _number(amount, "amount", 0.0, 10.0)
+    threshold_i = _integer(threshold, "threshold", 0, 255)
+    work = _work_copy(image)
+    usm = ImageFilter.UnsharpMask(
+        radius=radius_v, percent=int(round(amount_v * 100.0)), threshold=threshold_i
+    )
+    if work.mode == "L":
+        return work.filter(usm)
+    luma = work.convert("L")
+    sharpened = luma.filter(usm)
+    # (sharpened - luma) as two non-negative halves, so no offset clips.
+    gain = ImageChops.subtract(sharpened, luma)
+    loss = ImageChops.subtract(luma, sharpened)
+    channels = [
+        ImageChops.subtract(ImageChops.add(band, gain), loss) for band in work.split()
+    ]
+    return Image.merge(work.mode, channels)
+
+
 def reduce_grain(image, strength=3) -> Image:
     """Median filter grain reduction; ``strength`` 0..7.
 

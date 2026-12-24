@@ -136,10 +136,11 @@ RESTORE_BUTTON_LABEL = "Restore faded colour"
 RESTORE_TOOLTIP = (
     "Restore faded colour: stretches each colour channel between its own "
     f"black and white points ({auto.RESTORE_CLIP:g} % clipped at each end), "
-    "straight in between, then lifts saturation. It does not even out the "
-    "channels, so a picture's own colours stay, and it sets Colour balance "
-    "to neutral. The values stay editable in Curves, Colour balance and "
-    "Saturation"
+    "straight in between, then lifts saturation as much as the picture has "
+    "faded: the more its colours had to be stretched, the bigger the lift. "
+    "It does not even out the channels, so a picture's own colours stay, "
+    "and it sets Colour balance to neutral. The values stay editable in "
+    "Curves, Colour balance and Saturation"
 )
 RESTORE_NO_SOURCE_TOOLTIP = (
     "Restore faded colour needs an image: open a file or select an "
