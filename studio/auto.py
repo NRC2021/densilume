@@ -51,13 +51,13 @@ capture: :func:`measurement_image` does that, and
 **Faded-colour restoration** (issue #86, :func:`restore_faded`)
 is the second estimator, built from the same primitives —
 :func:`measurement_image` with ``before="curves"``,
-:func:`channel_histograms`, :func:`clip_points`, :func:`solve_gamma`.
-It returns ordinary ``curves`` (a per-channel robust stretch of the
-faded dye layers, with a midpoint that removes the fade's cast),
-``color_balance`` (midtone offsets, only for a cast the curves leave)
-and ``saturation`` (a lift sized by how muted the stretched picture
-is) params: a preset over the curves and global-colour tools, so its
-effect stays inspectable (plan §4). Its steps and every
+:func:`channel_histograms`, :func:`clip_points`.
+It returns ordinary ``curves`` (a per-channel robust black and white
+stretch of the faded dye layers, straight in between),
+``color_balance`` (set to neutral: it never assumes the picture
+averages to grey) and ``saturation`` (a lift sized by how muted the
+stretched picture is) params: a preset over the curves and
+global-colour tools, so its effect stays inspectable (plan §4). Its steps and every
 constant are documented on :func:`restore_faded`. :func:`to_ops` and
 :func:`apply_to_recipe` serve both estimators.
 
@@ -530,16 +530,6 @@ RESTORE_CLIP = 0.5
 #: about 2 levels at gamma 1.
 RESTORE_ANCHORS = (1.0 / 16.0, 0.5, 15.0 / 16.0)
 
-#: Below this midtone-weighted residual (levels, in every channel)
-#: after the curves, the colour balance stays at zero: half of the
-#: 2-level residual Auto tone's own acceptance treats as cast-free.
-RESIDUAL_CAST_LEVELS = 1.0
-
-#: Clamp for each midtone colour-balance offset (op units; one unit is
-#: 1.27 levels at mid-grey). The curves remove the cast; colour balance
-#: only trims what is left, so it stays modest.
-CAST_OFFSET_LIMIT = 25.0
-
 #: The saturation lift is measured on the picture's most saturated
 #: tenth: the HSV saturation ``S = (max − min) / max`` that 90 % of its
 #: visible pixels stay under (its 90th percentile). A high percentile,
@@ -570,22 +560,17 @@ MIN_CHROMA = 4
 #: colour's chroma × 1.5), so the lift is modest by construction.
 SATURATION_LIMITS = (0.0, 0.5)
 
-#: The long edge of the reduced copy the colour-balance and saturation
-#: statistics are measured on (the stretch end points are measured at
-#: full resolution). They are a weighted average and a high percentile
-#: of smooth quantities, which a box-reduced copy keeps to a fraction
-#: of a level, and the reduction keeps a full-resolution measurement
-#: off the colour-balance op's per-pixel float work.
+#: The long edge of the reduced copy the saturation statistics are
+#: measured on (the stretch end points are measured at full
+#: resolution). A high percentile of a smooth quantity, which a
+#: box-reduced copy keeps to a fraction of a level, and the reduction
+#: keeps the per-pixel saturation work (and the ``between`` ops) off
+#: the full-resolution image.
 STATS_EDGE = 512
 
-#: Rec.601 luma weights: the brightness the colour-balance and
-#: saturation ops both keep (``ops/color_balance.py``,
-#: ``ops/saturation.py``).
+#: Rec.601 luma weights: the brightness the saturation op keeps
+#: (``ops/saturation.py``).
 _LUMA = (0.299, 0.587, 0.114)
-
-#: One colour-balance offset unit, in levels at window weight 1
-#: (``ops/color_balance.py``).
-_OFFSET_UNIT = 1.27
 
 
 def stretch_curve_points(black, white, gamma=1.0):
@@ -621,44 +606,6 @@ def stretch_curve_points(black, white, gamma=1.0):
         points.append([white, 255])
     points.append([255, 255])
     return points
-
-
-def _cast_sums(image):
-    """``([Σ w(c − Y) per channel], Σ w, Σ w²)`` over every pixel of ``image``."""
-    rgb = image if image.mode == "RGB" else image.convert("RGB")
-    data = rgb.tobytes()
-    wr, wg, wb = _LUMA
-    sum_r = sum_g = sum_b = 0.0
-    total = squares = 0.0
-    for r, g, b in zip(data[0::3], data[1::3], data[2::3]):
-        y = wr * r + wg * g + wb * b
-        t = y / 255.0
-        w = 4.0 * t * (1.0 - t)
-        if w <= 0.0:
-            continue
-        sum_r += w * (r - y)
-        sum_g += w * (g - y)
-        sum_b += w * (b - y)
-        total += w
-        squares += w * w
-    return [sum_r, sum_g, sum_b], total, squares
-
-
-def midtone_cast(image):
-    """The midtone-weighted colour cast of ``image``: ``[e_r, e_g, e_b]`` in levels.
-
-    Each pixel's deviation from its own Rec.601 luma, ``c − Y``, is
-    averaged with the colour-balance op's midtones window ``w = 4t(1 −
-    t)`` (``t = Y / 255``) as the weight: ``e_c = Σ w (c − Y) / Σ w``.
-    The luma weights sum to 1, so ``0.299 e_r + 0.587 e_g + 0.114 e_b
-    = 0``: the cast is a pure colour with no brightness in it. An image
-    with no midtones at all (pure black and white only) has no cast,
-    ``[0, 0, 0]``. Raises ValueError on a non-image.
-    """
-    sums, total, _squares = _cast_sums(_check_image(image, "midtone_cast"))
-    if total <= 0.0:
-        return [0.0, 0.0, 0.0]
-    return [value / total for value in sums]
 
 
 def _saturation_values(image):
@@ -759,19 +706,6 @@ def _check_master(master):
     return curves_op.validate({"master": master})["master"]
 
 
-def _residual_balance(image):
-    """Step 2 of :func:`restore_faded`: the ``color_balance`` params."""
-    sums, total, squares = _cast_sums(image)
-    if total <= 0.0 or max(abs(value) / total for value in sums) < RESIDUAL_CAST_LEVELS:
-        return _no_balance()
-    offsets = []
-    for value in sums:
-        offset = -value / (_OFFSET_UNIT * squares)
-        offset = max(-CAST_OFFSET_LIMIT, min(CAST_OFFSET_LIMIT, offset))
-        offsets.append(float(int(round(offset))))
-    return color_balance_op.validate({"midtones": offsets, "preserve_luminosity": True})
-
-
 def restore_faded(image, clip=RESTORE_CLIP, master=None, between=None):
     """Faded-colour restoration for ``image``, as ordinary op params.
 
@@ -789,32 +723,23 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None, between=None):
 
     1. **Curves — stretch each faded dye layer.** Per channel R, G, B:
        robust black and white points (:func:`clip_points`, ``clip`` %
-       of the pixels at each end, default :data:`RESTORE_CLIP`), and a
-       midtone gamma bringing the channel's mean output to a common
-       target — the average of the three channels' means after a
-       straight stretch, so the brightness the stretch sets is kept
-       and only the cast between the channels goes (:func:`solve_gamma`,
-       clamped to :data:`GAMMA_LIMITS` so a picture that really is
-       mostly one colour is nudged, not neutralised). Each channel's
-       ``(black, gamma, white)`` becomes curve points through
-       :func:`stretch_curve_points`. A channel holding a single level
+       of the pixels at each end, default :data:`RESTORE_CLIP`), drawn
+       as a straight stretch (midpoint gamma 1.0) through
+       :func:`stretch_curve_points`, so the curve keeps its draggable
+       toe, midpoint and shoulder points. Nothing evens the three
+       channels out: a picture with a strong colour of its own (a blue
+       sky, a green tree) keeps it, because the estimator never assumes
+       the picture averages to grey. A channel holding a single level
        stays straight; when every channel does (a single colour) the
        whole result is identity — nothing to measure. The master curve
        is ``master``, unchanged.
-    2. **Colour balance — trim what is left.** The image after those
-       curves, reduced to :data:`STATS_EDGE`, is measured by
-       :func:`midtone_cast`. When every channel's residual is under
-       :data:`RESIDUAL_CAST_LEVELS` the op stays at zero. Otherwise
-       the ``midtones`` offsets are ``o_c = −Σ w (c − Y) / (1.27 Σ
-       w²)`` — the shift ``1.27 · o_c · w`` the op applies then makes
-       the weighted residual exactly zero — rounded to whole numbers
-       (what the sliders show) and clamped to ±:data:`CAST_OFFSET_LIMIT`.
-       ``shadows`` and ``highlights`` stay 0 and ``preserve_luminosity``
-       stays on: the cast holds no brightness, so neither does its
-       correction.
+    2. **Colour balance — left neutral.** Every offset is 0 and
+       ``preserve_luminosity`` stays on, so the tool is written (and a
+       second click gives the same values) but changes nothing. Any
+       cast is for the user to judge and set.
     3. **Saturation — lift what the fading muted.** On the image after
-       the colour balance and the ``between`` ops (still the reduced
-       copy), the smallest
+       the curves and the ``between`` ops (still the reduced copy;
+       the neutral colour balance changes nothing), the smallest
        uniform factor ``k`` that brings the picture's
        :data:`SATURATION_PERCENTILE` HSV saturation
        (:func:`saturation_percentile`) up to :data:`TARGET_SATURATION`:
@@ -844,26 +769,17 @@ def restore_faded(image, clip=RESTORE_CLIP, master=None, between=None):
         # and no picture to judge a cast or a fade by. Like Auto tone's
         # flat crop, it must never grade the scan it stands in for.
         return _restore_result(_identity_curves(master), _no_balance(), 0.0)
-    target = sum(
-        _mean_output(histograms[i], *points[i], 1.0) for i in movable
-    ) / len(movable)
-    gammas = [1.0, 1.0, 1.0]
-    for i in movable:
-        gammas[i] = solve_gamma([histograms[i]], [points[i]], target, GAMMA_LIMITS)
     curves = {"master": master}
-    for key, (black, white), gamma in zip(("r", "g", "b"), points, gammas):
-        curves[key] = stretch_curve_points(black, white, gamma)
+    for key, (black, white) in zip(("r", "g", "b"), points):
+        curves[key] = stretch_curve_points(black, white)
     curves = curves_op.validate(curves)
 
     stats = _stats_copy(curves_op.apply_pil(image, curves))
-    balance = _residual_balance(stats)
-    if not color_balance_op.is_identity(balance):
-        stats = color_balance_op.apply_pil(stats, balance)
     if between:
         stats = render(stats, Recipe(ops=between))[0]
         if stats.mode != "RGB":
             stats = stats.convert("RGB")
-    return _restore_result(curves, balance, _saturation_lift(stats))
+    return _restore_result(curves, _no_balance(), _saturation_lift(stats))
 
 
 def _between_ids():

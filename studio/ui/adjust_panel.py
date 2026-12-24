@@ -102,16 +102,17 @@ AUTO_NOTHING_SUBTITLE = "Auto tone found nothing to change in this image"
 #: does (River, 2026-12-23), so it cannot be confused with another tool's.
 RESTORE_ROW_TITLE = "Restore faded colour"
 RESTORE_ROW_SUBTITLE = (
-    "Sets Curves, Colour balance and Saturation below from this image — "
-    "edit them afterwards"
+    "Sets Curves and Saturation below from this image and Colour balance to "
+    "neutral — edit them afterwards"
 )
 RESTORE_BUTTON_LABEL = "Restore faded colour"
 RESTORE_TOOLTIP = (
     "Restore faded colour: stretches each colour channel between its own "
     f"black and white points ({auto.RESTORE_CLIP:g} % clipped at each end), "
-    "evens out the channels' midtones to remove the fade's colour cast, "
-    "then lifts saturation. The values stay editable in Curves, Colour "
-    "balance and Saturation"
+    "straight in between, then lifts saturation. It does not even out the "
+    "channels, so a picture's own colours stay, and it sets Colour balance "
+    "to neutral. The values stay editable in Curves, Colour balance and "
+    "Saturation"
 )
 RESTORE_NO_SOURCE_TOOLTIP = (
     "Restore faded colour needs an image: open a file or select an "
@@ -575,7 +576,7 @@ class AdjustmentPanel(Gtk.Box):
         self.restore_button.set_valign(Gtk.Align.CENTER)
         set_accessible_label(
             self.restore_button,
-            "Restore faded colour: set curves, colour balance and saturation",
+            "Restore faded colour: set curves and saturation, and colour balance to neutral",
         )
         self.restore_button.connect(
             "clicked", lambda _button: self.apply_restore_faded()

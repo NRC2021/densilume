@@ -590,7 +590,7 @@ with the `Auto tone` rows between `Negative conversion` and the
 `Levels` card: they work on the conversion's result and fill in
 `Levels` and `Curves`. The `Restore faded colour` row comes right
 after the `Levels` rows: it works on the picture `Levels` leaves and
-fills in `Curves`, `Colour balance` and `Saturation`.
+fills in `Curves` and `Saturation` and sets `Colour balance` to neutral.
 
 **Live adjustment preview.** Moving any Adjustments control updates
 the selected exposure's box on the preview about a tenth of a second
@@ -789,16 +789,17 @@ unaffected.
   percentiles, an average and a gamma — not a content-aware or learned
   model. In the Preview window, scans apply the per-channel values and
   the curve it writes, as they apply every tool the live preview shows.
-- `Restore faded colour` (`Sets Curves, Colour balance and Saturation
-  below from this image — edit them afterwards`), right after the
-  `Levels` rows — for a faded colour print or slide, the `Restore faded
-  colour` button sets the `Red`, `Green` and
-  `Blue` curves of the `Curves` card, the `Colour balance — Midtones
-  (middle tones)` sliders and `Saturation` in one click. Its tooltip
+- `Restore faded colour` (`Sets Curves and Saturation below from this
+  image and Colour balance to neutral — edit them afterwards`), right
+  after the `Levels` rows — for a faded colour print or slide, the
+  `Restore faded colour` button sets the `Red`, `Green` and
+  `Blue` curves of the `Curves` card and `Saturation` in one click, and
+  sets the `Colour balance` sliders to neutral. Its tooltip
   reads `Restore faded colour: stretches each colour channel between
-  its own black and white points (0.5 % clipped at each end), evens out
-  the channels' midtones to remove the fade's colour cast, then lifts
-  saturation. The values stay editable in Curves, Colour balance and
+  its own black and white points (0.5 % clipped at each end), straight
+  in between, then lifts saturation. It does not even out the
+  channels, so a picture's own colours stay, and it sets Colour balance
+  to neutral. The values stay editable in Curves, Colour balance and
   Saturation`. Like `Auto tone`, it is a preset, not a hidden effect: every
   value it computes lands in those cards' own controls, where you can
   check and change it, and one click is one step for `Undo` in the
@@ -809,19 +810,18 @@ unaffected.
     each end, and draws a curve that takes the black point to 0 and
     the white point to 255. Each curve has up to five points you can
     drag: the black point, a point near each end that keeps the
-    stretch straight, the midpoint and the white point. The midpoint
-    evens out the channels — each is set so the three average the same
-    brightness, which removes the colour cast the fading left (the
-    same "grey world" idea as `Auto tone`'s default) — but by no more
-    than a mid gamma of 0.5 to 2.0 would, so a picture that really is
-    mostly one colour is only nudged. Your own `Master` curve is kept
-    as it is.
-  - **Colour balance.** If a cast of a level or more is still left in
-    the midtones after the curves, the three `Colour balance — Midtones
-    (middle tones)` sliders are set to cancel it (whole numbers, at most
-    ±25) with `Preserve luminosity` on, so only the colour moves. The
-    shadow and highlight sliders are set to 0, and when nothing is left
-    to cancel every colour-balance slider is set to 0.
+    stretch straight, the midpoint and the white point. The stretch is
+    a straight line between the black and white points: nothing evens
+    out the three channels, so a picture with a strong colour of its
+    own (a blue sky, a green tree) keeps it instead of getting a cast
+    of the opposite colour. Any overall colour cast the fading left is
+    for you to judge and remove with `Colour balance`. Your own
+    `Master` curve is kept as it is.
+  - **Colour balance.** The tool is set to neutral: all nine sliders
+    (`Shadows`, `Midtones (middle tones)` and `Highlights`, each for
+    red, green and blue) are set to 0 and `Preserve luminosity` is on.
+    It replaces whatever was set there, so clicking twice gives the
+    same values.
   - **Saturation.** `Saturation` is raised just enough for the most
     saturated tenth of the picture to reach the saturation of a
     normally coloured photograph (an HSV saturation of 0.75), and never
@@ -853,7 +853,7 @@ unaffected.
   black-and-white image — nothing is written, the settings already
   there are left alone, and the row reads `Restore faded colour found
   nothing to change in this image`. The method is plain statistics —
-  percentiles, averages and a saturation percentile — not a
+  percentiles and a saturation percentile — not a
   content-aware or learned model, and it cannot bring back dye that has
   faded away completely. In the Preview window, scans apply the
   curves, colour balance and saturation it writes, as they apply every

@@ -15,10 +15,14 @@ Headless and scanner-free, except the display-canary GUI classes:
   then a 40 % desaturation toward luma); the estimator's recipe,
   rendered with ``studio.render.render``, cuts the mean ΔE00 to the
   reference by at least half (the issue's acceptance criterion);
+- ``ColourfulPictureTests`` — a picture with a strong colour of its own
+  (a blue sky over green foliage), faded the same way, comes back closer
+  to the original than the faded copy (Luz, PR #369 review): nothing
+  pulls its channels toward grey;
 - ``CurvesTests`` / ``BalanceTests`` / ``SaturationTests`` — the three
-  steps: the stretch curve's shape and its documented accuracy, the
-  colour-balance offsets cancelling a midtone residual the curves
-  leave, the saturation lift reaching its target and its clamps;
+  steps: the stretch curve's shape and its documented accuracy, colour
+  balance written neutral, the saturation lift reaching its target and
+  its clamps;
 - ``ParamsTests`` — every written op passes ``ops.validate_op``; a
   neutral grey ramp gets no cast correction and stays neutral; a
   single colour gives nothing to change; the result is deterministic;
@@ -276,6 +280,38 @@ def fade(image):
     return out
 
 
+def sky_image(width=64, height=48):
+    """A picture with a strong colour of its own: two thirds blue sky
+    (a gradient from deep to pale blue) with one white cloud, one third
+    green foliage with deep shadows. The cloud and the shadows give it
+    the white and the near-black a real photograph has, which a
+    per-channel stretch relies on."""
+    image = Image.new("RGB", (width, height))
+    pixels = image.load()
+    horizon = 2 * height // 3
+    for y in range(height):
+        for x in range(width):
+            if y < horizon:
+                t = y / (horizon - 1)
+                pixels[x, y] = (
+                    int(round(60 + 90 * t)),
+                    int(round(110 + 80 * t)),
+                    int(round(195 + 40 * t)),
+                )
+            else:
+                pixels[x, y] = (
+                    40 + (x * 7) % 30,
+                    95 + (x * 11 + y * 5) % 50,
+                    35 + (y * 3) % 20,
+                )
+                if (x * 5 + y * 3) % 9 == 0:
+                    pixels[x, y] = (12, 18, 10)    # deep shadow under the leaves
+    for y in range(3, 9):
+        for x in range(12, 34):
+            pixels[x, y] = (246, 248, 252)         # the cloud
+    return image
+
+
 def grey_ramp(width=256, height=8):
     """A neutral RGB ramp, column x = (x, x, x)."""
     return Image.linear_gradient("L").resize((width, height)).convert("RGB")
@@ -364,6 +400,48 @@ class AcceptanceTests(unittest.TestCase):
         self.assertTrue(all(value > 25 for value in black))
 
 
+class ColourfulPictureTests(unittest.TestCase):
+    """A picture's own strong colour survives (Luz, PR #369 review).
+
+    Evening the three channels' midtones out, or trimming a colour
+    balance "cast", assumes the picture averages to grey; on a blue sky
+    over green foliage that turned the sky brown. The estimator does
+    neither, so the restored picture is closer to the original than the
+    faded one.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.reference = sky_image()
+        cls.faded = fade(cls.reference)
+        cls.result = auto.restore_faded_for_recipe(cls.faded, Recipe())
+        cls.output = restored(cls.faded, cls.result)
+
+    def test_the_restored_picture_is_closer_to_the_original_than_the_faded_one(self):
+        """Closer, and by at least half (the issue's bar); evening the
+        channels out left it at 14.7 from 16.0 (PR #369, c5c1e38)."""
+        before = mean_delta_e(self.reference, self.faded)
+        after = mean_delta_e(self.reference, self.output)
+        self.assertLess(after, before, f"mean ΔE00 {before:.2f} -> {after:.2f}")
+        self.assertLessEqual(
+            after, 0.5 * before, f"mean ΔE00 {before:.2f} -> {after:.2f} is not a 50 % drop"
+        )
+
+    def test_the_sky_stays_blue(self):
+        """The sky below the cloud: blue well above red, as in the original
+        (evening the channels out turned it grey-purple)."""
+        def means(image):
+            sky = image.crop((0, 9, image.width, image.height // 2))
+            count = sky.width * sky.height
+            return [sum(band.tobytes()) / count for band in sky.split()]
+
+        r0, g0, b0 = means(self.reference)
+        r, g, b = means(self.output)
+        self.assertGreater(b0 - r0, 100)              # the fixture's sky is blue
+        self.assertGreater(b - r, 60)
+        self.assertGreater(b, g)
+
+
 # --- the three steps --------------------------------------------------------------
 
 
@@ -419,84 +497,50 @@ class CurvesTests(unittest.TestCase):
 
 
 class BalanceTests(unittest.TestCase):
-    """Step 2: colour balance trims only what the curves leave."""
+    """Step 2: colour balance is written, and always neutral."""
 
-    def test_midtone_cast_is_a_pure_colour(self):
-        image = fade(reference_image())
-        cast = auto.midtone_cast(image)
-        self.assertAlmostEqual(
-            0.299 * cast[0] + 0.587 * cast[1] + 0.114 * cast[2], 0.0, places=9
-        )
-
-    def test_no_midtones_means_no_cast(self):
-        image = Image.new("RGB", (4, 1))
-        image.putdata([(0, 0, 0), (255, 255, 255), (0, 0, 0), (255, 255, 255)])
-        self.assertEqual(auto.midtone_cast(image), [0.0, 0.0, 0.0])
-
-    def test_offsets_cancel_a_residual_cast(self):
-        """A midtone cast in an already full-range picture: the curves can
-        only partly remove it (gamma clamp), colour balance takes the
-        rest to under a level, with shadows and highlights left alone."""
+    def _tinted_ramp(self):
         ramp = grey_ramp()
-        tinted = Image.merge(
+        return Image.merge(
             "RGB",
             [
-                band.point(fn)
-                for band, fn in zip(
-                    ramp.split(),
-                    (
-                        lambda v: round(255 * (v / 255) ** 0.3),
-                        lambda v: v,
-                        lambda v: round(255 * (v / 255) ** 2.5),
-                    ),
-                )
+                ramp.split()[0].point(lambda v: round(255 * (v / 255) ** 0.3)),
+                ramp.split()[1],
+                ramp.split()[2].point(lambda v: round(255 * (v / 255) ** 2.5)),
             ],
         )
-        result = auto.restore_faded(tinted)
-        balance = result["color_balance"]
-        self.assertFalse(color_balance.is_identity(balance))
-        self.assertEqual(balance["shadows"], [0.0, 0.0, 0.0])
-        self.assertEqual(balance["highlights"], [0.0, 0.0, 0.0])
-        self.assertTrue(balance["preserve_luminosity"])
-        for value in balance["midtones"]:
-            self.assertEqual(value, int(value))
-            self.assertLessEqual(abs(value), auto.CAST_OFFSET_LIMIT)
-        after_curves = curves.apply_pil(tinted, result["curves"])
-        before = max(abs(v) for v in auto.midtone_cast(after_curves))
-        after = max(
-            abs(v) for v in auto.midtone_cast(color_balance.apply_pil(after_curves, balance))
-        )
-        self.assertGreater(before, auto.RESIDUAL_CAST_LEVELS)
-        self.assertLess(after, 1.0)
 
-    def test_offset_formula(self):
-        """o_c = −Σ w (c − Y) / (1.27 Σ w²), rounded — recomputed here."""
-        image = Image.new("RGB", (3, 1))
-        image.putdata([(150, 120, 100), (90, 70, 60), (200, 180, 170)])
-        sums, weights, squares = [0.0, 0.0, 0.0], 0.0, 0.0
-        for pixel in image.getdata():
-            y = 0.299 * pixel[0] + 0.587 * pixel[1] + 0.114 * pixel[2]
-            w = 4 * (y / 255) * (1 - y / 255)
-            weights += w
-            squares += w * w
-            for i in range(3):
-                sums[i] += w * (pixel[i] - y)
-        expected = [
-            float(round(max(-25.0, min(25.0, -value / (1.27 * squares)))))
-            for value in sums
-        ]
-        self.assertEqual(auto._residual_balance(image)["midtones"], expected)
+    def test_colour_balance_is_neutral_with_preserve_luminosity_on(self):
+        for name, image in (
+            ("faded reference", fade(reference_image())),
+            ("tinted ramp", self._tinted_ramp()),
+            ("sky", fade(sky_image())),
+        ):
+            with self.subTest(image=name):
+                balance = auto.restore_faded(image)["color_balance"]
+                self.assertTrue(color_balance.is_identity(balance))
+                for key in ("shadows", "midtones", "highlights"):
+                    self.assertEqual(balance[key], [0.0, 0.0, 0.0])
+                self.assertTrue(balance["preserve_luminosity"])
 
-    def test_a_small_residual_writes_no_balance(self):
-        result = auto.restore_faded(fade(reference_image()))
-        self.assertTrue(color_balance.is_identity(result["color_balance"]))
+    def test_the_curves_have_no_midpoint_gamma(self):
+        """Each channel is a straight stretch: nothing evens them out."""
+        result = auto.restore_faded(self._tinted_ramp())
+        for key in ("r", "g", "b"):
+            points = result["curves"][key]
+            black, white = points[1][0], points[-2][0]
+            with self.subTest(channel=key):
+                self.assertEqual(points, auto.stretch_curve_points(black, white))
 
 
 class SaturationTests(unittest.TestCase):
     """Step 3: the saturation lift."""
 
     def test_the_lift_brings_the_percentile_to_the_target(self):
-        faded = fade(reference_image())
+        # The reference with 30 % of its colour gone: muted enough to
+        # need a lift, not so much that the lift is clamped.
+        reference = reference_image()
+        faded = Image.blend(reference.convert("L").convert("RGB"), reference, 0.7)
         result = auto.restore_faded(faded)
         lift = result["saturation"]["saturation"]
         self.assertGreater(lift, 0.0)
@@ -698,8 +742,6 @@ class ContractTests(unittest.TestCase):
         for bad in (None, "image"):
             with self.subTest(image=bad):
                 with self.assertRaises(ValueError):
-                    auto.midtone_cast(bad)
-                with self.assertRaises(ValueError):
                     auto.saturation_percentile(bad)
         with self.assertRaises(ValueError):
             auto.saturation_percentile(grey_ramp(), percentile=101)
@@ -726,7 +768,6 @@ class ContractTests(unittest.TestCase):
         recipe = Recipe(ops=[MeasurementTests.LEVELS])
         auto.restore_faded(faded)
         auto.restore_faded_for_recipe(faded, recipe, max_edge=40)
-        auto.midtone_cast(faded)
         auto.saturation_percentile(faded)
         self.assertEqual(faded.tobytes(), before)
 
@@ -854,7 +895,7 @@ class RestorePanelTests(_DisplayTestCase):
 
     def test_tooltip_says_what_it_does(self):
         tip = panel_module.RESTORE_TOOLTIP.lower()
-        for phrase in ("stretches each colour channel", "cast", "saturation", "editable"):
+        for phrase in ("stretches each colour channel", "saturation", "neutral", "editable"):
             self.assertIn(phrase, tip)
         self.assertIn(f"{auto.RESTORE_CLIP:g} %", panel_module.RESTORE_TOOLTIP)
 
@@ -881,25 +922,25 @@ class RestorePanelTests(_DisplayTestCase):
             self.panel.restore_row.get_subtitle(), panel_module.RESTORE_ROW_SUBTITLE
         )
 
-    def test_the_colour_balance_sliders_show_a_residual_correction(self):
-        ramp = grey_ramp()
-        tinted = Image.merge(
-            "RGB",
-            [
-                ramp.split()[0].point(lambda v: round(255 * (v / 255) ** 0.3)),
-                ramp.split()[1],
-                ramp.split()[2].point(lambda v: round(255 * (v / 255) ** 2.5)),
-            ],
+    def test_a_colour_balance_already_set_goes_back_to_neutral(self):
+        tinted = BalanceTests()._tinted_ramp()
+        self.panel.set_recipe(
+            Recipe(ops=[{
+                "op": "color_balance", "v": 1,
+                "midtones": [12.0, -5.0, 3.0], "preserve_luminosity": True,
+            }])
         )
         self.panel.set_source_image(tinted)
+        self.changes.clear()
         self.assertTrue(self.panel.apply_restore_faded())
-        expected = auto.restore_faded_for_recipe(tinted, Recipe())["color_balance"]
-        self.assertFalse(color_balance.is_identity(expected))
         shown = _shown_values(self.panel)
-        self.assertEqual(shown["midtones"], expected["midtones"])
+        self.assertEqual(shown["midtones"], [0.0, 0.0, 0.0])
         self.assertEqual(shown["shadows"], [0.0, 0.0, 0.0])
         self.assertEqual(shown["highlights"], [0.0, 0.0, 0.0])
         self.assertTrue(shown["preserve"])
+        self.assertNotIn(
+            "color_balance", [op["op"] for op in self.panel.get_recipe().ops]
+        )
         self.assertEqual(len(self.changes), 1)
 
     def test_a_single_colour_reports_nothing_to_change(self):
@@ -1075,7 +1116,9 @@ class RestorePreviewWindowTests(_SidecarWindowCase):
         panel = window._adjust_panel
         panel._auto_runner._start_worker = _run_inline
         panel._auto_runner._post = _post_inline
-        window._preview_image = fade(reference_image()).resize((600, 300))
+        # The sky: its top-left corner, which the exposure box measures,
+        # is muted enough by the fade to get a saturation lift.
+        window._preview_image = fade(sky_image()).resize((600, 300))
         window._update_exposure_settings()
         self.assertTrue(panel.restore_button.get_sensitive())
         with mock.patch.object(window, "_request_live_preview") as live:
