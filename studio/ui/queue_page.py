@@ -44,6 +44,7 @@ from pathlib import Path
 from .. import edit_io, presets, recipe
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
+from .a11y import set_accessible_label
 from .recovery_options import make_recovery_group
 from .plain_text import plain_row
 from .scan_jobs_view import ScanJobsView
@@ -74,18 +75,6 @@ SETTINGS_FILE_LABEL = "Settings File…"
 
 #: Extensions the preset apply accepts; everything else is skipped.
 _TIFF_SUFFIXES = (".tif", ".tiff")
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _notify(widget, title):
@@ -174,7 +163,7 @@ class QueuePage(Gtk.Box):
         for mode in MODES:
             button = Gtk.ToggleButton(label=MODE_LABELS[mode])
             button.set_tooltip_text(f"Switch to {MODE_LABELS[mode]}")
-            _set_accessible_label(button, f"Switch to {MODE_LABELS[mode]}")
+            set_accessible_label(button, f"Switch to {MODE_LABELS[mode]}")
             if self._mode_buttons:
                 button.set_group(self._mode_buttons[MODE_CONVERT])
             button.connect("toggled", self._on_mode_toggled, mode)
@@ -286,7 +275,7 @@ class QueuePage(Gtk.Box):
         self._run_button.add_css_class("pill")
         self._run_button.set_size_request(200, 48)
         self._run_button.set_tooltip_text("Run the queue through the selected adapters")
-        _set_accessible_label(self._run_button, "Run queue")
+        set_accessible_label(self._run_button, "Run queue")
         self._run_button.connect("clicked", self._on_run)
         self._run_button.set_sensitive(False)
         controls_box.append(self._run_button)
@@ -378,7 +367,7 @@ class QueuePage(Gtk.Box):
         self._preset_settings_button.set_tooltip_text(
             "Apply a whole recipe file to every TIFF in the list"
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._preset_settings_button, "Apply a settings file"
         )
         self._preset_settings_button.connect(
@@ -404,7 +393,7 @@ class QueuePage(Gtk.Box):
         self._preset_apply_button.set_tooltip_text(
             "Apply the selected preset to every TIFF in the list"
         )
-        _set_accessible_label(self._preset_apply_button, "Apply preset")
+        set_accessible_label(self._preset_apply_button, "Apply preset")
         self._preset_apply_button.connect("clicked", self._on_apply_preset)
         controls_box.append(self._preset_apply_button)
 
@@ -412,7 +401,7 @@ class QueuePage(Gtk.Box):
         self._preset_stop_button.set_tooltip_text(
             "Stop after the file in progress (it finishes honestly)"
         )
-        _set_accessible_label(self._preset_stop_button, "Stop applying")
+        set_accessible_label(self._preset_stop_button, "Stop applying")
         self._preset_stop_button.connect("clicked", self._on_preset_stop)
         controls_box.append(self._preset_stop_button)
 

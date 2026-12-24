@@ -36,19 +36,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib
 
 from .. import jobs
+from .a11y import set_accessible_label
 from .plain_text import plain_row
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 class ScanJobsView(Gtk.Box):
@@ -126,7 +115,7 @@ class ScanJobsView(Gtk.Box):
 
         self._remove_button = Gtk.Button(label="Remove")
         self._remove_button.set_tooltip_text("Remove the highlighted job")
-        _set_accessible_label(self._remove_button, "Remove job")
+        set_accessible_label(self._remove_button, "Remove job")
         self._remove_button.connect("clicked", self._on_remove_clicked)
         controls_box.append(self._remove_button)
 
@@ -134,7 +123,7 @@ class ScanJobsView(Gtk.Box):
         self._run_button.add_css_class("suggested-action")
         self._run_button.add_css_class("pill")
         self._run_button.set_tooltip_text("Run the queued scan jobs")
-        _set_accessible_label(self._run_button, "Run scan jobs")
+        set_accessible_label(self._run_button, "Run scan jobs")
         self._run_button.connect("clicked", self._on_run_clicked)
         controls_box.append(self._run_button)
 
@@ -142,7 +131,7 @@ class ScanJobsView(Gtk.Box):
         self._stop_button.set_tooltip_text(
             "Stop after the exposure in progress (it finishes honestly)"
         )
-        _set_accessible_label(self._stop_button, "Stop scan jobs")
+        set_accessible_label(self._stop_button, "Stop scan jobs")
         self._stop_button.connect("clicked", self._on_stop_clicked)
         controls_box.append(self._stop_button)
 
