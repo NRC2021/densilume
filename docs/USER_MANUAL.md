@@ -651,9 +651,12 @@ the `Convert to black and white` switch row (tooltip `Reset every
 colour to grey setting to its default`), on the `Film profile` row, on
 the header line of the `Colour balance — Shadows (dark areas)` card,
 on the `Saturation` row, on the `Adaptive contrast — Auto suggestion`
-row, on the `Luminance noise` row, on the `Smart Heal` row, and the
-existing `Reset` of `White balance`. `Sharpen` and `Grain reduction`
-have a single value, so their reset button does both jobs. A curve has
+row, on the `Luminance noise` row, on the `Smart Heal` row, on the
+`Sharpen preset` row (tooltip `Reset every sharpen setting to its
+default`: the amount goes back to 0, `Sharpen radius` to 2.0, `Sharpen
+threshold` to 3 and `Brightness only` on, as a new edit starts), and
+the existing `Reset` of `White balance`. `Grain reduction` has a single
+value, so its reset button does both jobs. A curve has
 no default point position, so its `In` / `Out` fields have no reset of
 their own: use `Preset` → `Linear` to reset one curve, or the card's
 `Reset` for all four. In the same way the `R`, `G` and `B` boxes of
@@ -1213,8 +1216,41 @@ unaffected.
     method in its TIFF description (`engines
     adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
     records it in its fingerprint.
-- `Sharpen` (`Unsharp-mask amount (0 = off)`) — classic unsharp-mask
-  sharpening, 0–10. Over-sharpening creates halos.
+- `Sharpen` (`Unsharp-mask amount (0 = off)`; tooltip `Sharpening
+  amount, 0 to 10`) — classic unsharp-mask sharpening, 0–10.
+  Over-sharpening creates halos. Below it:
+  - `Sharpen preset` (`Sets the amount, radius, threshold and
+    brightness-only`) — `Custom`, `Scan default` (amount 0.8, radius
+    1.0, threshold 3: light sharpening for the scan itself) or `Print`
+    (1.5, 2.0, 2: stronger, for printing), both brightness-only. Its
+    tooltip reads `Scan default: light sharpening for the scan itself.
+    Print: stronger, for printing`. Choosing one sets the rows below;
+    changing a row afterwards shows `Custom`. There is no preset for
+    a smaller copy for the web yet: that sharpening only shows once
+    the picture has been made smaller, and Densilume sharpens the
+    full-size scan.
+  - `Sharpen radius` (`Edge width in pixels of the full-resolution
+    file`, 0.1–100, default 2.0; tooltip `How wide the sharpened edges
+    are, 0.1 to 100 pixels`).
+  - `Sharpen threshold` (`Smallest contrast that gets sharpened (0 =
+    all)`, 0–255, default 3; tooltip `Edges with less contrast than
+    this, 0 to 255, are left alone`). A higher threshold leaves film
+    grain and fine noise alone.
+  - `Brightness only` (`Sharpens brightness and leaves colour alone,
+    so edges get no colour fringes`; tooltip `On: sharpen brightness
+    only. Off: sharpen red, green and blue separately`). It sharpens
+    the picture's brightness and adds the same change to red, green
+    and blue, so colours stay as they were. The one exception: where
+    a strong setting pushes a light, saturated colour (or a dark one)
+    past white (or black), the clipped pixels shift colour slightly.
+    In the Edit pane and the Preview window a new edit starts with it
+    on; settings saved before this version open with it off, so they
+    look exactly as they did.
+
+  The radius, threshold and brightness-only rows grey out while the
+  amount is 0. With sharpening on, a note reads `Judge sharpening at
+  pixel size: the fitted view shows a reduced copy, where the same
+  radius looks wider.`
 - `Grain reduction` (`Median-filter strength (0 = off)`) — median
   filter, 0–7. It softens fine detail along with the grain.
 - `Noise reduction` — grain and noise reduction that keeps edges
@@ -1334,6 +1370,21 @@ that uses only the other tools is scanned exactly as before. If you
 reset a curve or tick `Use master levels` again after scanning, `Save
 Settings to Capture` saves it reset: it never brings a tool back from
 the settings saved by the scan.
+
+**Sharpening in scans.** All of the Preview window's sharpening
+belongs to the selected exposure: the amount, `Sharpen radius`,
+`Sharpen threshold` and `Brightness only`, however they were set (a
+`Sharpen preset`, the rows, a paste or `Load Settings from
+Capture…`). `Test Scan`, `Scan Selected Exposures…` and `Add to Scan
+Jobs` apply them, and the scan's settings file records them, so the
+scan matches what the `Edit` pane renders from its capture with the
+same settings. New sharpening in this window starts with `Brightness
+only` on, as in the Edit pane. An exposure that sets only the amount
+(for example from settings saved before this version) is scanned
+exactly as before, at radius 2.0 and threshold 3 on every channel. The
+radius is counted in pixels of the scanned file, and the live preview
+is made from the lower-resolution preview scan, so there the same
+radius looks wider than it will in the scan.
 
 **Test Scan vs Scan Selected Exposures….** `Test Scan` scans ONLY the
 selected exposure's box at the Scan page's current resolution, source
@@ -1519,8 +1570,9 @@ The `Saved settings` row in the settings group holds the two buttons:
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
   `Settings saved beside <name>`. The file holds what the
-  `Adjustments` panel shows, curves and per-channel levels included,
-  and the panel's version wins when both hold a tool. A tool this
+  `Adjustments` panel shows, curves, per-channel levels and the
+  sharpening radius, threshold and `Brightness only` included, and the
+  panel's version wins when both hold a tool. A tool this
   window never showed for the exposure is never deleted: when the
   settings already saved beside that capture hold one (for example a
   curve, per-channel levels or Retouch strokes added in the `Edit`
@@ -1528,7 +1580,16 @@ The `Saved settings` row in the settings group holds the two buttons:
   `Settings saved beside <name> — kept from the existing settings: <tools>`.
   A tool the window did show and that you reset or removed there (for
   example a curve, or a channel set back to `Use master levels`) is
-  left out of the file, even when the saved settings held it. A failure toasts
+  left out of the file, even when the saved settings held it. The
+  sharpening radius, threshold and `Brightness only` follow the same
+  rule: one saved beside the capture (for example in the `Edit` pane)
+  that this window never showed is kept, and the confirmation names it,
+  as it names per-channel levels, for example
+  `Settings saved beside <name> — kept from the existing settings: sharpen radius, threshold and brightness-only`
+  (only the settings kept are named, for example just `sharpen radius`).
+  The panel, and the next scan from this window, still use the values
+  shown here. One you set back to its default here stays at the
+  default. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
@@ -1547,8 +1608,9 @@ The `Saved settings` row in the settings group holds the two buttons:
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
   capture and applies the settings saved beside it to the selected
   exposure. `Settings loaded from <name>` confirms it. Every tool in
-  them loads, curves and per-channel levels included, and scans of the
-  exposure apply them. Retouch strokes painted in the `Edit` pane
+  them loads, curves, per-channel levels and the sharpening radius,
+  threshold and `Brightness only` included, and scans of the exposure
+  apply them. Retouch strokes painted in the `Edit` pane
   belong to the file they were painted on and never travel to another
   one, so they are left out, and the confirmation names them:
   `Settings loaded from <name> — not applied in this window: <tools>`.
@@ -2023,6 +2085,16 @@ buttons switch between the unadjusted and the adjusted view, and the
 zoom buttons fit the image, show it at its pixel size, or step the
 zoom. Each open file keeps its own settings while the app runs —
 switching files never loses unsaved work.
+
+The fitted view shows a reduced copy (at most 1200 pixels on the long
+edge), which keeps the live preview quick. At pixel size or closer, a
+file larger than that copy is rendered whole at full resolution in the
+background: the toolbar shows `Rendering at full resolution…` and then
+`Full resolution`, and `Before`/`After` compare the real pixels — the
+place to judge sharpening, grain and noise. Going back to pixel size
+with the same settings reuses that render. If it cannot be made, the
+status line says `Full-resolution view failed: …` and the reduced copy
+stays on screen.
 
 The `White balance` card's `Add Point` and the `Levels` card's `Pick
 Black Point` / `Pick White Point` pipettes work on this canvas too.
