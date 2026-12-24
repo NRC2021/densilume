@@ -38,6 +38,11 @@ computes weighted sums across pixels and lands between the source's own
 steps, which a 16-bit write preserves and an 8-bit write rounds away. This
 is a demonstration of the float path, not a port of ``studio.adjust``.
 
+``render`` copies the input's X/Y resolution and unit into the output, so a
+deep file records the dpi of the file it was made from (issue #353; the app
+stages its input with the source's dpi). An input without a resolution gives
+tifffile's 1/1 no-unit default, which reads as no dpi, as before.
+
 The output description must state that capture is 8-bit and deeper files are
 upconverted. No request exception terminates the loop; startup import failures
 exit 3, bad usage is reported per request, and only a real crash kills it.
@@ -208,8 +213,30 @@ def _render(request, numpy, tifffile):
         description=description,
         shaped=False,
         photometric="rgb" if widened.ndim == 3 else "minisblack",
+        **_resolution_of(tifffile, source),
     )
     return {"bits_per_sample": 16 if depth == "16" else [16, 16, 16]}
+
+
+def _resolution_of(tifffile, input_path):
+    """``imwrite`` keywords carrying INPUT's resolution (issue #353).
+
+    The X/Y resolution rationals and the unit are copied as they are, as
+    ``depth_venv_script.py`` (#208) and ``hdr_venv_script.py`` (#283) do;
+    this file never imports either, so the helper is repeated here. Empty
+    when the input records no resolution (tifffile then writes its default).
+    """
+    with tifffile.TiffFile(input_path) as tif:
+        tags = tif.pages[0].tags
+        x = tags.get("XResolution")
+        y = tags.get("YResolution")
+        if x is None or y is None:
+            return {}
+        unit = tags.get("ResolutionUnit")
+        return {
+            "resolution": (tuple(x.value), tuple(y.value)),
+            "resolutionunit": int(unit.value) if unit is not None else 2,
+        }
 
 
 def _unit_param(request, name):
