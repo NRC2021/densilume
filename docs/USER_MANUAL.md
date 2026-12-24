@@ -601,9 +601,18 @@ histogram (`Levels — drag the black / mid / white markers`) and its
 `Black point`, `Mid gamma` and `White point` rows (no `Channel:` row
 and no per-channel rows; the histogram shows the `RGB` view, so its
 markers move the master levels), `Saturation` (not `Vibrance`), `White
-balance` and `Sharpen`. `Expert` (`Show every control, each setting
-with a number field and a reset`) shows every control, and every
-setting of every adjustment has a number field you can type into.
+balance` and `Sharpen`. `Auto tone` and a `Pick Black Point` or `Pick
+White Point` click can give red, green and blue their own levels. In
+Beginner, moving `Black point`, `Mid gamma` or `White point`, or
+dragging a histogram marker, then moves each colour's own levels by the
+same amount: the black and white points by the same number of levels
+and the mid gamma by the same factor, each stopping at its limit. So
+these rows and markers always change the picture, and the colour
+correction stays. In Expert they set only the master values, which a
+colour with its own levels does not follow. `Expert` (`Show every
+control, each setting with a number field and a reset`) shows every
+control, and every setting of every adjustment has a number field you
+can type into.
 Expert is the default. The choice is remembered across restarts, and
 the Preview window's panel and the Edit pane's always show the same
 mode: switching one switches the other. The two buttons work even
@@ -867,10 +876,11 @@ unaffected.
   sets the `Colour balance` sliders to neutral. Its tooltip
   reads `Restore faded colour: stretches each colour channel between
   its own black and white points (0.5 % clipped at each end), straight
-  in between, then lifts saturation. It does not even out the
-  channels, so a picture's own colours stay, and it sets Colour balance
-  to neutral. The values stay editable in Curves, Colour balance and
-  Saturation`. Like `Auto tone`, it is a preset, not a hidden effect: every
+  in between, then lifts saturation as much as the picture has faded:
+  the more its colours had to be stretched, the bigger the lift. It
+  does not even out the channels, so a picture's own colours stay, and
+  it sets Colour balance to neutral. The values stay editable in
+  Curves, Colour balance and Saturation`. Like `Auto tone`, it is a preset, not a hidden effect: every
   value it computes lands in those cards' own controls, where you can
   check and change it, and one click is one step for `Undo` in the
   Edit pane. Each step measures the picture its own card receives:
@@ -894,13 +904,22 @@ unaffected.
     same values.
   - **Saturation.** `Saturation` is raised just enough for the most
     saturated tenth of the picture to reach the saturation of a
-    normally coloured photograph (an HSV saturation of 0.75), and never
-    by more than 0.5. A picture already that colourful gets 0, and so
-    does a black-and-white or nearly neutral one. `Selective colour`
-    and `Convert to black and white` run between `Colour balance` and
-    `Saturation`, so this is measured after them: a selective-colour
-    boost leaves less to lift, and with `Convert to black and white` on
-    `Saturation` is set to 0. `Vibrance` is set to 0.
+    normally coloured photograph (an HSV saturation of 0.75), but only
+    as far as the picture has faded. How faded it is comes from the
+    `Curves` step: how much its colours had to be stretched. If red,
+    green and blue already spanned 90 % of the levels or more on
+    average, the picture counts as not faded and `Saturation` is not
+    raised at all; at 65 % or less it counts as badly faded and may be
+    raised by up to 0.5; in between, the most it may be raised grows
+    evenly from 0 to 0.5. A picture already that colourful gets 0, and
+    so does a black-and-white or nearly neutral one. A picture that
+    lost colour but kept its full range of tones — its blacks still
+    black and its whites still white — gets little or no lift: raise
+    `Saturation` yourself. `Selective colour` and `Convert to black and
+    white` run between `Colour balance` and `Saturation`, so this is
+    measured after them: a selective-colour boost leaves less to lift,
+    and with `Convert to black and white` on `Saturation` is set to 0.
+    `Vibrance` is set to 0.
 
   It replaces the `Red`, `Green` and `Blue` curves, the colour balance
   and the saturation already there. `Levels`, the `Master` curve and
@@ -2055,10 +2074,11 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Negative
-conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
-`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
-reduction`, `Noise reduction`, `Smart Heal` and `White balance` — and
-every one of them, curves, colour and noise reduction included, is
+conversion`, `Levels`, `Curves`, `Selective colour`, `Convert to black
+and white`, `Film profile`, `Colour balance`, `Saturation` and
+`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Noise
+reduction`, `Smart Heal` and `White balance` — and every one of them,
+curves, colour and noise reduction included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
@@ -2271,7 +2291,10 @@ store.
 - `Copy Settings` copies the whole settings recipe. `Copy Selected
   Settings…` opens a list of the current steps — each labelled with
   its step name, e.g. `levels`, `grain reduction` — and its `Copy`
-  button takes only the ticked ones.
+  button takes only the ticked ones. Retouch strokes and densitometer
+  points stay with their own file, so they are not listed. A file whose
+  settings are only those has nothing to tick, and `Copy` then copies
+  nothing (`Copied 0 setting(s)`).
 - `Paste Settings` applies what was copied and toasts `Pasted {n}
   setting(s)`. A **partial** paste (or a
   preset) only **adds or replaces** settings — it never removes one; a

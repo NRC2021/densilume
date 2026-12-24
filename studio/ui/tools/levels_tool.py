@@ -21,12 +21,20 @@ The Levels card of the reusable AdjustmentPanel:
   :meth:`LevelsTool.apply_pick`, which sets every channel's own black
   (or white) point — ordinary ``r``/``g``/``b`` overrides, ONE change.
 
+- In Beginner (issue #378, River's option A), a master edit — a
+  ``Black point`` / ``Mid gamma`` / ``White point`` row or a histogram
+  marker — also moves each channel's own levels by the same amount
+  (:func:`moved_levels`), so after ``Auto tone`` or a pick the controls
+  Beginner shows still change the picture and keep the colour
+  correction. Expert edits only the master, as before.
+
 Every edit path funnels through ``_params()``: the master triple plus
 any explicit ``r``/``g``/``b`` overrides, or ``None`` when nothing is
 set — so an untouched tool contributes no levels op at all.
 
 Issue: https://github.com/NRC2021/densilume/issues/73
 Issue: https://github.com/NRC2021/densilume/issues/77
+Issue: https://github.com/NRC2021/densilume/issues/378
 """
 
 import gi
@@ -88,6 +96,26 @@ CLIPPING_TOOLTIP = (
 )
 
 
+def moved_levels(triple, start, master):
+    """One channel's levels moved as the master moved from ``start`` (#378).
+
+    "The same amount" (River's option A, issue #378): the black and
+    white points shift by the same number of levels as the master's,
+    and the mid gamma scales by the master's factor (``master`` mid /
+    ``start`` mid, so it is left exactly as it was when the master's
+    gamma did not change). The result is clamped like every levels
+    triple (:func:`studio.adjust.clamp_levels`): black 0..254, white
+    1..255 and kept above the black, gamma 0.1..10.0 — what
+    ``studio/ops/levels.py``'s ``validate`` accepts.
+    """
+    black, mid, white = triple
+    black += master[0] - start[0]
+    white += master[2] - start[2]
+    if master[1] != start[1]:
+        mid = mid * master[1] / start[1]
+    return clamp_levels(black, mid, white)
+
+
 class LevelsTool(Tool):
     OP_ID = "levels"
     #: Beginner shows the histogram card and the master rows (River's
@@ -110,6 +138,13 @@ class LevelsTool(Tool):
         #: True while Beginner mode holds back a Show clipping that was on
         #: in Expert (issue #87); Expert turns it back on.
         self._clipping_suspended = False
+        #: The master triple the rows show, recorded by ``_sync_rows``. A
+        #: marker drag moves the widget's master before it calls the
+        #: tool, so this is the master the drag update started from.
+        self._shown_master = (0, 1.0, 255)
+        #: Where a run of Beginner master edits started (issue #378), or
+        #: None: see :meth:`_follow_master`.
+        self._follow_basis = None
         self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.card.add_css_class("card")
         self.card.add_css_class("levels-card")
@@ -275,6 +310,7 @@ class LevelsTool(Tool):
 
     def set_params(self, params):
         """Load master + per-channel values; never emits."""
+        self._follow_basis = None   # loaded levels start a new run (#378)
         self._loading = True
         try:
             values = params or {}
@@ -400,6 +436,7 @@ class LevelsTool(Tool):
                 load_spin(entry["mid"], shown[1], sender)
                 load_spin(entry["white"], shown[2], sender)
                 entry["use_master"].set_active(triple is None)
+            self._shown_master = (black, mid, white)
         finally:
             self._loading = was_loading
 
@@ -466,13 +503,52 @@ class LevelsTool(Tool):
     def _on_master_row_changed(self, row, _pspec):
         if self._loading or not spin_edited(row):
             return
+        before = self.histogram.get_levels()
         self.histogram.set_levels(
             int(round(spin_value(self.black_row))),
             spin_value(self.mid_row),
             int(round(spin_value(self.white_row))),
         )
+        self._follow_master(before)
         self._sync_rows(sender=row)
         self._emit()
+
+    def _follow_master(self, before):
+        """Beginner: move each channel's own levels with the master (#378).
+
+        ``before`` is the master triple the edit started from; the
+        histogram already holds the new one. In Expert, or with no
+        per-channel levels set, nothing happens: the master alone
+        changes. In Beginner, every channel with its own levels moves by
+        the same amount (:func:`moved_levels`), and a channel following
+        the master keeps following it. Never emits: the caller's one
+        "changed" covers the whole edit, so it stays ONE undo step.
+
+        A run of master edits moves the channels from where the run
+        started, not from the last edit, so a channel a limit stopped
+        (a black point at 0) comes back when the master moves back. The
+        run ends — the next edit starts from what the tool shows — as
+        soon as the levels change any other way (a load, an undo, Auto
+        tone, a pick, any Expert edit).
+        """
+        if self.is_expert():
+            return
+        channels = self.histogram.get_channel_levels()
+        if all(triple is None for triple in channels.values()):
+            return
+        basis = self._follow_basis
+        if basis is None or basis["reached"] != (before, channels):
+            basis = {"master": before, "channels": channels}
+        master = self.histogram.get_levels()
+        self.histogram.set_channel_levels(
+            {
+                view: None if triple is None
+                else moved_levels(triple, basis["master"], master)
+                for view, triple in basis["channels"].items()
+            }
+        )
+        basis["reached"] = (master, self.histogram.get_channel_levels())
+        self._follow_basis = basis
 
     def _make_channel_row_handler(self, view):
         def handler(row, _pspec):
@@ -517,6 +593,12 @@ class LevelsTool(Tool):
         return handler
 
     def _on_levels(self, black, mid, white):
-        """A marker drag already updated the widget; mirror it, then emit."""
+        """A marker drag already updated the widget; mirror it, then emit.
+
+        In Beginner the drag moves the master markers (RGB view), so the
+        channels' own levels move with it (:meth:`_follow_master`), from
+        the master the rows still show.
+        """
+        self._follow_master(self._shown_master)
         self._sync_rows()
         self._emit()

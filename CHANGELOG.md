@@ -59,13 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at 255) in both the Preview window and the Edit pane. Display only:
   no saved file carries the marks (`levels.clipping_mask`,
   `levels.overlay_clipping`, `AdjustmentPanel.decorate_live_result`).
-  **Preview window:** an exposure stores one shared set of levels, so
-  per-channel values show in the live preview but scans apply the
-  master values only. `Load Settings from Capture…` names them as
-  `per-channel levels`, and `Save Settings to Capture` saves the
-  window's R/G/B values and keeps those already in the capture's
-  sidecar for channels the window leaves on the master values (the
-  #141 seam, extended). In the Edit pane the Levels histogram now shows
+  **Preview window:** scans apply the per-channel values too, since
+  #158. In the Edit pane the Levels histogram now shows
   the open file, and on a greyscale (`L`) file the view stays on `RGB`
   with the per-channel rows hidden, since a grey file cannot render
   per-channel levels. Documented in `docs/USER_MANUAL.md`.
@@ -93,17 +88,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   right-click to delete` — with a `Channel` dropdown (`Master`, `Red`,
   `Green`, `Blue`), a `Preset` dropdown (`Linear`, `Light S`, `Strong
   S`) and `In` / `Out` entries for the selected point. 55 new tests
-  (`tests/test_curves.py`). **Known limitation:** a curve takes effect
-  in the Edit pane only. The Preview window shows the card and the
-  curve in the live preview, but an exposure cannot store a curve yet,
-  so it is not applied to the scan and is cleared when another exposure
-  is selected; the other cards keep working (the #141 seam). `Save Settings to
-  Capture` saves the curve, and says scans from the window do not apply
-  it. In the Edit pane the Levels/Curves histograms now show the open
-  file, and on a greyscale (`L`) file `Channel` is locked to `Master`
-  (its tooltip says why), since a grey file cannot render per-channel
-  curves; curve points keep whole-number `In` values. The scan
-  path learns non-legacy ops with PAR-30 (#88). (#78)
+  (`tests/test_curves.py`). Scans from the Preview window apply the
+  curve too, since #158. In the Edit pane the Levels/Curves histograms
+  now show the open file, and on a greyscale (`L`) file `Channel` is
+  locked to `Master` (its tooltip says why), since a grey file cannot
+  render per-channel curves; curve points keep whole-number `In` values.
+  (#78)
 
 - **Edit workspace: edit existing files without a scanner** (GitHub
   #75, PAR-05, the last M0 item). The eighth sidebar pane `Edit`
@@ -390,6 +380,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Next-release guide** (GitHub #181). `docs/plans/next-release.md`
   lists every open issue and the order to work them. Docs only.
 
+- **Adaptive contrast: shadow lift, highlight compression and local
+  contrast** (GitHub #85). Dark areas open up and bright areas are held
+  back according to what surrounds them; midtones stay put, greys stay
+  neutral, and no channel is pushed into pure black or white. `Auto`
+  fills in starting values from the picture, `Mask size` follows the
+  image size so the live preview matches the full-size file, and
+  `Local contrast` is optional. When the stronger local-contrast method
+  cannot run, a weaker built-in one does, and the panel, the save
+  message and the saved file all say so.
+
+- **In-house colour-negative conversion** (GitHub #88). `Negative
+  conversion` turns a colour negative into a positive inside Densilume
+  and removes the orange mask's cast, with no film manufacturer data.
+  `Auto` measures the frame's film base and density range, skipping the
+  dark border of the film holder, and writes plain numbers you can edit:
+  `Film base`, `Black density` and `White density` for each channel, and
+  `Output gamma`. Scans from the Preview window apply it too.
+  Black-and-white negatives are a separate, later feature (#92).
+
+- **Convert to black and white** (GitHub #84). A colour scan turns black
+  and white with six sliders that set how bright each colour becomes, or
+  a `Filter preset` (red, yellow, green or orange, inspired by coloured
+  filters on black-and-white film). Neutral greys keep their brightness,
+  lightening or darkening a colour keeps the shading inside it, and
+  `Grey output` chooses three equal channels or one grey channel.
+
+- **Noise reduction that keeps edges sharp** (GitHub #97). `Noise
+  reduction` sits next to `Grain reduction`, with separate strengths for
+  `Luminance noise` and `Colour noise` and a setting for how much edge
+  detail to keep. Where the better method cannot run, the median filter
+  runs instead: the loading screen says which one this machine will use,
+  the note under the tool and the saved file name the one that really
+  ran, and a save that used the fallback says so.
+
+- **Re-link a renamed or moved roll folder** (GitHub #316). The archive
+  can be told that a renamed or moved folder is a roll it already knows:
+  every frame keeps its stars, colour label and tags, the roll keeps its
+  name and project, and a scan whose bytes changed on the way is flagged.
+  Archive only for now; its button comes with the light table (#115).
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
@@ -531,6 +561,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Save Settings to Capture` never deletes a tool the window did not
   show (it names what it kept instead).
 
+- **Settings saved by a newer version of Densilume are reported as
+  such** (GitHub #159), not as unreadable: in the Edit pane, `Load
+  Settings from Capture…`, Convert and the Library, and when a save keeps
+  the old file. You know to update Densilume; only a file that is really
+  broken is still called unreadable. Either way the file is kept and
+  never overwritten, as before.
+
+- **Selective colour needs far less memory on big scans** (GitHub #297).
+  A 24-megapixel image peaked at about 2.4 GB and now peaks at about
+  0.55 GB, a little faster and with byte-identical pixels. `Show affected
+  area` gets the same saving.
+
+- **`Show affected area` no longer freezes the window** (GitHub #295).
+  The mask is drawn in the background with the preview it belongs to; it
+  used to hold the window for about two thirds of a second after every
+  change with `Smart Heal` on. The mask itself looks the same.
+
 ### Fixed
 
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
@@ -654,10 +701,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   <tools>`. The saved file also holds the tools drawn in the window's
   Adjustments panel that an exposure cannot store (for example a
   curve), so they reach the Edit pane; the panel's version wins over
-  the same tool in the old file, and the toast adds `— saved but not
-  applied to scans from this window: <tools>`. Until the fused scan seam lands
-  (PAR-30, #88) a scanned `_adjusted` file applies the legacy six only,
-  and no status line claims otherwise. `studio/recipe.py`, the scan path
+  the same tool in the old file. (Since #158 an exposure holds every
+  such tool and scans apply it.) `studio/recipe.py`, the scan path
   and the golden test are untouched; 23 new tests
   (`tests/test_preview_seam.py`), suite 1037 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
@@ -706,6 +751,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Export says when it leaves the ICC profile out of a positive, and
   why** (GitHub #284). The skipped-profile reason reaches the Export
   page's status line, toast and Color Profile text.
+
+- **A greyscale file saved at 16 or 48 bits keeps that depth with colour
+  balance or saturation in its settings** (GitHub #290). Those tools
+  change nothing on a grey picture, but a paste, a preset or `Apply
+  Preset to All Files` could put them there and quietly turn the save
+  into an 8-bit file.
+
+- **A scan never overwrites an earlier one whose name differs only in
+  letter case** (GitHub #285). On a drive that ignores case, such as an
+  exFAT USB stick, scanning `roll` beside `Roll_exposure01.tiff` now
+  saves `roll_exposure02.tiff`, in Start Scan, the Preview window and
+  Scan Jobs.
+
+- **`Stop` lets a multi-pass exposure finish all its passes**
+  (GitHub #313). The passes are merged and the run stops before the next
+  exposure, in Scan Jobs and in `Scan Selected Exposures…`.
+
+- **A raw archive of a 16-bit greyscale scan records its real picture's
+  fingerprint** (GitHub #289). It used to come from an all-white picture,
+  so two different scans of one size got the same one. Archives you
+  already have still check out and open as before.
 
 ### Governance
 
