@@ -23,6 +23,12 @@ Headless and scanner-free, except the display-canary GUI classes:
   steps: the stretch curve's shape and its documented accuracy, colour
   balance written neutral, the saturation lift reaching its target and
   its clamps;
+- ``FadeAmountTests`` / ``FadeScaledLiftTests`` — the lift follows how
+  faded the picture is, judged by how much its colours had to be
+  stretched (River, 2026-12-24): an unfaded picture gets little, a
+  strongly faded version of it the whole lift, the lift never drops as
+  the same picture fades more, and it never exceeds the fade-scaled cap
+  or what the rule before gave;
 - ``ParamsTests`` — every written op passes ``ops.validate_op``; a
   neutral grey ramp gets no cast correction and stays neutral; a
   single colour gives nothing to change; the result is deterministic;
@@ -265,14 +271,26 @@ FADE = ((40.0, 0.70), (30.0, 0.62), (55.0, 0.50))
 FADE_DESATURATION = 0.40
 
 
-def fade(image):
-    """``image`` faded deterministically by :data:`FADE` (a NEW image)."""
+def fade(image, strength=1.0):
+    """``image`` faded deterministically by :data:`FADE` (a NEW image).
+
+    ``strength`` scales the fade: 0 leaves the picture as it is, 1 is
+    :data:`FADE` exactly, 0.5 lifts black and squeezes the range half as
+    much and desaturates 20 %; up to 1.5 stays a valid fade.
+    """
+    if strength == 1.0:
+        steps, desaturation = FADE, FADE_DESATURATION
+    else:
+        steps = tuple(
+            (lift * strength, 1.0 - strength * (1.0 - gain)) for lift, gain in FADE
+        )
+        desaturation = FADE_DESATURATION * strength
     out = Image.new("RGB", image.size)
     source, target = image.load(), out.load()
-    keep = 1.0 - FADE_DESATURATION
+    keep = 1.0 - desaturation
     for y in range(image.height):
         for x in range(image.width):
-            faded = [lift + gain * c for (lift, gain), c in zip(FADE, source[x, y])]
+            faded = [lift + gain * c for (lift, gain), c in zip(steps, source[x, y])]
             luma = 0.299 * faded[0] + 0.587 * faded[1] + 0.114 * faded[2]
             target[x, y] = tuple(
                 min(255, max(0, int(luma + keep * (c - luma) + 0.5))) for c in faded
@@ -309,6 +327,50 @@ def sky_image(width=64, height=48):
     for y in range(3, 9):
         for x in range(12, 34):
             pixels[x, y] = (246, 248, 252)         # the cloud
+    return image
+
+
+def overcast_image(width=64, height=48):
+    """An unfaded picture with quiet colours, like PR #369's real scans
+    (an overcast street): a grey-blue sky with a bright patch, muted grass
+    and a grey road with deep shadows, and one dull red mailbox. Its
+    tones span nearly the full range (nothing faded), but its most
+    saturated tenth only reaches an HSV saturation of about 0.34, so the
+    lift it would need to reach :data:`studio.auto.TARGET_SATURATION`
+    is over the cap: before River's 2026-12-24 decision it got the full
+    +0.5, like those scans."""
+    image = Image.new("RGB", (width, height))
+    pixels = image.load()
+    horizon = height // 2
+    for y in range(height):
+        for x in range(width):
+            if y < horizon:
+                t = y / (horizon - 1)
+                pixels[x, y] = (
+                    int(round(150 + 50 * t)),
+                    int(round(160 + 48 * t)),
+                    int(round(178 + 40 * t)),
+                )
+            elif x < width // 2:
+                pixels[x, y] = (
+                    78 + (x * 7 + y * 3) % 24,
+                    96 + (x * 5 + y * 11) % 28,
+                    70 + (x * 3 + y * 7) % 18,
+                )
+            else:
+                pixels[x, y] = (
+                    112 + (x * 3 + y * 5) % 16,
+                    108 + (x * 7 + y * 3) % 16,
+                    104 + (x * 5 + y * 7) % 16,
+                )
+            if y >= horizon and (x * 5 + y * 3) % 11 == 0:
+                pixels[x, y] = (14, 15, 13)    # deep shadow
+    for y in range(4, 10):
+        for x in range(40, 60):
+            pixels[x, y] = (247, 248, 250)     # the bright patch
+    for y in range(horizon + 4, horizon + 12):
+        for x in range(34, 44):
+            pixels[x, y] = (150, 70, 62)       # the mailbox
     return image
 
 
@@ -537,10 +599,12 @@ class SaturationTests(unittest.TestCase):
     """Step 3: the saturation lift."""
 
     def test_the_lift_brings_the_percentile_to_the_target(self):
-        # The reference with 30 % of its colour gone: muted enough to
-        # need a lift, not so much that the lift is clamped.
-        reference = reference_image()
-        faded = Image.blend(reference.convert("L").convert("RGB"), reference, 0.7)
+        # The reference faded at 0.9 strength: faded enough that the
+        # whole lift is allowed (fade amount 1), muted enough to need a
+        # lift, not so much that the lift is clamped. (Until River's
+        # 2026-12-24 decision this used the reference with 30 % of its
+        # colour gone; that picture now gets no lift, see below.)
+        faded = fade(reference_image(), 0.9)
         result = auto.restore_faded(faded)
         lift = result["saturation"]["saturation"]
         self.assertGreater(lift, 0.0)
@@ -552,6 +616,20 @@ class SaturationTests(unittest.TestCase):
             auto.saturation_percentile(lifted), auto.TARGET_SATURATION, delta=0.02
         )
         self.assertEqual(result["saturation"]["vibrance"], 0.0)
+
+    def test_a_picture_that_lost_only_colour_gets_no_lift(self):
+        """The lift follows how much the colours had to be stretched
+        (River, 2026-12-24). The reference with 30 % of its colour gone
+        kept its full range of tones, so nothing was stretched and
+        nothing is lifted, although +0.28 would bring it to the target
+        (what it got before that decision). Saturation stays editable:
+        the user raises it by hand."""
+        reference = reference_image()
+        faded = Image.blend(reference.convert("L").convert("RGB"), reference, 0.7)
+        result = auto.restore_faded(faded)
+        self.assertEqual(result["saturation"]["saturation"], 0.0)
+        stretched = curves.apply_pil(faded, result["curves"])
+        self.assertEqual(auto._saturation_lift(stretched), 0.28)  # what it would need
 
     def test_a_saturated_picture_gets_no_lift(self):
         image = Image.new("RGB", (8, 1))
@@ -579,6 +657,140 @@ class SaturationTests(unittest.TestCase):
         self.assertEqual(auto.saturation_percentile(image, 50), 0.5)
         self.assertEqual(auto.saturation_percentile(image, 100), 1.0)
         self.assertEqual(auto.saturation_percentile(image.convert("L")), 0.0)
+
+
+class FadeAmountTests(unittest.TestCase):
+    """How faded a picture is: how much its colours had to be stretched."""
+
+    def test_full_range_gives_0_a_narrow_one_1_and_linear_between(self):
+        self.assertLess(0.0, auto.FADED_RANGE)
+        self.assertLess(auto.FADED_RANGE, auto.UNFADED_RANGE)
+        self.assertLessEqual(auto.UNFADED_RANGE, 1.0)
+        self.assertEqual(auto.fade_amount([(0, 255)] * 3), 0.0)
+        self.assertEqual(auto.fade_amount([(10, 245)]), 0.0)  # 92 % of the levels
+        self.assertEqual(auto.fade_amount([(50, 200)]), 1.0)  # 59 %
+        span = auto.UNFADED_RANGE - auto.FADED_RANGE
+        for black, white in ((20, 220), (40, 220), (25, 235)):
+            mean = (white - black) / 255.0
+            with self.subTest(black=black, white=white):
+                self.assertAlmostEqual(
+                    auto.fade_amount([(black, white)]),
+                    (auto.UNFADED_RANGE - mean) / span,
+                    places=12,
+                )
+
+    def test_every_colour_counts_through_the_mean(self):
+        """One colour at full range does not make a faded picture unfaded."""
+        wide, narrow = (0, 255), (60, 195)
+        both = auto.fade_amount([wide, narrow])
+        mean = (1.0 + 135 / 255.0) / 2.0
+        self.assertAlmostEqual(
+            both,
+            (auto.UNFADED_RANGE - mean) / (auto.UNFADED_RANGE - auto.FADED_RANGE),
+            places=12,
+        )
+        self.assertGreater(both, auto.fade_amount([wide]))
+        self.assertLess(both, auto.fade_amount([narrow]))
+        self.assertEqual(both, auto.fade_amount([narrow, wide]))
+
+    def test_more_stretch_is_never_less_faded(self):
+        amounts = [auto.fade_amount([(black, 255 - black)] * 3) for black in range(0, 101, 4)]
+        self.assertEqual(amounts, sorted(amounts))
+        self.assertEqual((amounts[0], amounts[-1]), (0.0, 1.0))
+
+    def test_bad_points_raise_value_error(self):
+        for points in (
+            [], None, "0,255", [None], [(10,)], [(0, 255, 3)], [(10, 10)], [(200, 100)],
+            [(-1, 200)], [(0, 256)], [(True, 200)], [(0.5, 200)], [(0, float("nan"))],
+        ):
+            with self.subTest(points=points), self.assertRaises(ValueError):
+                auto.fade_amount(points)
+
+
+class FadeScaledLiftTests(unittest.TestCase):
+    """The saturation lift follows how faded the picture is (River, 2026-12-24).
+
+    A badly faded picture gets the whole lift, a barely faded one little:
+    the +0.5 cap is scaled by ``studio.auto.fade_amount``. The overcast
+    picture needs more than +0.5 at every strength, so before this rule
+    it got the full +0.5 whether it was faded or not.
+    """
+
+    STRENGTHS = (0.0, 0.25, 0.5, 0.75, 1.0, 1.25)
+
+    @staticmethod
+    def lift(image):
+        return auto.restore_faded(image)["saturation"]["saturation"]
+
+    def test_an_unfaded_picture_gets_a_small_lift(self):
+        self.assertLessEqual(self.lift(overcast_image()), 0.1)
+
+    def test_a_strongly_faded_version_gets_a_clearly_larger_lift(self):
+        unfaded = self.lift(overcast_image())
+        faded = self.lift(fade(overcast_image()))
+        self.assertGreaterEqual(faded, unfaded + 0.3)
+        self.assertEqual(faded, auto.SATURATION_LIMITS[1])  # the whole lift
+
+    def test_the_lift_never_drops_as_the_picture_fades_more(self):
+        lifts = {}
+        for name, maker in (
+            ("overcast", overcast_image), ("reference", reference_image), ("sky", sky_image)
+        ):
+            lifts[name] = [self.lift(fade(maker(), s)) for s in self.STRENGTHS]
+            with self.subTest(picture=name, lifts=lifts[name]):
+                self.assertEqual(lifts[name], sorted(lifts[name]))
+        # It follows the fade: from little, through values in between,
+        # to the whole lift.
+        overcast = lifts["overcast"]
+        self.assertLessEqual(overcast[0], 0.1, overcast)
+        self.assertTrue(overcast[0] < overcast[2] < overcast[-1], overcast)
+        self.assertEqual(overcast[-1], auto.SATURATION_LIMITS[1], overcast)
+
+    def test_the_cap_is_never_exceeded(self):
+        """At most +0.5 times the fade amount, and never more than the
+        rule before 2026-12-24 gave; a badly faded picture keeps exactly
+        that. A colour-only fade is in the set too."""
+        pictures = []
+        for name, maker in (
+            ("overcast", overcast_image), ("reference", reference_image), ("sky", sky_image)
+        ):
+            for strength in (0.0, 0.25, 0.5, 0.75, 1.0):
+                pictures.append((f"{name} at {strength}", fade(maker(), strength)))
+            base = maker()
+            pictures.append(
+                (f"{name}, colour only", Image.blend(base.convert("L").convert("RGB"), base, 0.7))
+            )
+        scaled_down = 0
+        for name, image in pictures:
+            result = auto.restore_faded(image)
+            lift = result["saturation"]["saturation"]
+            points = [
+                auto.clip_points(histogram, auto.RESTORE_CLIP)
+                for histogram in auto.channel_histograms(image)
+                if auto._occupied_levels(histogram) > 1
+            ]
+            amount = auto.fade_amount(points)
+            stretched = auto._stats_copy(curves.apply_pil(image, result["curves"]))
+            before = auto._saturation_lift(stretched)  # the unscaled rule
+            with self.subTest(picture=name, lift=lift, amount=amount, before=before):
+                self.assertGreaterEqual(lift, 0.0)
+                self.assertLessEqual(lift, round(auto.SATURATION_LIMITS[1] * amount, 2))
+                self.assertLessEqual(lift, before)
+                if amount == 1.0:
+                    self.assertEqual(lift, before)
+            if 0.0 < amount < 1.0 and lift < before:
+                scaled_down += 1
+        self.assertGreater(scaled_down, 0)  # the scaled cap really bites
+
+    def test_only_channels_with_a_range_count(self):
+        """A channel holding one level is not stretched and does not count."""
+        r, g, _b = fade(reference_image()).split()
+        image = Image.merge("RGB", (r, g, Image.new("L", r.size, 128)))
+        with mock.patch.object(auto, "fade_amount", wraps=auto.fade_amount) as spy:
+            auto.restore_faded(image)
+        spy.assert_called_once_with(
+            [auto.clip_points(band.histogram(), auto.RESTORE_CLIP) for band in (r, g)]
+        )
 
 
 class ParamsTests(unittest.TestCase):
@@ -895,7 +1107,11 @@ class RestorePanelTests(_DisplayTestCase):
 
     def test_tooltip_says_what_it_does(self):
         tip = panel_module.RESTORE_TOOLTIP.lower()
-        for phrase in ("stretches each colour channel", "saturation", "neutral", "editable"):
+        for phrase in (
+            "stretches each colour channel", "saturation", "neutral", "editable",
+            # The lift follows how faded the picture is (River, 2026-12-24).
+            "as much as the picture has faded", "had to be stretched",
+        ):
             self.assertIn(phrase, tip)
         self.assertIn(f"{auto.RESTORE_CLIP:g} %", panel_module.RESTORE_TOOLTIP)
 

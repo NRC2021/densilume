@@ -24,6 +24,7 @@ consumer, gets the fused path by calling ``render`` with the whole recipe.
 Issue: https://github.com/NRC2021/densilume/issues/72
 """
 
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -98,6 +99,11 @@ def render(image, recipe, upto=None):
     return current, steps
 
 
+#: The long edge of a live-preview proxy (issue #73). The Edit pane renders
+#: the full file instead when it is shown at pixel size (issue #98).
+PROXY_MAX_EDGE = 1200
+
+
 def _has_lut(module, params):
     """True when ``module`` renders ``params`` as per-channel float LUTs.
 
@@ -112,7 +118,7 @@ def _has_lut(module, params):
     return bool(check(params)) if callable(check) else True
 
 
-def render_proxy(image, recipe, max_edge=1200):
+def render_proxy(image, recipe, max_edge=PROXY_MAX_EDGE):
     """Render a live-preview image bounded to ``max_edge`` pixels.
 
     The image is only reduced, never enlarged. Reduction happens on a new
@@ -147,7 +153,11 @@ def _scale_dpi(reduced, original):
     A thumbnail keeps the original's ``dpi`` tag, but a 4800 px scan at
     1200 dpi reduced to 1200 px is 300 dpi. An op that works in physical
     units (``descreen``) reads the tag, so the preview must carry the
-    scaled value to match the saved file (#99). No tag, no change.
+    scaled value to match the saved file (#99). No tag, no change. A
+    resolution that is not a positive, finite number counts as none, so
+    ``reduced`` gets no ``dpi``: a 0/0 or 1/0 tag from another program,
+    which Pillow reads as NaN or cannot divide, never fails the preview
+    (#371).
     """
     dpi = original.info.get("dpi")
     if not dpi or not original.size[0] or not original.size[1]:
@@ -156,10 +166,14 @@ def _scale_dpi(reduced, original):
     sy = reduced.size[1] / original.size[1]
     try:
         if isinstance(dpi, (tuple, list)) and len(dpi) == 2:
-            reduced.info["dpi"] = (float(dpi[0]) * sx, float(dpi[1]) * sy)
+            scaled = (float(dpi[0]) * sx, float(dpi[1]) * sy)
         else:
-            reduced.info["dpi"] = (float(dpi) * sx, float(dpi) * sy)
-    except (TypeError, ValueError):
+            scaled = (float(dpi) * sx, float(dpi) * sy)
+    except (TypeError, ValueError, ZeroDivisionError):
+        scaled = None
+    if scaled is not None and all(math.isfinite(v) and v > 0 for v in scaled):
+        reduced.info["dpi"] = scaled
+    else:
         reduced.info.pop("dpi", None)
 
 

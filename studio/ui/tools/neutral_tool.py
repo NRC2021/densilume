@@ -134,12 +134,13 @@ class NeutralTool(Tool):
         else:
             subtitle = "None — use the Pick Color tool or Add Point"
         self.row.set_subtitle(subtitle)
+        # Through the shared helper, so a point removed while Beginner is
+        # on cannot come back as a row in Expert (issue #379).
         for index, point_row in enumerate(self.point_rows):
-            if index < len(self._points):
+            shown = index < len(self._points)
+            if shown:
                 point_row.set_subtitle(format_point(self._points[index]))
-                point_row.set_visible(True)
-            else:
-                point_row.set_visible(False)
+            self._set_row_visible(point_row, shown)
         full = len(self._points) >= neutral_op.MAX_POINTS
         self.add_point_button.set_sensitive(not full)
         self.add_point_button.set_tooltip_text(

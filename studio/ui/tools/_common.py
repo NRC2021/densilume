@@ -32,7 +32,8 @@ little or no code of its own:
   number, and ``points`` need the tool's own editor: those must be
   declared in ``NUMERIC_CONTROLS`` or appear in the reviewed exemption
   list of ``tests/test_expert_mode.py``.
-- **Reset**: each ``Adw.SpinRow`` numeric control gets a reset button
+- **Reset**: each ``Adw.SpinRow`` numeric control gets one reset button
+  (one, even when the field edits several parameters, issue #380)
   that puts it back to the value it showed in the tool's off state; the
   tool gets one ``Reset`` button (on ``RESET_ANCHOR``, else its first
   row) that loads the off state. Each emits "changed" exactly once when
@@ -41,9 +42,12 @@ little or no code of its own:
   "default" is not a value: the Levels per-channel rows put their
   channel back on the master levels.
 
-A tool that shows or hides its OWN rows (Smart Heal's note, the Levels
-per-channel rows) recomputes that in :meth:`Tool.refresh_visibility`,
-which Expert mode calls after showing the rows again.
+A tool that shows or hides its OWN rows (White balance's point rows, an
+engine note) does it through :meth:`Tool._set_row_visible`, which keeps
+the row hidden while Beginner is on and remembers what Expert must show
+(issue #379). A tool may instead recompute its rows in
+:meth:`Tool.refresh_visibility` (Smart Heal's note, the Levels
+per-channel rows), which Expert mode calls after showing the rows again.
 
 Canvas tools that take over the canvas's left button (the Edit pane's
 Retouch brush and the densitometer's Pick, issue #81) share
@@ -545,9 +549,14 @@ class Tool:
                 continue
             self._add_auto_rows(param)
         self._sync_auto_rows()
+        # One reset per field: a field that edits several params (Selective
+        # colour's range rows) is listed once per param (issue #380).
         for widgets in self.numeric_controls().values():
             for widget in widgets:
-                if isinstance(widget, Adw.SpinRow):
+                if (
+                    isinstance(widget, Adw.SpinRow)
+                    and widget not in self.control_reset_buttons
+                ):
                     self._add_control_reset(widget)
         self._add_tool_reset()
         essential = set(self.essential_rows())
@@ -767,3 +776,22 @@ class Tool:
                 row.set_visible(False)
             finally:
                 self._mode_guard = False
+
+    def _set_row_visible(self, row, visible):
+        """Show or hide one of the tool's own rows; never emits (issue #379).
+
+        In Expert this is ``row.set_visible(visible)``. While Beginner
+        hides the row, it stays hidden and ``visible`` is what Expert
+        brings back. A plain ``set_visible(False)`` would not do: GTK
+        sends no ``notify::visible`` for a row that is already hidden, so
+        Expert would show a row the current settings no longer call for
+        (a ``Neutral point N`` row after its point went, an engine note
+        after its tool turned off). Shared by every tool that shows or
+        hides its own rows: behaviour two or more tools need lives here,
+        never copied between them.
+        """
+        visible = bool(visible)
+        if not self._expert and row in self._wanted_visible:
+            self._wanted_visible[row] = visible
+            return
+        row.set_visible(visible)

@@ -217,7 +217,7 @@ class MalformedTests(unittest.TestCase):
             "v string": with_change(("ops",), [{"op": "grain", "v": "1"}]),
             "param out of range": with_change(("ops",), [{"op": "grain", "v": 1, "strength": 8}]),
             "param wrong type": with_change(("ops",), [{"op": "sharpen", "v": 1, "amount": "1"}]),
-            "param unknown": with_change(("ops",), [{"op": "sharpen", "v": 1, "radius": 2.0}]),
+            "param unknown": with_change(("ops",), [{"op": "sharpen", "v": 1, "sharpness": 2.0}]),
             "levels black >= white": with_change(
                 ("ops",), [{"op": "levels", "v": 1, "black": 200, "white": 100}]
             ),
