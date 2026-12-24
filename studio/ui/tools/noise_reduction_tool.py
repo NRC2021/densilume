@@ -54,6 +54,11 @@ def _spin_row(title, subtitle, tooltip, value):
 
 class NoiseReductionTool(Tool):
     OP_ID = "noise_reduction"
+    NUMERIC_CONTROLS = {
+        "luminance": ("luminance_row",),
+        "color": ("color_row",),
+        "detail": ("detail_row",),
+    }
 
     def __init__(self, on_changed):
         super().__init__(on_changed)

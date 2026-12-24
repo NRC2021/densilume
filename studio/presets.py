@@ -5,9 +5,10 @@ file per preset under ``~/.config/densilume/presets/`` (backlog APP-006).
 Applying one merges its ops into the current recipe — plan decision E4:
 a partial paste or preset can add or replace settings, never remove one.
 
-A preset saved by a NEWER version (an op id or op version this build lacks)
-is kept, listed and marked, never applied, and never replaced without a
-backup (issue #304).
+A preset saved by a NEWER version (an op id or op version this build lacks,
+or a setting this build does not know on a tool it has, issue #358) is kept,
+listed and marked, never applied, and never replaced without a backup
+(issue #304).
 
 Pure stdlib + :mod:`studio.ops` + :mod:`studio.export` (name sanitising)
 — no GTK, no ``studio.ui``. The directory is always passed in first so
@@ -97,7 +98,8 @@ def _read_payload(payload):
     """``(name, ops, newer)`` from one parsed preset payload.
 
     ``newer`` is True when the only problem is an op id or op version this
-    build lacks (``ops`` is then None). Anything else wrong raises
+    build lacks, or a setting this build does not know on a tool and tool
+    version it does (issue #358); ``ops`` is then None. Anything else wrong raises
     ``ValueError``: a broken op outranks a newer one, as in a recipe.
     """
     if not isinstance(payload, dict):
@@ -109,7 +111,7 @@ def _read_payload(payload):
         )
     name = _validate_name(payload.get("name"))
     try:
-        checked = oplib.validate_ops(payload.get("ops"))
+        checked = oplib.validate_ops(payload.get("ops"), unknown_settings_newer=True)
     except oplib.NewerOpError:
         return name, None, True
     if not checked:

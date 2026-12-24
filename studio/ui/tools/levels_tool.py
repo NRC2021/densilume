@@ -13,7 +13,8 @@ The Levels card of the reusable AdjustmentPanel:
   ``G`` or ``B`` reveals that channel's own rows (``Red levels`` …)
   with a ``Use master levels`` checkbox — unticking it (or editing the
   rows) creates the per-channel override, ticking it clears it back to
-  the master values.
+  the master values, and so does each row's ``Reset to default`` button
+  (issue #87).
 
 - ``Pick Black Point`` / ``Pick White Point`` (issue #80) are pipettes:
   the page samples the clicked spot where ``levels`` acts and calls
@@ -89,12 +90,26 @@ CLIPPING_TOOLTIP = (
 
 class LevelsTool(Tool):
     OP_ID = "levels"
+    #: Beginner shows the histogram card and the master rows (River's
+    #: decisions, issue #87, PR #166): no per-channel rows, and the card's
+    #: ``Channel:`` view row stays hidden (see :meth:`set_expert`).
+    ESSENTIAL_ROWS = ("card", "black_row", "mid_row", "white_row")
+    NUMERIC_CONTROLS = {
+        "black": ("black_row",),
+        "mid": ("mid_row",),
+        "white": ("white_row",),
+    }
+    #: The tool's Reset button sits on the Channel: row of the card.
+    RESET_ANCHOR = "view_row"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
         #: True on a grey file (``set_single_band``): only the master
         #: levels apply, so the pipettes set those (issue #80).
         self._single_band = False
+        #: True while Beginner mode holds back a Show clipping that was on
+        #: in Expert (issue #87); Expert turns it back on.
+        self._clipping_suspended = False
         self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.card.add_css_class("card")
         self.card.add_css_class("levels-card")
@@ -105,6 +120,7 @@ class LevelsTool(Tool):
 
         # --- view row: channel selector + stacked toggle (issue #77) ------
         view_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.view_row = view_row
         channel_label = Gtk.Label(label="Channel:")
         channel_label.add_css_class("dim-label")
         view_row.append(channel_label)
@@ -171,6 +187,8 @@ class LevelsTool(Tool):
 
         # --- per-channel rows, revealed for R/G/B views (issue #77) -------
         self.channel_rows = {}
+        #: each per-channel row -> its channel view ("red"/"green"/"blue")
+        self._channel_row_view = {}
         channel_sections = []
         for _op_key, view in CHANNEL_PAIRS:
             name = CHANNEL_NAMES[view]
@@ -183,6 +201,7 @@ class LevelsTool(Tool):
             row_handler = self._make_channel_row_handler(view)
             for row in (black, mid, white):
                 row.connect("notify::value", row_handler)
+                self._channel_row_view[row] = view
             use_master = Gtk.CheckButton(label="Use master levels")
             use_master.set_tooltip_text(
                 f"Let {name} follow the master black / mid / white "
@@ -305,6 +324,58 @@ class LevelsTool(Tool):
             return None
         return params
 
+    # --- issue #87: the per-channel rows are numeric controls too ----------
+
+    def numeric_controls(self):
+        """Add the per-channel rows under their ``r``/``g``/``b`` keys.
+
+        Those params are deliberately absent from the op's ``PARAMS``
+        (``studio/ops/levels.py``: ``None`` is their valid "follow the
+        master" default), so no automatic row covers them — they are
+        this tool's own rows (issue #77). Registering them here brings
+        them under Expert mode's numeric-entry and reset checks (issue
+        #87 probe: "every number field has a reset").
+        """
+        controls = super().numeric_controls()
+        for op_key, view in CHANNEL_PAIRS:
+            entry = self.channel_rows[view]
+            controls[op_key] = [entry["black"], entry["mid"], entry["white"]]
+        return controls
+
+    def _add_control_reset(self, row, action=None):
+        """A per-channel row's reset puts its CHANNEL back on the master.
+
+        A channel's default is to follow the master levels, so the
+        button clears that channel's override (as ``Use master levels``
+        does) instead of dropping one value to identity — which would
+        show a change the user never asked for whenever the master is
+        not the identity triple. One "changed", or none when the
+        channel is already on the master.
+        """
+        view = self._channel_row_view.get(row)
+        if view is not None:
+            action = self._make_channel_reset_handler(view)
+        super()._add_control_reset(row, action)
+        if view is not None:
+            set_accessible_label(
+                self.control_reset_buttons[row],
+                f"Reset {CHANNEL_NAMES[view]} levels to default",
+            )
+
+    def _make_channel_reset_handler(self, view):
+        def handler(_button):
+            if self._loading:
+                return
+            levels = self.histogram.get_channel_levels()
+            if levels.get(view) is None:
+                return          # already on the master: nothing to change
+            levels[view] = None
+            self.histogram.set_channel_levels(levels)
+            self._sync_rows()
+            self._emit()
+
+        return handler
+
     # --- row <-> widget sync ---------------------------------------------
 
     def _sync_rows(self, sender=None):
@@ -332,6 +403,40 @@ class LevelsTool(Tool):
         finally:
             self._loading = was_loading
 
+    def refresh_visibility(self):
+        """Show the selected channel's rows again after Beginner mode (#87)."""
+        self._sync_channel_visibility()
+
+    def set_expert(self, expert):
+        """Beginner keeps the histogram but not its view row (issue #87).
+
+        The ``Channel:`` / ``Stacked`` / ``Show clipping`` row stays
+        Expert-only, and the histogram shows the RGB view so its markers
+        drag the master levels, never a hidden per-channel override.
+        Expert brings back the view the ``Channel:`` dropdown selects.
+        View only: never emits.
+        """
+        was_expert = self.is_expert()
+        super().set_expert(expert)
+        self.view_row.set_visible(self.is_expert())
+        self.histogram.set_channel(self._histogram_view())
+        # Beginner hides Show clipping, so it must not leave the overlay
+        # on with no way to turn it off: suspend it and bring it back in
+        # Expert (issue #87, River Q4 default). The toggle's handler is
+        # view-only (_emit_view_changed), never a recipe change.
+        if was_expert and not self.is_expert():
+            self._clipping_suspended = self.clipping_toggle.get_active()
+            self.clipping_toggle.set_active(False)
+        elif not was_expert and self.is_expert() and self._clipping_suspended:
+            self._clipping_suspended = False
+            self.clipping_toggle.set_active(True)
+
+    def _histogram_view(self):
+        """The histogram's view: the dropdown's in Expert, RGB in Beginner."""
+        if not self.is_expert():
+            return "rgb"
+        return CHANNEL_BY_INDEX.get(int(self.channel_dropdown.get_selected()), "rgb")
+
     def _sync_channel_visibility(self):
         """Show only the selected channel's rows (issue #77)."""
         view = CHANNEL_BY_INDEX.get(
@@ -348,8 +453,7 @@ class LevelsTool(Tool):
     def _on_channel_selected(self, dropdown, _pspec):
         if self._loading:
             return
-        view = CHANNEL_BY_INDEX.get(int(dropdown.get_selected()), "rgb")
-        self.histogram.set_channel(view)
+        self.histogram.set_channel(self._histogram_view())
         self._sync_channel_visibility()
         # View-only: no _emit() — the recipe is unchanged.
 
