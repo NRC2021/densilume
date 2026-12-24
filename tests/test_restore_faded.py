@@ -922,6 +922,30 @@ class RestorePanelTests(_DisplayTestCase):
             self.panel.restore_row.get_subtitle(), panel_module.RESTORE_ROW_SUBTITLE
         )
 
+    def test_the_number_fields_show_the_restored_values(self):
+        """Expert's number fields follow a restore, as the sliders do (#87)."""
+        self.panel.set_source_image(self.faded)
+        self.assertTrue(self.panel.apply_restore_faded())
+        lift = _shown_values(self.panel)["saturation"]
+        self.assertGreater(lift, 0.0)
+        rows = {
+            row.get_title(): row.get_value()
+            for row, _params, _index in self.panel.tools["saturation"]._auto_rows
+        }
+        self.assertAlmostEqual(rows["Saturation"], lift, places=2)
+
+    def test_the_row_shows_in_expert_only(self):
+        """River: Expert-only. Hiding it never undoes what it set (#87)."""
+        self.panel.set_source_image(self.faded)
+        self.assertTrue(self.panel.apply_restore_faded())
+        before = self.panel.get_recipe().to_dict()
+        self.assertTrue(self.panel.restore_row.get_visible())
+        self.panel.set_mode("beginner")
+        self.assertFalse(self.panel.restore_row.get_visible())
+        self.assertEqual(self.panel.get_recipe().to_dict(), before)
+        self.panel.set_mode("expert")
+        self.assertTrue(self.panel.restore_row.get_visible())
+
     def test_a_colour_balance_already_set_goes_back_to_neutral(self):
         tinted = BalanceTests()._tinted_ramp()
         self.panel.set_recipe(

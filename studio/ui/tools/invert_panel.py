@@ -171,6 +171,19 @@ class InvertTool(Tool):
     """The ``invert`` op: a switch, Auto, and the explicit values."""
 
     OP_ID = "invert"
+    #: Beginner keeps the switch and Auto, so a negative can still be
+    #: converted (issue #87, River Q1 default); the values are Expert-only.
+    ESSENTIAL_ROWS = ("switch_row", "auto_row")
+    #: The 3-box rows map box by box (R, G, B); the boxes have no reset
+    #: of their own, the tool's Reset covers them (River Q6 default).
+    NUMERIC_CONTROLS = {
+        "base_rgb": ("base_spins",),
+        "density_min": ("black_spins",),
+        "density_max": ("white_spins",),
+        "gamma": ("gamma_row",),
+    }
+    #: Auto's record of the clip it used: written by Auto, never typed.
+    INFO_PARAMS = ("auto_clip_pct",)
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
