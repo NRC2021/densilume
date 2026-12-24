@@ -96,7 +96,7 @@ class NoiseReductionTool(Tool):
     def _update_sensitivity(self):
         on = self._is_on()
         self.detail_row.set_sensitive(on)
-        self.note_label.set_visible(on)
+        self._set_row_visible(self.note_label, on)  # issue #379
 
     def set_live_engines(self, engines):
         """Name the engine a live render used for noise reduction; never emits.

@@ -221,7 +221,8 @@ class AdaptiveContrastTool(Tool):
         )
 
     def _on_local_changed(self, row, param):
-        self.note_label.set_visible(float(row.get_value()) > 0.0)
+        # The shared helper keeps Beginner from hiding a stale note (#379).
+        self._set_row_visible(self.note_label, float(row.get_value()) > 0.0)
         self._on_value_edited(row, param)
 
     def _on_value_edited(self, row, _pspec):
@@ -252,7 +253,9 @@ class AdaptiveContrastTool(Tool):
             load_spin(self.local_row, float(values.get("local_contrast", 0.0)))
             self._auto_clip_pct = float(values.get("auto_clip_pct", 0.0))
             self._refresh_auto_subtitle()
-            self.note_label.set_visible(float(self.local_row.get_value()) > 0.0)
+            self._set_row_visible(
+                self.note_label, float(self.local_row.get_value()) > 0.0
+            )
         finally:
             self._loading = False
 

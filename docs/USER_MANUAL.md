@@ -2002,10 +2002,11 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Negative
-conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
-`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
-reduction`, `Noise reduction`, `Smart Heal` and `White balance` — and
-every one of them, curves, colour and noise reduction included, is
+conversion`, `Levels`, `Curves`, `Selective colour`, `Convert to black
+and white`, `Film profile`, `Colour balance`, `Saturation` and
+`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Noise
+reduction`, `Smart Heal` and `White balance` — and every one of them,
+curves, colour and noise reduction included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
@@ -2208,7 +2209,10 @@ store.
 - `Copy Settings` copies the whole settings recipe. `Copy Selected
   Settings…` opens a list of the current steps — each labelled with
   its step name, e.g. `levels`, `grain reduction` — and its `Copy`
-  button takes only the ticked ones.
+  button takes only the ticked ones. Retouch strokes and densitometer
+  points stay with their own file, so they are not listed. A file whose
+  settings are only those has nothing to tick, and `Copy` then copies
+  nothing (`Copied 0 setting(s)`).
 - `Paste Settings` applies what was copied and toasts `Pasted {n}
   setting(s)`. A **partial** paste (or a
   preset) only **adds or replaces** settings — it never removes one; a
