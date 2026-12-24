@@ -172,6 +172,10 @@ AUTO_ROWS_AFTER = "invert"
 #: tool in the panel the row comes before every tool.
 RESTORE_ROW_BEFORE = "curves"
 
+#: ``set_source_image``'s default ``histogram``: Levels and Curves count
+#: the image themselves (issue #352).
+_COUNT_HERE = object()
+
 
 class AdjustmentPanel(Gtk.Box):
     """Edits ONE Recipe; emits "changed" on every user edit (never on set_recipe)."""
@@ -443,7 +447,7 @@ class AdjustmentPanel(Gtk.Box):
             shown[0].grab_focus()
         return True
 
-    def set_source_image(self, image):
+    def set_source_image(self, image, histogram=_COUNT_HERE):
         """Feed every histogram-bearing tool (a PIL image or None); never emits.
 
         Levels and Curves both draw a histogram of the same crop, and
@@ -452,6 +456,13 @@ class AdjustmentPanel(Gtk.Box):
         image is also what ``Auto tone`` and ``Restore faded colour``
         measure (issues #79, #86): their buttons are enabled only while
         there is one, and a run measuring the previous image is dropped.
+
+        By default Levels and Curves count ``image`` themselves, on the
+        calling thread. A host that counts off the GTK thread passes
+        ``histogram`` (``adjust.histogram(image)``, or None while the
+        counts are not ready): every tool with ``set_source_histogram``
+        then gets those counts instead of the image, and later counts
+        arrive through :meth:`set_source_histogram` (issue #352).
         """
         self._source_image = image
         cancelled = self._measure_cancel()
@@ -460,9 +471,25 @@ class AdjustmentPanel(Gtk.Box):
         if cancelled != "restore":
             self._sync_restore_row()
         for tool in self.tools.values():
+            take_counts = getattr(tool, "set_source_histogram", None)
+            if histogram is not _COUNT_HERE and callable(take_counts):
+                take_counts(histogram)
+                continue
             feed = getattr(tool, "set_source_image", None)
             if callable(feed):
                 feed(image)
+
+    def set_source_histogram(self, histogram):
+        """Show counts made off the GTK thread on Levels and Curves; never emits.
+
+        ``histogram`` is ``adjust.histogram`` of the current source image,
+        or None. Only the tools with ``set_source_histogram`` are fed; the
+        source image itself is left as it is (issue #352).
+        """
+        for tool in self.tools.values():
+            feed = getattr(tool, "set_source_histogram", None)
+            if callable(feed):
+                feed(histogram)
 
     def set_single_band(self, single_band):
         """Tell the tools the file has ONE grey channel; never emits.

@@ -273,6 +273,10 @@ class LevelsTool(Tool):
     def set_source_image(self, image):
         self.histogram.set_source(image)
 
+    def set_source_histogram(self, histogram):
+        """Feed counts made elsewhere (issue #352; see set_counts); never emits."""
+        self.histogram.set_counts(histogram)
+
     def set_params(self, params):
         """Load master + per-channel values; never emits."""
         self._loading = True

@@ -1988,6 +1988,12 @@ output, opens with its real tones: its values are scaled down to the
 file shows exactly the tones of the scan it came from. Its edited copy
 is 8-bit greyscale unless the settings ask for a deeper file.
 
+The picture shows as soon as the file is read. The `Levels` and
+`Curves` histograms fill in a moment later: they are counted from the
+whole file in the background, so the window keeps responding while a
+large scan opens (GitHub #352). Each file is counted once, so clicking
+back to a file that is already open shows its histograms at once.
+
 ### Live preview and Save Edited Copy
 
 The middle column is a live preview: move any slider and the image
