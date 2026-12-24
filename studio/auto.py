@@ -1,4 +1,4 @@
-"""Automatic tone and colour-cast removal (issue #79).
+"""Automatic estimators: Auto tone (issue #79) and faded-colour restoration (#86).
 
 Auto measures an image and returns ORDINARY op params — a ``levels``
 dict and a ``curves`` dict, exactly the shapes ``studio/ops/levels.py``
@@ -48,20 +48,32 @@ Auto must measure the source rendered through THOSE ops, never the raw
 capture: :func:`measurement_image` does that, and
 :func:`auto_tone_for_recipe` is the one-call path the UI uses.
 
-Extension point: later automatic estimators (faded-colour restoration,
-issue #86) belong in this module too. They reuse the public
-measurement primitives — :func:`measurement_image` (with their own
-``before`` op), :func:`channel_histograms`, :func:`clip_points`,
-:func:`solve_gamma` — and return ordinary op params the same way.
+**Faded-colour restoration** (issue #86, :func:`restore_faded`)
+is the second estimator, built from the same primitives —
+:func:`measurement_image` with ``before="curves"``,
+:func:`channel_histograms`, :func:`clip_points`.
+It returns ordinary ``curves`` (a per-channel robust black and white
+stretch of the faded dye layers, straight in between),
+``color_balance`` (set to neutral: it never assumes the picture
+averages to grey) and ``saturation`` (a lift sized by how muted the
+stretched picture is) params: a preset over the curves and
+global-colour tools, so its effect stays inspectable (plan §4). Its steps and every
+constant are documented on :func:`restore_faded`. :func:`to_ops` and
+:func:`apply_to_recipe` serve both estimators.
+
+Later automatic estimators belong in this module too, reusing the same
+primitives and returning ordinary op params the same way.
 
 Pure module: stdlib + PIL only, no GTK, headless-testable. Bad
 parameters raise ``ValueError``; images are never modified.
 
 Issue: https://github.com/NRC2021/densilume/issues/79
+Issue: https://github.com/NRC2021/densilume/issues/86
 
 Run its tests from the repo root:
 
     python3 -m unittest tests.test_auto -v
+    python3 -m unittest tests.test_restore_faded -v
 """
 
 import math
@@ -70,8 +82,10 @@ from PIL import Image
 
 from . import adjust
 from . import ops as oplib
+from .ops import color_balance as color_balance_op
 from .ops import curves as curves_op
 from .ops import levels as levels_op
+from .ops import saturation as saturation_op
 from .recipe import Recipe
 from .render import render
 
@@ -447,25 +461,413 @@ def auto_tone_for_recipe(
     return auto_tone(measured, clip=clip, cast=cast, preset=preset)
 
 
+#: The op modules an estimator result may hold, in the order
+#: :func:`to_ops` emits them (canonical order).
+_RESULT_OPS = (levels_op, curves_op, color_balance_op, saturation_op)
+
+
+def _result_modules(result):
+    """The op modules ``result`` sets; ValueError on anything else."""
+    if not isinstance(result, dict) or not result:
+        raise ValueError(f"an estimator result must be a non-empty dict, got {result!r}")
+    known = {module.ID for module in _RESULT_OPS}
+    unknown = sorted(str(key) for key in result if key not in known)
+    if unknown:
+        raise ValueError(f"an estimator result cannot set op(s): {', '.join(unknown)}")
+    return [module for module in _RESULT_OPS if module.ID in result]
+
+
 def to_ops(result):
-    """The recipe ops for an :func:`auto_tone` result; identity ops are left out."""
+    """The recipe ops for an estimator result; identity ops are left out.
+
+    ``result`` is an :func:`auto_tone` or a :func:`restore_faded` result
+    (op id -> params). Raises ValueError on a result that is neither.
+    """
     built = []
-    for module in (levels_op, curves_op):
-        params = result[module.ID]
+    for module in _result_modules(result):
+        params = module.validate(result[module.ID])
         if not module.is_identity(params):
             built.append({"op": module.ID, "v": module.VERSION, **params})
     return built
 
 
 def apply_to_recipe(recipe, result):
-    """A NEW Recipe: ``recipe`` with its levels and curves replaced by ``result``.
+    """A NEW Recipe: ``recipe`` with the ops ``result`` sets replaced by it.
 
-    Every other op, the source and the output block are kept. Raises
-    ValueError on a bad recipe or result.
+    For :func:`auto_tone` those are levels and curves; for
+    :func:`restore_faded` curves, colour balance and saturation. An op
+    the result sets to identity is removed. Every other op, the source
+    and the output block are kept. Raises ValueError on a bad recipe or
+    result.
     """
     if not isinstance(recipe, Recipe):
         raise ValueError(f"apply_to_recipe needs a Recipe, got {recipe!r}")
-    kept = [op for op in recipe.ops if op["op"] not in (levels_op.ID, curves_op.ID)]
+    replaced = {module.ID for module in _result_modules(result)}
+    kept = [op for op in recipe.ops if op["op"] not in replaced]
     merged = kept + to_ops(result)
     merged.sort(key=lambda op: oplib.CANONICAL_ORDER.index(op["op"]))
     return Recipe(ops=merged, source=recipe.source, output=recipe.output, app=recipe.app)
+
+
+# --- faded-colour restoration (issue #86) ----------------------------------------
+
+#: Percentage of pixels clipped at EACH end of each channel by the
+#: restoration's stretch. Larger than Auto tone's 0.1 %: the stretch
+#: often multiplies a faded channel's contrast by 1.5-2x, so the few
+#: pixels the fading never touched — dust, scratches, specular glints,
+#: a sliver of border — would otherwise hold the end points and leave
+#: the picture flat. 0.5 % lets them clip instead.
+RESTORE_CLIP = 0.5
+
+#: Where each restoration curve's interior anchors sit, as fractions of
+#: the channel's black-to-white span: a toe anchor, the midpoint and a
+#: shoulder anchor. The curves op's monotone cubic has zero slope at a
+#: point that follows a flat run (the clipped part below the black
+#: point), so with the midpoint alone the whole lower half would bend
+#: into a soft toe (up to 19 levels off a straight stretch). Anchors at
+#: 1/16 and 15/16 confine that toe and shoulder to the outer
+#: sixteenths: the drawn curve then follows the straight stretch within
+#: about 2 levels at gamma 1.
+RESTORE_ANCHORS = (1.0 / 16.0, 0.5, 15.0 / 16.0)
+
+#: The saturation lift is measured on the picture's most saturated
+#: tenth: the HSV saturation ``S = (max − min) / max`` that 90 % of its
+#: visible pixels stay under (its 90th percentile). A high percentile,
+#: so a picture that is mostly neutral with some colour in it is not
+#: judged muted; HSV saturation, so a dark or a light picture is not
+#: either.
+SATURATION_PERCENTILE = 90.0
+
+#: The HSV saturation that percentile reaches in a normally saturated
+#: photograph. The five photographs among the desktop backgrounds
+#: Ubuntu ships (a forest, a leaf, an aurora, a night sky, lightning)
+#: measured 0.68 to 0.96, median 0.76; 0.75 is the round value just
+#: under that median. A choice, not a standard.
+TARGET_SATURATION = 0.75
+
+#: Pixels whose brightest channel is under this level are not counted:
+#: there one level of noise moves ``S`` by 2 % or more, and they show
+#: little colour anyway.
+SATURATION_FLOOR = 48
+
+#: A pixel whose chroma ``max − min`` is under this many levels counts
+#: as neutral — grain, stain or a grey — and can never reach the
+#: target: when 90 % of the counted pixels are like that (a
+#: black-and-white print, a grey ramp) nothing is added.
+MIN_CHROMA = 4
+
+#: The saturation lift's range: never a reduction, at most +0.5 (every
+#: colour's chroma × 1.5), so the lift is modest by construction.
+SATURATION_LIMITS = (0.0, 0.5)
+
+#: The long edge of the reduced copy the saturation statistics are
+#: measured on (the stretch end points are measured at full
+#: resolution). A high percentile of a smooth quantity, which a
+#: box-reduced copy keeps to a fraction of a level, and the reduction
+#: keeps the per-pixel saturation work (and the ``between`` ops) off
+#: the full-resolution image.
+STATS_EDGE = 512
+
+#: Rec.601 luma weights: the brightness the saturation op keeps
+#: (``ops/saturation.py``).
+_LUMA = (0.299, 0.587, 0.114)
+
+
+def stretch_curve_points(black, white, gamma=1.0):
+    """One channel's restoration curve: ``[[in, out], ...]`` in 0..255.
+
+    The curve maps ``black`` to 0 and ``white`` to 255 and, in between,
+    follows ``255 · u^(1/gamma)`` with ``u = (in − black) / (white −
+    black)`` — the levels transfer ``(black, gamma, white)`` drawn as
+    curve points at :data:`RESTORE_ANCHORS`. Every value is a whole
+    number (what the Curves card's In/Out boxes show is what renders);
+    an anchor that rounds onto a neighbour is dropped, so in-values stay
+    strictly increasing. ``(0, 255)`` with gamma 1 gives the default
+    straight line. Raises ValueError on bad arguments.
+    """
+    black = adjust._integer(black, "black", 0, 254)
+    white = adjust._integer(white, "white", 1, 255)
+    gamma = adjust._number(gamma, "gamma", *_OP_GAMMA_LIMITS)
+    if black >= white:
+        raise ValueError(f"black must be below white, got {black} and {white}")
+    if black == 0 and white == 255 and gamma == 1.0:
+        return [list(point) for point in curves_op.DEFAULT_POINTS]
+    span = white - black
+    points = [[0, 0]]
+    if black > 0:
+        points.append([black, 0])
+    for fraction in RESTORE_ANCHORS:
+        x = int(round(black + fraction * span))
+        if x <= points[-1][0] or x >= white:
+            continue
+        y = int(round(255.0 * ((x - black) / span) ** (1.0 / gamma)))
+        points.append([x, y])
+    if white < 255:
+        points.append([white, 255])
+    points.append([255, 255])
+    return points
+
+
+def _saturation_values(image):
+    """``(S, chroma, Y, max)`` for every counted pixel of ``image`` (RGB)."""
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    data = rgb.tobytes()
+    wr, wg, wb = _LUMA
+    values = []
+    for r, g, b in zip(data[0::3], data[1::3], data[2::3]):
+        high = max(r, g, b)
+        if high < SATURATION_FLOOR:
+            continue
+        chroma = high - min(r, g, b)
+        values.append((chroma / high, chroma, wr * r + wg * g + wb * b, high))
+    return values
+
+
+def saturation_percentile(image, percentile=SATURATION_PERCENTILE):
+    """The ``percentile`` (0..100) of HSV saturation over ``image``'s counted pixels.
+
+    ``S = (max − min) / max`` per pixel, counting only pixels whose
+    brightest channel reaches :data:`SATURATION_FLOOR`; the value is
+    the lowest ``S`` that at least ``percentile`` % of them do not
+    exceed. ``0.0`` when no pixel is counted (a very dark image). An
+    ``L`` image is neutral: ``0.0``. Raises ValueError on bad
+    arguments.
+    """
+    _check_image(image, "saturation_percentile")
+    percentile = adjust._number(percentile, "percentile", 0.0, 100.0)
+    if image.mode == "L":
+        return 0.0
+    ordered = sorted(value[0] for value in _saturation_values(image))
+    if not ordered:
+        return 0.0
+    index = max(0, math.ceil(percentile / 100.0 * len(ordered)) - 1)
+    return ordered[index]
+
+
+def _needed_factor(saturation, chroma, luma, high, target):
+    """The saturation factor ``k`` that brings one pixel's ``S`` to ``target``.
+
+    The saturation op keeps the pixel's luma ``Y`` and scales ``c − Y``
+    by ``k``, so the chroma becomes ``k · C`` and the brightest channel
+    ``Y + k (max − Y)``: solving ``k C / (Y + k (max − Y)) = target``
+    gives ``k = target · Y / (C − target (max − Y))``. A pixel already
+    at the target needs ``k <= 1``; a neutral one (chroma under
+    :data:`MIN_CHROMA`) never gets there: ``inf``.
+    """
+    if chroma < MIN_CHROMA:
+        return math.inf
+    if saturation >= target:
+        return 1.0
+    return target * luma / (chroma - target * (high - luma))
+
+
+def _saturation_lift(image):
+    """Step 3 of :func:`restore_faded`: the ``saturation`` value for ``image``.
+
+    The smallest uniform factor ``k`` at which
+    :func:`saturation_percentile` reaches :data:`TARGET_SATURATION`.
+    That percentile is the ``ceil(p · n)``-th smallest ``S`` of the
+    ``n`` counted pixels (``p`` = :data:`SATURATION_PERCENTILE` / 100),
+    so it reaches the target once the top ``m = n − ceil(p · n) + 1``
+    pixels do: ``k`` is the ``m``-th smallest of the per-pixel factors
+    :func:`_needed_factor`. The lift is ``k − 1``, clamped to
+    :data:`SATURATION_LIMITS` and rounded to two decimals (what the
+    slider shows). No counted pixels, or too few with any colour, give 0.
+    """
+    values = _saturation_values(image)
+    if not values:
+        return 0.0
+    factors = sorted(
+        _needed_factor(*value, TARGET_SATURATION) for value in values
+    )
+    count = len(factors)
+    needed = count - math.ceil(SATURATION_PERCENTILE / 100.0 * count) + 1
+    factor = factors[min(count, max(1, needed)) - 1]
+    if math.isinf(factor):
+        return 0.0
+    low, high = SATURATION_LIMITS
+    return round(min(high, max(low, factor - 1.0)), 2)
+
+
+def _stats_copy(image):
+    """``image`` box-reduced to :data:`STATS_EDGE` on its long edge (RGB)."""
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    if max(rgb.size) <= STATS_EDGE:
+        return rgb
+    scale = STATS_EDGE / float(max(rgb.size))
+    size = (max(1, round(rgb.width * scale)), max(1, round(rgb.height * scale)))
+    return rgb.resize(size, Image.Resampling.BOX)
+
+
+def _check_master(master):
+    """A master curve's points, validated by the curves op; default when None."""
+    if master is None:
+        return [list(point) for point in curves_op.DEFAULT_POINTS]
+    return curves_op.validate({"master": master})["master"]
+
+
+def restore_faded(image, clip=RESTORE_CLIP, master=None, between=None):
+    """Faded-colour restoration for ``image``, as ordinary op params.
+
+    Returns ``{"curves": …, "color_balance": …, "saturation": …}``,
+    each the normalised params of that op — nothing hidden: every value
+    lands in its own tool, where it stays editable. ``image`` must
+    already be the image ``curves`` sees (use
+    :func:`restore_faded_for_recipe` to measure through a recipe);
+    ``master`` is the master curve to keep (the user's own; default the
+    straight line). ``between`` (optional) is the list of recipe ops
+    that run after ``color_balance`` and before ``saturation`` in
+    ``studio.ops.CANONICAL_ORDER`` (selective colour, convert to black
+    and white); they are applied before step 3 measures. Three steps,
+    each measured on the image its op receives:
+
+    1. **Curves — stretch each faded dye layer.** Per channel R, G, B:
+       robust black and white points (:func:`clip_points`, ``clip`` %
+       of the pixels at each end, default :data:`RESTORE_CLIP`), drawn
+       as a straight stretch (midpoint gamma 1.0) through
+       :func:`stretch_curve_points`, so the curve keeps its draggable
+       toe, midpoint and shoulder points. Nothing evens the three
+       channels out: a picture with a strong colour of its own (a blue
+       sky, a green tree) keeps it, because the estimator never assumes
+       the picture averages to grey. A channel holding a single level
+       stays straight; when every channel does (a single colour) the
+       whole result is identity — nothing to measure. The master curve
+       is ``master``, unchanged.
+    2. **Colour balance — left neutral.** Every offset is 0 and
+       ``preserve_luminosity`` stays on, so the tool is written (and a
+       second click gives the same values) but changes nothing. Any
+       cast is for the user to judge and set.
+    3. **Saturation — lift what the fading muted.** On the image after
+       the curves and the ``between`` ops (still the reduced copy;
+       the neutral colour balance changes nothing), the smallest
+       uniform factor ``k`` that brings the picture's
+       :data:`SATURATION_PERCENTILE` HSV saturation
+       (:func:`saturation_percentile`) up to :data:`TARGET_SATURATION`:
+       each counted pixel's own factor is solved exactly from the op's
+       formula (it keeps ``Y`` and scales ``c − Y`` by ``k``), and ``k``
+       is the one 10 % of them need no more than. ``saturation = k −
+       1``, clamped to :data:`SATURATION_LIMITS` and rounded to two
+       decimals (what the slider shows). A picture already that
+       saturated gets 0, and so does a neutral one (too few pixels with
+       :data:`MIN_CHROMA` levels of colour: nothing to lift).
+       ``vibrance`` stays 0, so the lift is one uniform factor.
+
+    Deterministic: the same image and arguments give identical params.
+    Raises ValueError on bad parameters; the image is never modified.
+    """
+    clip = check_clip(clip)
+    master = _check_master(master)
+    between = _check_between(between)
+    _check_image(image, "restore_faded")
+    histograms = channel_histograms(image)
+    points = [clip_points(hist, clip) for hist in histograms]
+    movable = [
+        index for index, hist in enumerate(histograms) if _occupied_levels(hist) > 1
+    ]
+    if not movable:
+        # A single colour (or a 1 x 1 pixel): no tone range to stretch
+        # and no picture to judge a cast or a fade by. Like Auto tone's
+        # flat crop, it must never grade the scan it stands in for.
+        return _restore_result(_identity_curves(master), _no_balance(), 0.0)
+    curves = {"master": master}
+    for key, (black, white) in zip(("r", "g", "b"), points):
+        curves[key] = stretch_curve_points(black, white)
+    curves = curves_op.validate(curves)
+
+    stats = _stats_copy(curves_op.apply_pil(image, curves))
+    if between:
+        stats = render(stats, Recipe(ops=between))[0]
+        if stats.mode != "RGB":
+            stats = stats.convert("RGB")
+    return _restore_result(curves, _no_balance(), _saturation_lift(stats))
+
+
+def _between_ids():
+    """The op ids that run after ``color_balance`` and before ``saturation``."""
+    order = oplib.CANONICAL_ORDER
+    start = order.index(color_balance_op.ID) + 1
+    return order[start:order.index(saturation_op.ID)]
+
+
+def _check_between(between):
+    """``between`` as validated op dicts; ValueError on any other op."""
+    if between is None:
+        return []
+    if not isinstance(between, (list, tuple)):
+        raise ValueError(f"between must be a list of ops, got {between!r}")
+    allowed = _between_ids()
+    checked = []
+    for op in between:
+        if not isinstance(op, dict) or op.get("op") not in allowed:
+            raise ValueError(
+                f"between may only hold {', '.join(allowed)} ops, got {op!r}"
+            )
+        checked.append(oplib.validate_op(op))
+    return checked
+
+
+def _identity_curves(master):
+    """``curves`` params with ``master`` and straight R, G and B curves."""
+    params = {"master": master}
+    for key in ("r", "g", "b"):
+        params[key] = [list(point) for point in curves_op.DEFAULT_POINTS]
+    return curves_op.validate(params)
+
+
+def _no_balance():
+    """Identity ``color_balance`` params (every offset 0, luminosity kept)."""
+    return color_balance_op.validate({"preserve_luminosity": True})
+
+
+def _restore_result(curves, balance, lift):
+    """The :func:`restore_faded` result dict (normalised op params)."""
+    return {
+        "curves": curves,
+        "color_balance": balance,
+        "saturation": saturation_op.validate({"saturation": lift, "vibrance": 0.0}),
+    }
+
+
+def restore_faded_for_recipe(source, recipe, clip=RESTORE_CLIP, max_edge=None):
+    """:func:`restore_faded` measured on what ``curves`` sees under ``recipe``.
+
+    ``source`` is the UNADJUSTED image; it is rendered through the
+    recipe's ops before ``curves`` — levels, a film look, white balance
+    (:func:`measurement_image`) — and the result measured. The recipe's
+    own master curve is kept; its R/G/B curves, colour balance and
+    saturation are what the restoration replaces. The recipe's ops
+    between colour balance and saturation (selective colour, convert
+    to black and white) are passed on as ``between``, so the saturation
+    lift is measured on the picture the Saturation tool receives.
+    Raises ValueError on bad arguments.
+    """
+    if not isinstance(recipe, Recipe):
+        raise ValueError(f"restore_faded_for_recipe needs a Recipe, got {recipe!r}")
+    master = None
+    for op in recipe.ops:
+        if op["op"] == curves_op.ID:
+            master = op["master"]
+    allowed = _between_ids()
+    between = [op for op in recipe.ops if op["op"] in allowed]
+    measured = measurement_image(source, recipe, curves_op.ID, max_edge)
+    return restore_faded(measured, clip=clip, master=master, between=between)
+
+
+def restore_is_identity(result):
+    """True when a :func:`restore_faded` result would change nothing.
+
+    That is: straight R, G and B curves, every colour-balance offset 0
+    and no saturation lift. The master curve, which the restoration
+    only carries over, does not count. Raises ValueError on anything
+    that is not a restore_faded result.
+    """
+    expected = {curves_op.ID, color_balance_op.ID, saturation_op.ID}
+    if not isinstance(result, dict) or set(result) != expected:
+        raise ValueError(f"not a restore_faded result: {result!r}")
+    curves = curves_op.validate(result[curves_op.ID])
+    curves["master"] = [list(point) for point in curves_op.DEFAULT_POINTS]
+    return (
+        curves_op.is_identity(curves)
+        and color_balance_op.is_identity(result[color_balance_op.ID])
+        and saturation_op.is_identity(result[saturation_op.ID])
+    )

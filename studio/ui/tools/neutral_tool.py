@@ -64,6 +64,15 @@ def format_point(point):
 
 class NeutralTool(Tool):
     OP_ID = "neutral"
+    #: Beginner shows the White balance row (River's decision, issue
+    #: #87); the numeric gain rows are Expert-only automatic rows.
+    ESSENTIAL_ROWS = ("row",)
+    PARAM_TITLES = {"gains": "Gain"}
+    #: Gains run 0 to 255 but live near 1.00, so the spin steps 0.01
+    #: (issue #87 probe: one arrow press must not take 1.00 to 2.00).
+    PARAM_STEPS = {"gains": 0.01}
+    #: The row's own Reset button is the whole-tool reset.
+    RESET_BUTTON = "reset_button"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -154,13 +163,8 @@ class NeutralTool(Tool):
         self._emit()
 
     def reset(self):
-        self._gains = None
-        had_points = bool(self._points)
-        self._points = []
-        self._refresh()
-        if had_points:
-            self._points_changed()
-        self._emit()
+        """Remove the gains: ONE change when there were any (issue #87)."""
+        self.reset_tool()
         if self.on_reset is not None:
             self.on_reset()
 
@@ -232,6 +236,31 @@ class NeutralTool(Tool):
             self._points_changed()
         finally:
             self._loading = False
+
+    def _current_params(self):
+        """The op's params for an Expert gain edit: gains only.
+
+        A typed gain replaces the neutral points' least-squares gains, so
+        the points go, as ``Use as white balance`` removes them (issue
+        #87, River Q7 default): one edit, one change.
+        """
+        params = super()._current_params()
+        params.pop("points", None)
+        params.pop(neutral_op.POINTS_BOX_PARAM, None)
+        return params
+
+    def _typed_params(self, params):
+        """Gains typed to 1.00 / 1.00 / 1.00 turn White balance off.
+
+        They leave the image as it is (issue #87, River Q5 default), so
+        resetting the three gains one by one ends with no white balance,
+        as ``Reset`` does. Only the Expert gain rows go through here: a
+        ``Use as white balance`` pick of a neutral grey still stores its
+        gains.
+        """
+        if not params.get("points") and all(g == 1.0 for g in params["gains"]):
+            return None
+        return params
 
     def _params(self):
         if self._gains is None:

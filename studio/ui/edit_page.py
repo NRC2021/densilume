@@ -191,7 +191,7 @@ class EditPage(Gtk.Box):
         self._live = LivePreviewController(
             self._on_live_result, self._on_live_error, debounce_ms=0
         )
-        self._panel = AdjustmentPanel()
+        self._panel = AdjustmentPanel(settings=settings)
         self._panel.connect("changed", self._on_panel_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current file and recipe.
@@ -205,13 +205,16 @@ class EditPage(Gtk.Box):
 
         self._build_ui()
         # Issue #80: the panel's pipettes (neutral points, black/white
-        # points) pick on this canvas; preview px == base px here.
+        # points) pick on this canvas; preview px == base px here. The
+        # base is the full-size file, so a sample that needs a render
+        # (Smart Heal, retouch) is read off the window thread (#298).
         self._pipettes = PipetteController(
             self._canvas,
             self._panel,
             get_image=self.get_current_base,
             get_box=self._pipette_box,
             set_status=self._set_status,
+            background=True,
         )
         self._load_extensions()
 
@@ -222,10 +225,22 @@ class EditPage(Gtk.Box):
         self._stack.set_hexpand(True)
         self.append(self._stack)
 
-        empty = Gtk.Label(label=EMPTY_STATE_TEXT)
+        # The empty pane carries its own ``Open Files…`` (issue #372): the
+        # file-list button lives inside the editor, which stays hidden
+        # until a file is open. Both buttons run the same chooser.
+        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         empty.set_halign(Gtk.Align.CENTER)
         empty.set_valign(Gtk.Align.CENTER)
-        empty.add_css_class("dim-label")
+        message = Gtk.Label(label=EMPTY_STATE_TEXT)
+        message.add_css_class("dim-label")
+        empty.append(message)
+        empty_open = Gtk.Button(label=OPEN_FILES_LABEL)
+        empty_open.set_halign(Gtk.Align.CENTER)
+        empty_open.add_css_class("suggested-action")
+        empty_open.add_css_class("pill")
+        empty_open.connect("clicked", self._on_open_files_clicked)
+        _set_accessible_label(empty_open, OPEN_FILES_LABEL)
+        empty.append(empty_open)
         self._stack.add_named(empty, "empty")
 
         editor = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)

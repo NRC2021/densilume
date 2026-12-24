@@ -56,6 +56,17 @@ def _default_mask_size():
 
 class AdaptiveContrastTool(Tool):
     OP_ID = "adaptive_contrast"
+    NUMERIC_CONTROLS = {
+        "shadow_lift": ("shadow_row",),
+        "highlight_comp": ("highlight_row",),
+        "mask_size": ("radius_row",),
+        "local_contrast": ("local_row",),
+    }
+    #: Auto's record of the clip it used: written by Auto, never typed
+    #: (Luz, PR #166 note on #154).
+    INFO_PARAMS = ("auto_clip_pct",)
+    #: The tool's Reset sits beside Auto on the first row.
+    RESET_ANCHOR = "auto_row"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
