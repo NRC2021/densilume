@@ -608,10 +608,11 @@ mode: switching one switches the other. The two buttons work even
 while no exposure is selected and the rest of the panel is greyed out.
 Switching modes only hides or shows controls: a hidden control keeps
 its value and still applies to the live preview, the scan and the
-saved copy, and switching never changes or undoes a setting. The one
-view setting Beginner turns off is `Show clipping`, whose button
-Beginner hides: if it was on, the marks go while you are in Beginner
-and come back when you switch to Expert.
+saved copy, and switching never changes or undoes a setting. Two
+view settings are turned off in Beginner, because Beginner hides their
+switches: `Show clipping` and Selective colour's `Show affected area`.
+If one was on, its marks or mask go while you are in Beginner and come
+back when you switch to Expert.
 
 In Expert mode, the sliders of `Colour balance` and of `Saturation`
 also have number fields, under the adjustment's own rows: `Shadows

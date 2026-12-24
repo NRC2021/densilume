@@ -627,6 +627,33 @@ class ReviewFollowUpTests(_DisplayTestCase):
         self.assertFalse(self.panel.show_clipping())
         self.assertEqual(self.view_changes, [])
 
+    def test_show_affected_area_is_suspended_in_beginner_and_back_in_expert(self):
+        selective = self.panel.tools["selective_color"]
+        selective.mask_row.set_active(True)
+        self.assertTrue(self.panel.show_affected_area())
+        self.view_changes.clear()
+        self.panel.set_mode("beginner")
+        self.assertFalse(self.panel.show_affected_area())
+        self.assertEqual(self.view_changes, [1])     # the mask is redrawn off
+        self.panel.set_mode("expert")
+        self.assertTrue(self.panel.show_affected_area())
+        self.assertEqual(self.view_changes, [1, 1])
+        self.assertEqual(self.changes, [])           # view only
+
+    def test_show_affected_area_left_off_stays_off(self):
+        self.panel.set_mode("beginner")
+        self.panel.set_mode("expert")
+        self.assertFalse(self.panel.show_affected_area())
+        self.assertEqual(self.view_changes, [])
+
+    def test_a_grey_file_opened_in_beginner_drops_the_suspended_mask(self):
+        selective = self.panel.tools["selective_color"]
+        selective.mask_row.set_active(True)
+        self.panel.set_mode("beginner")
+        selective.set_single_band(True)          # a grey file: no colour to show
+        self.panel.set_mode("expert")
+        self.assertFalse(self.panel.show_affected_area())
+
     def test_the_mode_switch_works_while_the_panel_is_not_editable(self):
         invert = self.panel.tools["invert"]
         self.assertFalse(invert.gamma_row.get_sensitive())   # off: its own grey

@@ -142,6 +142,9 @@ class SelectiveColorTool(Tool):
         #: The live crop the panel was fed and the cached pre-op render.
         self._source = None
         self._upstream_cache = _UpstreamCache()
+        #: ``Show affected area`` was on when Beginner hid it (issue #87):
+        #: Expert turns it back on.
+        self._mask_suspended = False
 
         self.range_row = Adw.ComboRow(title=TITLE)
         self.range_row.set_subtitle("Colour range")
@@ -306,12 +309,32 @@ class SelectiveColorTool(Tool):
         try:
             if single_band:
                 self.mask_row.set_active(False)
+                # A grey file has no colour range to show: Expert must not
+                # bring back a mask Beginner suspended on a colour file.
+                self._mask_suspended = False
             self._set_rows_locked(single_band)
             self.range_row.set_tooltip_text(
                 SINGLE_BAND_TOOLTIP if single_band else RANGE_TOOLTIP
             )
         finally:
             self._loading = False
+
+    def set_expert(self, expert):
+        """Beginner hides this tool, ``Show affected area`` included (issue #87).
+
+        It must not leave the mask on with no way to turn it off: suspend
+        it and bring it back in Expert, as Levels does for ``Show
+        clipping`` (Luz, PR #166 review). View only: never emits a recipe
+        change; the toggle's handler sends ``view-changed``.
+        """
+        was_expert = self.is_expert()
+        super().set_expert(expert)
+        if was_expert and not self.is_expert():
+            self._mask_suspended = self.mask_row.get_active()
+            self.mask_row.set_active(False)
+        elif not was_expert and self.is_expert() and self._mask_suspended:
+            self._mask_suspended = False
+            self.mask_row.set_active(True)
 
     # --- the affected-area mask (view only) -------------------------------
 
