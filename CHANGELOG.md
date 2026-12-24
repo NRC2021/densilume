@@ -474,6 +474,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blue sky stays blue. The button shows in `Expert` only, and in the
   Edit pane one `Undo` takes the change back.
 
+- **More control over sharpening** (GitHub #98). `Sharpen` gains a
+  radius, a threshold, a `Brightness only` switch that sharpens without
+  colour fringes, and two presets, `Scan default` and `Print`. Scans from
+  the Preview window use them too. New sharpening starts with `Brightness
+  only` on; settings saved earlier look exactly as they did. In the Edit
+  pane, zooming to pixel size or closer now shows the whole picture
+  rendered at full resolution, so you judge the real result.
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
@@ -647,6 +655,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With all three controls on a 24-megapixel image, the built-in method
   goes from 1.2 GB to 0.66 GB and the stronger external one from 4.0 GB
   to 0.54 GB, with identical pixels and no loss of speed.
+
+- **`Restore faded colour` lifts saturation only as much as the picture
+  has faded** (GitHub #375). A badly faded print or slide still gets the
+  full lift, and a picture that is barely faded, or not at all, gets
+  little or none. A picture that lost only its colour, not its contrast, gets
+  little or no lift too; raise `Saturation` by hand for those.
 
 ### Fixed
 
@@ -911,6 +925,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carries Densitometer points now renders exactly as it does without them.
   Nothing in the app puts points on an exposure yet, so no scan made so
   far was affected.
+
+- **The live preview works for a large file with a damaged resolution
+  tag** (GitHub #371). It treats such a file as having no resolution
+  instead of stopping with `division by zero`. On some computers the Edit
+  pane still can't open such a file at all (#385).
+
+- **A black-and-white negative keeps one value per row** (GitHub #357).
+  After an edit, the red, green and blue boxes of a row in `Negative
+  conversion` always save the same number. Before, a value loaded with
+  more digits than the box shows could stay behind in two of them.
+
+- **`Copy Selected Settings…` lists only what can be copied**
+  (GitHub #319). Retouch strokes and Densitometer points stay with their
+  own picture, so they are no longer listed.
+
+- **One reset button per field in Selective colour** (GitHub #380).
+  `Hue shift`, `Saturation` and `Lightness` each showed eight identical
+  reset buttons in `Expert`, and `Custom hue` two.
+
+- **`Expert` shows only the rows that apply after working in `Beginner`**
+  (GitHub #379). Neutral points removed in `Beginner` came back as rows
+  whose buttons did nothing, and so did the notes of tools that had been
+  turned off.
+
+- **Levels work in `Beginner` after `Auto tone` or a pick** (GitHub #378).
+  `Black point`, `Mid gamma`, `White point` and the histogram markers had
+  stopped changing the picture. They now move all three colours together,
+  so the colour correction is kept.
 
 ### Governance
 
