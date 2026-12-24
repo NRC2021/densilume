@@ -2199,7 +2199,10 @@ store.
 - `Copy Settings` copies the whole settings recipe. `Copy Selected
   Settings…` opens a list of the current steps — each labelled with
   its step name, e.g. `levels`, `grain reduction` — and its `Copy`
-  button takes only the ticked ones.
+  button takes only the ticked ones. Retouch strokes and densitometer
+  points stay with their own file, so they are not listed. A file whose
+  settings are only those has nothing to tick, and `Copy` then copies
+  nothing (`Copied 0 setting(s)`).
 - `Paste Settings` applies what was copied and toasts `Pasted {n}
   setting(s)`. A **partial** paste (or a
   preset) only **adds or replaces** settings — it never removes one; a
