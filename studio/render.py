@@ -256,8 +256,15 @@ def _render_high_bit(source, target, recipe, depth, description, dpi=None):
             mode = "L"
         else:
             # A one-channel source at depth 48 is staged as RGB, but it is
-            # still grey: ops that leave grey unchanged are skipped (#290).
-            payload_luts = _fused_luts(recipe, grey_source=one_channel)
+            # still grey: it gets the single-band table in all three
+            # channels, as the 8-bit engine and the 16-bit grey save render
+            # it, so white balance can't tint it (PR #364 review). Ops that
+            # leave grey unchanged are skipped there too (#290).
+            payload_luts = (
+                [_fused_single_band_lut(recipe)] * 3
+                if one_channel
+                else _fused_luts(recipe)
+            )
             mode = "RGB"
         handle, staging_name = tempfile.mkstemp(
             suffix=".tif", prefix="densilume-render-"

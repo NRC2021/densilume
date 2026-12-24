@@ -43,10 +43,12 @@ but ``VERSION``, so a bump would stop all saved recipes loading (issue
 #98's precedent). Any change to an op's existing output still needs a
 new version. What an older build then does: a recipe that carries the
 new parameter fails the older build's ``check_params`` with "unknown
-parameter", a plain ``ValueError``, so the user sees "could not be read",
-not "saved by a newer version". Only an op id or op version this build
-lacks raises :class:`NewerOpError` (issue #159); an unknown parameter
-never does. Recipes that leave the parameter out load everywhere. To add
+parameter", an :class:`UnknownSettingError` (a plain ``ValueError``), so a
+recipe shows "could not be read", not "saved by a newer version". Only an
+op id or op version this build lacks raises :class:`NewerOpError` (issue
+#159); an unknown parameter never does. The one exception is a preset
+file: :func:`validate_ops` with ``unknown_settings_newer=True`` counts it
+as newer, so it is listed, marked and backed up (issue #358). Recipes that leave the parameter out load everywhere. To add
 one: leave it out of :data:`PARAMS`, have the op's ``validate`` take it
 out of ``params`` before ``check_params``, check it only when present,
 and keep it out of the result when absent (or default), as
@@ -71,6 +73,7 @@ from ._engines import (  # noqa: F401 (re-exported)
     record_engine,
     recording_engines,
 )
+from ._schema import UnknownSettingError  # noqa: F401 (re-exported)
 from . import (
     adaptive_contrast,
     color_balance,
@@ -240,13 +243,24 @@ def check_order(op_ids):
         previous = op_id
 
 
-def validate_ops(ops):
+def validate_ops(ops, unknown_settings_newer=False):
     """Validate a whole ops list (each op, then the order); return it normalised.
 
     A newer op (:class:`NewerOpError`) is raised only when nothing else
     is wrong: every other op is still checked first, and so is the order
     of the ops this build knows. A broken op or a wrong order wins, so a
     ``NewerOpError`` means the newer ops are the ONLY problem (issue #159).
+
+    By default an op that carries a setting this build does not declare
+    raises :class:`UnknownSettingError`, a plain ``ValueError``: a recipe
+    keeps reading it as "could not be read" (see "Adding a parameter"
+    above). A caller that reads a file a newer build may have written, a
+    preset, passes ``unknown_settings_newer=True``. Such an op is then
+    checked WITHOUT its unknown settings, so a bad value for a setting this
+    build knows, or a wrong order, still wins; when nothing else is wrong
+    it counts as a newer op and raises :class:`NewerOpError` (issue #358).
+    Only a top-level setting counts: an unknown key inside a setting's
+    value stays an ordinary error.
     """
     if not isinstance(ops, (list, tuple)):
         raise ValueError(f"ops must be a list, got {ops!r}")
@@ -257,6 +271,14 @@ def validate_ops(ops):
             checked.append(validate_op(op))
         except NewerOpError as exc:
             newer = newer or exc
+        except UnknownSettingError as exc:
+            if not unknown_settings_newer:
+                raise
+            known = {
+                key: value for key, value in op.items() if str(key) not in exc.names
+            }
+            checked.append(validate_op(known))
+            newer = newer or NewerOpError(str(exc))
     check_order([op["op"] for op in checked])
     if newer is not None:
         raise newer
