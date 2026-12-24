@@ -432,6 +432,32 @@ class SharpenToolTests(unittest.TestCase):
         self.assertTrue(self.tool.radius_row.get_sensitive())
         self.assertTrue(self.tool.note_label.get_visible())
 
+    def test_the_note_follows_an_amount_changed_in_beginner(self):
+        from studio.ui.adjust_panel import AdjustmentPanel
+
+        panel = AdjustmentPanel()
+        panel.connect("changed", lambda *_: self.changes.append(1))
+        tool = panel.tools["sharpen"]
+
+        def by_hand(amount):
+            tool.row.set_value(amount)
+
+        def by_recipe(amount):  # an undo, a paste, a preset
+            tool.set_params({"amount": amount} if amount else None)
+
+        for change in (by_hand, by_recipe):
+            for before, after in ((1.0, 0.0), (0.0, 1.0)):
+                with self.subTest(change=change.__name__, before=before, after=after):
+                    tool.set_expert(True)
+                    change(before)
+                    tool.set_expert(False)
+                    change(after)
+                    self.assertFalse(tool.note_label.get_visible())
+                    self.changes.clear()
+                    tool.set_expert(True)
+                    self.assertEqual(tool.note_label.get_visible(), after > 0)
+                    self.assertEqual(self.changes, [])
+
     def test_a_v1_op_loads_all_channel_and_writes_back_unchanged(self):
         self.tool.set_params({"amount": 1.5})
         self.assertEqual(self.changes, [])

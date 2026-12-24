@@ -177,6 +177,14 @@ class SharpenTool(Tool):
             finally:
                 self._loading = previous
 
+    def refresh_visibility(self):
+        """The note follows the amount again after Beginner mode.
+
+        Sharpening turned off while Beginner hides the note sends no
+        ``notify::visible``, so Expert would bring the note back.
+        """
+        self.note_label.set_visible(self.row.get_value() > 0)
+
     def _on_spin_changed(self, row, _pspec):
         # GTK's rounding write-back on focus-out is not an edit (#296).
         if self._loading or not spin_edited(row):
