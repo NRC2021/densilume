@@ -601,9 +601,18 @@ histogram (`Levels — drag the black / mid / white markers`) and its
 `Black point`, `Mid gamma` and `White point` rows (no `Channel:` row
 and no per-channel rows; the histogram shows the `RGB` view, so its
 markers move the master levels), `Saturation` (not `Vibrance`), `White
-balance` and `Sharpen`. `Expert` (`Show every control, each setting
-with a number field and a reset`) shows every control, and every
-setting of every adjustment has a number field you can type into.
+balance` and `Sharpen`. `Auto tone` and a `Pick Black Point` or `Pick
+White Point` click can give red, green and blue their own levels. In
+Beginner, moving `Black point`, `Mid gamma` or `White point`, or
+dragging a histogram marker, then moves each colour's own levels by the
+same amount: the black and white points by the same number of levels
+and the mid gamma by the same factor, each stopping at its limit. So
+these rows and markers always change the picture, and the colour
+correction stays. In Expert they set only the master values, which a
+colour with its own levels does not follow. `Expert` (`Show every
+control, each setting with a number field and a reset`) shows every
+control, and every setting of every adjustment has a number field you
+can type into.
 Expert is the default. The choice is remembered across restarts, and
 the Preview window's panel and the Edit pane's always show the same
 mode: switching one switches the other. The two buttons work even
@@ -2003,10 +2012,11 @@ is 8-bit greyscale unless the settings ask for a deeper file.
 The middle column is a live preview: move any slider and the image
 re-renders (debounced, on a background thread). The adjustments are
 the same `Adjustments` cards as in the Preview window — `Negative
-conversion`, `Levels`, `Curves`, `Film profile`, `Colour balance`,
-`Saturation` and `Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain
-reduction`, `Noise reduction`, `Smart Heal` and `White balance` — and
-every one of them, curves, colour and noise reduction included, is
+conversion`, `Levels`, `Curves`, `Selective colour`, `Convert to black
+and white`, `Film profile`, `Colour balance`, `Saturation` and
+`Vibrance`, `Adaptive contrast`, `Sharpen`, `Grain reduction`, `Noise
+reduction`, `Smart Heal` and `White balance` — and every one of them,
+curves, colour and noise reduction included, is
 rendered into the saved copy and stored in its settings file. The
 `Before`/`After`
 buttons switch between the unadjusted and the adjusted view, and the
@@ -2209,7 +2219,10 @@ store.
 - `Copy Settings` copies the whole settings recipe. `Copy Selected
   Settings…` opens a list of the current steps — each labelled with
   its step name, e.g. `levels`, `grain reduction` — and its `Copy`
-  button takes only the ticked ones.
+  button takes only the ticked ones. Retouch strokes and densitometer
+  points stay with their own file, so they are not listed. A file whose
+  settings are only those has nothing to tick, and `Copy` then copies
+  nothing (`Copied 0 setting(s)`).
 - `Paste Settings` applies what was copied and toasts `Pasted {n}
   setting(s)`. A **partial** paste (or a
   preset) only **adds or replaces** settings — it never removes one; a
