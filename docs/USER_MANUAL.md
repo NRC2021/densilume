@@ -1874,13 +1874,15 @@ The **Edit** pane (the eighth sidebar pane, `Ctrl+8`) edits TIFFs you
 already have — converted outputs, older scans, anything — with **no
 scanner attached**. Its one rule: the original file is never changed.
 Saving always writes a new file beside it. With no file open the pane
-says `Open a TIFF to edit it. The original file is never changed.`
+says `Open a TIFF to edit it. The original file is never changed.`,
+with an `Open Files…` button under it.
 
 ### Opening files
 
 Four routes lead in:
 
-- `Open Files…` at the top of the file list (TIFFs, and raw archives —
+- `Open Files…` at the top of the file list, or under the message while
+  no file is open (TIFFs, and raw archives —
   see [Raw archive mode](#raw-archive-mode));
 - **Library**: select a file and click `Open in Edit`;
 - **Convert**: `Open in Edit` on the input row, or `Edit` on a result

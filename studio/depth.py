@@ -46,6 +46,7 @@ Run from the repo root:
 """
 
 import array
+import math
 import os
 import shutil
 import subprocess
@@ -301,7 +302,9 @@ def recorded_dpi(path):
     ``info["dpi"]`` alone cannot tell "1 dpi" from "no resolution".
     This checks the X/Y resolution tags first, and returns PIL's dpi
     (centimetres converted to inches) only when they are there. Never
-    raises: an unreadable file is None too.
+    raises: an unreadable file is None too, and so is a resolution that is
+    not a positive, finite number (a 0/0 or 1/0 tag, which Pillow reads as
+    NaN or cannot divide; PR #366 review).
     """
     try:
         with Image.open(str(path)) as im:
@@ -311,7 +314,13 @@ def recorded_dpi(path):
             dpi = im.info.get("dpi")
     except (OSError, ValueError):
         return None
-    return tuple(float(v) for v in dpi) if dpi else None
+    if not dpi:
+        return None
+    try:
+        values = tuple(float(v) for v in dpi)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    return values if all(math.isfinite(v) and v > 0 for v in values) else None
 
 
 def _copy_passthrough(source: Path, target: Path) -> None:
