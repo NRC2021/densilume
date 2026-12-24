@@ -67,7 +67,18 @@ class SharpenTool(Tool):
     OP_ID = "sharpen"
     #: Beginner shows Sharpen (River's decision, issue #87).
     ESSENTIAL_ROWS = ("row",)
-    NUMERIC_CONTROLS = {"amount": ("row",)}
+    #: The radius and threshold are not in the op's PARAMS (issue #98),
+    #: so they are declared here to get their own ``Reset to default``.
+    NUMERIC_CONTROLS = {
+        "amount": ("row",),
+        "radius": ("radius_row",),
+        "threshold": ("threshold_row",),
+    }
+    #: The tool's own ``Reset`` sits on the preset row. On the amount row
+    #: the shared code would reuse the amount's reset as the tool's, as
+    #: for a one-value tool, and that leaves the radius, threshold and
+    #: ``Brightness only`` as they were.
+    RESET_ANCHOR = "preset_row"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)

@@ -642,9 +642,12 @@ the `Convert to black and white` switch row (tooltip `Reset every
 colour to grey setting to its default`), on the `Film profile` row, on
 the header line of the `Colour balance — Shadows (dark areas)` card,
 on the `Saturation` row, on the `Adaptive contrast — Auto suggestion`
-row, on the `Luminance noise` row, on the `Smart Heal` row, and the
-existing `Reset` of `White balance`. `Sharpen` and `Grain reduction`
-have a single value, so their reset button does both jobs. A curve has
+row, on the `Luminance noise` row, on the `Smart Heal` row, on the
+`Sharpen preset` row (tooltip `Reset every sharpen setting to its
+default`: the amount goes back to 0, `Sharpen radius` to 2.0, `Sharpen
+threshold` to 3 and `Brightness only` on, as a new edit starts), and
+the existing `Reset` of `White balance`. `Grain reduction` has a single
+value, so its reset button does both jobs. A curve has
 no default point position, so its `In` / `Out` fields have no reset of
 their own: use `Preset` → `Linear` to reset one curve, or the card's
 `Reset` for all four. In the same way the `R`, `G` and `B` boxes of
