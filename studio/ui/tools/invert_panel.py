@@ -30,6 +30,7 @@ white). No other screen or canvas mode is added.
 
 Issue: https://github.com/NRC2021/densilume/issues/88
 Issue: https://github.com/NRC2021/densilume/issues/92
+Issue: https://github.com/NRC2021/densilume/issues/357
 """
 
 import gi
@@ -122,6 +123,11 @@ WHITE_UPPER = 4.0
 _VALUE_KEYS = ("base_rgb", "density_min", "density_max", "gamma")
 #: Float slack when comparing White with its floor (as the op's check).
 _FLOOR_SLACK = 1e-9
+#: Decimal places a triple row stores (``spin_value``): Film base keeps
+#: one, the densities three. ``_params`` and the black-and-white
+#: negative's channels moving together (issue #357) both use these.
+_BASE_PLACES = 1
+_DENSITY_PLACES = 3
 
 
 def _white_density(value, low):
@@ -448,19 +454,28 @@ class InvertTool(Tool):
     def _move_channels_together(self, widget):
         """A black-and-white negative has one value per row (issue #92).
 
-        The other two spin boxes of the edited row take its value, under
-        the ``_loading`` guard, so the edit is one change. The edited box
-        itself is never written from its own handler.
+        The other two spin boxes of the edited row take exactly the value
+        stored for it (``spin_value``, the places ``_params`` uses),
+        loaded with ``load_spin`` so each also remembers that value: a
+        box still holding an older loaded value (0.1234, shown 0.12)
+        would otherwise take a move to the shown 0.12 for GTK's rounding
+        and keep storing 0.1234 (issue #357). Under the ``_loading``
+        guard, so the edit is one change. The edited box itself is never
+        written from its own handler.
         """
         loading = self._loading
         self._loading = True
         try:
-            for spins in (self.base_spins, self.black_spins, self.white_spins):
+            for spins, places in (
+                (self.base_spins, _BASE_PLACES),
+                (self.black_spins, _DENSITY_PLACES),
+                (self.white_spins, _DENSITY_PLACES),
+            ):
                 if widget in spins:
-                    value = widget.get_value()
+                    value = spin_value(widget, places)
                     for spin in spins:
                         if spin is not widget:
-                            spin.set_value(value)
+                            load_spin(spin, value)
         finally:
             self._loading = loading
 
@@ -560,13 +575,13 @@ class InvertTool(Tool):
         """
         if not self.switch_row.get_active():
             return None
-        black = [spin_value(spin, 3) for spin in self.black_spins]
+        black = [spin_value(spin, _DENSITY_PLACES) for spin in self.black_spins]
         white = [
-            _white_density(spin_value(spin, 3), low)
+            _white_density(spin_value(spin, _DENSITY_PLACES), low)
             for spin, low in zip(self.white_spins, black)
         ]
         params = {
-            "base_rgb": [spin_value(spin, 1) for spin in self.base_spins],
+            "base_rgb": [spin_value(spin, _BASE_PLACES) for spin in self.base_spins],
             "density_min": black,
             "density_max": white,
             "gamma": spin_value(self.gamma_row),
