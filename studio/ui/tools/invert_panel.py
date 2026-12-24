@@ -471,9 +471,13 @@ class InvertTool(Tool):
         (typed, arrowed or set), so it is never corrected afterwards
         from inside its own handler, which made GTK run the handler
         twice and emit two changes (PR #155 review). Raising a floor
-        above the current White value moves that value up to it. Runs
-        when a Black value changes, under the ``_loading`` guard, so it
-        emits nothing and adds no undo step; reading the recipe
+        above the current White value moves that value up to it, and the
+        box then remembers the new value as its loaded one: still
+        remembering the old one, it would take the next small step on
+        White for GTK's rounding write-back and ignore it (issue #392).
+        A White value the floor does not push stays exactly as loaded.
+        Runs when a Black value changes, under the ``_loading`` guard, so
+        it emits nothing and adds no undo step; reading the recipe
         (``_params``) never writes a widget.
         """
         loading = self._loading
@@ -481,7 +485,10 @@ class InvertTool(Tool):
         try:
             for black, white in zip(self.black_spins, self.white_spins):
                 floor = round(round(black.get_value(), 3) + invert.MIN_RANGE, 3)
+                kept = spin_value(white, 3)
                 white.set_range(max(WHITE_LOWER, floor), WHITE_UPPER)
+                if kept < white.get_adjustment().get_lower():
+                    load_spin(white, white.get_value())
         finally:
             self._loading = loading
 
