@@ -39,6 +39,11 @@ class ColorBalanceTool(Tool):
     """The ``color_balance`` op as sliders (one per parameter value)."""
 
     OP_ID = "color_balance"
+    #: The automatic Expert rows are titled by axis, e.g.
+    #: ``Shadows (Cyan–Red)`` (Luz, PR #166 review).
+    COMPONENT_TITLES = {name: AXES for name, _title, _hint in RANGES}
+    #: The tool's Reset sits on the first card's header line.
+    RESET_ANCHOR = "header"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -54,10 +59,17 @@ class ColorBalanceTool(Tool):
             card.set_margin_bottom(6)
             card.set_margin_start(2)
             card.set_margin_end(2)
-            header = Gtk.Label(label=CARD_HEADER.format(title=title, hint=hint))
-            header.set_halign(Gtk.Align.START)
-            header.add_css_class("dim-label")
+            label = Gtk.Label(label=CARD_HEADER.format(title=title, hint=hint))
+            label.set_halign(Gtk.Align.START)
+            label.set_hexpand(True)
+            label.add_css_class("dim-label")
+            # A line of its own, so the first card's header can carry the
+            # tool's Reset button (issue #87).
+            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            header.append(label)
             card.append(header)
+            if not rows:
+                self.header = header
             for index, axis in enumerate(AXES):
                 line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 label = Gtk.Label(label=axis)
