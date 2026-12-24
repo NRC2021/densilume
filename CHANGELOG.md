@@ -866,6 +866,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colour in its settings** (GitHub #350), as it already did with colour
   balance and saturation (#290).
 
+- **A grey file saved at 16 or 48 bits keeps that depth with `Convert to
+  black and white` in its settings** (GitHub #359). White balance no
+  longer tints a grey file saved at 48 bits either, and a colour-negative
+  conversion on a grey file is refused there, as at 8 and 16 bits.
+
+- **Edited copies keep the scan's resolution** (GitHub #353). `Save Edited
+  Copy`, `Apply Preset to All Files` and a re-edit of a raw archive now
+  record the scan's dpi at every depth, so other programs show the right
+  print size. A file with a damaged resolution tag still saves, with none.
+
 - **A pipette pick in the Edit pane no longer freezes the window**
   (GitHub #298). On a big scan with `Smart Heal` on, a pick could hold
   the window for more than ten seconds. The spot is now read in the
