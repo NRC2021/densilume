@@ -229,6 +229,9 @@ class ConvertPage(Gtk.Box):
             check.set_active(False)
             check.set_sensitive(False)
             check.set_tooltip_text(adapter.description or name)
+            # Screen readers announce the converter, as the row's title
+            # shows it (issue #254).
+            set_accessible_label(check, adapter.description or name)
             check.connect("toggled", self._on_adapter_toggled)
 
             row = Adw.ActionRow(
