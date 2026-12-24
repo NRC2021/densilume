@@ -601,9 +601,18 @@ histogram (`Levels — drag the black / mid / white markers`) and its
 `Black point`, `Mid gamma` and `White point` rows (no `Channel:` row
 and no per-channel rows; the histogram shows the `RGB` view, so its
 markers move the master levels), `Saturation` (not `Vibrance`), `White
-balance` and `Sharpen`. `Expert` (`Show every control, each setting
-with a number field and a reset`) shows every control, and every
-setting of every adjustment has a number field you can type into.
+balance` and `Sharpen`. `Auto tone` and a `Pick Black Point` or `Pick
+White Point` click can give red, green and blue their own levels. In
+Beginner, moving `Black point`, `Mid gamma` or `White point`, or
+dragging a histogram marker, then moves each colour's own levels by the
+same amount: the black and white points by the same number of levels
+and the mid gamma by the same factor, each stopping at its limit. So
+these rows and markers always change the picture, and the colour
+correction stays. In Expert they set only the master values, which a
+colour with its own levels does not follow. `Expert` (`Show every
+control, each setting with a number field and a reset`) shows every
+control, and every setting of every adjustment has a number field you
+can type into.
 Expert is the default. The choice is remembered across restarts, and
 the Preview window's panel and the Edit pane's always show the same
 mode: switching one switches the other. The two buttons work even
