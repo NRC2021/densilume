@@ -8,8 +8,9 @@ exposure's ``extra_ops`` exactly as per-channel levels have since #158
 
 - the exposure keeps the amount in its ``sharpen`` key and a ``sharpen``
   extra op holding only the detail (amount 0, never read);
-- ``Load Settings`` / ``Save Settings`` no longer name the detail as not
-  applied or kept;
+- ``Load Settings`` no longer names the detail as not applied, and
+  ``Save Settings`` names the detail it keeps from the existing file,
+  as it names per-channel levels (Luz's PR #307 review);
 - new sharpening in the window starts brightness-only, as in the Edit
   pane (this replaces River's 2026-12-21 all-channel start).
 
@@ -78,7 +79,12 @@ DETAIL_EXTRA = dict(DETAIL_OP, amount=0.0)
 #: Detail saved in the Edit pane: a narrow radius, brightness only.
 NARROW_DETAIL = {"radius": 1.0, "mode": "luminance"}
 
-SHARPEN_LABEL = "sharpen radius, threshold and brightness-only"
+#: Save Settings to Capture's toast when the existing file's radius,
+#: threshold and brightness-only are all kept (Luz's PR #307 review).
+SAVED_KEEPING_ALL_DETAIL = (
+    "Settings saved beside roll_exposure01.tiff — kept from the existing "
+    "settings: sharpen radius, threshold and brightness-only"
+)
 
 
 def textured_image(size):
@@ -304,19 +310,54 @@ class WindowSharpenTests(TexturedScanStub, _WindowCase):
         self.assertEqual(self.window._canvas.exposures[0]["extra_ops"], [PRINT_EXTRA])
         self.assertEqual(self.window._adjust_panel.get_recipe().ops, [PRINT_OP])
 
-    def test_save_keeps_edit_pane_detail_without_naming_it(self):
+    def test_save_keeps_edit_pane_detail_and_names_it(self):
         """Detail the window never showed is kept (#245 assumption 5), and
-        the toast no longer lists sharpening (option A)."""
+        the toast names it, as it names per-channel levels (Luz's PR #307
+        review, with her values: radius 5, threshold 0, brightness-only)."""
         # An amount-only paste (copied from an older file): no detail shown.
         self.paste(self.window, {"op": "sharpen", "v": 1, "amount": 2.0})
         self.run_session(self.window)
+        self.edit_pane_sets(radius=5.0, threshold=0, mode="luminance")
+        # The panel shows v1's radius 2, threshold 3 and all channels.
+        self.assertEqual(
+            self.window._adjust_panel.get_recipe().ops,
+            [{"op": "sharpen", "v": 1, "amount": 2.0}],
+        )
+        toasts = self.save()
+        self.assertEqual(toasts, [SAVED_KEEPING_ALL_DETAIL])
+        self.assertEqual(
+            self.saved_sharpen(),
+            {"op": "sharpen", "v": 1, "amount": 2.0, "radius": 5.0, "threshold": 0,
+             "mode": "luminance"},
+        )
+
+    def test_the_save_toast_names_only_the_detail_it_keeps(self):
+        """The window showed Print's threshold and brightness-only, so only
+        the radius set afterwards in the Edit pane is kept and named."""
+        self.choose_preset("Print")
+        self.run_session(self.window)
         self.edit_pane_sets(**NARROW_DETAIL)
+        toasts = self.save()
+        self.assertEqual(
+            toasts,
+            ["Settings saved beside roll_exposure01.tiff — kept from the existing "
+             "settings: sharpen radius"],
+        )
+        self.assertEqual(self.saved_sharpen(), dict(PRINT_OP, radius=1.0))
+
+    def test_v1_values_spelled_out_in_a_file_are_kept_but_not_named(self):
+        """Guard: a kept radius 2 or all-channel mode is what the panel shows
+        already, so naming it would say nothing (and "rgb" is never called
+        brightness-only)."""
+        self.paste(self.window, {"op": "sharpen", "v": 1, "amount": 2.0})
+        self.run_session(self.window)
+        self.edit_pane_sets(radius=2.0, mode="rgb")
         toasts = self.save()
         self.assertEqual(toasts, ["Settings saved beside roll_exposure01.tiff"])
         self.assertEqual(
-            self.saved_sharpen(), {"op": "sharpen", "v": 1, "amount": 2.0, **NARROW_DETAIL}
+            self.saved_sharpen(),
+            {"op": "sharpen", "v": 1, "amount": 2.0, "radius": 2.0, "mode": "rgb"},
         )
-        self.assertNotIn(SHARPEN_LABEL, " ".join(toasts))
 
     def test_detail_reset_in_the_window_is_not_saved_back(self):
         """The window showed Print's detail; set back to v1's, it stays v1's."""
@@ -333,8 +374,9 @@ class WindowSharpenTests(TexturedScanStub, _WindowCase):
         self.assertEqual(self.saved_sharpen(), {"op": "sharpen", "v": 1, "amount": 1.5})
         self.assertEqual(toasts, ["Settings saved beside roll_exposure01.tiff"])
 
-    def test_the_toast_texts_no_longer_name_sharpening(self):
-        self.assertFalse(hasattr(preview_window_module, "SHARPEN_DETAIL_LABEL"))
+    def test_the_load_toast_never_names_sharpening(self):
+        """Scans apply the detail (option A), so Load Settings never lists it
+        as not applied (the kept part of the save toast is tested above)."""
         self.assertEqual(
             preview_window_module._dropped_tool_labels(recipe_module.Recipe(ops=[PRINT_OP])),
             [],

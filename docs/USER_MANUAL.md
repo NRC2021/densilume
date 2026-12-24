@@ -1411,9 +1411,13 @@ The `Saved settings` row in the settings group holds the two buttons:
   left out of the file, even when the saved settings held it. The
   sharpening radius, threshold and `Brightness only` follow the same
   rule: one saved beside the capture (for example in the `Edit` pane)
-  that this window never showed is kept, without being named in the
-  confirmation, since scans from this window apply it; one you set
-  back to its default here stays at the default. A failure toasts
+  that this window never showed is kept, and the confirmation names it,
+  as it names per-channel levels, for example
+  `Settings saved beside <name> — kept from the existing settings: sharpen radius, threshold and brightness-only`
+  (only the settings kept are named, for example just `sharpen radius`).
+  The panel, and the next scan from this window, still use the values
+  shown here. One you set back to its default here stays at the
+  default. A failure toasts
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).

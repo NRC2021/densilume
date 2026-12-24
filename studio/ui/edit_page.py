@@ -235,6 +235,7 @@ class EditPage(Gtk.Box):
             self._on_full_result,
             self._on_full_error,
             render_fn=self._render_full_view,
+            start_worker=self._start_full_render,
             debounce_ms=0,
         )
         #: (key, texture) of the last full-resolution render, and the key
@@ -245,6 +246,11 @@ class EditPage(Gtk.Box):
         #: Show clipping as of the latest full-render request; read by
         #: the worker (:meth:`_render_full_view`).
         self._full_clipping = False
+        #: One full-size render runs at a time (:meth:`_start_full_render`):
+        #: True while one runs, and the newest one asked for meanwhile, as
+        #: ``(generation, work)``, or None.
+        self._full_running = False
+        self._full_waiting = None
         #: The last live-preview (proxy) texture and its box, so zooming
         #: back out can put it back without a new render.
         self._proxy_overlay = None
@@ -889,6 +895,12 @@ class EditPage(Gtk.Box):
                 self._canvas.set_overlay(*self._proxy_overlay)
             return
         if self._full_shown is not None and self._full_shown[0] == key:
+            # A newer render still running (an undo before it ended) would
+            # replace the remembered picture when it lands, and the next
+            # live-preview result would then cover this one under the
+            # "Full resolution" label (Luz, PR #307 review): drop it.
+            self._full_live.cancel()
+            self._full_pending = None
             width, height = self._current_doc()["base"].size
             self._canvas.set_overlay(self._full_shown[1], (0, 0, width, height))
             self._set_full_label(FULL_RES_SHOWN_TEXT)
@@ -914,6 +926,40 @@ class EditPage(Gtk.Box):
         request's setting.
         """
         return _render_full(image, recipe, show_clipping=self._full_clipping)
+
+    def _start_full_render(self, work):
+        """The full view's ``start_worker``: one full-size render at a time.
+
+        Every settings change at pixel size asks for a new full-size
+        render. Each used to start at once while the older ones, already
+        stale, kept running: five side by side froze the window for 5.9 s
+        on a 4500 × 3000 picture (Luz, PR #307 review). Now a render asked
+        for while one runs waits, replacing any older one waiting, and
+        starts when the running one ends, unless a newer request or a
+        cancel has made it stale by then. This runs on the GTK thread
+        (the controller's timer, or :meth:`_on_full_render_ended`), so
+        ``_full_running`` and ``_full_waiting`` need no lock.
+        """
+        if self._full_running:
+            self._full_waiting = (self._full_live.generation, work)
+            return
+        self._full_running = True
+
+        def run():
+            try:
+                work()
+            finally:
+                GLib.idle_add(self._on_full_render_ended)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _on_full_render_ended(self):
+        """GTK thread: a full-size render ended; start the newest one waiting."""
+        self._full_running = False
+        waiting, self._full_waiting = self._full_waiting, None
+        if waiting is not None and waiting[0] == self._full_live.generation:
+            self._start_full_render(waiting[1])
+        return False
 
     def _set_full_label(self, text):
         self._full_res_label.set_label(text)

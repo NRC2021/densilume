@@ -6,7 +6,9 @@ behaviour (River, 2026-12-21). The Sharpen tool gets a preset menu, the
 two rows and a ``Brightness only`` switch; the Edit pane renders the
 whole file at full resolution when it is shown at pixel size or closer
 (a grey file as grey, and never over Selective colour's ``Show affected
-area`` view). Preview-window scans carry the radius, threshold and mode
+area`` view), one full-size render at a time, and an undo before one
+ends keeps the full-size picture on screen (Luz's PR #307 review).
+Preview-window scans carry the radius, threshold and mode
 too (River's option A, 2026-12-22): ``tests/test_sharpen_preview_scan.py``.
 
 Acceptance (the issue's "## Tests" boxes):
@@ -27,6 +29,8 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -118,6 +122,72 @@ def _gtk_ready():
 
 
 GTK_READY = _gtk_ready()
+
+
+def pump_until(predicate, timeout=10.0):
+    """Pump the GLib main loop (non-blocking) until predicate() is true."""
+    from gi.repository import GLib
+
+    context = GLib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.001)
+    return True
+
+
+def pump_for(seconds):
+    pump_until(lambda: False, timeout=seconds)
+
+
+def sharpen_recipe(amount):
+    return recipes.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": amount}])
+
+
+class HeldFullRenders:
+    """``studio.render.render`` patched: each call waits until the test releases it.
+
+    It notes the sharpen amount of each render as it starts and the most
+    renders that ran at once, and returns a flat picture whose red level
+    is ``amount * 50``, so a test can tell which settings are on screen.
+    """
+
+    def __init__(self, test_case):
+        self._lock = threading.Lock()
+        self._gates = []
+        self.started = []
+        self.running = 0
+        self.most_at_once = 0
+        patch = mock.patch("studio.render.render", side_effect=self._render)
+        patch.start()
+        test_case.addCleanup(patch.stop)
+        test_case.addCleanup(self.release_all)  # never leave a thread waiting
+
+    def _render(self, image, recipe, upto=None):
+        amount = recipe.ops[0]["amount"]
+        gate = threading.Event()
+        with self._lock:
+            self._gates.append(gate)
+            self.started.append(amount)
+            self.running += 1
+            self.most_at_once = max(self.most_at_once, self.running)
+        try:
+            gate.wait(30)
+        finally:
+            with self._lock:
+                self.running -= 1
+        return Image.new("RGB", image.size, (int(amount * 50), 0, 0)), ["sharpen"]
+
+    def release(self, index):
+        self._gates[index].set()
+
+    def release_all(self):
+        with self._lock:
+            gates = list(self._gates)
+        for gate in gates:
+            gate.set()
 
 
 # --- acceptance 1 -------------------------------------------------------------
@@ -416,13 +486,20 @@ class ManualStringsTests(unittest.TestCase):
     """Every new UI string is quoted in docs/USER_MANUAL.md."""
 
     def test_the_manual_quotes_every_new_string(self):
-        from studio.ui import edit_page
+        from studio.ui import edit_page, preview_window
         from studio.ui.tools.sharpen_tool import PRESET_NAMES, SHARPEN_NOTE, SharpenTool
 
         manual = " ".join((REPO_ROOT / "docs" / "USER_MANUAL.md").read_text().split())
         tool = SharpenTool(lambda: None)
         strings = [SHARPEN_NOTE, *PRESET_NAMES, edit_page.FULL_RES_RENDERING_TEXT, edit_page.FULL_RES_SHOWN_TEXT,
                    edit_page.FULL_RES_FAILED_TEXT.split("{")[0].strip()]
+        # Save Settings to Capture naming the sharpening it keeps (PR #307 review).
+        strings.append(preview_window.SAVED_KEPT_PART.format(
+            tools=preview_window._sharpen_kept_label(
+                {"radius": 5.0, "threshold": 0, "mode": "luminance"}
+            )
+        ))
+        strings.append(preview_window._sharpen_kept_label({"radius": 5.0}))
         for row in (tool.row, tool.preset_row, tool.radius_row, tool.threshold_row,
                     tool.luminance_switch):
             strings.extend(
@@ -488,8 +565,10 @@ class FullResolutionViewTests(unittest.TestCase):
         self.full_calls = []
         self.full_modes = []
         self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")
-        #: The page's own worker-thread render for the full view.
+        #: The page's own worker-thread render for the full view, and its
+        #: own controller (real threads, the page's ``start_worker``).
         self.page_full_render = self.page._full_live._render
+        self.page_full_live = self.page._full_live
         sync = {
             "schedule": lambda _ms, fn: fn() or 1,
             "cancel_timer": lambda _timer: None,
@@ -767,6 +846,109 @@ class FullResolutionViewTests(unittest.TestCase):
         report.assert_called_once_with({"noise_reduction": "pil-median"})
         draw.assert_not_called()  # nothing is drawn on the GTK thread
         self.assertEqual(self.overlay_size()[0], (1600, 1000))
+
+    def test_quick_changes_at_pixel_size_run_one_full_render_at_a_time(self):
+        """Luz's PR #307 review: every change at pixel size started its own
+        full-size render while the older, already stale ones kept running;
+        five side by side froze the window for 5.9 s. With the page's own
+        controller, real worker threads and the real main loop: while one
+        render runs the changes wait, only the newest starts when it ends,
+        and its render is what ends up on screen."""
+        held = HeldFullRenders(self)
+        live = self.page._full_live = self.page_full_live
+        self.addCleanup(live.cancel)
+        real_texture = self.edit_page.pil_to_texture
+        textures = []
+
+        def texture_spy(image):
+            texture = real_texture(image)
+            textures.append((image.copy(), texture))
+            return texture
+
+        spy = mock.patch.object(self.edit_page, "pil_to_texture", side_effect=texture_spy)
+        spy.start()
+        self.addCleanup(spy.stop)
+        with mock.patch.object(self.page, "_start_load"):  # no load thread lands later
+            self.open_at(self.big, zoom_100=True)
+        self.assertTrue(pump_until(lambda: held.started == [1.0]), held.started)
+        for amount in (2.0, 3.0, 4.0):  # quick changes, each its own request
+            self.page.commit_recipe(sharpen_recipe(amount))
+            self.assertTrue(pump_until(lambda: live._timer is None))
+        pump_for(0.3)  # time for any render started meanwhile to begin
+        self.assertEqual(held.started, [1.0])
+        self.assertEqual(
+            self.page._full_res_label.get_label(), self.edit_page.FULL_RES_RENDERING_TEXT
+        )
+        held.release(0)  # its result is stale and dropped; only the newest starts
+        self.assertTrue(pump_until(lambda: len(held.started) == 2), held.started)
+        held.release(1)
+        self.assertTrue(pump_until(self.page._full_view_current))
+        pump_for(0.3)
+        self.assertEqual(held.started, [1.0, 4.0])
+        self.assertEqual(held.most_at_once, 1)
+        # The newest settings' full-size render is what is on screen.
+        overlay, box = self.page._canvas.get_overlay()
+        self.assertEqual(box, (0.0, 0.0, 1600.0, 1000.0))
+        shown = [image for image, texture in textures if texture is overlay]
+        self.assertEqual(shown[0].size, (1600, 1000))
+        self.assertEqual(shown[0].getpixel((0, 0)), (200, 0, 0))  # amount 4.0
+        self.assertEqual(
+            self.page._full_res_label.get_label(), self.edit_page.FULL_RES_SHOWN_TEXT
+        )
+        # Nothing is left waiting: the next change starts at once.
+        self.page.commit_recipe(sharpen_recipe(5.0))
+        self.assertTrue(pump_until(lambda: len(held.started) == 3), held.started)
+        held.release(2)
+        self.assertTrue(pump_until(self.page._full_view_current))
+        self.assertEqual(held.started, [1.0, 4.0, 5.0])
+        self.assertEqual(held.most_at_once, 1)
+
+    def test_an_undo_before_the_full_render_ends_keeps_the_full_size_picture(self):
+        """Luz's PR #307 review: undoing back to the picture already rendered
+        at full size left the newer render running. When it ended it
+        replaced the remembered picture, and the next live-preview result
+        put the reduced copy on screen under the ``Full resolution`` label.
+        Here each render runs only when the test lets it."""
+        from studio.ui.live_preview import LivePreviewController
+
+        live_jobs, full_jobs = [], []
+        hold = {
+            "schedule": lambda _ms, fn: fn() or 1,
+            "cancel_timer": lambda _timer: None,
+            "post_to_main": lambda fn, *args: fn(*args),
+            "debounce_ms": 0,
+        }
+        self.page._live = LivePreviewController(
+            self.page._on_live_result, self.page._on_live_error,
+            start_worker=live_jobs.append, **hold,
+        )
+        self.page._full_live = LivePreviewController(
+            self.page._on_full_result, self.page._on_full_error,
+            render_fn=self.fake_full, start_worker=full_jobs.append, **hold,
+        )
+
+        def finish(jobs):
+            while jobs:
+                jobs.pop(0)()
+
+        label = self.page._full_res_label
+        self.open_at(self.big, zoom_100=True)
+        finish(live_jobs)
+        finish(full_jobs)
+        self.assertEqual(self.overlay_size()[0], (1600, 1000))
+        self.page.commit_recipe(sharpen_recipe(2.0))  # a new full render starts...
+        finish(live_jobs)  # ...and the change's reduced copy shows meanwhile
+        self.assertEqual(max(self.overlay_size()[0]), render.PROXY_MAX_EDGE)
+        self.assertEqual(label.get_label(), self.edit_page.FULL_RES_RENDERING_TEXT)
+        self.assertEqual(len(full_jobs), 1)
+        self.assertTrue(self.page.undo())  # back to the picture already rendered
+        self.assertEqual(self.overlay_size()[0], (1600, 1000))
+        self.assertEqual(label.get_label(), self.edit_page.FULL_RES_SHOWN_TEXT)
+        finish(full_jobs)  # the newer full render ends now...
+        finish(live_jobs)  # ...and then the undo's live preview lands
+        self.assertEqual(self.overlay_size()[0], (1600, 1000))
+        self.assertEqual(label.get_label(), self.edit_page.FULL_RES_SHOWN_TEXT)
+        self.assertTrue(self.page._full_view_current())
 
 
 if __name__ == "__main__":
