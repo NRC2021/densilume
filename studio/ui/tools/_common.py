@@ -32,7 +32,8 @@ little or no code of its own:
   number, and ``points`` need the tool's own editor: those must be
   declared in ``NUMERIC_CONTROLS`` or appear in the reviewed exemption
   list of ``tests/test_expert_mode.py``.
-- **Reset**: each ``Adw.SpinRow`` numeric control gets a reset button
+- **Reset**: each ``Adw.SpinRow`` numeric control gets one reset button
+  (one, even when the field edits several parameters, issue #380)
   that puts it back to the value it showed in the tool's off state; the
   tool gets one ``Reset`` button (on ``RESET_ANCHOR``, else its first
   row) that loads the off state. Each emits "changed" exactly once when
@@ -545,9 +546,14 @@ class Tool:
                 continue
             self._add_auto_rows(param)
         self._sync_auto_rows()
+        # One reset per field: a field that edits several params (Selective
+        # colour's range rows) is listed once per param (issue #380).
         for widgets in self.numeric_controls().values():
             for widget in widgets:
-                if isinstance(widget, Adw.SpinRow):
+                if (
+                    isinstance(widget, Adw.SpinRow)
+                    and widget not in self.control_reset_buttons
+                ):
                     self._add_control_reset(widget)
         self._add_tool_reset()
         essential = set(self.essential_rows())
