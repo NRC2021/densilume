@@ -518,6 +518,72 @@ class ScanPathTests(unittest.TestCase):
         self.assertNotIn("densitometer", jobs.adjustment_steps(exposure))
 
 
+class ScanPathChoiceTests(unittest.TestCase):
+    """Issue #299: measuring points never change how a scan is rendered."""
+
+    EXPOSURE = {
+        "levels": (12, 1.2, 240), "wb_gains": (1.1, 1.0, 0.9),
+    }
+    CURVES = {
+        "op": "curves", "v": 1, "master": [[0, 0], [100, 140], [255, 255]],
+    }
+
+    def _scan(self, **extra):
+        exposure = dict(self.EXPOSURE, **extra)
+        return jobs.apply_exposure_adjustments(scene(), exposure)
+
+    def test_points_scan_to_the_same_bytes_as_without_them(self):
+        plain, plain_steps = self._scan()
+        pinned, pinned_steps = self._scan(extra_ops=[densitometer_op()])
+        self.assertEqual(pinned.tobytes(), plain.tobytes())
+        self.assertEqual(pinned_steps, plain_steps)
+        self.assertNotIn("densitometer", pinned_steps)
+
+    def test_points_keep_the_op_by_op_path(self):
+        with mock.patch.object(
+            render_module, "render_recording", side_effect=AssertionError("whole")
+        ):
+            self._scan(extra_ops=[densitometer_op()])
+
+    def test_the_points_are_still_saved_with_the_exposure_settings(self):
+        exposure = dict(self.EXPOSURE, extra_ops=[densitometer_op()])
+        saved = recipe.exposure_full_recipe(exposure)
+        by_id = {op["op"]: op for op in saved.ops}
+        self.assertEqual(by_id["densitometer"]["points"], POINTS)
+
+    def test_a_pixel_changing_extra_op_still_renders_the_whole_recipe(self):
+        for extra in ([self.CURVES], [self.CURVES, densitometer_op()]):
+            with self.subTest(extra=[op["op"] for op in extra]):
+                exposure = dict(self.EXPOSURE, extra_ops=extra)
+                with mock.patch.object(
+                    render_module, "render_recording",
+                    wraps=render_module.render_recording,
+                ) as spy:
+                    got, steps = jobs.apply_exposure_adjustments(scene(), exposure)
+                spy.assert_called_once()
+                whole, whole_steps, _engines = render_module.render_recording(
+                    scene(), recipe.exposure_full_recipe(exposure)
+                )
+                self.assertEqual(got.tobytes(), whole.tobytes())
+                self.assertEqual(steps, whole_steps)
+                self.assertIn("curves", steps)
+
+    def test_an_invalid_extra_op_still_raises(self):
+        for bad in (
+            {"op": "no_such_op", "v": 1},
+            {"op": "densitometer", "v": 1, "points": "nope"},
+            {"op": "curves", "v": 1, "master": [[5, 5], [255, 255]]},
+            "not a dict",
+        ):
+            with self.subTest(bad=bad):
+                exposure = dict(self.EXPOSURE, extra_ops=[bad, densitometer_op()])
+                with self.assertRaises(ValueError) as caught:
+                    jobs.apply_exposure_adjustments(scene(), exposure)
+                with self.assertRaises(ValueError) as expected:
+                    recipe.exposure_full_recipe(exposure)
+                self.assertEqual(str(caught.exception), str(expected.exception))
+
+
 class FileSpecificTests(unittest.TestCase):
     def _recipe(self):
         return Recipe(ops=[LEVELS, densitometer_op()])
