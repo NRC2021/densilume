@@ -459,6 +459,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept too, and a record of the new roll stays behind. Archive only for
   now; its button comes with the light table (#115).
 
+- **Beginner and Expert modes in the Adjustments panel** (GitHub #87).
+  `Beginner` shows only the essential controls. `Expert`, the default,
+  shows every control and gives each setting a number field and a reset.
+  Switching only hides or shows controls: a hidden setting keeps its value
+  and still applies. The choice is remembered, and the Preview window and
+  the Edit pane always show the same mode.
+
+- **Restore faded colour** (GitHub #86). One click helps bring back an
+  old print or slide whose colours have faded: it stretches each colour to
+  its full range and lifts saturation. The values land in the ordinary
+  `Curves` and `Saturation` controls, where you can change them, and
+  `Colour balance` is set to neutral. A picture's own colours stay, so a
+  blue sky stays blue. The button shows in `Expert` only, and in the
+  Edit pane one `Undo` takes the change back.
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
@@ -888,6 +903,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as a stack of thin strips. Both are now normal pictures with three
   equal channels.
 
+- **An empty Edit pane has something to click** (GitHub #372). An `Open
+  Files…` button now sits under its message. Before, the button appeared
+  only once a file was already open.
+
+- **Measuring points never change a scan** (GitHub #299). An exposure that
+  carries Densitometer points now renders exactly as it does without them.
+  Nothing in the app puts points on an exposure yet, so no scan made so
+  far was affected.
+
 ### Governance
 
 - **M0 implementation plans merged** (2026-12-02): three work-block
@@ -917,8 +941,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   invariants. `ARCHITECTURE.md` and `docs/standards.md` are marked as
   describing the parked Rust design.
 
----
-
 - **The op-version rule covers new parameters** (GitHub #305). An
   optional parameter that is absent by default keeps a tool at version 1;
   a change to existing output still needs a new version.
@@ -927,6 +949,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decision, 2026-12-23). A 16-, 48- or 64-bit file averaged from several
   passes says so (#336) instead of carrying the upconversion note. It
   still says the capture is 8-bit.
+
+---
 
 ## [1.1.2] — 2026-11-30
 
