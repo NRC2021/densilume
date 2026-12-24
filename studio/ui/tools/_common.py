@@ -41,9 +41,12 @@ little or no code of its own:
   "default" is not a value: the Levels per-channel rows put their
   channel back on the master levels.
 
-A tool that shows or hides its OWN rows (Smart Heal's note, the Levels
-per-channel rows) recomputes that in :meth:`Tool.refresh_visibility`,
-which Expert mode calls after showing the rows again.
+A tool that shows or hides its OWN rows (White balance's point rows, an
+engine note) does it through :meth:`Tool._set_row_visible`, which keeps
+the row hidden while Beginner is on and remembers what Expert must show
+(issue #379). A tool may instead recompute its rows in
+:meth:`Tool.refresh_visibility` (Smart Heal's note, the Levels
+per-channel rows), which Expert mode calls after showing the rows again.
 
 Canvas tools that take over the canvas's left button (the Edit pane's
 Retouch brush and the densitometer's Pick, issue #81) share
@@ -767,3 +770,22 @@ class Tool:
                 row.set_visible(False)
             finally:
                 self._mode_guard = False
+
+    def _set_row_visible(self, row, visible):
+        """Show or hide one of the tool's own rows; never emits (issue #379).
+
+        In Expert this is ``row.set_visible(visible)``. While Beginner
+        hides the row, it stays hidden and ``visible`` is what Expert
+        brings back. A plain ``set_visible(False)`` would not do: GTK
+        sends no ``notify::visible`` for a row that is already hidden, so
+        Expert would show a row the current settings no longer call for
+        (a ``Neutral point N`` row after its point went, an engine note
+        after its tool turned off). Shared by every tool that shows or
+        hides its own rows: behaviour two or more tools need lives here,
+        never copied between them.
+        """
+        visible = bool(visible)
+        if not self._expert and row in self._wanted_visible:
+            self._wanted_visible[row] = visible
+            return
+        row.set_visible(visible)
