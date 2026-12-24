@@ -22,6 +22,9 @@ class SaturationTool(Tool):
     """The ``saturation`` op as two sliders (one per parameter)."""
 
     OP_ID = "saturation"
+    #: Beginner shows Saturation; Vibrance is Expert-only (issue #87,
+    #: River Q2 default).
+    ESSENTIAL_ROWS = ("saturation_row",)
 
     def __init__(self, on_changed):
         super().__init__(on_changed)

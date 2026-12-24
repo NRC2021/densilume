@@ -17,6 +17,9 @@ from ._common import (  # noqa: E402
 
 class SharpenTool(Tool):
     OP_ID = "sharpen"
+    #: Beginner shows Sharpen (River's decision, issue #87).
+    ESSENTIAL_ROWS = ("row",)
+    NUMERIC_CONTROLS = {"amount": ("row",)}
 
     def __init__(self, on_changed):
         super().__init__(on_changed)

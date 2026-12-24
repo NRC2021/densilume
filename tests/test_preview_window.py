@@ -543,7 +543,7 @@ class PreviewWindowTests(_DisplayTestCase):
         self.assertIsNone(window._canvas.get_selected_index())
         self.assertTrue(window._settings_group.get_visible())
         self.assertFalse(window._settings_group.get_sensitive())
-        self.assertFalse(window._adjust_panel.get_sensitive())  # issue #73
+        self.assertFalse(window._adjust_panel.is_editable())  # issue #73
         self.assertIn(
             "Select an exposure", window._settings_group.get_description()
         )
