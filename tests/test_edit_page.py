@@ -454,7 +454,8 @@ class EditPageTests(unittest.TestCase):
         self.page._on_edit_timer()
         ops = self.page.get_current_recipe().ops
         self.assertIn(look, ops)
-        self.assertIn({"op": "sharpen", "v": 1, "amount": 2.5}, ops)
+        # A new Edit-pane sharpen edit starts brightness-only (#98).
+        self.assertIn({"op": "sharpen", "v": 1, "amount": 2.5, "mode": "luminance"}, ops)
 
     def test_picking_another_look_is_full_strength_and_undo_restores(self):
         """#202 option B: a picked look is at 1.0; Undo brings back 0.5."""

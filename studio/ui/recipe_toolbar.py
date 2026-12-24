@@ -32,7 +32,12 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from .. import ops as oplib  # noqa: E402
 from .. import presets  # noqa: E402
 from .. import recipe as recipes  # noqa: E402
-from ..recipe_edit import CLIPBOARD, merge_transferable_ops, pick_ops  # noqa: E402
+from ..recipe_edit import (
+    CLIPBOARD,
+    NON_TRANSFERABLE_OPS,
+    merge_transferable_ops,
+    pick_ops,
+)  # noqa: E402
 
 from .a11y import set_accessible_label  # noqa: E402
 
@@ -271,7 +276,12 @@ class RecipeToolbar(Gtk.Box):
         self._copy_popover.popup()
 
     def _rebuild_copy_checks(self):
-        """(Re)build one checked box per op of the current recipe.
+        """(Re)build one checked box per copyable op of the current recipe.
+
+        Steps in :data:`NON_TRANSFERABLE_OPS` (retouch strokes,
+        densitometer points) are left out: they stay with their own file,
+        so a box for them would copy nothing (issue #319). A recipe of
+        only those steps gives an empty list, and Copy then copies 0.
 
         Split from the popup so tests can drive the checkboxes without
         putting the popover on screen (a popup needs a toplevel window).
@@ -285,6 +295,8 @@ class RecipeToolbar(Gtk.Box):
         try:
             recipe = self._get_recipe()
             for op in recipe.ops:
+                if op["op"] in NON_TRANSFERABLE_OPS:
+                    continue
                 check = Gtk.CheckButton(label=oplib.get(op["op"]).LABEL)
                 check.set_active(True)
                 self._copy_check_box.append(check)

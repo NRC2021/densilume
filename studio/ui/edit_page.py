@@ -32,6 +32,7 @@ Run from the repo root:
 """
 
 import importlib
+import json
 import threading
 import traceback
 from pathlib import Path
@@ -94,6 +95,15 @@ ZOOM_OUT_TOOLTIP = "Zoom out"
 VIEW_AFTER_TOOLTIP = "Show the file with its adjustments"
 VIEW_BEFORE_TOOLTIP = "Show the file without adjustments"
 OPEN_FAILED_TEXT = "Could not open {file}: {message}"
+
+# --- the full-resolution view at pixel size (issue #98) -----------------
+
+#: At this zoom or closer, the After view is rendered from the whole
+#: file instead of the reduced live-preview copy (River, 2026-12-21).
+FULL_RES_MIN_ZOOM = 1.0
+FULL_RES_RENDERING_TEXT = "Rendering at full resolution…"
+FULL_RES_SHOWN_TEXT = "Full resolution"
+FULL_RES_FAILED_TEXT = "Full-resolution view failed: {message}"
 NO_PRESETS_TEXT = "No presets saved yet"
 NO_FILE_TEXT = "No file is open in the Edit pane"
 BATCH_DIALOG_HEADING = "Apply Preset to All Files…"
@@ -118,6 +128,34 @@ _DEFAULT_DPI = (300.0, 300.0)
 #: Delay after the last settings change before the history push and the
 #: live render (the issue #73 debounce).
 EDIT_DEBOUNCE_MS = 120
+
+
+def _render_full(image, recipe, show_clipping=False):
+    """The whole file through ``recipe`` at full resolution (issue #98).
+
+    With ``show_clipping`` the clipped pixels are marked here as well
+    (``ops.levels.overlay_clipping``), so the worker thread does that too:
+    on the GTK thread it froze the window for about 0.3 s at 3200 dpi size
+    (real-scan check, 2026-12-22). Looked up at call time, like the live
+    preview's ``render_proxy``, so tests can patch ``studio.render.render``.
+    """
+    from .. import ops, render
+
+    # The engines each op ran are recorded, as the live preview's render
+    # does (issue #85 review), so the page can name what really ran.
+    with ops.recording_engines() as engines:
+        rendered = render.render(image, recipe)[0]
+    if show_clipping:
+        rendered = ops.levels.overlay_clipping(rendered)
+    if rendered.mode != "RGB":
+        # A grey file renders as "L"; the RGB copy for the texture is
+        # made here too, so the GTK thread only makes the texture.
+        rendered = rendered.convert("RGB")
+    if engines:
+        if rendered is image:  # never tag the caller's own image
+            rendered = image.copy()
+        rendered.info[ops.ENGINES_INFO_KEY] = dict(engines)
+    return rendered
 
 
 def _notify(widget, title):
@@ -183,6 +221,34 @@ class EditPage(Gtk.Box):
         self._canvas.set_tool("pan")  # never add exposures (this pane edits files)
         self._live = LivePreviewController(
             self._on_live_result, self._on_live_error, debounce_ms=0
+        )
+        # Issue #98: at pixel size the After view is the whole file
+        # rendered at full resolution, on a worker thread.
+        self._full_live = LivePreviewController(
+            self._on_full_result,
+            self._on_full_error,
+            render_fn=self._render_full_view,
+            start_worker=self._start_full_render,
+            debounce_ms=0,
+        )
+        #: (key, texture) of the last full-resolution render, and the key
+        #: of the one in flight. A key is (path, recipe JSON, Show
+        #: clipping), so a cached render is reused only for the same view.
+        self._full_shown = None
+        self._full_pending = None
+        #: Show clipping as of the latest full-render request; read by
+        #: the worker (:meth:`_render_full_view`).
+        self._full_clipping = False
+        #: One full-size render runs at a time (:meth:`_start_full_render`):
+        #: True while one runs, and the newest one asked for meanwhile, as
+        #: ``(generation, work)``, or None.
+        self._full_running = False
+        self._full_waiting = None
+        #: The last live-preview (proxy) texture and its box, so zooming
+        #: back out can put it back without a new render.
+        self._proxy_overlay = None
+        self._canvas.add_zoom_listener(
+            lambda _zoom: GLib.idle_add(self._on_zoom_changed)
         )
         self._panel = AdjustmentPanel(settings=settings)
         self._panel.connect("changed", self._on_panel_changed)
@@ -299,6 +365,11 @@ class EditPage(Gtk.Box):
             toolbar.append(button)
             self._view_buttons[mode] = button
         self._view_buttons["after"].set_active(True)
+
+        self._full_res_label = Gtk.Label(label="")
+        self._full_res_label.add_css_class("dim-label")
+        self._full_res_label.set_visible(False)
+        toolbar.append(self._full_res_label)
 
         self._canvas_toolbar = toolbar
         column.append(toolbar)
@@ -507,6 +578,7 @@ class EditPage(Gtk.Box):
                 # previous file while this one loads (issue #203).
                 self._live.cancel()
                 self._canvas.clear_preview()
+                self._proxy_overlay = None
                 self._panel.set_source_image(None)
                 self._panel.set_single_band(False)
                 self._start_load(path)
@@ -752,7 +824,9 @@ class EditPage(Gtk.Box):
         doc = self._current_doc()
         if doc is None or doc["base"] is None:
             self._live.cancel()
+            self._proxy_overlay = None
             self._canvas.clear_overlay()
+            self._update_full_view()
             return
         # A grey file renders as "L", exactly as its saved file does
         # (studio.render); the RGB base is for display only (PR #153 probe).
@@ -761,19 +835,169 @@ class EditPage(Gtk.Box):
         # The affected-area mask or clipping marks are drawn by the worker
         # with the render, never on the GTK thread (issue #295).
         self._live.request(render_base, recipe, view=self._panel.live_view(recipe))
+        self._update_full_view()
 
     def _on_live_result(self, image, shown=None):
         doc = self._current_doc()
         if image is None or doc is None or doc["base"] is None:
+            self._proxy_overlay = None
             self._canvas.clear_overlay()
             self._emit_render(None)
             return
         width, height = doc["base"].size
+        # The render stays ``image`` and the worker's drawing ``shown``, in
+        # that order: the engine notes read the render (issue #295 review).
         shown = self._panel.decorate_live_result(image, shown)
-        self._canvas.set_overlay(pil_to_texture(shown), (0, 0, width, height))
+        self._proxy_overlay = (pil_to_texture(shown), (0, 0, width, height))
+        if not self._full_view_current():
+            self._canvas.set_overlay(*self._proxy_overlay)
         self._emit_render(image)
 
+    # --- the full-resolution view at pixel size (issue #98) ---------------
+
+    def _full_view_key(self):
+        """``(path, recipe JSON, Show clipping)`` when the full view applies now, else None.
+
+        It applies at :data:`FULL_RES_MIN_ZOOM` or closer, for a file
+        larger than the live-preview copy, with at least one op set. It
+        steps aside while Selective colour's ``Show affected area`` is on,
+        so the mask view (drawn on the live copy) is never covered.
+        """
+        doc = self._current_doc()
+        if doc is None or doc["base"] is None:
+            return None
+        if self._panel.show_affected_area():
+            return None
+        zoom = self._canvas.get_zoom()
+        if zoom is None or zoom < FULL_RES_MIN_ZOOM:
+            return None
+        from .. import render
+
+        if max(doc["base"].size) <= render.PROXY_MAX_EDGE:
+            return None
+        recipe = self._get_panel_recipe()
+        if not recipe.ops:
+            return None
+        return (
+            self._current,
+            json.dumps(recipe.to_dict(), sort_keys=True),
+            self._panel.show_clipping(),
+        )
+
+    def _full_view_current(self):
+        """True when the overlay shows a full render of what the pane shows now."""
+        key = self._full_view_key()
+        return key is not None and self._full_shown is not None and self._full_shown[0] == key
+
+    def _update_full_view(self):
+        """Start, reuse or drop the full-resolution render for the current view."""
+        key = self._full_view_key()
+        if key is None:
+            self._full_live.cancel()
+            self._full_pending = None
+            self._full_res_label.set_visible(False)
+            if self._proxy_overlay is not None:
+                self._canvas.set_overlay(*self._proxy_overlay)
+            return
+        if self._full_shown is not None and self._full_shown[0] == key:
+            # A newer render still running (an undo before it ended) would
+            # replace the remembered picture when it lands, and the next
+            # live-preview result would then cover this one under the
+            # "Full resolution" label (Luz, PR #307 review): drop it.
+            self._full_live.cancel()
+            self._full_pending = None
+            width, height = self._current_doc()["base"].size
+            self._canvas.set_overlay(self._full_shown[1], (0, 0, width, height))
+            self._set_full_label(FULL_RES_SHOWN_TEXT)
+            return
+        if self._full_pending == key:
+            return
+        self._full_pending = key
+        self._full_clipping = key[2]
+        self._set_full_label(FULL_RES_RENDERING_TEXT)
+        # A grey file renders as "L", exactly as its saved file and the
+        # live preview do (see :meth:`_request_render`).
+        doc = self._current_doc()
+        render_base = doc.get("render_base") or doc["base"]
+        self._full_live.request(render_base, self._get_panel_recipe())
+
+    def _render_full_view(self, image, recipe):
+        """The full view's render, on the worker thread, with Show clipping as requested.
+
+        :meth:`_update_full_view` records the toggle on the GTK thread just
+        before each request. A later request may overwrite it while an
+        earlier render runs, but that earlier result is stale and the
+        controller drops it, so a shown render always used its own
+        request's setting.
+        """
+        return _render_full(image, recipe, show_clipping=self._full_clipping)
+
+    def _start_full_render(self, work):
+        """The full view's ``start_worker``: one full-size render at a time.
+
+        Every settings change at pixel size asks for a new full-size
+        render. Each used to start at once while the older ones, already
+        stale, kept running: five side by side froze the window for 5.9 s
+        on a 4500 × 3000 picture (Luz, PR #307 review). Now a render asked
+        for while one runs waits, replacing any older one waiting, and
+        starts when the running one ends, unless a newer request or a
+        cancel has made it stale by then. This runs on the GTK thread
+        (the controller's timer, or :meth:`_on_full_render_ended`), so
+        ``_full_running`` and ``_full_waiting`` need no lock.
+        """
+        if self._full_running:
+            self._full_waiting = (self._full_live.generation, work)
+            return
+        self._full_running = True
+
+        def run():
+            try:
+                work()
+            finally:
+                GLib.idle_add(self._on_full_render_ended)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _on_full_render_ended(self):
+        """GTK thread: a full-size render ended; start the newest one waiting."""
+        self._full_running = False
+        waiting, self._full_waiting = self._full_waiting, None
+        if waiting is not None and waiting[0] == self._full_live.generation:
+            self._start_full_render(waiting[1])
+        return False
+
+    def _set_full_label(self, text):
+        self._full_res_label.set_label(text)
+        self._full_res_label.set_visible(True)
+
+    def _on_zoom_changed(self):
+        self._update_full_view()
+        return False
+
+    def _on_full_result(self, image):
+        key, self._full_pending = self._full_pending, None
+        doc = self._current_doc()
+        if image is None or key is None or doc is None or doc["base"] is None:
+            return
+        # The worker already marked the clipped pixels when this key had
+        # Show clipping on, so the GTK thread only makes the texture. The
+        # engine notes are set here, on the GTK thread, from the engines
+        # this render recorded: passing the result as its own ``shown``
+        # means nothing is drawn here.
+        self._panel.decorate_live_result(image, image)
+        self._full_shown = (key, pil_to_texture(image))
+        if self._full_view_key() == key:
+            width, height = doc["base"].size
+            self._canvas.set_overlay(self._full_shown[1], (0, 0, width, height))
+            self._set_full_label(FULL_RES_SHOWN_TEXT)
+
+    def _on_full_error(self, message):
+        self._full_pending = None
+        self._full_res_label.set_visible(False)
+        self._set_status(FULL_RES_FAILED_TEXT.format(message=message))
+
     def _on_live_error(self, message):
+        self._proxy_overlay = None
         self._canvas.clear_overlay()
         self._set_status(LIVE_PREVIEW_FAILED.format(message=message))
         self._emit_render(None)
@@ -830,6 +1054,7 @@ class EditPage(Gtk.Box):
             # never showing another file's picture (issue #203).
             self._live.cancel()
             self._canvas.clear_preview()
+            self._proxy_overlay = None
             self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
             return False
         doc["base"] = base
@@ -844,6 +1069,9 @@ class EditPage(Gtk.Box):
         base = doc["base"]
         if base is None:
             return
+        # set_preview clears the overlay; never put the previous file's
+        # adjusted copy back over this one (issue #203).
+        self._proxy_overlay = None
         self._canvas.set_preview(pil_to_texture(base), base.size, doc["dpi"])
         self._canvas.set_compare_mode(self._active_view_mode())
         # The Levels/Curves histograms show this file; a grey file locks

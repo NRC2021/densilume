@@ -126,6 +126,10 @@
       "reason": "composed"
     },
     {
+      "label": "Settings saved beside <name> — kept from the existing settings: sharpen radius, threshold and brightness-only",
+      "reason": "composed"
+    },
+    {
       "label": "Saved settings for <name> were saved by a newer version of Densilume — using defaults",
       "reason": "composed"
     },
