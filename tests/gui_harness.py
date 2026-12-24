@@ -1,0 +1,437 @@
+"""Find and drive GTK controls by role and accessible name (issue #254).
+
+GUI tests use this module to reach controls the way a person and a
+screen reader do: by what the control is (its accessible role) and what
+it is called (its accessible name), never through a page's private
+attributes. Renaming a widget attribute then cannot break a test, and a
+control that loses its name or becomes unreachable fails the test that
+uses it.
+
+Not a test module itself; test files import it as
+``from tests import gui_harness``. GTK is imported lazily, so a test
+file that imports this still loads where PyGObject is missing (the
+filmscan venv); its GUI test classes skip as usual.
+
+**Names.** :func:`accessible_name` returns the first of:
+
+1. the name the app gave the control with
+   ``studio.ui.a11y.set_accessible_label`` (GTK cannot read an
+   accessible label back from Python, and CI runs with
+   ``GTK_A11Y=none``, so the helper records it);
+2. the control's own text: the label of a button, check box, toggle
+   button, menu button or ``Gtk.Label`` (mnemonic underscores removed),
+   or the title of an ``Adw`` preferences row;
+3. for the built-in control inside an ``Adw.SpinRow``, ``Adw.SwitchRow``
+   or ``Adw.EntryRow``, the row's title (libadwaita names it from the
+   row);
+4. otherwise None. A tooltip is never a name: GTK uses it as the
+   description.
+
+**Roles.** Pass a ``Gtk.AccessibleRole`` or its nick (``"button"``,
+``"checkbox"``, ``"toggle-button"``, ``"spin-button"``, ``"list-item"``,
+…). Under GTK 4.22 an ``Adw.*Row`` and a ``Gtk.ListBoxRow`` are
+``list-item``, and a ``Gtk.Scale`` or ``Gtk.DrawingArea`` is
+``generic``, so never search for ``slider``.
+
+**Reachable** means the control and every widget above it, up to the
+window, are visible and child-visible: a ``Gtk.Stack`` hides its other
+pages that way, and a closed popover is not visible. Tests never present
+a window (``DISPLAY=:0`` may be someone's desktop), so the window itself
+is not checked.
+
+**Driving.** :func:`click`, :func:`toggle` and :func:`set_value` refuse
+(with :class:`NotUsable`, an ``AssertionError``) a control a person could
+not use: unreachable or insensitive. ``Gtk.Widget.activate()`` alone is
+not trusted: it returns True on an insensitive button.
+
+Issue: https://github.com/NRC2021/densilume/issues/254
+
+Run the tests that use it from the repo root, e.g.:
+
+    GTK_A11Y=none python3 -m unittest tests.test_gui_harness tests.test_shortcuts -v
+"""
+
+import sys
+import time
+
+
+class NotUsable(AssertionError):
+    """A test tried to use a control a person could not use."""
+
+
+def _gtk():
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib, Gtk
+
+    return Adw, GLib, Gtk
+
+
+def _types(module, *names):
+    """The classes ``module`` has under ``names`` (older libadwaita lacks some)."""
+    return tuple(getattr(module, name) for name in names if hasattr(module, name))
+
+
+def role_of(role):
+    """``role`` as a ``Gtk.AccessibleRole``; accepts the enum or its nick."""
+    _adw, _glib, gtk = _gtk()
+    if isinstance(role, gtk.AccessibleRole):
+        return role
+    if isinstance(role, str):
+        # The nick "toggle-button" is the member TOGGLE_BUTTON.
+        value = getattr(gtk.AccessibleRole, role.upper().replace("-", "_"), None)
+        if isinstance(value, gtk.AccessibleRole) and value.value_nick == role:
+            return value
+    raise ValueError(f"not an accessible role: {role!r}")
+
+
+# --- walking and naming ---------------------------------------------------
+
+
+def walk(root):
+    """Yield ``root`` and every widget below it, depth first."""
+    yield root
+    child = root.get_first_child()
+    while child is not None:
+        yield from walk(child)
+        child = child.get_next_sibling()
+
+
+def _strip_mnemonic(text):
+    return text.replace("__", "\0").replace("_", "").replace("\0", "_")
+
+
+def _own_text(widget):
+    """The text a control shows as its label, or None."""
+    adw, _glib, gtk = _gtk()
+    text = None
+    if isinstance(widget, gtk.Label):
+        text = widget.get_text()  # markup and mnemonic already removed
+    elif isinstance(widget, (gtk.Button, gtk.CheckButton, gtk.MenuButton)):
+        text = widget.get_label()
+        if text and widget.get_use_underline():
+            text = _strip_mnemonic(text)
+    elif isinstance(widget, adw.PreferencesRow):
+        text = widget.get_title()
+        if text and widget.get_use_underline():
+            text = _strip_mnemonic(text)
+    return text or None
+
+
+def _row_of_built_in_control(widget):
+    """The Adw row whose built-in control ``widget`` is, or None."""
+    adw, _glib, gtk = _gtk()
+    for control_type, row_names in (
+        (gtk.SpinButton, ("SpinRow",)),
+        (gtk.Switch, ("SwitchRow",)),
+        (gtk.Text, ("EntryRow",)),
+    ):
+        if isinstance(widget, control_type):
+            for row_type in _types(adw, *row_names):
+                row = widget.get_ancestor(row_type)
+                if row is not None:
+                    return row
+    return None
+
+
+def accessible_name(widget):
+    """The name a screen reader would announce for ``widget``, or None."""
+    from studio.ui.a11y import accessible_label
+
+    recorded = accessible_label(widget)
+    if recorded:
+        return recorded
+    own = _own_text(widget)
+    if own:
+        return own
+    row = _row_of_built_in_control(widget)
+    if row is not None:
+        return row.get_title() or None
+    return None
+
+
+def is_reachable(widget):
+    """True when ``widget`` and every ancestor below the window are shown."""
+    _adw, _glib, gtk = _gtk()
+    current = widget
+    while current is not None:
+        if isinstance(current, gtk.Window):
+            return True  # tests never present a window
+        if not (current.get_visible() and current.get_child_visible()):
+            return False
+        current = current.get_parent()
+    return True
+
+
+def _hidden_by(widget):
+    """The first widget (from ``widget`` up) that hides it, for messages."""
+    _adw, _glib, gtk = _gtk()
+    current = widget
+    while current is not None and not isinstance(current, gtk.Window):
+        if not current.get_visible():
+            return f"{type(current).__name__} is not visible"
+        if not current.get_child_visible():
+            return f"{type(current).__name__} is not child-visible"
+        current = current.get_parent()
+    return None
+
+
+def is_usable(widget):
+    """Reachable and sensitive (counting every ancestor's sensitivity)."""
+    return is_reachable(widget) and widget.is_sensitive()
+
+
+def _describe(widget):
+    name = accessible_name(widget)
+    flags = []
+    if not is_reachable(widget):
+        flags.append("unreachable")
+    if not widget.is_sensitive():
+        flags.append("insensitive")
+    extra = f" [{', '.join(flags)}]" if flags else ""
+    return f"{type(widget).__name__} {name!r}{extra}"
+
+
+# --- searching ------------------------------------------------------------
+
+
+def find_all(root, role, name=None, reachable=None):
+    """Every widget under ``root`` with ``role`` (and ``name``, when given).
+
+    ``reachable`` filters: True keeps reachable widgets only, False keeps
+    unreachable ones only, None keeps both.
+    """
+    wanted = role_of(role)
+    found = []
+    for widget in walk(root):
+        if widget.get_accessible_role() != wanted:
+            continue
+        if name is not None and accessible_name(widget) != name:
+            continue
+        if reachable is not None and is_reachable(widget) != reachable:
+            continue
+        found.append(widget)
+    return found
+
+
+def find(root, role, name, reachable=True):
+    """The one widget under ``root`` with ``role`` and ``name``.
+
+    Raises ``LookupError`` when none or several match, listing every
+    widget with that role, so the test's author sees what is there.
+    """
+    matches = find_all(root, role, name, reachable)
+    if len(matches) == 1:
+        return matches[0]
+    wanted = role_of(role)
+    where = {True: "reachable ", False: "unreachable ", None: ""}[reachable]
+    candidates = [_describe(widget) for widget in find_all(root, wanted)]
+    shown = candidates[:40] + (["…"] if len(candidates) > 40 else [])
+    raise LookupError(
+        f"{len(matches)} {where}{wanted.value_nick} named {name!r}; "
+        f"every {wanted.value_nick} here: {shown}"
+    )
+
+
+def find_instance(root, cls):
+    """The one widget under ``root`` (or ``root`` itself) that is a ``cls``.
+
+    Reaches a page or panel by its public class, e.g. ``ConvertPage``, to
+    scope a search or to spy on a public method.
+    """
+    matches = [widget for widget in walk(root) if isinstance(widget, cls)]
+    if len(matches) != 1:
+        raise LookupError(f"{len(matches)} {cls.__name__} under {type(root).__name__}")
+    return matches[0]
+
+
+def owner(widget, cls):
+    """``widget`` or its nearest ancestor that is a ``cls``, or None."""
+    current = widget
+    while current is not None and not isinstance(current, cls):
+        current = current.get_parent()
+    return current
+
+
+def toplevels(cls=None):
+    """Every toplevel window (of type ``cls``, when given).
+
+    Windows the app opens on its own, such as the Preview window or an
+    ``Adw.MessageDialog``, are not inside the main window's tree.
+    """
+    _adw, _glib, gtk = _gtk()
+    return [w for w in gtk.Window.list_toplevels() if cls is None or isinstance(w, cls)]
+
+
+def visible_texts(root):
+    """The text of every reachable ``Gtk.Label`` under ``root``, in tree order.
+
+    Row titles, status lines and toasts are all drawn by labels.
+    """
+    _adw, _glib, gtk = _gtk()
+    return [
+        widget.get_text()
+        for widget in walk(root)
+        if isinstance(widget, gtk.Label) and is_reachable(widget)
+    ]
+
+
+def shows_text(root, text):
+    """True when a reachable label under ``root`` shows exactly ``text``."""
+    return text in visible_texts(root)
+
+
+# --- driving --------------------------------------------------------------
+
+
+def _require_usable(widget, action):
+    if not is_reachable(widget):
+        raise NotUsable(
+            f"cannot {action} {_describe(widget)}: {_hidden_by(widget)}"
+        )
+    if not widget.is_sensitive():
+        raise NotUsable(f"cannot {action} {_describe(widget)}: it is insensitive")
+
+
+def click(widget):
+    """Click a button, check box, menu button or activatable row."""
+    adw, _glib, gtk = _gtk()
+    _require_usable(widget, "click")
+    if isinstance(widget, gtk.Button):
+        widget.emit("clicked")
+    elif isinstance(widget, gtk.CheckButton):
+        widget.activate()
+    elif isinstance(widget, gtk.MenuButton):
+        widget.popup()
+    elif isinstance(widget, gtk.ListBoxRow):
+        if not widget.get_activatable():
+            raise NotUsable(f"cannot click {_describe(widget)}: it is not activatable")
+        widget.activate()
+    else:
+        raise TypeError(f"click() does not know {type(widget).__name__}")
+
+
+def _switch_types():
+    adw, _glib, gtk = _gtk()
+    return (gtk.Switch, gtk.CheckButton, gtk.ToggleButton) + _types(adw, "SwitchRow")
+
+
+def toggle(widget, on):
+    """Switch a check box, toggle button or switch on (True) or off (False)."""
+    _require_usable(widget, "toggle")
+    if not isinstance(widget, _switch_types()):
+        raise TypeError(f"toggle() does not know {type(widget).__name__}")
+    widget.set_active(bool(on))
+
+
+def _kind(widget):
+    """Which setter/getter pair drives ``widget``."""
+    adw, _glib, gtk = _gtk()
+    if isinstance(widget, _types(adw, "SpinRow") + (gtk.SpinButton, gtk.Range)):
+        return "number"
+    if isinstance(widget, (adw.ComboRow, gtk.DropDown)):
+        return "choice"
+    if isinstance(widget, (adw.EntryRow, gtk.Editable)):
+        return "text"
+    if isinstance(widget, _switch_types()):
+        return "switch"
+    raise TypeError(f"no value for {type(widget).__name__}")
+
+
+def set_value(widget, value):
+    """Set a control's value the way its user would.
+
+    Number fields and sliders take a number, combo rows and dropdowns the
+    index of a choice, entries a string, and switches, check boxes and
+    toggle buttons a bool.
+    """
+    _require_usable(widget, "set")
+    kind = _kind(widget)
+    if kind == "number":
+        widget.set_value(value)
+    elif kind == "choice":
+        widget.set_selected(int(value))
+    elif kind == "text":
+        widget.set_text(str(value))
+    else:
+        widget.set_active(bool(value))
+
+
+def value(widget):
+    """A control's current value, in the form :func:`set_value` takes."""
+    kind = _kind(widget)
+    if kind == "number":
+        return widget.get_value()
+    if kind == "choice":
+        return widget.get_selected()
+    if kind == "text":
+        return widget.get_text()
+    return widget.get_active()
+
+
+# --- the main loop --------------------------------------------------------
+
+
+def wait_idle(timeout=5.0):
+    """Run the default main context until nothing is pending.
+
+    Returns True once idle, False when ``timeout`` seconds pass first.
+    """
+    _adw, glib, _gtk_module = _gtk()
+    context = glib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while context.pending():
+        if time.monotonic() > deadline:
+            return False
+        context.iteration(False)
+    return True
+
+
+def wait_until(predicate, timeout=5.0):
+    """Run the main loop until ``predicate()`` is true.
+
+    Returns True when it became true, False when ``timeout`` seconds
+    passed first. For work that finishes on another thread and reports
+    back through ``GLib.idle_add``.
+    """
+    _adw, glib, _gtk_module = _gtk()
+    context = glib.MainContext.default()
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() > deadline:
+            return False
+        if not context.iteration(False):
+            time.sleep(0.002)
+    return True
+
+
+# --- writing tests --------------------------------------------------------
+
+
+def dump(root, file=None):
+    """Print the widget tree under ``root``: type, role, name and state.
+
+    For writing a test: it shows what each control is called and whether
+    it is reachable.
+    """
+    out = file if file is not None else sys.stdout
+
+    def visit(widget, depth):
+        role = widget.get_accessible_role().value_nick
+        line = f"{'  ' * depth}{type(widget).__name__} <{role}> {accessible_name(widget)!r}"
+        if not is_reachable(widget):
+            line += " unreachable"
+        if not widget.is_sensitive():
+            line += " insensitive"
+        tooltip = widget.get_tooltip_text()
+        if tooltip:
+            line += f" tooltip={tooltip[:50]!r}"
+        print(line, file=out)
+        child = widget.get_first_child()
+        while child is not None:
+            visit(child, depth + 1)
+            child = child.get_next_sibling()
+
+    visit(root, 0)
