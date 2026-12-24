@@ -112,7 +112,9 @@ Implementation
 
 Cross-channel by design, so the op declares NO ``lut()``: it breaks a
 LUT run in :mod:`studio.render` and runs through ``apply_pil``; a
-16/48-bit render refuses it by name. The arithmetic runs per band
+16/48-bit render of a colour file refuses it by name, while a
+one-channel file skips it because it comes back unchanged (it declares
+``LEAVES_GREY_UNCHANGED``, issue #359). The arithmetic runs per band
 through ``PIL.ImageMath`` in 32-bit float, in-process at 8-bit, over
 strips of ``_rows.STRIP_ROWS`` rows (the conversion works pixel by
 pixel, so strips give the whole image's bytes with a fraction of the
@@ -134,6 +136,11 @@ from ._schema import Param, check_params
 ID = "to_grey"
 VERSION = 1
 LABEL = "colour to grey"
+
+#: An ``"L"`` input comes back as an equal ``"L"`` copy whatever ``output``
+#: says (see :func:`apply_pil`), so a 16/48-bit render of a one-channel file
+#: skips this op rather than falling back to 8 bits (issues #290, #359).
+LEAVES_GREY_UNCHANGED = True
 
 #: The six ranges, in selective colour's order, with their centre hues.
 CENTERS = sc.FIXED_CENTERS
