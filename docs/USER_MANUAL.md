@@ -422,7 +422,10 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
   that exposure's neutral points with this one, shown as marker `1`
   (see `White balance` under the adjustment cards). The gains are
   computed the same way as before, from that one pixel. Outside the
-  box it stores the gains with no marker, as before. A click reads the
+  box it stores the gains with no marker, as before. The status bar
+  shows the scanned colour, but the gains always fit what the white
+  balance receives: with `Negative conversion` on, that is the
+  converted colour, inside the box or outside it. A click reads the
   spot where the button went down; a press that moves the pointer more
   than 4 screen pixels before you let go is a drag and reads nothing.
   The same holds for the `Add Point`, `Pick Black Point` and `Pick
@@ -949,7 +952,11 @@ unaffected.
   tool the live preview shows.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
-  point, mid gamma and white point. It grades pixels — it does not
+  point, mid gamma and white point. With `Negative conversion` on, the
+  histogram shows the converted picture as this step receives it, not
+  the negative: it is counted from the live preview's copy in the
+  background, and follows a moment after you change the conversion or
+  another setting before this step. It grades pixels — it does not
   recover clipped detail. Above the histogram:
   - `Channel:` picks the histogram view: `RGB` (the three channels
     overlaid, the default), `R`, `G` or `B` (one channel on its own) or
@@ -997,7 +1004,8 @@ unaffected.
 - `Curves — click the curve to add, drag to move, right-click to
   delete` — a gradation curve drawn over a histogram of this
   exposure's preview crop (all three colours behind `Master`, the one
-  colour behind each channel). `Channel` picks the curve being edited:
+  colour behind each channel). With `Negative conversion` on, it is the
+  histogram of the converted picture after `Levels`. `Channel` picks the curve being edited:
   `Master`, `Red`, `Green` or `Blue` (the three colour-channel curves
   apply first, then the `Master` curve). `Preset` offers `Linear` (the
   straight line — no change), `Light S` and `Strong S` (a gentle and a
@@ -1181,6 +1189,13 @@ unaffected.
     wrote explicit values`. Editing any value afterwards clears that
     record — the numbers are yours then, and the subtitle returns to
     `From the preview's luma percentiles — writes explicit values`.
+    With `Negative conversion` on, `Auto` measures the converted picture
+    with every setting that comes before this step, at full resolution:
+    the row says `Measuring this image…` until the values are in. If you
+    change something meanwhile, nothing is written and the row says
+    `Auto contrast was cancelled: the image or its settings changed while
+    it measured. Click Auto again`; a picture it cannot measure gives
+    `Auto contrast could not measure this image: …`.
     `Auto` writes `Mask size` only while it is still at its default 5:
     a size you chose by hand is left as it is. Nothing is analysed when
     the file is rendered: the numbers you see are what is saved.
@@ -1319,7 +1334,8 @@ unaffected.
   the last point removes the white balance. With four points the button
   is greyed out (`Four neutral points is the most — remove one to add
   another`). Each point is a 5 × 5 pixel average of the image as the
-  white-balance step sees it, after Smart Heal and retouching. The
+  white-balance step sees it, after Smart Heal, retouching and
+  `Negative conversion`. The
   status line says `Click a neutral grey in the image to add neutral
   point N.` while it waits, `Click inside the image — the pipette is
   still waiting.` after a click outside the image, and then `Neutral
@@ -1327,10 +1343,11 @@ unaffected.
   point N moved — …`). With no file open or no exposure selected it
   says `Open an image or select an exposure before using a pipette.`;
   a pick that cannot be used reports `Could not use that pick: …`.
-  In the `Edit` pane a pick (or a marker drag) is read in the
+  A pick (or a marker drag, or `Use as white balance`) is read in the
   background whenever a step that runs before the picked one is on,
-  such as Smart Heal or retouching, or the white balance for a black
-  or white point. The full-size file is first worked out up to the
+  such as Smart Heal, retouching or `Negative conversion`, or the white
+  balance for a black or white point. The picture (in the `Edit` pane
+  the full-size file) is first worked out up to the
   picked step, and the window keeps responding while that runs: the
   status line says `Reading the picked spot…` until the result is
   applied. The next pick for the same step, while the steps before it
@@ -1339,8 +1356,8 @@ unaffected.
   waiting (`Still reading the last pick — click again when it is
   done.`); a marker dragged meanwhile goes back to its point. If the
   file or a step before the picked one changes while the pick is read
-  (another file selected, Smart Heal changed, or an undo that changes
-  such a step), the pick is not
+  (another file or exposure selected, Smart Heal changed, or an undo
+  that changes such a step), the pick is not
   used: `The picture changed before the pick was read, so it was not
   used — pick again.` A pick that comes back when four neutral points
   already exist says `Could not use that pick: Four neutral points is
@@ -2073,7 +2090,9 @@ The picture shows as soon as the file is read. The `Levels` and
 `Curves` histograms fill in a moment later: they are counted from the
 whole file in the background, so the window keeps responding while a
 large scan opens (GitHub #352). Each file is counted once, so clicking
-back to a file that is already open shows its histograms at once.
+back to a file that is already open shows its histograms at once. With
+`Negative conversion` on, the two histograms show the converted picture
+instead, counted again after each change that affects it.
 
 ### Live preview and Save Edited Copy
 

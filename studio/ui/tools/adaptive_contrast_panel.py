@@ -71,6 +71,10 @@ class AdaptiveContrastTool(Tool):
     def __init__(self, on_changed):
         super().__init__(on_changed)
         self._source = None
+        #: Set by the panel: starts measuring the picture this tool
+        #: receives when that is not the source image (a converted
+        #: negative, issue #177); False when it is.
+        self.on_measure_request = None
         self._auto_clip_pct = 0.0
 
         # The first row names the tool, as the Curves and Colour balance
@@ -176,10 +180,29 @@ class AdaptiveContrastTool(Tool):
     def _on_auto(self, button):
         if self._source is None:
             return
+        if self.on_measure_request is not None and self.on_measure_request():
+            return  # the result comes back through apply_suggestion
         try:
             suggested = adaptive_contrast.suggest_params(self._source)
         except ValueError:
             return
+        self.apply_suggestion(suggested)
+
+    def start_measuring(self, text):
+        """``Auto`` is measuring: the button is off and the row says ``text``."""
+        self.auto_button.set_sensitive(False)
+        self.auto_row.set_subtitle(text)
+
+    def stop_measuring(self, text=None):
+        """Measuring ended; the row says ``text``, or its usual line."""
+        self.auto_button.set_sensitive(self._source is not None)
+        if text is None:
+            self._refresh_auto_subtitle()
+        else:
+            self.auto_row.set_subtitle(text)
+
+    def apply_suggestion(self, suggested):
+        """Write ``suggest_params``' values into the rows; emits ONE change."""
         self._loading = True
         try:
             load_spin(self.shadow_row, suggested["shadow_lift"])
