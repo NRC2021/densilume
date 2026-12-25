@@ -91,7 +91,7 @@ from ..export import (
 from .a11y import set_accessible_label
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
-from .pipette_controller import PipetteController
+from .pipette_controller import STALE_TEXT, PipetteController
 from .plain_text import plain_row
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
@@ -829,6 +829,8 @@ class PreviewWindow(Adw.Window):
         }
 
         self._preview_image = None   # PIL image for sampling + crops
+        #: The last ``_selected_crop``: (exposure, preview image, box, crop).
+        self._last_crop = None
         self._preview_path = None
         self._session_running = False
         self._test_running = False
@@ -1273,6 +1275,7 @@ class PreviewWindow(Adw.Window):
             set_status=self.set_status,
             set_tool=self._select_canvas_tool,
             get_marker_box=self._marker_box,
+            background=True,  # Smart Heal can take seconds (issue #177)
         )
         # An exposure stores only a full-strength film profile, so this
         # window does not offer Profile strength (River, 2026-12-07; the
@@ -1670,6 +1673,7 @@ class PreviewWindow(Adw.Window):
         if width <= 0 or height <= 0 or not output_path:
             self.set_status("the preview scan reported no usable image")
             return
+        self._last_crop = None  # let go of the previous preview
         try:
             with Image.open(output_path) as im:
                 self._preview_image = im.convert("RGB")
@@ -2232,14 +2236,29 @@ class PreviewWindow(Adw.Window):
         self._request_live_preview()
 
     def _selected_crop(self, exposure):
-        """The preview crop of the exposure's box (histogram + live preview)."""
-        crop = None
+        """The preview crop of the exposure's box (histogram + live preview).
+
+        The SAME image for as long as the exposure, its box and the
+        preview stay the same, so a pick read in the background can tell
+        that its picture has not changed (issue #177).
+        """
         px = exposure.get("px")
-        if self._preview_image is not None and px is not None:
-            x0, y0, x1, y1 = (int(v) for v in px)
-            if x1 > x0 and y1 > y0:
-                crop = self._preview_image.crop((x0, y0, x1, y1))
-        return crop
+        if self._preview_image is None or px is None:
+            return None
+        box = tuple(int(v) for v in px)
+        x0, y0, x1, y1 = box
+        if x1 <= x0 or y1 <= y0:
+            return None
+        last = self._last_crop
+        if (
+            last is None
+            or last[0] is not exposure
+            or last[1] is not self._preview_image
+            or last[2] != box
+        ):
+            crop = self._preview_image.crop(box)
+            last = self._last_crop = (exposure, self._preview_image, box, crop)
+        return last[3]
 
     # --- pipettes (issue #80) --------------------------------------------
 
@@ -2730,52 +2749,71 @@ class PreviewWindow(Adw.Window):
         Inside the selected exposure's box the pick REPLACES every
         neutral point with this one (a numbered marker): the pixel is
         re-read from the crop as the white-balance step sees it (after
-        defect repair), and one point gives exactly
-        ``adjust.white_balance_gains`` of it — today's result whenever
-        no op runs before white balance. Outside the box (or with no
-        selection) it stores plain gains from the picked preview pixel,
-        with no marker, exactly as before.
+        defect repair and a negative conversion), and one point gives
+        exactly ``adjust.white_balance_gains`` of it — the picked
+        pixel's own gains whenever no op runs before white balance. When
+        one does, the pixel is read in the background and the gains are
+        stored when that is done (issue #177). Outside the box it stores
+        plain gains with no marker, from the picked preview pixel after
+        the exposure's negative conversion, if it has one. With no
+        selection the picked pixel's gains become the default for new
+        exposures.
         """
         if self._picked is None:
             return
-        try:
-            gains = adjust.white_balance_gains(self._picked)
-        except ValueError as exc:
-            self.set_status(f"Could not compute white balance: {exc}")
-            return
         exposure = self._selected_exposure()
-        if exposure is not None:
-            neutral = self._adjust_panel.tools["neutral"]
-            point = None
-            if self._picked_at is not None:
-                try:
-                    point = self._pipettes.neutral_point_at(
-                        *self._picked_at, radius=0
-                    )
-                except ValueError as exc:
-                    self.set_status(f"Could not compute white balance: {exc}")
-                    return
-            # Either call emits "changed" ONCE: the window writes the
-            # gains to the exposure and requests a live render (#73).
-            if point is not None:
-                neutral.replace_points([point])
-                gains = neutral.get_op()["gains"]
-            else:
-                neutral.set_gains(gains)
-            where = (
-                f"Exposure {self._canvas.get_selected_index() + 1}"
-            )
-        else:
-            # No selection: a window-level default applied to NEW
-            # exposures (interaction spec, issue #55).
-            self._default_wb_gains = gains
-            self._canvas.default_wb_gains = gains
-            self._adjust_panel.tools["neutral"].set_default_hint(gains)
-            where = "the window default for new exposures"
+        converted = exposure is not None and self._adjust_panel.is_conversion_on()
+        try:
+            if not converted:
+                # The picked pixel is what white balance sees: refuse one
+                # it cannot use before anything changes.
+                adjust.white_balance_gains(self._picked)
+            if exposure is None:
+                self._store_default_wb(adjust.white_balance_gains(self._picked))
+                return
+            if self._picked_at is not None and self._pipettes.pick_neutral_point(
+                *self._picked_at,
+                apply=self._store_wb_point,
+                failed=self._on_wb_pick_failed,
+                radius=0,
+            ):
+                return
+            colour = pipettes.convert_colour(self._picked, self._adjust_panel.get_recipe())
+            gains = adjust.white_balance_gains(colour)
+        except ValueError as exc:
+            self._on_wb_pick_failed(str(exc))
+            return
+        # Emits "changed" ONCE: the window writes the gains to the
+        # exposure and requests a live render (#73).
+        self._adjust_panel.tools["neutral"].set_gains(gains)
+        self._report_wb_stored(gains)
+
+    def _store_wb_point(self, point):
+        """The picked spot as white balance sees it: the exposure's one neutral point."""
+        neutral = self._adjust_panel.tools["neutral"]
+        neutral.replace_points([point])  # emits "changed" ONCE
+        self._report_wb_stored(neutral.get_op()["gains"])
+
+    def _store_default_wb(self, gains):
+        """No selection: a window-level default for NEW exposures (issue #55)."""
+        self._default_wb_gains = gains
+        self._canvas.default_wb_gains = gains
+        self._adjust_panel.tools["neutral"].set_default_hint(gains)
+        self._report_wb_stored(gains, "the window default for new exposures")
+
+    def _report_wb_stored(self, gains, where=None):
+        if where is None:
+            where = f"Exposure {self._canvas.get_selected_index() + 1}"
         self.set_status(
-            f"White-balance gains ({format_gains(gains)}) stored "
-            f"on {where}."
+            f"White-balance gains ({format_gains(gains)}) stored on {where}."
         )
+
+    def _on_wb_pick_failed(self, message):
+        """The pick cannot be used: an error, or None when its picture changed."""
+        if message is None:
+            self.set_status(STALE_TEXT)
+        else:
+            self.set_status(f"Could not compute white balance: {message}")
 
     # --- Test Scan -------------------------------------------------------
 
