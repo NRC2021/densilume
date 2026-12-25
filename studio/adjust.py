@@ -233,6 +233,18 @@ def _mask_boxes(mask):
     ]
 
 
+def channel_histogram(image) -> dict:
+    """Per-bucket channel counts: keys red, green, blue (issue #352).
+
+    The same red, green and blue lists :func:`histogram` returns,
+    without its per-pixel luma pass, for a caller that draws only the
+    three channels (the Curves editor). The input is untouched.
+    """
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    hist = rgb.histogram()
+    return {"red": hist[0:256], "green": hist[256:512], "blue": hist[512:768]}
+
+
 def histogram(image) -> dict:
     """Per-bucket channel and luma counts: keys red, green, blue, luma.
 
@@ -240,17 +252,13 @@ def histogram(image) -> dict:
     approximation ``(77r + 150g + 29b) >> 8``. The input is untouched.
     """
     rgb = image if image.mode == "RGB" else image.convert("RGB")
-    hist = rgb.histogram()
+    counts = channel_histogram(rgb)
     luma = [0] * 256
     luma_r, luma_g, luma_b = _LUMA_R, _LUMA_G, _LUMA_B
     for r, g, b in rgb.getdata():
         luma[(luma_r * r + luma_g * g + luma_b * b) >> 8] += 1
-    return {
-        "red": hist[0:256],
-        "green": hist[256:512],
-        "blue": hist[512:768],
-        "luma": luma,
-    }
+    counts["luma"] = luma
+    return counts
 
 
 def levels(image, black=0, mid=1.0, white=255) -> Image:
