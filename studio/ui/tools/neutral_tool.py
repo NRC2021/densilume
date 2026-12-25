@@ -91,7 +91,8 @@ class NeutralTool(Tool):
             "or by up to four neutral points"
         )
         self.add_point_button = self._make_pipette(
-            "neutral", ADD_POINT_LABEL, ADD_POINT_TOOLTIP, "Add a neutral point"
+            "neutral", ADD_POINT_LABEL, ADD_POINT_TOOLTIP,
+            f"{ADD_POINT_LABEL} for white balance",
         )
         self.row.add_suffix(self.add_point_button)
         self.reset_button = Gtk.Button(label="Reset")

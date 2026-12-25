@@ -132,7 +132,7 @@ sidebar; Scan is selected. The header-bar menu (top right) has
 
 While the app starts, a dark overlay covers the sidebar and the panes.
 In front of it, a card shows a spinner, the heading `Starting
-Densilume Studio…` and a list of what the app is checking. The four
+Densilume Studio…` and a list of what the app is checking. The five
 checks run at the same time, and each adds a line when it starts and
 another when it finishes:
 
@@ -142,10 +142,11 @@ another when it finishes:
 | The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
 | 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
 | Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
+| Local contrast | `Checking local contrast…` | `Local contrast: CLAHE (filmscan venv)` or `Local contrast: PIL fallback — the filmscan venv cannot run CLAHE` |
 
 A check that goes wrong adds a warning line instead, such as
 `Scanner check failed: no answer after 45 s`, and the app carries on
-without that answer. The overlay disappears once all four checks have
+without that answer. The overlay disappears once all five checks have
 finished, usually within a few seconds; the slowest case is about 30
 seconds, when the scanner does not answer. Until then the panes and
 the keyboard shortcuts do not respond. The header bar stays usable, so
@@ -422,7 +423,10 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
   that exposure's neutral points with this one, shown as marker `1`
   (see `White balance` under the adjustment cards). The gains are
   computed the same way as before, from that one pixel. Outside the
-  box it stores the gains with no marker, as before. A click reads the
+  box it stores the gains with no marker, as before. The status bar
+  shows the scanned colour, but the gains always fit what the white
+  balance receives: with `Negative conversion` on, that is the
+  converted colour, inside the box or outside it. A click reads the
   spot where the button went down; a press that moves the pointer more
   than 4 screen pixels before you let go is a drag and reads nothing.
   The same holds for the `Add Point`, `Pick Black Point` and `Pick
@@ -949,7 +953,11 @@ unaffected.
   tool the live preview shows.
 - `Levels — drag the black / mid / white markers` — a live histogram
   of this exposure's preview crop; the three markers set the black
-  point, mid gamma and white point. It grades pixels — it does not
+  point, mid gamma and white point. With `Negative conversion` on, the
+  histogram shows the converted picture as this step receives it, not
+  the negative: it is counted from the live preview's copy in the
+  background, and follows a moment after you change the conversion or
+  another setting before this step. It grades pixels — it does not
   recover clipped detail. Above the histogram:
   - `Channel:` picks the histogram view: `RGB` (the three channels
     overlaid, the default), `R`, `G` or `B` (one channel on its own) or
@@ -997,7 +1005,8 @@ unaffected.
 - `Curves — click the curve to add, drag to move, right-click to
   delete` — a gradation curve drawn over a histogram of this
   exposure's preview crop (all three colours behind `Master`, the one
-  colour behind each channel). `Channel` picks the curve being edited:
+  colour behind each channel). With `Negative conversion` on, it is the
+  histogram of the converted picture after `Levels`. `Channel` picks the curve being edited:
   `Master`, `Red`, `Green` or `Blue` (the three colour-channel curves
   apply first, then the `Master` curve). `Preset` offers `Linear` (the
   straight line — no change), `Light S` and `Strong S` (a gentle and a
@@ -1184,6 +1193,13 @@ unaffected.
     wrote explicit values`. Editing any value afterwards clears that
     record — the numbers are yours then, and the subtitle returns to
     `From the preview's luma percentiles — writes explicit values`.
+    With `Negative conversion` on, `Auto` measures the converted picture
+    with every setting that comes before this step, at full resolution:
+    the row says `Measuring this image…` until the values are in. If you
+    change something meanwhile, nothing is written and the row says
+    `Auto contrast was cancelled: the image or its settings changed while
+    it measured. Click Auto again`; a picture it cannot measure gives
+    `Auto contrast could not measure this image: …`.
     `Auto` writes `Mask size` only while it is still at its default 5:
     a size you chose by hand is left as it is. Nothing is analysed when
     the file is rendered: the numbers you see are what is saved.
@@ -1212,9 +1228,11 @@ unaffected.
     into clipping. It is not the same method as CLAHE and is weaker at
     the same setting. The two methods look different; both keep grey
     pixels grey, so a black-and-white picture stays neutral. Before the
-    first preview the note is a
-    guess from whether the helper is installed; after each preview it
-    names the method that preview really used. A saved file — an Edit
+    first preview the note says what the app found when it started: can
+    the helper run CLAHE (this needs OpenCV installed in it)? If that
+    check has not finished, the note is `Checking how local contrast
+    will run…`. After each preview it names the method that preview
+    really used. A saved file — an Edit
     pane save, or the `_adjusted` file a scan writes — records the
     method in its TIFF description (`engines
     adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
@@ -1322,7 +1340,8 @@ unaffected.
   the last point removes the white balance. With four points the button
   is greyed out (`Four neutral points is the most — remove one to add
   another`). Each point is a 5 × 5 pixel average of the image as the
-  white-balance step sees it, after Smart Heal and retouching. The
+  white-balance step sees it, after Smart Heal, retouching and
+  `Negative conversion`. The
   status line says `Click a neutral grey in the image to add neutral
   point N.` while it waits, `Click inside the image — the pipette is
   still waiting.` after a click outside the image, and then `Neutral
@@ -1330,10 +1349,11 @@ unaffected.
   point N moved — …`). With no file open or no exposure selected it
   says `Open an image or select an exposure before using a pipette.`;
   a pick that cannot be used reports `Could not use that pick: …`.
-  In the `Edit` pane a pick (or a marker drag) is read in the
+  A pick (or a marker drag, or `Use as white balance`) is read in the
   background whenever a step that runs before the picked one is on,
-  such as Smart Heal or retouching, or the white balance for a black
-  or white point. The full-size file is first worked out up to the
+  such as Smart Heal, retouching or `Negative conversion`, or the white
+  balance for a black or white point. The picture (in the `Edit` pane
+  the full-size file) is first worked out up to the
   picked step, and the window keeps responding while that runs: the
   status line says `Reading the picked spot…` until the result is
   applied. The next pick for the same step, while the steps before it
@@ -1342,8 +1362,8 @@ unaffected.
   waiting (`Still reading the last pick — click again when it is
   done.`); a marker dragged meanwhile goes back to its point. If the
   file or a step before the picked one changes while the pick is read
-  (another file selected, Smart Heal changed, or an undo that changes
-  such a step), the pick is not
+  (another file or exposure selected, Smart Heal changed, or an undo
+  that changes such a step), the pick is not
   used: `The picture changed before the pick was read, so it was not
   used — pick again.` A pick that comes back when four neutral points
   already exist says `Could not use that pick: Four neutral points is
@@ -1490,7 +1510,7 @@ it does not tag, rename, or clean up your scans.
 scan job for the job manager — nothing is scanned now. Its tooltip
 says exactly that (`Queue every ticked exposure as one scan job for
 the job manager — nothing is scanned now`) and its screen-reader
-label is `Add to scan jobs`; the button is enabled only while at
+label is `Add to Scan Jobs`; the button is enabled only while at
 least one exposure is ticked. Queuing takes a SNAPSHOT: the boxes
 and settings are copied into the job, so later edits here never
 change what was queued. The confirmation is the toast `Added
@@ -1869,9 +1889,10 @@ Queue` empties the list.
 ### The Queue pane's three modes
 
 The `Queue` pane starts with a mode switcher under its title:
-`Convert` | `Apply Preset` | `Scan Jobs`. Each button's tooltip —
-also its screen-reader label — is `Switch to Convert`, `Switch to
-Apply Preset` or `Switch to Scan Jobs`. The mode you leave the pane
+`Convert` | `Apply Preset` | `Scan Jobs`. Each button's tooltip is
+`Switch to Convert`, `Switch to Apply Preset` or `Switch to Scan
+Jobs`; its screen-reader label is the words on the button followed
+by "mode", such as "Convert mode". The mode you leave the pane
 in is remembered between sessions (in
 `~/.config/densilume/settings.json`, like the other choices);
 `Convert` is the fallback.
@@ -1903,11 +1924,11 @@ different things:
 
 - The **preset dropdown** (`The preset to apply`) holds your named
   presets. `Apply Preset` (tooltip `Apply the selected preset to
-  every TIFF in the list`; screen-reader label `Apply preset`)
+  every TIFF in the list`; screen-reader label `Apply Preset`)
   **merges** the preset's ops into each file's saved settings — it
   adds or replaces, never removes.
 - **`Settings File…`** (tooltip `Apply a whole recipe file to every
-  TIFF in the list`; screen-reader label `Apply a settings file`)
+  TIFF in the list`; screen-reader label `Settings File…`)
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
@@ -1955,7 +1976,7 @@ jobs queued` and `Add ticked exposures from the Preview window to
 queue them here.` `Remove` (tooltip `Remove the highlighted job`;
 screen-reader label `Remove job`) drops the highlighted job, and
 `Run Scan Jobs` (tooltip `Run the queued scan jobs`; screen-reader
-label `Run scan jobs`) runs every queued job in order, exposure by
+label `Run Scan Jobs`) runs every queued job in order, exposure by
 exposure.
 
 **Output names never overwrite.** A queued job writes the same
@@ -2076,7 +2097,9 @@ The picture shows as soon as the file is read. The `Levels` and
 `Curves` histograms fill in a moment later: they are counted from the
 whole file in the background, so the window keeps responding while a
 large scan opens (GitHub #352). Each file is counted once, so clicking
-back to a file that is already open shows its histograms at once.
+back to a file that is already open shows its histograms at once. With
+`Negative conversion` on, the two histograms show the converted picture
+instead, counted again after each change that affects it.
 
 ### Live preview and Save Edited Copy
 

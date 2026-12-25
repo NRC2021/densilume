@@ -48,11 +48,18 @@ Using one goes through :meth:`AdjustmentPanel.apply_profile_ops`: ONE
 "changed" emission, however many tools it sets. Like ``Restore faded colour`` it
 sets tools only Expert shows, so the row is Expert-only too.
 
+With ``Negative conversion`` on, every tool after it measures the
+converted picture (issue #177): the Levels and Curves histograms follow
+the settings before them (``studio.ui.stage_histograms``), and Adaptive
+contrast's ``Auto`` runs on the measuring runner like the two above.
+With no conversion all three read the source image, as before.
+
 Issue: https://github.com/NRC2021/densilume/issues/73
 Issue: https://github.com/NRC2021/densilume/issues/79
 Issue: https://github.com/NRC2021/densilume/issues/86
 Issue: https://github.com/NRC2021/densilume/issues/87
 Issue: https://github.com/NRC2021/densilume/issues/91
+Issue: https://github.com/NRC2021/densilume/issues/177
 
 Run from the repo root:
 
@@ -70,9 +77,11 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GObject, Gtk  # noqa: E402
 
 from .. import auto, ops  # noqa: E402
+from ..ops import adaptive_contrast  # noqa: E402
 from ..recipe import DEFAULT_OUTPUT, Recipe  # noqa: E402
 from .auto_runner import AutoToneRunner  # noqa: E402
 from .profiles_row import ProfilesRow  # noqa: E402
+from .stage_histograms import StageHistograms  # noqa: E402
 from .tools import TOOL_CLASSES  # noqa: E402
 from .tools._common import set_accessible_label, sync_source_button  # noqa: E402
 from .tools.invert_panel import SINGLE_BAND_TOOLTIP as INVERT_SINGLE_BAND  # noqa: E402
@@ -165,6 +174,14 @@ RESTORE_CANCELLED_SUBTITLE = (
 )
 RESTORE_NOTHING_SUBTITLE = "Restore faded colour found nothing to change in this image"
 
+#: Adaptive contrast's ``Auto`` while it measures a converted negative
+#: (issue #177), documented verbatim in the user manual.
+ADAPTIVE_FAILED_SUBTITLE = "Auto contrast could not measure this image: {message}"
+ADAPTIVE_CANCELLED_SUBTITLE = (
+    "Auto contrast was cancelled: the image or its settings changed while it "
+    "measured. Click Auto again"
+)
+
 #: Preset and cast-method ids in ComboRow order (``studio.auto`` owns
 #: the vocabularies and their labels).
 AUTO_PRESET_IDS = tuple(auto.PRESETS)
@@ -231,6 +248,13 @@ class AdjustmentPanel(Gtk.Box):
         #: Auto tone's inputs (issue #79).
         self._source_image = None
         self._single_band = False
+        #: The counts the page made of the source image, None while they
+        #: are not ready, or _COUNT_HERE (set_source_image).
+        self._source_histogram = _COUNT_HERE
+        #: True while Levels and Curves show the converted picture's
+        #: histograms, not the source image's (issue #177).
+        self._is_histogram_converted = False
+        self._stage_histograms = StageHistograms(self._show_stage_counts)
         #: Auto tone and Restore faded colour measure off-thread (issue
         #: #79's probe: full resolution must not pause the GTK thread),
         #: on ONE runner whose seams are injectable so tests run
@@ -241,7 +265,8 @@ class AdjustmentPanel(Gtk.Box):
             start_worker=auto_start_worker,
             post_to_main=auto_post_to_main,
         )
-        #: Which control's run is in flight: "auto", "restore" or None.
+        #: Which control's run is in flight: "auto", "restore",
+        #: "adaptive" or None.
         self._measuring = None
         self._measure_outcome = False
         self._build_auto_rows()
@@ -280,6 +305,8 @@ class AdjustmentPanel(Gtk.Box):
                     self._group.add(row)
         # Now that the Film profile list it fills exists (issue #91).
         self.profiles_row.refresh()
+        if "adaptive_contrast" in self.tools:
+            self.tools["adaptive_contrast"].on_measure_request = self._measure_adaptive_auto
         self._build_mode_switch()
         self.set_mode(self._stored_mode(), persist=False)
         # Both windows share one settings object, and the mode is ONE
@@ -420,6 +447,7 @@ class AdjustmentPanel(Gtk.Box):
                         if key not in ("op", "v")
                     }
                 )
+        self._sync_histograms()
 
     def get_recipe(self):
         """NEW Recipe: ops in ops.CANONICAL_ORDER; source/output of set_recipe.
@@ -508,8 +536,15 @@ class AdjustmentPanel(Gtk.Box):
         counts are not ready): every tool with ``set_source_histogram``
         then gets those counts instead of the image, and later counts
         arrive through :meth:`set_source_histogram` (issue #352).
+
+        With a negative conversion on, Levels and Curves show no counts
+        of ``image``: they stay empty until those of the converted
+        picture are ready (issue #177).
         """
         self._source_image = image
+        self._source_histogram = histogram
+        self._stage_histograms.forget_source()
+        self._is_histogram_converted = image is not None and self.is_conversion_on()
         cancelled = self._measure_cancel()
         if cancelled != "auto":
             self._sync_auto_rows()
@@ -517,24 +552,74 @@ class AdjustmentPanel(Gtk.Box):
             self._sync_restore_row()
         for tool in self.tools.values():
             take_counts = getattr(tool, "set_source_histogram", None)
-            if histogram is not _COUNT_HERE and callable(take_counts):
-                take_counts(histogram)
+            if callable(take_counts) and (
+                histogram is not _COUNT_HERE or self._is_histogram_converted
+            ):
+                take_counts(None if self._is_histogram_converted else histogram)
                 continue
             feed = getattr(tool, "set_source_image", None)
             if callable(feed):
                 feed(image)
+        self._sync_histograms()
 
     def set_source_histogram(self, histogram):
         """Show counts made off the GTK thread on Levels and Curves; never emits.
 
         ``histogram`` is ``adjust.histogram`` of the current source image,
         or None. Only the tools with ``set_source_histogram`` are fed; the
-        source image itself is left as it is (issue #352).
+        source image itself is left as it is (issue #352). While they
+        show a converted negative the counts are only kept, for when the
+        conversion is switched off (issue #177).
         """
+        self._source_histogram = histogram
+        if not self._is_histogram_converted:
+            self._show_histogram(histogram)
+
+    def _show_histogram(self, histogram):
+        """The same counts (or None) on every tool with a histogram."""
         for tool in self.tools.values():
             feed = getattr(tool, "set_source_histogram", None)
             if callable(feed):
                 feed(histogram)
+
+    # --- measuring a converted negative (issue #177) ----------------------
+
+    def is_conversion_on(self):
+        """True while ``Negative conversion`` changes the picture."""
+        tool = self.tools.get("invert")
+        return tool is not None and tool.get_op() is not None
+
+    def _sync_histograms(self):
+        """Have Levels and Curves show the picture they receive; never emits.
+
+        With no negative conversion that stays the source image, whatever
+        else is set. With one, it is the picture rendered up to each tool,
+        so every change of the settings counts again, off this thread. The
+        counts shown stay until the new ones arrive.
+        """
+        source = self._source_image
+        if source is not None and self.is_conversion_on():
+            self._is_histogram_converted = True
+            self._stage_histograms.request_converted(
+                source, self.get_recipe(), self._single_band
+            )
+            return
+        self._stage_histograms.cancel()
+        if not self._is_histogram_converted:
+            return
+        self._is_histogram_converted = False
+        if source is not None and self._source_histogram is _COUNT_HERE:
+            self._stage_histograms.request_source(source)
+        else:
+            self._show_histogram(None if source is None else self._source_histogram)
+
+    def _show_stage_counts(self, counts):
+        """Main thread: the newest counts, by op id, or None when they failed."""
+        if counts is None:
+            self._show_histogram(None)
+            return
+        for op_id, histogram in counts.items():
+            self.tools[op_id].set_source_histogram(histogram)
 
     def set_single_band(self, single_band):
         """Tell the tools the file has ONE grey channel; never emits.
@@ -554,6 +639,7 @@ class AdjustmentPanel(Gtk.Box):
             lock = getattr(tool, "set_single_band", None)
             if callable(lock):
                 lock(bool(single_band))
+        self._sync_histograms()
 
     def show_clipping(self):
         """True while the Levels card's ``Show clipping`` toggle is on."""
@@ -619,6 +705,10 @@ class AdjustmentPanel(Gtk.Box):
         if not self.show_clipping():
             return image
         return shown if shown is not None else ops.levels.overlay_clipping(image)
+
+    def apply_local_contrast_check(self, available):
+        """Pass the startup check's answer to Adaptive contrast; never emits (issue #180)."""
+        self.tools["adaptive_contrast"].apply_local_contrast_check(available)
 
     def set_pick_handler(self, handler):
         """Route every tool's pipette toggle to ``handler(kind_or_None)`` (issue #80).
@@ -785,6 +875,7 @@ class AdjustmentPanel(Gtk.Box):
         self.tools["levels"].set_params(result["levels"])
         self.tools["curves"].set_params(result["curves"])
         self._sync_auto_rows()
+        self._sync_histograms()
         self.emit("changed")
 
     # --- Restore faded colour (issue #86) ---------------------------------
@@ -866,18 +957,50 @@ class AdjustmentPanel(Gtk.Box):
             # load_params, so the number fields show the values too (#87).
             self.tools[op_id].load_params(result[op_id])
         self._sync_restore_row()
+        self._sync_histograms()
         self.emit("changed")
 
-    # --- the shared measuring run (issues #79, #86) ---------------------
+    # --- Adaptive contrast's Auto on a converted negative (issue #177) ---
+
+    def _measure_adaptive_auto(self):
+        """Measure what Adaptive contrast receives; False when it is the source.
+
+        The tool asks this when its ``Auto`` is clicked. With no negative
+        conversion the tool measures the source image itself, as before.
+        With one, the picture rendered through the ops before
+        ``adaptive_contrast`` is measured at full resolution by the
+        ``Auto tone`` rules: off-thread, dropped when the image or the
+        settings change, and ONE "changed" when it is done.
+        """
+        if self._source_image is None or not self.is_conversion_on():
+            return False
+        self._measure_cancel()
+        source = self._source_image
+        single_band = self._single_band
+        recipe = Recipe.from_dict(self.get_recipe().to_dict())
+
+        def job():
+            picture = source.convert("L") if single_band else source
+            return adaptive_contrast.suggest_params(
+                auto.measurement_image(picture, recipe, before=adaptive_contrast.ID)
+            )
+
+        self._start_measure("adaptive", job)
+        return True
+
+    # --- the shared measuring run (issues #79, #86, #177) ---------------
 
     def _start_measure(self, kind, job):
-        """Run ``job`` off-thread for ``kind`` ("auto" or "restore")."""
+        """Run ``job`` off-thread for ``kind`` ("auto", "restore", "adaptive")."""
         self._measuring = kind
         self._measure_outcome = True
         if kind == "auto":
             self._sync_auto_rows(AUTO_MEASURING_SUBTITLE)
-        else:
+        elif kind == "restore":
             self._sync_restore_row(AUTO_MEASURING_SUBTITLE)
+        else:
+            self._sync_measure_buttons()
+            self.tools["adaptive_contrast"].start_measuring(AUTO_MEASURING_SUBTITLE)
         self._auto_runner.request(job)
         return self._measure_outcome
 
@@ -892,6 +1015,10 @@ class AdjustmentPanel(Gtk.Box):
         self._measure_outcome = True
         if kind == "restore":
             self._apply_restore_result(result)
+        elif kind == "adaptive":
+            self._sync_measure_buttons()
+            self.tools["adaptive_contrast"].stop_measuring()
+            self.tools["adaptive_contrast"].apply_suggestion(result)
         else:
             self._apply_auto_result(result)
 
@@ -902,11 +1029,16 @@ class AdjustmentPanel(Gtk.Box):
         self._measure_outcome = False
         if kind == "restore":
             self._sync_restore_row(RESTORE_FAILED_SUBTITLE.format(message=message))
+        elif kind == "adaptive":
+            self._sync_measure_buttons()
+            self.tools["adaptive_contrast"].stop_measuring(
+                ADAPTIVE_FAILED_SUBTITLE.format(message=message)
+            )
         else:
             self._sync_auto_rows(AUTO_FAILED_SUBTITLE.format(message=message))
 
     def _measure_cancel(self):
-        """Drop a run in flight; the kind cancelled ("auto"/"restore") or None.
+        """Drop a run in flight; the kind cancelled (see ``_measuring``) or None.
 
         Called whenever the image or its settings change (issues #79,
         #86): a measurement taken for settings that no longer hold must
@@ -919,12 +1051,16 @@ class AdjustmentPanel(Gtk.Box):
             self._sync_auto_rows(AUTO_CANCELLED_SUBTITLE)
         elif cancelled == "restore":
             self._sync_restore_row(RESTORE_CANCELLED_SUBTITLE)
+        elif cancelled == "adaptive":
+            self._sync_measure_buttons()
+            self.tools["adaptive_contrast"].stop_measuring(ADAPTIVE_CANCELLED_SUBTITLE)
         return cancelled
 
     # --- wiring -----------------------------------------------------------
 
     def _on_tool_changed(self):
         self._measure_cancel()
+        self._sync_histograms()
         self.emit("changed")
 
     def _on_tool_view_changed(self):

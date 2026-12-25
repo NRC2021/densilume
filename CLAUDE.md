@@ -134,12 +134,13 @@ already running always finishes. Keep that "honest stop" wording.
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (#75) |
+| `ui/stage_histograms.py` | Levels/Curves histograms of a converted negative: `count_stages` renders the preview copy up to each tool, `StageHistograms` runs it debounced on a worker and drops stale counts; used by `AdjustmentPanel` only while `invert` is on (#177) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (#75) |
 | `ui/profiles_row.py` | The Adjustments panel's `Saved profiles` row: use, save, import, export and delete film profiles; using one is one `changed` (#91) |
 | `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (#96) |
 | `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (#103) |
 | `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (#103) |
-| `startup.py` | GTK-free startup checks behind the loading overlay: `StartupChecks` runs the scanner, converter and 48/64-bit output probes in parallel on worker threads, reports "started" then one "finished"/"failed" event each, never raises, 45 s deadline (#176) |
+| `startup.py` | GTK-free startup checks behind the loading overlay: `StartupChecks` runs the scanner, converter, 48/64-bit output, noise reduction and local contrast probes in parallel on worker threads, reports "started" then one "finished"/"failed" event each, never raises, 45 s deadline (#176) |
 | `ui/loading_overlay.py` | The startup `LoadingOverlay`: dark scrim over the panes, card with `Adw.Spinner` (`Gtk.Spinner` before libadwaita 1.6), heading and status lines; `StudioWindow` shows it until every startup check has reported (#176) |
 | `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (#104) |
 

@@ -92,7 +92,7 @@ from ..export import (
 from .a11y import set_accessible_label
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
-from .pipette_controller import PipetteController
+from .pipette_controller import STALE_TEXT, PipetteController
 from .plain_text import plain_row
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
@@ -247,16 +247,16 @@ VIEW_AFTER_TOOLTIP = (
     "Show the selected exposure with its adjustments "
     "(\\ switches Before and After)"
 )
-VIEW_AFTER_ACCESSIBLE = "Show adjusted preview"
+VIEW_AFTER_ACCESSIBLE = f"{VIEW_AFTER} (adjusted preview)"
 VIEW_BEFORE = "Before"
 VIEW_BEFORE_TOOLTIP = (
     "Show the selected exposure without adjustments "
     "(\\ switches Before and After)"
 )
-VIEW_BEFORE_ACCESSIBLE = "Show original preview"
+VIEW_BEFORE_ACCESSIBLE = f"{VIEW_BEFORE} (original preview)"
 VIEW_SPLIT = "Split"
 VIEW_SPLIT_TOOLTIP = "Left half without adjustments, right half with them"
-VIEW_SPLIT_ACCESSIBLE = "Show before and after side by side"
+VIEW_SPLIT_ACCESSIBLE = f"{VIEW_SPLIT} (before and after side by side)"
 
 
 # The per-exposure pipeline moved to :mod:`studio.jobs` (issue #103).
@@ -840,6 +840,8 @@ class PreviewWindow(Adw.Window):
         }
 
         self._preview_image = None   # PIL image for sampling + crops
+        #: The last ``_selected_crop``: (exposure, preview image, box, crop).
+        self._last_crop = None
         self._preview_path = None
         self._session_running = False
         self._test_running = False
@@ -1008,7 +1010,7 @@ class PreviewWindow(Adw.Window):
         self._zoom_100_button = Gtk.Button(label="100%")
         self._zoom_100_button.add_css_class("tool-button")
         self._zoom_100_button.set_tooltip_text("Show pixels at 1:1")
-        set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
+        set_accessible_label(self._zoom_100_button, "100% zoom")
         self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
         toolbar.append(self._zoom_100_button)
 
@@ -1049,16 +1051,16 @@ class PreviewWindow(Adw.Window):
             "Find individual photos in the current preview at the "
             "chosen sensitivity (no new scan)"
         )
-        set_accessible_label(self._detect_button, "Detect frames")
+        set_accessible_label(self._detect_button, "Detect Frames")
         self._detect_button.connect("clicked", self._on_detect_frames)
         toolbar.append(self._detect_button)
 
-        self._sensitivity_button = Gtk.MenuButton(label="Sensitivity: 50")
+        self._sensitivity_button = Gtk.MenuButton()
+        self._show_sensitivity(50)
         self._sensitivity_button.set_tooltip_text(
             "Frame-detection sensitivity (0..100) — higher finds more, "
             "smaller boxes; lower is stricter"
         )
-        set_accessible_label(self._sensitivity_button, "Detection sensitivity")
         popover = Gtk.Popover()
         popover_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6
@@ -1110,7 +1112,7 @@ class PreviewWindow(Adw.Window):
         self._layout_save_button.set_tooltip_text(
             "Save the current exposure boxes as a named layout"
         )
-        set_accessible_label(self._layout_save_button, "Save layout")
+        set_accessible_label(self._layout_save_button, "Save… (layout)")
         self._layout_save_button.connect("clicked", self._on_layout_save_clicked)
         toolbar.append(self._layout_save_button)
 
@@ -1129,7 +1131,7 @@ class PreviewWindow(Adw.Window):
         self._layout_rename_button.set_tooltip_text(
             "Rename the chosen layout"
         )
-        set_accessible_label(self._layout_rename_button, "Rename layout")
+        set_accessible_label(self._layout_rename_button, "Rename… (layout)")
         self._layout_rename_button.connect(
             "clicked", self._on_layout_rename_clicked
         )
@@ -1175,7 +1177,7 @@ class PreviewWindow(Adw.Window):
         self._add_button.set_tooltip_text(
             "Add a 36 × 24 mm exposure box centered in the current view"
         )
-        set_accessible_label(self._add_button, "Add exposure")
+        set_accessible_label(self._add_button, "+ Add Exposure")
         self._add_button.connect("clicked", self._on_add_exposure)
         sidebar.append(self._add_button)
 
@@ -1196,7 +1198,7 @@ class PreviewWindow(Adw.Window):
         self._brightness_row.set_tooltip_text(
             "Brightness shift for this exposure, -100 to 100"
         )
-        set_accessible_label(self._brightness_row, "Exposure brightness")
+        set_accessible_label(self._brightness_row, "Brightness (selected exposure)")
         self._brightness_row.connect(
             "notify::value", self._on_brightness_changed
         )
@@ -1212,7 +1214,7 @@ class PreviewWindow(Adw.Window):
         self._contrast_row.set_tooltip_text(
             "Contrast shift for this exposure, -100 to 100"
         )
-        set_accessible_label(self._contrast_row, "Exposure contrast")
+        set_accessible_label(self._contrast_row, "Contrast (selected exposure)")
         self._contrast_row.connect("notify::value", self._on_contrast_changed)
         self._settings_group.add(self._contrast_row)
 
@@ -1225,7 +1227,7 @@ class PreviewWindow(Adw.Window):
             "Capture stays 8-bit; the align and merge are software."
         )
         set_accessible_label(
-            self._multi_switch, "Multi-pass capture, auto-align and merge"
+            self._multi_switch, "Multi-pass capture (auto-align and merge)"
         )
         self._multi_switch.connect("notify::active", self._on_multi_toggled)
         self._settings_group.add(self._multi_switch)
@@ -1287,6 +1289,7 @@ class PreviewWindow(Adw.Window):
             set_status=self.set_status,
             set_tool=self._select_canvas_tool,
             get_marker_box=self._marker_box,
+            background=True,  # Smart Heal can take seconds (issue #177)
         )
         # An exposure stores only a full-strength film profile, so this
         # window does not offer Profile strength (River, 2026-12-07; the
@@ -1315,7 +1318,7 @@ class PreviewWindow(Adw.Window):
             "Write this exposure's settings to a .densilume.json file beside "
             "its last capture (the capture itself is never modified)"
         )
-        set_accessible_label(self._save_recipe_button, "Save settings to capture")
+        set_accessible_label(self._save_recipe_button, "Save Settings to Capture")
         self._save_recipe_button.connect("clicked", self._on_save_recipe)
         self._recipe_row.add_suffix(self._save_recipe_button)
         self._load_recipe_button = Gtk.Button(label="Load Settings from Capture…")
@@ -1323,7 +1326,7 @@ class PreviewWindow(Adw.Window):
         self._load_recipe_button.set_tooltip_text(
             "Apply the settings saved beside an earlier capture to this exposure"
         )
-        set_accessible_label(self._load_recipe_button, "Load settings from capture")
+        set_accessible_label(self._load_recipe_button, "Load Settings from Capture…")
         self._load_recipe_button.connect("clicked", self._on_load_recipe_clicked)
         self._recipe_row.add_suffix(self._load_recipe_button)
         self._settings_group.add(self._recipe_row)
@@ -1368,7 +1371,7 @@ class PreviewWindow(Adw.Window):
             "Scan ONLY the selected exposure's box at its current "
             "settings and show the result (originals are never modified)"
         )
-        set_accessible_label(self._test_scan_button, "Test scan")
+        set_accessible_label(self._test_scan_button, "Test Scan")
         self._test_scan_button.connect("clicked", self._on_test_scan)
         actions.append(self._test_scan_button)
 
@@ -1380,7 +1383,7 @@ class PreviewWindow(Adw.Window):
             "Scan every ticked exposure to its own file"
         )
         set_accessible_label(
-            self._scan_exposures_button, "Scan selected exposures"
+            self._scan_exposures_button, "Scan Selected Exposures…"
         )
         self._scan_exposures_button.connect("clicked", self._on_scan_exposures)
         actions.append(self._scan_exposures_button)
@@ -1434,7 +1437,7 @@ class PreviewWindow(Adw.Window):
             "archive the results into archive/ (originals are never "
             "modified)"
         )
-        set_accessible_label(self._scan_archive_button, "Scan and archive")
+        set_accessible_label(self._scan_archive_button, "Scan & Archive")
         self._scan_archive_button.connect("clicked", self._on_scan_archive)
         archive_box.append(self._scan_archive_button)
 
@@ -1449,7 +1452,7 @@ class PreviewWindow(Adw.Window):
             "manager — nothing is scanned now"
         )
         set_accessible_label(
-            self._add_to_scan_jobs_button, "Add to scan jobs"
+            self._add_to_scan_jobs_button, "Add to Scan Jobs"
         )
         self._add_to_scan_jobs_button.connect(
             "clicked", self._on_add_to_scan_jobs
@@ -1566,7 +1569,7 @@ class PreviewWindow(Adw.Window):
         self._use_wb_button.set_tooltip_text(
             "Compute white-balance gains from the last picked pixel"
         )
-        set_accessible_label(self._use_wb_button, "Use picked pixel as white balance")
+        set_accessible_label(self._use_wb_button, "Use as white balance (picked pixel)")
         self._use_wb_button.connect("clicked", self._on_use_wb)
         bottom.append(self._use_wb_button)
 
@@ -1684,6 +1687,7 @@ class PreviewWindow(Adw.Window):
         if width <= 0 or height <= 0 or not output_path:
             self.set_status("the preview scan reported no usable image")
             return
+        self._last_crop = None  # let go of the previous preview
         try:
             with Image.open(output_path) as im:
                 self._preview_image = im.convert("RGB")
@@ -1711,8 +1715,17 @@ class PreviewWindow(Adw.Window):
         self._run_detection()
 
     def _on_sensitivity_changed(self, scale):
-        value = int(scale.get_value())
-        self._sensitivity_button.set_label(f"Sensitivity: {value}")
+        self._show_sensitivity(int(scale.get_value()))
+
+    def _show_sensitivity(self, value):
+        """Show ``value`` on the Sensitivity button, and in its name.
+
+        The accessible name begins with the words the button shows
+        (issue #384), so it changes with the label.
+        """
+        label = f"Sensitivity: {value}"
+        self._sensitivity_button.set_label(label)
+        set_accessible_label(self._sensitivity_button, f"{label} (frame detection)")
 
     def _run_detection(self):
         """Detection is a helper: results become editable exposures.
@@ -2237,14 +2250,29 @@ class PreviewWindow(Adw.Window):
         self._request_live_preview()
 
     def _selected_crop(self, exposure):
-        """The preview crop of the exposure's box (histogram + live preview)."""
-        crop = None
+        """The preview crop of the exposure's box (histogram + live preview).
+
+        The SAME image for as long as the exposure, its box and the
+        preview stay the same, so a pick read in the background can tell
+        that its picture has not changed (issue #177).
+        """
         px = exposure.get("px")
-        if self._preview_image is not None and px is not None:
-            x0, y0, x1, y1 = (int(v) for v in px)
-            if x1 > x0 and y1 > y0:
-                crop = self._preview_image.crop((x0, y0, x1, y1))
-        return crop
+        if self._preview_image is None or px is None:
+            return None
+        box = tuple(int(v) for v in px)
+        x0, y0, x1, y1 = box
+        if x1 <= x0 or y1 <= y0:
+            return None
+        last = self._last_crop
+        if (
+            last is None
+            or last[0] is not exposure
+            or last[1] is not self._preview_image
+            or last[2] != box
+        ):
+            crop = self._preview_image.crop(box)
+            last = self._last_crop = (exposure, self._preview_image, box, crop)
+        return last[3]
 
     # --- pipettes (issue #80) --------------------------------------------
 
@@ -2735,52 +2763,71 @@ class PreviewWindow(Adw.Window):
         Inside the selected exposure's box the pick REPLACES every
         neutral point with this one (a numbered marker): the pixel is
         re-read from the crop as the white-balance step sees it (after
-        defect repair), and one point gives exactly
-        ``adjust.white_balance_gains`` of it — today's result whenever
-        no op runs before white balance. Outside the box (or with no
-        selection) it stores plain gains from the picked preview pixel,
-        with no marker, exactly as before.
+        defect repair and a negative conversion), and one point gives
+        exactly ``adjust.white_balance_gains`` of it — the picked
+        pixel's own gains whenever no op runs before white balance. When
+        one does, the pixel is read in the background and the gains are
+        stored when that is done (issue #177). Outside the box it stores
+        plain gains with no marker, from the picked preview pixel after
+        the exposure's negative conversion, if it has one. With no
+        selection the picked pixel's gains become the default for new
+        exposures.
         """
         if self._picked is None:
             return
-        try:
-            gains = adjust.white_balance_gains(self._picked)
-        except ValueError as exc:
-            self.set_status(f"Could not compute white balance: {exc}")
-            return
         exposure = self._selected_exposure()
-        if exposure is not None:
-            neutral = self._adjust_panel.tools["neutral"]
-            point = None
-            if self._picked_at is not None:
-                try:
-                    point = self._pipettes.neutral_point_at(
-                        *self._picked_at, radius=0
-                    )
-                except ValueError as exc:
-                    self.set_status(f"Could not compute white balance: {exc}")
-                    return
-            # Either call emits "changed" ONCE: the window writes the
-            # gains to the exposure and requests a live render (#73).
-            if point is not None:
-                neutral.replace_points([point])
-                gains = neutral.get_op()["gains"]
-            else:
-                neutral.set_gains(gains)
-            where = (
-                f"Exposure {self._canvas.get_selected_index() + 1}"
-            )
-        else:
-            # No selection: a window-level default applied to NEW
-            # exposures (interaction spec, issue #55).
-            self._default_wb_gains = gains
-            self._canvas.default_wb_gains = gains
-            self._adjust_panel.tools["neutral"].set_default_hint(gains)
-            where = "the window default for new exposures"
+        converted = exposure is not None and self._adjust_panel.is_conversion_on()
+        try:
+            if not converted:
+                # The picked pixel is what white balance sees: refuse one
+                # it cannot use before anything changes.
+                adjust.white_balance_gains(self._picked)
+            if exposure is None:
+                self._store_default_wb(adjust.white_balance_gains(self._picked))
+                return
+            if self._picked_at is not None and self._pipettes.pick_neutral_point(
+                *self._picked_at,
+                apply=self._store_wb_point,
+                failed=self._on_wb_pick_failed,
+                radius=0,
+            ):
+                return
+            colour = pipettes.convert_colour(self._picked, self._adjust_panel.get_recipe())
+            gains = adjust.white_balance_gains(colour)
+        except ValueError as exc:
+            self._on_wb_pick_failed(str(exc))
+            return
+        # Emits "changed" ONCE: the window writes the gains to the
+        # exposure and requests a live render (#73).
+        self._adjust_panel.tools["neutral"].set_gains(gains)
+        self._report_wb_stored(gains)
+
+    def _store_wb_point(self, point):
+        """The picked spot as white balance sees it: the exposure's one neutral point."""
+        neutral = self._adjust_panel.tools["neutral"]
+        neutral.replace_points([point])  # emits "changed" ONCE
+        self._report_wb_stored(neutral.get_op()["gains"])
+
+    def _store_default_wb(self, gains):
+        """No selection: a window-level default for NEW exposures (issue #55)."""
+        self._default_wb_gains = gains
+        self._canvas.default_wb_gains = gains
+        self._adjust_panel.tools["neutral"].set_default_hint(gains)
+        self._report_wb_stored(gains, "the window default for new exposures")
+
+    def _report_wb_stored(self, gains, where=None):
+        if where is None:
+            where = f"Exposure {self._canvas.get_selected_index() + 1}"
         self.set_status(
-            f"White-balance gains ({format_gains(gains)}) stored "
-            f"on {where}."
+            f"White-balance gains ({format_gains(gains)}) stored on {where}."
         )
+
+    def _on_wb_pick_failed(self, message):
+        """The pick cannot be used: an error, or None when its picture changed."""
+        if message is None:
+            self.set_status(STALE_TEXT)
+        else:
+            self.set_status(f"Could not compute white balance: {message}")
 
     # --- Test Scan -------------------------------------------------------
 

@@ -67,7 +67,7 @@ the co-owners'. The specialist charters, dormant under ADR-0003, are `AGENTS/01-
 densilume/
 ├── studio/               # The application (Python + GTK4)
 │   ├── main.py           # GTK app entry point
-│   ├── startup.py        # GTK-free startup checks (scanner, converters, 48/64-bit output) behind the loading overlay (issue #176)
+│   ├── startup.py        # GTK-free startup checks (scanner, converters, 48/64-bit output, noise reduction, local contrast) behind the loading overlay (issue #176)
 │   ├── acquire.py        # Scanner acquisition (SANE epkowa): preview, frames, passes
 │   ├── framedetect.py    # Strip -> individual photo detection (v3, issue #63)
 │   ├── hdr.py            # Multi-pass align + merge (issue #34)
