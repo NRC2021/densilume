@@ -525,10 +525,14 @@ class UseAsWhiteBalanceTests(_DisplayTestCase):
         self.panel.emit("changed")
 
     def use_as_white_balance(self, spot, wait=True):
+        from gi.repository import Gtk
+
         self.canvas.on_pick(*spot)
-        gui_harness.click(
-            gui_harness.find(self.window, "button", "Use picked pixel as white balance", None)
-        )
+        # By the words it shows: #384 changes the button's hidden name.
+        gui_harness.click(next(
+            widget for widget in gui_harness.walk(self.window)
+            if isinstance(widget, Gtk.Button) and widget.get_label() == "Use as white balance"
+        ))
         if wait:
             gui_harness.wait_until(lambda: self.exposure.get("wb_gains") is not None)
             self.assertIsNotNone(self.exposure.get("wb_gains"))
