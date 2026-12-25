@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "gold-200",
+  "name": "Gold 200",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Densilume Studio",
+  "note": "inspired by stock characteristics — not manufacturer data",
+  "settings": {
+    "film": "color",
+    "base_rgb": [
+      238,
+      212,
+      172
+    ],
+    "contrast": 1.1,
+    "warmth": 0.5
+  }
+}

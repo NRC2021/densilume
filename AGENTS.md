@@ -73,7 +73,10 @@ densilume/
 │   ├── hdr.py            # Multi-pass align + merge (issue #34)
 │   ├── depth.py          # 16/48/64-bit output upconversion (issue #32)
 │   ├── adjust.py         # Adjustment primitives incl. Smart Heal (issues #52/#66/#68)
-│   ├── filmprofiles.py   # 8 creative film looks — not manufacturer data
+│   ├── filmprofiles.py   # Creative film looks — not manufacturer data
+│   ├── profiles/         # The 8 shipped looks, one JSON file each (issue #91)
+│   ├── profile_schema.py # Film profile file format densilume.profile/1 (issue #91)
+│   ├── profile_files.py  # Own film profiles: save, import, export (issue #91)
 │   ├── inpaint.py        # Content-aware repair via the filmscan venv (issue #68)
 │   ├── recipe.py         # Edit recipe schema densilume.recipe/1 (issue #71)
 │   ├── ops/              # Edit op registry + canonical order; one module per op (issue #71)
@@ -110,6 +113,7 @@ densilume/
 │       ├── calibration_page.py
 │       ├── edit_page.py          # Edit pane: existing TIFFs, undo/redo (issue #75)
 │       ├── recipe_toolbar.py    # Copy/paste/presets toolbar (issue #75)
+│       ├── profiles_row.py      # Saved profiles row of the Adjustments panel (issue #91)
 │       ├── retouch_brush.py     # Clone/heal brush for the Edit canvas toolbar (issue #96)
 │       ├── guide.py             # Guide toggle + stepper bar in the Edit pane (issue #104)
 │       ├── preview_window.py    # SilverFast-style preview window (issue #55)

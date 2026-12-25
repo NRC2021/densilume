@@ -115,7 +115,8 @@ already running always finishes. Keep that "honest stop" wording.
 | `framedetect.py` | Pure-PIL strip→photo detection (v3), mm-aware via `dpi`, sensitivity 0–100; `extract_frame` crops from the original into a new TIFF |
 | `hdr.py` | Multi-pass align (cv2 ECC in venv; PIL translation fallback) and exposure-fusion merge |
 | `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
-| `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
+| `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and the creative film looks: the 8 shipped ones are data in `studio/profiles/*.json`, read once at import (#91) |
+| `profile_schema.py` / `profile_files.py` | Film profile files `densilume.profile/1`: kinds `look` and `inversion`, mandatory `note`, own `version` and `contributor`; the photographer's own in `~/.config/densilume/profiles/`, with import and export. The schema module imports no op (`filmprofiles` and `ops/film_look.py` need it); a user id starts with `user-`, a shipped one never does (#91) |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
 | `denoise.py` / `denoise_venv_script.py` | `noise_reduction` op engine: OpenCV non-local means in the venv with an edge-detail blend; cached, off-GTK-thread `check()` probe that runs the real calls (a fourth startup check); labelled median-filter fallback with a reason (#97) |
 | `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
@@ -135,6 +136,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (#75) |
 | `ui/stage_histograms.py` | Levels/Curves histograms of a converted negative: `count_stages` renders the preview copy up to each tool, `StageHistograms` runs it debounced on a worker and drops stale counts; used by `AdjustmentPanel` only while `invert` is on (#177) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (#75) |
+| `ui/profiles_row.py` | The Adjustments panel's `Saved profiles` row: use, save, import, export and delete film profiles; using one is one `changed` (#91) |
 | `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (#96) |
 | `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (#103) |
 | `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (#103) |
@@ -175,6 +177,11 @@ every tool beyond the six legacy settings in its `extra_ops` (#158), so a
 scan from the Preview window renders the whole recipe, as the Edit pane
 does. Still missing:
 - 16-bit processing.
+
+A photographer's own look (#91) travels inside the `film_look` op (its optional `look`
+param), and so in an exposure's `profile` key, which is then a dict of the id and the values
+instead of an id. A recipe never depends on a profile file. An `inversion` profile only
+writes explicit `invert` and `curves` values.
 
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from
 `exposure_to_recipe()`, so they cannot drift apart. `tests/test_exposure_golden.py` pins their

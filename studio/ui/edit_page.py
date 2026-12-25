@@ -193,7 +193,7 @@ class EditPage(Gtk.Box):
     switching files keeps each file's unsaved settings for the session.
     """
 
-    def __init__(self, settings=None, presets_dir=None, **kwargs):
+    def __init__(self, settings=None, presets_dir=None, profiles_dir=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, **kwargs)
         self.set_margin_top(8)
         self.set_margin_bottom(8)
@@ -253,7 +253,7 @@ class EditPage(Gtk.Box):
         self._canvas.add_zoom_listener(
             lambda _zoom: GLib.idle_add(self._on_zoom_changed)
         )
-        self._panel = AdjustmentPanel(settings=settings)
+        self._panel = AdjustmentPanel(settings=settings, profiles_dir=profiles_dir)
         self._panel.connect("changed", self._on_panel_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current file and recipe.
