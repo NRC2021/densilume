@@ -45,9 +45,10 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
-from .. import edit_io, presets  # noqa: E402
-from ..depth import narrow_to_8bit  # noqa: E402
+from .. import adjust, edit_io, presets  # noqa: E402
+from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
+from .a11y import set_accessible_label  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
 from .pipette_controller import PipetteController  # noqa: E402
@@ -157,14 +158,6 @@ def _render_full(image, recipe, show_clipping=False):
     return rendered
 
 
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
-
-
 def _notify(widget, title):
     """Raise a toast on the main window's overlay (issue #56).
 
@@ -178,13 +171,13 @@ def _notify(widget, title):
 
 
 def _dpi_pair(info):
-    """``(xdpi, ydpi)`` floats from a PIL info dict, or the fallback."""
-    value = info.get("dpi", _DEFAULT_DPI)
-    try:
-        pair = (float(value[0]), float(value[1]))
-    except (TypeError, ValueError, IndexError):
-        return _DEFAULT_DPI
-    if pair[0] <= 0 or pair[1] <= 0:
+    """``(xdpi, ydpi)`` floats from a PIL info dict, or the fallback.
+
+    A resolution that is not a positive, finite pair (a damaged 0/0 or
+    1/0 tag included, #385) counts as none, by ``depth.usable_dpi``.
+    """
+    pair = usable_dpi(info.get("dpi"))
+    if pair is None or len(pair) != 2:
         return _DEFAULT_DPI
     return pair
 
@@ -305,7 +298,7 @@ class EditPage(Gtk.Box):
         empty_open.add_css_class("suggested-action")
         empty_open.add_css_class("pill")
         empty_open.connect("clicked", self._on_open_files_clicked)
-        _set_accessible_label(empty_open, OPEN_FILES_LABEL)
+        set_accessible_label(empty_open, OPEN_FILES_LABEL)
         empty.append(empty_open)
         self._stack.add_named(empty, "empty")
 
@@ -323,7 +316,7 @@ class EditPage(Gtk.Box):
 
         open_button = Gtk.Button(label=OPEN_FILES_LABEL)
         open_button.connect("clicked", self._on_open_files_clicked)
-        _set_accessible_label(open_button, OPEN_FILES_LABEL)
+        set_accessible_label(open_button, OPEN_FILES_LABEL)
         column.append(open_button)
 
         scroll = Gtk.ScrolledWindow()
@@ -350,7 +343,7 @@ class EditPage(Gtk.Box):
         ):
             button = Gtk.Button(icon_name=icon)
             button.set_tooltip_text(tooltip)
-            _set_accessible_label(button, tooltip)
+            set_accessible_label(button, tooltip)
             button.connect("clicked", handler)
             toolbar.append(button)
 
@@ -363,7 +356,7 @@ class EditPage(Gtk.Box):
         ):
             button = Gtk.ToggleButton(label=label)
             button.set_tooltip_text(tooltip)
-            _set_accessible_label(button, tooltip)
+            set_accessible_label(button, tooltip)
             button.connect("toggled", self._on_view_toggled, mode)
             if first is None:
                 first = button
@@ -413,31 +406,31 @@ class EditPage(Gtk.Box):
 
         self._undo_button = Gtk.Button(icon_name="edit-undo-symbolic")
         self._undo_button.set_tooltip_text(UNDO_TOOLTIP)
-        _set_accessible_label(self._undo_button, UNDO_TOOLTIP)
+        set_accessible_label(self._undo_button, UNDO_TOOLTIP)
         self._undo_button.connect("clicked", lambda _b: self.undo())
         buttons.append(self._undo_button)
 
         self._redo_button = Gtk.Button(icon_name="edit-redo-symbolic")
         self._redo_button.set_tooltip_text(REDO_TOOLTIP)
-        _set_accessible_label(self._redo_button, REDO_TOOLTIP)
+        set_accessible_label(self._redo_button, REDO_TOOLTIP)
         self._redo_button.connect("clicked", lambda _b: self.redo())
         buttons.append(self._redo_button)
 
         self._save_button = Gtk.Button(label=SAVE_LABEL)
         self._save_button.add_css_class("suggested-action")
         self._save_button.connect("clicked", self._on_save_clicked)
-        _set_accessible_label(self._save_button, SAVE_LABEL)
+        set_accessible_label(self._save_button, SAVE_LABEL)
         buttons.append(self._save_button)
 
         self._apply_all_button = Gtk.Button(label=APPLY_ALL_LABEL)
         self._apply_all_button.connect("clicked", self._on_apply_all_clicked)
-        _set_accessible_label(self._apply_all_button, APPLY_ALL_LABEL)
+        set_accessible_label(self._apply_all_button, APPLY_ALL_LABEL)
         buttons.append(self._apply_all_button)
 
         self._stop_button = Gtk.Button(label=STOP_LABEL)
         self._stop_button.add_css_class("destructive-action")
         self._stop_button.connect("clicked", self._on_stop_clicked)
-        _set_accessible_label(self._stop_button, STOP_LABEL)
+        set_accessible_label(self._stop_button, STOP_LABEL)
         self._stop_button.set_visible(False)
         buttons.append(self._stop_button)
 
@@ -473,6 +466,9 @@ class EditPage(Gtk.Box):
                 "base": None,
                 "render_base": None,
                 "dpi": _DEFAULT_DPI,
+                # adjust.histogram of "base", counted off the GTK thread
+                # once per file and kept for every later switch (#352).
+                "histogram": None,
             }
             self._order.append(key)
             self._add_file_row(target.label or item.name, key)
@@ -1070,6 +1066,7 @@ class EditPage(Gtk.Box):
         doc["single_band"] = bool(single_band)
         self._show_base(doc)
         self._request_render()
+        self._start_histogram(path, doc)
         return False
 
     def _show_base(self, doc):
@@ -1082,11 +1079,47 @@ class EditPage(Gtk.Box):
         self._canvas.set_preview(pil_to_texture(base), base.size, doc["dpi"])
         self._canvas.set_compare_mode(self._active_view_mode())
         # The Levels/Curves histograms show this file; a grey file locks
-        # the per-channel controls (issue #78 review).
-        self._panel.set_source_image(base)
+        # the per-channel controls (issue #78 review). Their counts come
+        # from _start_histogram's worker: until then they stay empty (#352).
+        self._panel.set_source_image(base, histogram=doc.get("histogram"))
         self._panel.set_single_band(doc.get("single_band", False))
         # set_preview cleared the pins; the loaded base can carry them.
         self._pipettes.refresh_markers()
+
+    def _start_histogram(self, path, doc):
+        """Count the loaded file's Levels/Curves histogram on a worker (issue #352).
+
+        ``adjust.histogram`` walks every pixel of the full-size file in
+        Python. Levels and Curves each did that on the GTK thread, which
+        froze the window for 1 to 6 s on a large scan every time a file
+        opened or was clicked back to. Now it runs here, once per loaded
+        file, and :meth:`_on_histogram_done` keeps the counts with it.
+        """
+        base = doc["base"]
+
+        def work():
+            try:
+                histogram = adjust.histogram(base)
+            except Exception:
+                traceback.print_exc()  # the histograms stay empty
+                return
+            GLib.idle_add(self._on_histogram_done, path, doc, base, histogram)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_histogram_done(self, path, doc, base, histogram):
+        """GTK thread: keep the counts with their file; show them if it is shown.
+
+        Counts are kept only for the picture they were made from. While
+        another file is shown they are never put on it: they wait with
+        their own file and appear at once when it is clicked back to.
+        """
+        if self._docs.get(path) is not doc or doc["base"] is not base:
+            return False
+        doc["histogram"] = histogram
+        if self._current == path:
+            self._panel.set_source_histogram(histogram)
+        return False
 
     def _pipette_box(self):
         """Where the current base sits on the canvas: all of it (issue #80)."""

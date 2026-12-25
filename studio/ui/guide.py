@@ -32,6 +32,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
 from ..guide_steps import STEPS, GuideState  # noqa: E402
+from .a11y import set_accessible_label  # noqa: E402
 from .tools import TOOL_CLASSES  # noqa: E402
 
 # --- fixed UI strings (copy these into the manual verbatim) -------------
@@ -47,14 +48,6 @@ NO_TOOL_TEXT = "This step's tools aren't available yet — press Skip"
 #: TOOL_CLASSES entry), so a step can name its first tool op without
 #: probing the panel.
 TOOL_OP_IDS = frozenset(tool_class.OP_ID for tool_class in TOOL_CLASSES)
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def attach_to_edit_page(page):
@@ -101,7 +94,7 @@ class _Guide:
         self._built = True
 
         self._toggle = Gtk.ToggleButton(label=GUIDE_LABEL)
-        _set_accessible_label(self._toggle, GUIDE_LABEL)
+        set_accessible_label(self._toggle, GUIDE_LABEL)
         self._toggle.connect("toggled", self._on_toggle)
         self._page.add_header_widget(self._toggle)
 
@@ -119,15 +112,15 @@ class _Guide:
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self._back_button = Gtk.Button(label=BACK_LABEL)
-        _set_accessible_label(self._back_button, BACK_LABEL)
+        set_accessible_label(self._back_button, BACK_LABEL)
         self._back_button.connect("clicked", self._on_back_clicked)
         buttons.append(self._back_button)
         self._skip_button = Gtk.Button(label=SKIP_LABEL)
-        _set_accessible_label(self._skip_button, SKIP_LABEL)
+        set_accessible_label(self._skip_button, SKIP_LABEL)
         self._skip_button.connect("clicked", self._on_skip_clicked)
         buttons.append(self._skip_button)
         self._next_button = Gtk.Button(label=NEXT_LABEL)
-        _set_accessible_label(self._next_button, NEXT_LABEL)
+        set_accessible_label(self._next_button, NEXT_LABEL)
         self._next_button.connect("clicked", self._on_next_clicked)
         buttons.append(self._next_button)
 

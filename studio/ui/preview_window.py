@@ -88,6 +88,7 @@ from ..export import (
     reserve_batch_index,
     sanitize_batch_name,
 )
+from .a11y import set_accessible_label
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
 from .pipette_controller import PipetteController
@@ -282,14 +283,6 @@ def _built_in_layout(name):
         if entry["name"] == name:
             return entry
     raise ValueError(f"built-in layout {name!r} not found")
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 #: The six ops an exposure dict's own keys express — exactly the ops
@@ -926,7 +919,7 @@ class PreviewWindow(Adw.Window):
             "mm position. Scroll zooms at the cursor; Delete removes "
             "the selected exposure."
         )
-        _set_accessible_label(self._canvas, "Preview image with exposure boxes")
+        set_accessible_label(self._canvas, "Preview image with exposure boxes")
         self._canvas.on_exposures_changed = self._on_canvas_exposures_changed
         self._canvas.on_selection_changed = self._on_canvas_selection_changed
         self._canvas.on_pick = self._on_pick
@@ -968,7 +961,7 @@ class PreviewWindow(Adw.Window):
                     "pick": "Click to read RGB/mm and set white balance",
                 }[tool]
             )
-            _set_accessible_label(button, f"{label} tool")
+            set_accessible_label(button, f"{label} tool")
             button.connect("toggled", self._make_tool_handler(tool))
             toolbar.append(button)
             self._tool_buttons[tool] = button
@@ -982,28 +975,28 @@ class PreviewWindow(Adw.Window):
         )
         self._zoom_out_button.add_css_class("tool-button")
         self._zoom_out_button.set_tooltip_text("Zoom out")
-        _set_accessible_label(self._zoom_out_button, "Zoom out")
+        set_accessible_label(self._zoom_out_button, "Zoom out")
         self._zoom_out_button.connect("clicked", lambda b: self._canvas.zoom_out())
         toolbar.append(self._zoom_out_button)
 
         self._zoom_in_button = Gtk.Button.new_from_icon_name("zoom-in-symbolic")
         self._zoom_in_button.add_css_class("tool-button")
         self._zoom_in_button.set_tooltip_text("Zoom in")
-        _set_accessible_label(self._zoom_in_button, "Zoom in")
+        set_accessible_label(self._zoom_in_button, "Zoom in")
         self._zoom_in_button.connect("clicked", lambda b: self._canvas.zoom_in())
         toolbar.append(self._zoom_in_button)
 
         self._zoom_fit_button = Gtk.Button(label="Fit")
         self._zoom_fit_button.add_css_class("tool-button")
         self._zoom_fit_button.set_tooltip_text("Fit the whole preview in view")
-        _set_accessible_label(self._zoom_fit_button, "Fit preview in view")
+        set_accessible_label(self._zoom_fit_button, "Fit preview in view")
         self._zoom_fit_button.connect("clicked", lambda b: self._canvas.zoom_fit())
         toolbar.append(self._zoom_fit_button)
 
         self._zoom_100_button = Gtk.Button(label="100%")
         self._zoom_100_button.add_css_class("tool-button")
         self._zoom_100_button.set_tooltip_text("Show pixels at 1:1")
-        _set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
+        set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
         self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
         toolbar.append(self._zoom_100_button)
 
@@ -1026,7 +1019,7 @@ class PreviewWindow(Adw.Window):
         ):
             button = Gtk.ToggleButton(label=label)
             button.set_tooltip_text(tooltip)
-            _set_accessible_label(button, accessible)
+            set_accessible_label(button, accessible)
             button.connect("toggled", self._make_compare_handler(mode))
             if first is None:
                 first = button
@@ -1044,7 +1037,7 @@ class PreviewWindow(Adw.Window):
             "Find individual photos in the current preview at the "
             "chosen sensitivity (no new scan)"
         )
-        _set_accessible_label(self._detect_button, "Detect frames")
+        set_accessible_label(self._detect_button, "Detect frames")
         self._detect_button.connect("clicked", self._on_detect_frames)
         toolbar.append(self._detect_button)
 
@@ -1053,7 +1046,7 @@ class PreviewWindow(Adw.Window):
             "Frame-detection sensitivity (0..100) — higher finds more, "
             "smaller boxes; lower is stricter"
         )
-        _set_accessible_label(self._sensitivity_button, "Detection sensitivity")
+        set_accessible_label(self._sensitivity_button, "Detection sensitivity")
         popover = Gtk.Popover()
         popover_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6
@@ -1074,7 +1067,7 @@ class PreviewWindow(Adw.Window):
         self._sensitivity_scale.connect(
             "value-changed", self._on_sensitivity_changed
         )
-        _set_accessible_label(self._sensitivity_scale, "Sensitivity value")
+        set_accessible_label(self._sensitivity_scale, "Sensitivity value")
         popover_box.append(self._sensitivity_scale)
         popover.set_child(popover_box)
         self._sensitivity_button.set_popover(popover)
@@ -1096,7 +1089,7 @@ class PreviewWindow(Adw.Window):
             "Saved exposure-box layouts — geometry only; per-exposure "
             "settings are not stored"
         )
-        _set_accessible_label(self._layout_dropdown, "Saved layouts")
+        set_accessible_label(self._layout_dropdown, "Saved layouts")
         toolbar.append(self._layout_dropdown)
         self._refresh_layouts_dropdown()
 
@@ -1105,7 +1098,7 @@ class PreviewWindow(Adw.Window):
         self._layout_save_button.set_tooltip_text(
             "Save the current exposure boxes as a named layout"
         )
-        _set_accessible_label(self._layout_save_button, "Save layout")
+        set_accessible_label(self._layout_save_button, "Save layout")
         self._layout_save_button.connect("clicked", self._on_layout_save_clicked)
         toolbar.append(self._layout_save_button)
 
@@ -1115,7 +1108,7 @@ class PreviewWindow(Adw.Window):
             "Replace the current exposure boxes with the chosen layout "
             "(per-exposure settings reset)"
         )
-        _set_accessible_label(self._layout_load_button, "Load layout")
+        set_accessible_label(self._layout_load_button, "Load layout")
         self._layout_load_button.connect("clicked", self._on_layout_load_clicked)
         toolbar.append(self._layout_load_button)
 
@@ -1124,7 +1117,7 @@ class PreviewWindow(Adw.Window):
         self._layout_rename_button.set_tooltip_text(
             "Rename the chosen layout"
         )
-        _set_accessible_label(self._layout_rename_button, "Rename layout")
+        set_accessible_label(self._layout_rename_button, "Rename layout")
         self._layout_rename_button.connect(
             "clicked", self._on_layout_rename_clicked
         )
@@ -1136,7 +1129,7 @@ class PreviewWindow(Adw.Window):
             "Delete the chosen layout (the scans themselves are never "
             "touched)"
         )
-        _set_accessible_label(self._layout_delete_button, "Delete layout")
+        set_accessible_label(self._layout_delete_button, "Delete layout")
         self._layout_delete_button.connect(
             "clicked", self._on_layout_delete_clicked
         )
@@ -1170,7 +1163,7 @@ class PreviewWindow(Adw.Window):
         self._add_button.set_tooltip_text(
             "Add a 36 × 24 mm exposure box centered in the current view"
         )
-        _set_accessible_label(self._add_button, "Add exposure")
+        set_accessible_label(self._add_button, "Add exposure")
         self._add_button.connect("clicked", self._on_add_exposure)
         sidebar.append(self._add_button)
 
@@ -1191,7 +1184,7 @@ class PreviewWindow(Adw.Window):
         self._brightness_row.set_tooltip_text(
             "Brightness shift for this exposure, -100 to 100"
         )
-        _set_accessible_label(self._brightness_row, "Exposure brightness")
+        set_accessible_label(self._brightness_row, "Exposure brightness")
         self._brightness_row.connect(
             "notify::value", self._on_brightness_changed
         )
@@ -1207,7 +1200,7 @@ class PreviewWindow(Adw.Window):
         self._contrast_row.set_tooltip_text(
             "Contrast shift for this exposure, -100 to 100"
         )
-        _set_accessible_label(self._contrast_row, "Exposure contrast")
+        set_accessible_label(self._contrast_row, "Exposure contrast")
         self._contrast_row.connect("notify::value", self._on_contrast_changed)
         self._settings_group.add(self._contrast_row)
 
@@ -1219,7 +1212,7 @@ class PreviewWindow(Adw.Window):
             "aligns it with the first, and merges the two into ONE file. "
             "Capture stays 8-bit; the align and merge are software."
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._multi_switch, "Multi-pass capture, auto-align and merge"
         )
         self._multi_switch.connect("notify::active", self._on_multi_toggled)
@@ -1235,7 +1228,7 @@ class PreviewWindow(Adw.Window):
         self._offset_row.set_tooltip_text(
             "Extra-pass brightness offset, -100 to 100"
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._offset_row, "Extra-pass brightness offset"
         )
         self._offset_row.connect("notify::value", self._on_offset_changed)
@@ -1250,7 +1243,7 @@ class PreviewWindow(Adw.Window):
         self._multisample_row.set_model(multisample_model)
         self._multisample_row.set_selected(0)
         self._multisample_row.set_tooltip_text(MULTISAMPLE_TOOLTIP)
-        _set_accessible_label(self._multisample_row, MULTISAMPLE_TITLE)
+        set_accessible_label(self._multisample_row, MULTISAMPLE_TITLE)
         self._multisample_row.connect(
             "notify::selected", self._on_multisample_changed
         )
@@ -1308,7 +1301,7 @@ class PreviewWindow(Adw.Window):
             "Write this exposure's settings to a .densilume.json file beside "
             "its last capture (the capture itself is never modified)"
         )
-        _set_accessible_label(self._save_recipe_button, "Save settings to capture")
+        set_accessible_label(self._save_recipe_button, "Save settings to capture")
         self._save_recipe_button.connect("clicked", self._on_save_recipe)
         self._recipe_row.add_suffix(self._save_recipe_button)
         self._load_recipe_button = Gtk.Button(label="Load Settings from Capture…")
@@ -1316,7 +1309,7 @@ class PreviewWindow(Adw.Window):
         self._load_recipe_button.set_tooltip_text(
             "Apply the settings saved beside an earlier capture to this exposure"
         )
-        _set_accessible_label(self._load_recipe_button, "Load settings from capture")
+        set_accessible_label(self._load_recipe_button, "Load settings from capture")
         self._load_recipe_button.connect("clicked", self._on_load_recipe_clicked)
         self._recipe_row.add_suffix(self._load_recipe_button)
         self._settings_group.add(self._recipe_row)
@@ -1348,7 +1341,7 @@ class PreviewWindow(Adw.Window):
         self._offset_row_original_tooltip = self._offset_row.get_tooltip_text()
         self._split_check = Gtk.CheckButton(label=SPLIT_SCAN_LABEL)
         self._split_check.set_tooltip_text(SPLIT_SCAN_TOOLTIP)
-        _set_accessible_label(self._split_check, SPLIT_SCAN_LABEL)
+        set_accessible_label(self._split_check, SPLIT_SCAN_LABEL)
         self._split_check.connect("toggled", self._on_split_toggled)
         sidebar.append(self._split_check)
 
@@ -1361,7 +1354,7 @@ class PreviewWindow(Adw.Window):
             "Scan ONLY the selected exposure's box at its current "
             "settings and show the result (originals are never modified)"
         )
-        _set_accessible_label(self._test_scan_button, "Test scan")
+        set_accessible_label(self._test_scan_button, "Test scan")
         self._test_scan_button.connect("clicked", self._on_test_scan)
         actions.append(self._test_scan_button)
 
@@ -1372,7 +1365,7 @@ class PreviewWindow(Adw.Window):
         self._scan_exposures_button.set_tooltip_text(
             "Scan every ticked exposure to its own file"
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._scan_exposures_button, "Scan selected exposures"
         )
         self._scan_exposures_button.connect("clicked", self._on_scan_exposures)
@@ -1383,7 +1376,7 @@ class PreviewWindow(Adw.Window):
         self._stop_button.set_tooltip_text(
             "Stop after the scan in progress (it finishes honestly)"
         )
-        _set_accessible_label(self._stop_button, "Stop the exposure scans")
+        set_accessible_label(self._stop_button, "Stop the exposure scans")
         self._stop_button.connect("clicked", self._on_stop_clicked)
         actions.append(self._stop_button)
 
@@ -1414,7 +1407,7 @@ class PreviewWindow(Adw.Window):
             "(results in converted/, one folder per scan) and its positive "
             "is archived alongside the scan"
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._engine_dropdown, "Convert engine for Scan and Archive"
         )
         engine_box.append(self._engine_dropdown)
@@ -1427,7 +1420,7 @@ class PreviewWindow(Adw.Window):
             "archive the results into archive/ (originals are never "
             "modified)"
         )
-        _set_accessible_label(self._scan_archive_button, "Scan and archive")
+        set_accessible_label(self._scan_archive_button, "Scan and archive")
         self._scan_archive_button.connect("clicked", self._on_scan_archive)
         archive_box.append(self._scan_archive_button)
 
@@ -1441,7 +1434,7 @@ class PreviewWindow(Adw.Window):
             "Queue every ticked exposure as one scan job for the job "
             "manager — nothing is scanned now"
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._add_to_scan_jobs_button, "Add to scan jobs"
         )
         self._add_to_scan_jobs_button.connect(
@@ -1559,7 +1552,7 @@ class PreviewWindow(Adw.Window):
         self._use_wb_button.set_tooltip_text(
             "Compute white-balance gains from the last picked pixel"
         )
-        _set_accessible_label(self._use_wb_button, "Use picked pixel as white balance")
+        set_accessible_label(self._use_wb_button, "Use picked pixel as white balance")
         self._use_wb_button.connect("clicked", self._on_use_wb)
         bottom.append(self._use_wb_button)
 
@@ -1861,13 +1854,13 @@ class PreviewWindow(Adw.Window):
         name_entry = Gtk.Entry()
         name_entry.set_text(initial)
         name_entry.set_placeholder_text("Layout name")
-        _set_accessible_label(name_entry, "Layout name")
+        set_accessible_label(name_entry, "Layout name")
         box.append(name_entry)
         notes_entry = None
         if mode == "save":
             notes_entry = Gtk.Entry()
             notes_entry.set_placeholder_text("Notes (optional)")
-            _set_accessible_label(notes_entry, "Layout notes")
+            set_accessible_label(notes_entry, "Layout notes")
             box.append(notes_entry)
         dialog.set_extra_child(box)
         dialog.add_response("cancel", "Cancel")
@@ -2071,14 +2064,14 @@ class PreviewWindow(Adw.Window):
             check.set_valign(Gtk.Align.CENTER)
             check.set_active(bool(exposure.get("checked")))
             check.set_tooltip_text("Include this exposure in the scan")
-            _set_accessible_label(check, f"Scan exposure {index + 1}")
+            set_accessible_label(check, f"Scan exposure {index + 1}")
             check.connect("toggled", self._make_check_handler(index))
             row.add_suffix(check)
 
             remove = Gtk.Button.new_from_icon_name("edit-delete-symbolic")
             remove.set_valign(Gtk.Align.CENTER)
             remove.set_tooltip_text(f"Remove exposure {index + 1}")
-            _set_accessible_label(remove, f"Remove exposure {index + 1}")
+            set_accessible_label(remove, f"Remove exposure {index + 1}")
             remove.connect("clicked", self._make_remove_handler(index))
             row.add_suffix(remove)
 

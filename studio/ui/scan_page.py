@@ -51,6 +51,7 @@ from gi.repository import Adw, Gtk, GLib, Gio
 from .. import acquire, depth, jobs, startup
 from ..acquire import list_scanners, scan_8bit
 from ..export import batch_base_name, reserve_batch_index, sanitize_batch_name
+from .a11y import set_accessible_label
 from .preview_canvas import PREVIEW_FILE
 from .plain_text import plain_row
 from .preview_window import PreviewWindow
@@ -93,18 +94,6 @@ def create_output_depth_probe():
         return tuple(available_depths())
 
     return probe_output_depths
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _notify(widget, title):
@@ -262,7 +251,7 @@ class ScanPage(Gtk.Box):
             "is sharp enough to pinpoint frames — a full TPU area "
             "takes ~60–120 s"
         )
-        _set_accessible_label(self._quality_row, "Preview quality")
+        set_accessible_label(self._quality_row, "Preview quality")
         self._quality_row.connect("notify::selected", self._on_quality_changed)
         settings_frame.add(self._quality_row)
 
@@ -297,7 +286,7 @@ class ScanPage(Gtk.Box):
             "letters, digits, '.', '_' and '-' become '-'. Left empty, "
             "today's naming is kept."
         )
-        _set_accessible_label(self._batch_row, "Batch name")
+        set_accessible_label(self._batch_row, "Batch name")
         self._batch_row.connect("changed", self._on_batch_changed)
         output_frame.add(self._batch_row)
 
@@ -311,7 +300,7 @@ class ScanPage(Gtk.Box):
         self._scan_button.add_css_class("pill")
         self._scan_button.set_size_request(200, 48)
         self._scan_button.set_tooltip_text("Start an 8-bit scan (Ctrl+S)")
-        _set_accessible_label(self._scan_button, "Start scan")
+        set_accessible_label(self._scan_button, "Start scan")
         self._scan_button.connect("clicked", self._on_scan)
         button_box.append(self._scan_button)
 
@@ -322,7 +311,7 @@ class ScanPage(Gtk.Box):
             "window, where exposures can be drawn, zoomed, tweaked per "
             "exposure and scanned individually (Ctrl+P)"
         )
-        _set_accessible_label(self._preview_button, "Preview the scan")
+        set_accessible_label(self._preview_button, "Preview the scan")
         self._preview_button.connect("clicked", self._on_preview)
         self._preview_button.set_sensitive(False)  # until a healthy scanner
         button_box.append(self._preview_button)
