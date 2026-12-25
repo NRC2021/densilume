@@ -46,7 +46,7 @@ from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from .. import adjust, edit_io, presets  # noqa: E402
-from ..depth import narrow_to_8bit  # noqa: E402
+from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
@@ -178,13 +178,13 @@ def _notify(widget, title):
 
 
 def _dpi_pair(info):
-    """``(xdpi, ydpi)`` floats from a PIL info dict, or the fallback."""
-    value = info.get("dpi", _DEFAULT_DPI)
-    try:
-        pair = (float(value[0]), float(value[1]))
-    except (TypeError, ValueError, IndexError):
-        return _DEFAULT_DPI
-    if pair[0] <= 0 or pair[1] <= 0:
+    """``(xdpi, ydpi)`` floats from a PIL info dict, or the fallback.
+
+    A resolution that is not a positive, finite pair (a damaged 0/0 or
+    1/0 tag included, #385) counts as none, by ``depth.usable_dpi``.
+    """
+    pair = usable_dpi(info.get("dpi"))
+    if pair is None or len(pair) != 2:
         return _DEFAULT_DPI
     return pair
 
