@@ -13,8 +13,9 @@ SilverFast-style preview window.
 
 - Current release **1.1.2** (2026-11-30). The next release has no number yet: it is cut
   only when every open GitHub Issue is closed. A release means a CHANGELOG entry, a git tag,
-  and the version string bumped in `AGENTS.md`, `CLAUDE.md`, `install.sh` and the About
-  dialog (`studio/main.py`).
+  a GitHub release published for that tag, and the version changed in its one place,
+  `studio/version.py` (the About dialog and `install.sh` read it). The docs that state the
+  current version (`AGENTS.md`, `CLAUDE.md`) are still updated by hand.
 - **Active effort: SilverFast editing parity.** Gap analysis and phased plan:
   `docs/plans/silverfast-parity.md`. It is governed by `ADR-0011` (accepted 2026-11-30),
   which authorizes an in-house editing and inversion engine. The work is split into
