@@ -1,4 +1,4 @@
-"""Pure pipette helpers: neutral points and black/white points (issue #80).
+"""Pure pipette helpers: neutral points, black/white points, picked hues (#80, #179).
 
 GTK-free and headless-testable (stdlib + PIL + :mod:`studio.render`).
 Every function raises ValueError on a bad parameter and never mutates
@@ -8,12 +8,16 @@ Sampling happens WHERE THE OP ACTS: a neutral point is read from the
 source rendered through the recipe ops that come before ``neutral`` in
 ``ops.CANONICAL_ORDER`` (defect repair, retouch strokes, …), and a
 black/white point from the source rendered through the ops before
-``levels`` (which includes the white balance and the film look). The
-raw source is only used when no op precedes the target op.
+``levels`` (which includes the white balance and the film look). A hue
+for a custom range of ``selective_color`` (issue #179) is read from the
+source rendered through the ops before that one. The raw source is only
+used when no op precedes the target op.
 
 A sample is the mean of a ``(2 * SAMPLE_RADIUS + 1)`` square box
 (clipped to the image) around the picked pixel, so one noisy grain
-does not decide the colour.
+does not decide the colour. A hue is the most sensitive to grain, so its
+box is that many pixels of the live preview, and more of the full-size
+file (:func:`sample_radius`).
 
 Coordinates are normalised (decision D2 of the ``retouch`` op): ``fx``
 and ``fy`` are fractions of the width and height in 0..1; the pixel is
@@ -21,6 +25,7 @@ and ``fy`` are fractions of the width and height in 0..1; the pixel is
 
 Issue: https://github.com/NRC2021/densilume/issues/80
 Issue: https://github.com/NRC2021/densilume/issues/177
+Issue: https://github.com/NRC2021/densilume/issues/179
 """
 
 from PIL import Image, ImageStat
@@ -29,17 +34,32 @@ from . import adjust
 from . import ops as oplib
 from .ops import levels as levels_op
 from .ops import neutral as neutral_op
+from .ops import selective_color as selective_color_op
 from .recipe import Recipe
-from .render import render
+from .render import PROXY_MAX_EDGE, render
 
 #: Box half-size for a sample, in pixels of the sampled image.
 SAMPLE_RADIUS = 2
 
+#: The largest box half-size :func:`sample_mean` takes.
+MAX_SAMPLE_RADIUS = 64
+
+#: A sample whose :func:`studio.ops.selective_color.chroma_factor` is below
+#: this has no usable hue (issue #179): its channels are less than 8 levels
+#: apart, so grain would decide the angle, and selective colour itself would
+#: hardly touch it.
+GREY_CHROMA_FACTOR = 0.125
+
 #: The pipette kinds a page can arm.
-KINDS = ("neutral", "black", "white")
+KINDS = ("neutral", "black", "white", "hue")
 
 #: Which op each pipette kind samples in front of.
-TARGET_OP = {"neutral": neutral_op.ID, "black": levels_op.ID, "white": levels_op.ID}
+TARGET_OP = {
+    "neutral": neutral_op.ID,
+    "black": levels_op.ID,
+    "white": levels_op.ID,
+    "hue": selective_color_op.ID,
+}
 
 
 def ops_before(recipe, op_id):
@@ -83,7 +103,7 @@ def sample_mean(image, fx, fy, radius=SAMPLE_RADIUS):
     """
     if not isinstance(image, Image.Image):
         raise ValueError(f"sample_mean needs a PIL image, got {image!r}")
-    radius = adjust._integer(radius, "radius", 0, 64)
+    radius = adjust._integer(radius, "radius", 0, MAX_SAMPLE_RADIUS)
     width, height = image.size
     if width < 1 or height < 1:
         raise ValueError("sample_mean needs a non-empty image")
@@ -98,11 +118,59 @@ def sample_mean(image, fx, fy, radius=SAMPLE_RADIUS):
     return [float(value) for value in ImageStat.Stat(rgb.crop(box)).mean[:3]]
 
 
-def sample_for(image, recipe, kind, fx, fy, radius=SAMPLE_RADIUS):
-    """The ``kind`` pipette's sample: :func:`sample_mean` of :func:`op_input`."""
+def _kind(kind):
     if kind not in KINDS:
         raise ValueError(f"pipette kind must be one of {', '.join(KINDS)}, got {kind!r}")
-    return sample_mean(op_input(image, recipe, TARGET_OP[kind]), fx, fy, radius)
+    return kind
+
+
+def sample_radius(kind, size):
+    """The ``kind`` pipette's box half-size on a ``size`` image.
+
+    :data:`SAMPLE_RADIUS` for the neutral, black and white picks. A hue is
+    read over the same number of LIVE PREVIEW pixels instead (issue #179):
+    on a file larger than the preview the box grows by as much as the
+    preview shrinks it, so a click averages the 5 x 5 pixels the user sees,
+    not a few grains of the full-size scan.
+    """
+    _kind(kind)
+    if kind != "hue":
+        return SAMPLE_RADIUS
+    scale = max(1.0, max(size) / PROXY_MAX_EDGE)
+    side = (2 * SAMPLE_RADIUS + 1) * scale
+    return min(MAX_SAMPLE_RADIUS, int(round((side - 1) / 2)))
+
+
+def sample_for(image, recipe, kind, fx, fy, radius=None):
+    """The ``kind`` pipette's sample: :func:`sample_mean` of :func:`op_input`.
+
+    ``radius`` None is the kind's own box (:func:`sample_radius`).
+    """
+    source = op_input(image, recipe, TARGET_OP[_kind(kind)])
+    if radius is None:
+        radius = sample_radius(kind, source.size)
+    return sample_mean(source, fx, fy, radius)
+
+
+def picked_hue(rgb):
+    """The hue of a sampled colour in whole degrees 0..359, or None for a grey.
+
+    The centre a custom range of selective colour gets from a click (issue
+    #179): :func:`studio.ops.selective_color.rgb_hue`, rounded to the whole
+    degree the ``Custom hue`` row shows. A sample below
+    :data:`GREY_CHROMA_FACTOR` is None. Raises ValueError unless ``rgb`` is
+    three numbers in 0..255.
+    """
+    hue = selective_color_op.rgb_hue(*_triple(rgb))
+    if selective_color_op.chroma_factor(max(rgb) - min(rgb)) < GREY_CHROMA_FACTOR:
+        return None
+    return int(round(hue)) % 360
+
+
+def _triple(rgb):
+    if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
+        raise ValueError(f"rgb must be 3 numbers, got {rgb!r}")
+    return [adjust._number(value, "rgb", 0.0, 255.0) for value in rgb]
 
 
 def convert_colour(rgb, recipe):
@@ -216,9 +284,7 @@ def levels_with_pick(params, kind, rgb, single_band=False):
     """
     if kind not in ("black", "white"):
         raise ValueError(f"levels pipette kind must be 'black' or 'white', got {kind!r}")
-    if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
-        raise ValueError(f"rgb must be 3 numbers, got {rgb!r}")
-    values = [adjust._number(value, "rgb", 0.0, 255.0) for value in rgb]
+    values = _triple(rgb)
     p = levels_op.validate(dict(params or {}))
     master = [p["black"], p["mid"], p["white"]]
     effective = [

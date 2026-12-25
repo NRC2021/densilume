@@ -4,7 +4,8 @@ One :class:`PipetteController` per page (the Preview window and the
 Edit pane) joins three things that do not know each other:
 
 - the panel's pipette toggles (White balance ``Add Point``, Levels
-  ``Pick Black Point`` / ``Pick White Point``), which ask to arm a pick;
+  ``Pick Black Point`` / ``Pick White Point``, Selective colour
+  ``Pick Hue``), which ask to arm a pick;
 - the :class:`~studio.ui.preview_canvas.PreviewCanvas`, which reports
   the click (``on_pick``) and pin drags (``on_pin_moved``);
 - the image the recipe applies to, which the page supplies through
@@ -57,6 +58,7 @@ canvas while the pipette waited, which is the user's newer choice.
 
 Issue: https://github.com/NRC2021/densilume/issues/80
 Issue: https://github.com/NRC2021/densilume/issues/177
+Issue: https://github.com/NRC2021/densilume/issues/179
 """
 
 import json
@@ -73,6 +75,7 @@ ARMED_TEXT = {
     "neutral": "Click a neutral grey in the image to add neutral point {number}.",
     "black": "Click the spot that should be black.",
     "white": "Click the spot that should be white.",
+    "hue": "Click a colour in the image to centre {range} on it.",
 }
 OUTSIDE_TEXT = "Click inside the image — the pipette is still waiting."
 NO_IMAGE_TEXT = "Open an image or select an exposure before using a pipette."
@@ -82,6 +85,9 @@ LEVELS_PICKED_TEXT = {
     "black": "Black point set per channel: R {r} · G {g} · B {b}.",
     "white": "White point set per channel: R {r} · G {g} · B {b}.",
 }
+HUE_PICKED_TEXT = "{range} is now centred on hue {hue}°."
+# Issue #179: a grey has no hue, so the range keeps the one it has.
+HUE_GREY_TEXT = "That spot is grey, so it has no hue to pick. {range} stays at {hue}°."
 PICK_FAILED_TEXT = "Could not use that pick: {message}"
 # Issue #298: a pick read off the window thread.
 SAMPLING_TEXT = "Reading the picked spot…"
@@ -147,6 +153,7 @@ class PipetteController:
         panel.set_pick_handler(self.arm)
         self._neutral = panel.tools["neutral"]
         self._levels = panel.tools["levels"]
+        self._selective_color = panel.tools["selective_color"]
         self._neutral.on_points_changed = self.refresh_markers
 
     # --- arming -----------------------------------------------------------
@@ -184,7 +191,11 @@ class PipetteController:
             self._set_tool("pick")
         self._panel.show_armed(kind)
         number = len(self._neutral.points()) + 1
-        self._set_status(ARMED_TEXT[kind].format(number=number))
+        self._set_status(
+            ARMED_TEXT[kind].format(
+                number=number, range=self._selective_color.selected_range_label()
+            )
+        )
 
     def disarm(self):
         """Stop waiting; the canvas gets its previous tool back.
@@ -248,10 +259,11 @@ class PipetteController:
         return None
 
     def _sample_then(
-        self, kind, frac, apply, failed, still_valid=None, radius=pipettes.SAMPLE_RADIUS
+        self, kind, frac, apply, failed, still_valid=None, radius=None
     ):
         """Read ``kind``'s sample at ``frac``, then call ``apply(rgb)``.
 
+        ``radius`` None is the kind's own box (``pipettes.sample_radius``).
         Synchronous (``apply`` runs before this returns) unless the
         controller works in the background AND the sample needs a
         render: then the render runs on a worker and ``apply`` runs
@@ -274,7 +286,7 @@ class PipetteController:
             source = pipettes.op_input(image, recipe, target)  # no render needed
             self._cache = (key, image, source)
         if source is not None:
-            apply(pipettes.sample_mean(source, *frac, radius))
+            apply(self._read_box(source, kind, frac, radius))
             return
         # Snapshot: later edits on the window thread never leak into the
         # worker's render (the LivePreviewController does the same).
@@ -284,11 +296,18 @@ class PipetteController:
         self._set_status(SAMPLING_TEXT)
         self._start_worker(lambda: self._read_sample(job, snapshot, target))
 
+    @staticmethod
+    def _read_box(source, kind, frac, radius):
+        """``kind``'s sample of the rendered ``source`` at ``frac``."""
+        if radius is None:
+            radius = pipettes.sample_radius(kind, source.size)
+        return pipettes.sample_mean(source, *frac, radius)
+
     def _read_sample(self, job, recipe, target):
         """Worker thread: render and sample, then hand back to the window thread."""
         try:
             source = pipettes.op_input(job.image, recipe, target)
-            rgb = pipettes.sample_mean(source, *job.frac, job.radius)
+            rgb = self._read_box(source, job.kind, job.frac, job.radius)
         except Exception as exc:  # reported on the window thread, never raised
             self._post(self._sample_done, job, None, None, str(exc))
             return
@@ -367,14 +386,37 @@ class PipetteController:
             self._set_status(BUSY_TEXT)
             return  # still armed: one pick at a time (issue #298)
         self.disarm()
+        apply = self._pick_applier(kind, frac)
         try:
             self._sample_then(
                 kind, frac,
-                apply=lambda rgb: self._apply_pick(kind, frac, rgb),
+                apply=apply,
                 failed=self._pick_failed,
             )
         except ValueError as exc:
             self._pick_failed(str(exc))
+
+    def _pick_applier(self, kind, frac):
+        """What to do with the sample of a ``kind`` pick, decided at the click.
+
+        A hue goes to the custom range selected then, even if another one
+        is selected by the time a background sample is read (issue #179).
+        """
+        if kind == "hue":
+            name = self._selective_color.selected_range()
+            label = self._selective_color.selected_range_label()
+            return lambda rgb: self._apply_hue(name, label, rgb)
+        return lambda rgb: self._apply_pick(kind, frac, rgb)
+
+    def _apply_hue(self, name, label, rgb):
+        """Centre custom range ``name`` on the sample's hue; a grey changes nothing."""
+        hue = pipettes.picked_hue(rgb)
+        if hue is None:
+            kept = int(round(self._selective_color.range_center(name))) % 360
+            self._set_status(HUE_GREY_TEXT.format(range=label, hue=kept))
+            return
+        self._selective_color.set_range_center(name, hue)
+        self._set_status(HUE_PICKED_TEXT.format(range=label, hue=hue))
 
     def _apply_pick(self, kind, frac, rgb):
         """Use a pick's sample: add a neutral point or set black/white."""
