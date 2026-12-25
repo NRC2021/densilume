@@ -132,7 +132,7 @@ sidebar; Scan is selected. The header-bar menu (top right) has
 
 While the app starts, a dark overlay covers the sidebar and the panes.
 In front of it, a card shows a spinner, the heading `Starting
-Densilume Studio…` and a list of what the app is checking. The four
+Densilume Studio…` and a list of what the app is checking. The five
 checks run at the same time, and each adds a line when it starts and
 another when it finishes:
 
@@ -142,10 +142,11 @@ another when it finishes:
 | The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
 | 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
 | Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
+| Local contrast | `Checking local contrast…` | `Local contrast: CLAHE (filmscan venv)` or `Local contrast: PIL fallback — the filmscan venv cannot run CLAHE` |
 
 A check that goes wrong adds a warning line instead, such as
 `Scanner check failed: no answer after 45 s`, and the app carries on
-without that answer. The overlay disappears once all four checks have
+without that answer. The overlay disappears once all five checks have
 finished, usually within a few seconds; the slowest case is about 30
 seconds, when the scanner does not answer. Until then the panes and
 the keyboard shortcuts do not respond. The header bar stays usable, so
@@ -1224,9 +1225,11 @@ unaffected.
     into clipping. It is not the same method as CLAHE and is weaker at
     the same setting. The two methods look different; both keep grey
     pixels grey, so a black-and-white picture stays neutral. Before the
-    first preview the note is a
-    guess from whether the helper is installed; after each preview it
-    names the method that preview really used. A saved file — an Edit
+    first preview the note says what the app found when it started: can
+    the helper run CLAHE (this needs OpenCV installed in it)? If that
+    check has not finished, the note is `Checking how local contrast
+    will run…`. After each preview it names the method that preview
+    really used. A saved file — an Edit
     pane save, or the `_adjusted` file a scan writes — records the
     method in its TIFF description (`engines
     adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive
@@ -1504,7 +1507,7 @@ it does not tag, rename, or clean up your scans.
 scan job for the job manager — nothing is scanned now. Its tooltip
 says exactly that (`Queue every ticked exposure as one scan job for
 the job manager — nothing is scanned now`) and its screen-reader
-label is `Add to scan jobs`; the button is enabled only while at
+label is `Add to Scan Jobs`; the button is enabled only while at
 least one exposure is ticked. Queuing takes a SNAPSHOT: the boxes
 and settings are copied into the job, so later edits here never
 change what was queued. The confirmation is the toast `Added
@@ -1883,9 +1886,10 @@ Queue` empties the list.
 ### The Queue pane's three modes
 
 The `Queue` pane starts with a mode switcher under its title:
-`Convert` | `Apply Preset` | `Scan Jobs`. Each button's tooltip —
-also its screen-reader label — is `Switch to Convert`, `Switch to
-Apply Preset` or `Switch to Scan Jobs`. The mode you leave the pane
+`Convert` | `Apply Preset` | `Scan Jobs`. Each button's tooltip is
+`Switch to Convert`, `Switch to Apply Preset` or `Switch to Scan
+Jobs`; its screen-reader label is the words on the button followed
+by "mode", such as "Convert mode". The mode you leave the pane
 in is remembered between sessions (in
 `~/.config/densilume/settings.json`, like the other choices);
 `Convert` is the fallback.
@@ -1917,11 +1921,11 @@ different things:
 
 - The **preset dropdown** (`The preset to apply`) holds your named
   presets. `Apply Preset` (tooltip `Apply the selected preset to
-  every TIFF in the list`; screen-reader label `Apply preset`)
+  every TIFF in the list`; screen-reader label `Apply Preset`)
   **merges** the preset's ops into each file's saved settings — it
   adds or replaces, never removes.
 - **`Settings File…`** (tooltip `Apply a whole recipe file to every
-  TIFF in the list`; screen-reader label `Apply a settings file`)
+  TIFF in the list`; screen-reader label `Settings File…`)
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
@@ -1969,7 +1973,7 @@ jobs queued` and `Add ticked exposures from the Preview window to
 queue them here.` `Remove` (tooltip `Remove the highlighted job`;
 screen-reader label `Remove job`) drops the highlighted job, and
 `Run Scan Jobs` (tooltip `Run the queued scan jobs`; screen-reader
-label `Run scan jobs`) runs every queued job in order, exposure by
+label `Run Scan Jobs`) runs every queued job in order, exposure by
 exposure.
 
 **Output names never overwrite.** A queued job writes the same

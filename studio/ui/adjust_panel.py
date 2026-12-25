@@ -662,6 +662,10 @@ class AdjustmentPanel(Gtk.Box):
             return image
         return shown if shown is not None else ops.levels.overlay_clipping(image)
 
+    def apply_local_contrast_check(self, available):
+        """Pass the startup check's answer to Adaptive contrast; never emits (issue #180)."""
+        self.tools["adaptive_contrast"].apply_local_contrast_check(available)
+
     def set_pick_handler(self, handler):
         """Route every tool's pipette toggle to ``handler(kind_or_None)`` (issue #80).
 

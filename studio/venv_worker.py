@@ -12,7 +12,12 @@ fails: it is never silently retried against possibly stale image paths.
 Callers such as ``studio.render.render_file`` catch ``VenvWorkerError`` and use
 their PIL fallback, reporting that fallback in their result dictionary.
 
+``opencv_check`` answers a second question, for local contrast only (issue
+#180): can the venv import OpenCV too? It is apart from ``available()``
+because 16- and 48-bit saves work without OpenCV.
+
 Issue: https://github.com/NRC2021/densilume/issues/76
+Issue: https://github.com/NRC2021/densilume/issues/180
 """
 
 import atexit
@@ -62,6 +67,56 @@ def available():
     if _AVAILABLE_CACHE is None:
         _AVAILABLE_CACHE = _probe_venv()
     return _AVAILABLE_CACHE
+
+
+class OpenCvCheck:
+    """Whether the filmscan venv can run local contrast's CLAHE (issue #180).
+
+    CLAHE is the one worker request that needs OpenCV, so it has its own
+    probe. The probe runs once, in :meth:`run`; the window calls that with
+    the startup checks, on a worker thread. The UI thread only ever reads
+    :meth:`get_answer`, which never waits.
+    """
+
+    def __init__(self, python_path=None):
+        #: The venv python to ask; None means :data:`VENV_PYTHON`.
+        self._python_path = python_path
+        self._answer = None
+        self._lock = threading.Lock()
+
+    def run(self):
+        """True when the venv imports OpenCV and the worker's other modules.
+
+        Blocks for up to :data:`PROBE_TIMEOUT` seconds the first time, so
+        never call it on the GTK thread. Later and concurrent callers get
+        the one probe's answer. Never raises.
+        """
+        with self._lock:
+            if self._answer is None:
+                self._answer = self._probe()
+            return self._answer
+
+    def get_answer(self):
+        """The answer of a finished :meth:`run`, or None; never waits."""
+        return self._answer
+
+    def _probe(self):
+        python_path = Path(self._python_path or VENV_PYTHON)
+        if not python_path.is_file() or not VENV_SCRIPT.is_file():
+            return False
+        try:
+            probe = subprocess.run(
+                [str(python_path), "-c", "import cv2, numpy, tifffile"],
+                capture_output=True,
+                timeout=PROBE_TIMEOUT,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return probe.returncode == 0
+
+
+#: The app's one OpenCV check (issue #180).
+opencv_check = OpenCvCheck()
 
 
 def _timeout_value(value):
