@@ -448,7 +448,7 @@ class ErrorBannerTests(_WindowTestCase):
         scan = self.show(window, "scan")
         self.choose_in_dialog(harness.find(scan, "list-item", "Save to…"), self.tmp / "roll.tiff")
         with mock.patch.object(scan_module, "scan_8bit", broken_scan):
-            harness.click(harness.find(scan, "button", "Start scan"))
+            harness.click(harness.find_labelled(scan, "button", "Start Scan"))
             self.wait_for_banner(scan)
         self.assertFalse(harness.find_instance(scan, self.Adw.Banner).get_use_markup())
         self.assert_one_banner(
@@ -483,7 +483,7 @@ class ErrorBannerTests(_WindowTestCase):
         destination.mkdir()
         self.choose_in_dialog(harness.find(export, "list-item", "Choose destination…"), destination)
         with mock.patch("studio.export.export_scan", side_effect=OSError("No space left on device")):
-            harness.click(harness.find(export, "button", "Export archive"))
+            harness.click(harness.find_labelled(export, "button", "Export Archive"))
             self.wait_for_banner(export)
         self.assert_one_banner(
             export, "Export failed: No space left on device.", export_module.EXPORT_FAILED_NEXT_STEP
@@ -559,7 +559,7 @@ class ProgressWordingTests(_WindowTestCase):
         queue = self.show(window, "queue")
         # One converter, so each file is one conversion.
         harness.toggle(harness.find(queue, "checkbox", "darktable converter"), False)
-        run = harness.find(queue, "button", "Run queue")
+        run = harness.find_labelled(queue, "button", "Run Queue")
 
         harness.click(run)
         self.assertTrue(harness.wait_until(lambda: held.started))
@@ -592,7 +592,7 @@ class ProgressWordingTests(_WindowTestCase):
         window = self.make_window()
         toasts = harness.collect_toasts(window)
         queue = self.show(window, "queue")
-        harness.click(harness.find(queue, "toggle-button", "Switch to Apply Preset"))
+        harness.click(harness.find_labelled(queue, "toggle-button", "Apply Preset"))
         self.choose_in_dialog(
             harness.find(queue, "button", "Add Files…"),
             self.original("a.tiff"),
@@ -642,10 +642,10 @@ class ProgressWordingTests(_WindowTestCase):
             )
         )
         queue = self.show(window, "queue")
-        harness.click(harness.find(queue, "toggle-button", "Switch to Scan Jobs"))
+        harness.click(harness.find_labelled(queue, "toggle-button", "Scan Jobs"))
         # The list refreshes when it is mapped; a test window never maps.
         harness.find_instance(queue, ScanJobsView).refresh()
-        run = harness.find(queue, "button", "Run scan jobs")
+        run = harness.find_labelled(queue, "button", "Run Scan Jobs")
 
         harness.click(run)
         self.assertTrue(harness.wait_until(lambda: held.started))
@@ -711,7 +711,7 @@ class ConfirmationTests(_WindowTestCase):
     def test_clear_queue_asks_in_apply_preset_mode(self):
         window = self.make_window()
         queue = self.show(window, "queue")
-        harness.click(harness.find(queue, "toggle-button", "Switch to Apply Preset"))
+        harness.click(harness.find_labelled(queue, "toggle-button", "Apply Preset"))
         names = ["a.tiff", "b.tiff"]
         self.choose_in_dialog(
             harness.find(queue, "button", "Add Files…"),
@@ -726,7 +726,7 @@ class ConfirmationTests(_WindowTestCase):
         window = self.make_window()
         window.add_scan_job(jobs.ScanJob(name="roll", exposures=[{}], output={}))
         queue = self.show(window, "queue")
-        harness.click(harness.find(queue, "toggle-button", "Switch to Scan Jobs"))
+        harness.click(harness.find_labelled(queue, "toggle-button", "Scan Jobs"))
         harness.find_instance(queue, ScanJobsView).refresh()
         row = harness.find(queue, "list-item", "roll")
         row.get_parent().select_row(row)

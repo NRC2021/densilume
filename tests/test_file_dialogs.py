@@ -220,7 +220,7 @@ class FileDialogTests(_WindowTestCase):
         scan = self.original("a.tiff")
         window = self.make_window()
         queue = self.show(window, "queue")
-        harness.click(harness.find(queue, "toggle-button", "Switch to Apply Preset"))
+        harness.click(harness.find_labelled(queue, "toggle-button", "Apply Preset"))
 
         def add_files(page):
             return harness.find(page, "button", "Add Files…")
@@ -245,14 +245,14 @@ class FileDialogTests(_WindowTestCase):
         recipe.save(saved, recipe_file)
         window = self.make_window()
         queue = self.show(window, "queue")
-        harness.click(harness.find(queue, "toggle-button", "Switch to Apply Preset"))
+        harness.click(harness.find_labelled(queue, "toggle-button", "Apply Preset"))
         with file_dialog_support.fake_file_dialogs() as dialogs:
             harness.click(harness.find(queue, "button", "Add Files…"))
         dialogs.last.choose(scan)
         harness.wait_idle()
 
         def settings_button(page):
-            return harness.find(page, "button", "Apply a settings file")
+            return harness.find_labelled(page, "button", "Settings File…")
 
         self.assert_cancel_changes_nothing(
             window, queue, settings_button(queue), "Choose a settings file", "open", ["Recipe files"]

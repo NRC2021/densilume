@@ -720,7 +720,7 @@ class QueueNewerTests(_GuiMixin, unittest.TestCase):
         The dialog is a stand-in ``Gtk.FileDialog`` (issue #255).
         """
         with file_dialog_support.fake_file_dialogs() as dialogs:
-            harness.click(harness.find(self.page, "button", "Apply a settings file"))
+            harness.click(harness.find_labelled(self.page, "button", "Settings File…"))
         dialogs.last.choose(path)
 
 

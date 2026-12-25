@@ -235,6 +235,29 @@ def find(root, role, name, reachable=True):
     )
 
 
+def find_labelled(root, role, label, reachable=True):
+    """The one widget under ``root`` with ``role`` whose own label is ``label``.
+
+    Finds a control by the words it shows, not by its accessible name:
+    #384 changes some names to begin with those words, and a test that
+    only needs the control stays right before and after. Raises
+    ``LookupError`` like :func:`find`.
+    """
+    matches = [
+        widget
+        for widget in find_all(root, role, reachable=reachable)
+        if _own_text(widget) == label
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    wanted = role_of(role)
+    labels = [_own_text(widget) for widget in find_all(root, wanted, reachable=reachable)]
+    raise LookupError(
+        f"{len(matches)} {wanted.value_nick} labelled {label!r}; "
+        f"labels here: {labels[:40]}"
+    )
+
+
 def find_instance(root, cls):
     """The one widget under ``root`` (or ``root`` itself) that is a ``cls``.
 
