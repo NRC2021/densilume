@@ -928,8 +928,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The live preview works for a large file with a damaged resolution
   tag** (GitHub #371). It treats such a file as having no resolution
-  instead of stopping with `division by zero`. On some computers the Edit
-  pane still can't open such a file at all (#385).
+  instead of stopping with `division by zero`.
 
 - **A black-and-white negative keeps one value per row** (GitHub #357).
   After an edit, the red, green and blue boxes of a row in `Negative
@@ -953,6 +952,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Black point`, `Mid gamma`, `White point` and the histogram markers had
   stopped changing the picture. They now move all three colours together,
   so the colour correction is kept.
+
+- **A file with a damaged resolution tag opens in the Edit pane**
+  (GitHub #385). On some computers it failed with `division by zero`. It
+  now opens at the default resolution, works with `Descreen`, and its
+  edited copy is saved without a dpi.
+
+- **The window stays responsive while a large file opens in Edit**
+  (GitHub #352). The picture shows first, and the `Levels` and `Curves`
+  histograms fill in a moment later. Clicking back to an open file shows
+  them at once.
+
+- **Screen readers name the converter check boxes** (GitHub #254) in
+  Convert and the Queue. The app's tests now find controls by those names
+  too, the way a person does.
 
 ### Governance
 
@@ -991,6 +1004,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decision, 2026-12-23). A 16-, 48- or 64-bit file averaged from several
   passes says so (#336) instead of carrying the upconversion note. It
   still says the capture is 8-bit.
+
+- **CI has 10 minutes instead of 5** (GitHub #367), so a slow machine no
+  longer fails a good pull request.
 
 ---
 
