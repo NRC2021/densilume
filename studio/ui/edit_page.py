@@ -48,6 +48,7 @@ from PIL import Image  # noqa: E402
 from .. import adjust, edit_io, presets  # noqa: E402
 from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
+from .a11y import set_accessible_label  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
 from .pipette_controller import PipetteController  # noqa: E402
@@ -155,14 +156,6 @@ def _render_full(image, recipe, show_clipping=False):
             rendered = image.copy()
         rendered.info[ops.ENGINES_INFO_KEY] = dict(engines)
     return rendered
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _notify(widget, title):
@@ -305,7 +298,7 @@ class EditPage(Gtk.Box):
         empty_open.add_css_class("suggested-action")
         empty_open.add_css_class("pill")
         empty_open.connect("clicked", self._on_open_files_clicked)
-        _set_accessible_label(empty_open, OPEN_FILES_LABEL)
+        set_accessible_label(empty_open, OPEN_FILES_LABEL)
         empty.append(empty_open)
         self._stack.add_named(empty, "empty")
 
@@ -323,7 +316,7 @@ class EditPage(Gtk.Box):
 
         open_button = Gtk.Button(label=OPEN_FILES_LABEL)
         open_button.connect("clicked", self._on_open_files_clicked)
-        _set_accessible_label(open_button, OPEN_FILES_LABEL)
+        set_accessible_label(open_button, OPEN_FILES_LABEL)
         column.append(open_button)
 
         scroll = Gtk.ScrolledWindow()
@@ -350,7 +343,7 @@ class EditPage(Gtk.Box):
         ):
             button = Gtk.Button(icon_name=icon)
             button.set_tooltip_text(tooltip)
-            _set_accessible_label(button, tooltip)
+            set_accessible_label(button, tooltip)
             button.connect("clicked", handler)
             toolbar.append(button)
 
@@ -363,7 +356,7 @@ class EditPage(Gtk.Box):
         ):
             button = Gtk.ToggleButton(label=label)
             button.set_tooltip_text(tooltip)
-            _set_accessible_label(button, tooltip)
+            set_accessible_label(button, tooltip)
             button.connect("toggled", self._on_view_toggled, mode)
             if first is None:
                 first = button
@@ -413,31 +406,31 @@ class EditPage(Gtk.Box):
 
         self._undo_button = Gtk.Button(icon_name="edit-undo-symbolic")
         self._undo_button.set_tooltip_text(UNDO_TOOLTIP)
-        _set_accessible_label(self._undo_button, UNDO_TOOLTIP)
+        set_accessible_label(self._undo_button, UNDO_TOOLTIP)
         self._undo_button.connect("clicked", lambda _b: self.undo())
         buttons.append(self._undo_button)
 
         self._redo_button = Gtk.Button(icon_name="edit-redo-symbolic")
         self._redo_button.set_tooltip_text(REDO_TOOLTIP)
-        _set_accessible_label(self._redo_button, REDO_TOOLTIP)
+        set_accessible_label(self._redo_button, REDO_TOOLTIP)
         self._redo_button.connect("clicked", lambda _b: self.redo())
         buttons.append(self._redo_button)
 
         self._save_button = Gtk.Button(label=SAVE_LABEL)
         self._save_button.add_css_class("suggested-action")
         self._save_button.connect("clicked", self._on_save_clicked)
-        _set_accessible_label(self._save_button, SAVE_LABEL)
+        set_accessible_label(self._save_button, SAVE_LABEL)
         buttons.append(self._save_button)
 
         self._apply_all_button = Gtk.Button(label=APPLY_ALL_LABEL)
         self._apply_all_button.connect("clicked", self._on_apply_all_clicked)
-        _set_accessible_label(self._apply_all_button, APPLY_ALL_LABEL)
+        set_accessible_label(self._apply_all_button, APPLY_ALL_LABEL)
         buttons.append(self._apply_all_button)
 
         self._stop_button = Gtk.Button(label=STOP_LABEL)
         self._stop_button.add_css_class("destructive-action")
         self._stop_button.connect("clicked", self._on_stop_clicked)
-        _set_accessible_label(self._stop_button, STOP_LABEL)
+        set_accessible_label(self._stop_button, STOP_LABEL)
         self._stop_button.set_visible(False)
         buttons.append(self._stop_button)
 

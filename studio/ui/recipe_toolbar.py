@@ -39,6 +39,8 @@ from ..recipe_edit import (
     pick_ops,
 )  # noqa: E402
 
+from .a11y import set_accessible_label  # noqa: E402
+
 #: Toolbar button labels (plan §3, used verbatim).
 COPY_ALL_LABEL = "Copy Settings"
 COPY_SELECTED_LABEL = "Copy Selected Settings…"
@@ -57,14 +59,6 @@ DELETE_LABEL = "Delete"
 
 #: Notifications (plan §3 where given; the rest are minimal honest ones).
 EMPTY_PASTE_TEXT = "Nothing to paste — copy settings first"
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 class RecipeToolbar(Gtk.Box):
@@ -105,21 +99,21 @@ class RecipeToolbar(Gtk.Box):
     def _build_buttons(self):
         self.copy_button = Gtk.Button(label=COPY_ALL_LABEL)
         self.copy_button.connect("clicked", self._on_copy_all_clicked)
-        _set_accessible_label(self.copy_button, COPY_ALL_LABEL)
+        set_accessible_label(self.copy_button, COPY_ALL_LABEL)
         self.append(self.copy_button)
 
         self.copy_selected_button = Gtk.Button(label=COPY_SELECTED_LABEL)
         self.copy_selected_button.connect("clicked", self._on_copy_selected_open)
-        _set_accessible_label(self.copy_selected_button, COPY_SELECTED_LABEL)
+        set_accessible_label(self.copy_selected_button, COPY_SELECTED_LABEL)
         self.append(self.copy_selected_button)
 
         self.paste_button = Gtk.Button(label=PASTE_LABEL)
         self.paste_button.connect("clicked", self._on_paste_clicked)
-        _set_accessible_label(self.paste_button, PASTE_LABEL)
+        set_accessible_label(self.paste_button, PASTE_LABEL)
         self.append(self.paste_button)
 
         self.presets_button = Gtk.MenuButton(label=PRESETS_LABEL)
-        _set_accessible_label(self.presets_button, PRESETS_LABEL)
+        set_accessible_label(self.presets_button, PRESETS_LABEL)
         self.append(self.presets_button)
 
         # "Copy Selected Settings…" popover: one checkbox per op + Copy.
@@ -324,7 +318,7 @@ class RecipeToolbar(Gtk.Box):
         dialog = Adw.AlertDialog(heading=SAVE_DIALOG_TITLE)
         entry = Gtk.Entry()
         entry.set_placeholder_text(SAVE_ENTRY_PLACEHOLDER)
-        _set_accessible_label(entry, SAVE_ENTRY_PLACEHOLDER)
+        set_accessible_label(entry, SAVE_ENTRY_PLACEHOLDER)
         dialog.set_extra_child(entry)
         dialog.add_response("cancel", CANCEL_LABEL)
         dialog.add_response("save", SAVE_LABEL)

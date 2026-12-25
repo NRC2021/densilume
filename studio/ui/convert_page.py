@@ -28,20 +28,9 @@ from .. import recipe
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..framedetect import claim_frame_path, detect_frames, extract_frame
+from .a11y import set_accessible_label
 from .recovery_options import make_recovery_group
 from .plain_text import plain_row
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _notify(widget, title):
@@ -188,7 +177,7 @@ class ConvertPage(Gtk.Box):
         self._convert_button.add_css_class("pill")
         self._convert_button.set_size_request(200, 48)
         self._convert_button.set_tooltip_text("Run the selected converter adapters")
-        _set_accessible_label(self._convert_button, "Convert")
+        set_accessible_label(self._convert_button, "Convert")
         self._convert_button.connect("clicked", self._on_convert)
         self._convert_button.set_sensitive(False)
         button_box.append(self._convert_button)
@@ -240,6 +229,9 @@ class ConvertPage(Gtk.Box):
             check.set_active(False)
             check.set_sensitive(False)
             check.set_tooltip_text(adapter.description or name)
+            # Screen readers announce the converter, as the row's title
+            # shows it (issue #254).
+            set_accessible_label(check, adapter.description or name)
             check.connect("toggled", self._on_adapter_toggled)
 
             row = Adw.ActionRow(
@@ -444,7 +436,7 @@ class ConvertPage(Gtk.Box):
         self._detect_row.set_tooltip_text(
             "Find frame boundaries in a multi-frame strip scan"
         )
-        _set_accessible_label(self._detect_row, "Detect frames")
+        set_accessible_label(self._detect_row, "Detect frames")
         self._detect_row.connect("activated", self._on_detect_frames)
         self._frames_group.add(self._detect_row)
 
@@ -501,7 +493,7 @@ class ConvertPage(Gtk.Box):
 
         header = plain_row(title=header_title)
         header.set_activatable(False)
-        _set_accessible_label(header, header_title)
+        set_accessible_label(header, header_title)
         self._frames_header_row = header
         self._frames_group.add(header)
 
@@ -512,7 +504,7 @@ class ConvertPage(Gtk.Box):
 
         counter = Gtk.Label()
         counter.set_tooltip_text("Frames selected for conversion")
-        _set_accessible_label(counter, "Selected frames counter")
+        set_accessible_label(counter, "Selected frames counter")
         header.add_suffix(counter)
         self._frames_counter = counter
 
@@ -522,7 +514,7 @@ class ConvertPage(Gtk.Box):
         button.set_tooltip_text(
             "Convert every checked frame with the selected adapters"
         )
-        _set_accessible_label(button, "Convert selected frames")
+        set_accessible_label(button, "Convert selected frames")
         button.connect("clicked", self._on_convert_frames)
         header.add_suffix(button)
         self._frames_convert_button = button

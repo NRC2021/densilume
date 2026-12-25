@@ -16,6 +16,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from .a11y import set_accessible_label
 from .loading_overlay import LoadingOverlay
 from .scan_page import ScanPage, create_output_depth_probe, create_scanner_probe
 from .convert_page import ConvertPage
@@ -82,18 +83,6 @@ SHORTCUT_HELP_TEXT = (
     "next conversion; the one already running finishes)\n"
     "F1 — Show this shortcut list"
 )
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 class StudioWindow(Adw.ApplicationWindow):
@@ -356,7 +345,7 @@ class StudioWindow(Adw.ApplicationWindow):
         row.set_child(box)
 
         row.set_tooltip_text(f"Switch to {title} (Ctrl+{position})")
-        _set_accessible_label(row, f"Switch to {title}")
+        set_accessible_label(row, f"Switch to {title}")
         return row
 
     def _build_page(self, page_id: str, title: str) -> Gtk.Widget:
