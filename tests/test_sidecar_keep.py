@@ -358,7 +358,7 @@ class EditPaneToastTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         page = EditPage(presets_dir=tmp / "presets")
         toasts = []
-        with mock.patch.object(page, "_toast", toasts.append):
+        with mock.patch.object(page, "show_toast", toasts.append, create=True):
             page._finish_save(result)
         return toasts
 
@@ -392,7 +392,7 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
         exposure["capture_path"] = str(capture)
         exposure.update(settings)
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window._on_save_recipe(None)
         return toasts
 

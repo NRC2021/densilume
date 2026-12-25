@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GdkPixbuf, GLib, Gio
+from gi.repository import Adw, Gtk, GdkPixbuf, GLib
 
 import os
 import tempfile
@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 
 from .. import recipe
-from .plain_text import plain_row
+from . import kit
 
 # File extensions to show in the library
 SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
@@ -85,7 +85,7 @@ class LibraryPage(Gtk.Box):
         )
         self.append(dir_frame)
 
-        self._dir_row = plain_row(
+        self._dir_row = kit.plain_row(
             title=self._current_dir,
             subtitle="Click to choose a different directory",
         )
@@ -139,29 +139,25 @@ class LibraryPage(Gtk.Box):
         self.append(self._status_label)
 
     def _on_choose_dir(self, row):
-        """Open a directory chooser."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose scan directory",
-            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        """Ask for the folder to browse (issue #255)."""
+        saved = self._settings.get("library_dir") if self._settings is not None else None
+        kit.choose_files(
+            self,
+            kit.SELECT_FOLDER,
+            "Choose scan directory",
+            self._on_dir_chosen,
+            folder=saved,
         )
-        if self._settings is not None:
-            saved = self._settings.get("library_dir")
-            if saved and os.path.isdir(str(saved)):
-                dialog.set_current_folder(Gio.File.new_for_path(str(saved)))
-        dialog.connect("response", self._on_dir_chosen)
-        dialog.show()
 
-    def _on_dir_chosen(self, dialog, response):
-        """Handle directory chooser response."""
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file:
-                self._current_dir = file.get_path()
-                self._dir_row.set_title(self._current_dir)
-                if self._settings is not None:
-                    self._settings.set("library_dir", str(self._current_dir))
-                self._refresh_listing()
-        dialog.destroy()
+    def _on_dir_chosen(self, files):
+        """The folder dialog's answer: the folder to browse."""
+        path = files[0].get_path()
+        if path:
+            self._current_dir = path
+            self._dir_row.set_title(self._current_dir)
+            if self._settings is not None:
+                self._settings.set("library_dir", str(self._current_dir))
+            self._refresh_listing()
 
     def _refresh_listing(self):
         """Scan the current directory for image files and populate the grid."""

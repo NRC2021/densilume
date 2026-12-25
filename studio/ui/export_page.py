@@ -12,7 +12,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GLib, Gio
+from gi.repository import Adw, Gtk, GLib
 
 import os
 import threading
@@ -25,8 +25,8 @@ from ..icc import (
     available_choices,
     get_profile,
 )
+from . import kit
 from .a11y import set_accessible_label
-from .plain_text import plain_row
 
 
 # --- the ICC profile wording (issues #4, #205, #284) ---------------------
@@ -47,18 +47,13 @@ PROFILE_ROW_TOOLTIP = (
 PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
 EXPORT_COMPLETE_TOAST = "Export complete"
 EXPORT_COMPLETE_NO_PROFILE_TOAST = "Export complete — no ICC profile embedded"
+#: The error banner's next step when an export fails (issue #255).
+EXPORT_FAILED_NEXT_STEP = (
+    "Check that the destination folder exists, can be written and has free "
+    "space, then click Export Archive again."
+)
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
-
-    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
-    through their toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
 
 
 class ExportPage(Gtk.Box):
@@ -97,6 +92,10 @@ class ExportPage(Gtk.Box):
         header.append(title)
         self.append(header)
 
+        # --- Errors (issue #255): top of the pane, under the header ---
+        self._banner = kit.ErrorBanner()
+        self.append(self._banner)
+
         # --- Export summary (with a friendly empty state) ---
         summary_frame = Adw.PreferencesGroup(
             title="Ready for Export",
@@ -105,7 +104,7 @@ class ExportPage(Gtk.Box):
         self.append(summary_frame)
         self._summary_frame = summary_frame
 
-        self._summary_row = plain_row(
+        self._summary_row = kit.plain_row(
             title="Nothing to export yet",
             subtitle=(
                 "Convert a scan, then pick a positive in the Compare "
@@ -175,7 +174,7 @@ class ExportPage(Gtk.Box):
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
-        self._custom_row = plain_row(
+        self._custom_row = kit.plain_row(
             title="Custom profile file",
             subtitle="Click to choose an .icc/.icm file",
         )
@@ -331,63 +330,53 @@ class ExportPage(Gtk.Box):
             self._settings.set("export_profile", self._selected_profile_id())
 
     def _on_choose_custom_profile(self, row):
-        """Open a file chooser for a custom ICC profile."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose an ICC profile",
-            action=Gtk.FileChooserAction.OPEN,
+        """Ask for a custom ICC profile file (issue #255)."""
+        start = (
+            str(Path(self._custom_path).parent)
+            if getattr(self, "_custom_path", None)
+            else None
         )
-        filter_icc = Gtk.FileFilter()
-        filter_icc.set_name("ICC profiles")
-        filter_icc.add_pattern("*.icc")
-        filter_icc.add_pattern("*.icm")
-        dialog.add_filter(filter_icc)
-        if getattr(self, "_custom_path", None):
-            start = str(Path(self._custom_path).parent)
-            if os.path.isdir(start):
-                dialog.set_current_folder(Gio.File.new_for_path(start))
-        dialog.connect("response", self._on_custom_profile_chosen)
-        dialog.show()
+        kit.choose_files(
+            self,
+            kit.OPEN,
+            "Choose an ICC profile",
+            self._on_custom_profile_chosen,
+            filters=[kit.file_filter("ICC profiles", "*.icc", "*.icm")],
+            folder=start,
+        )
 
-    def _on_custom_profile_chosen(self, dialog, response):
-        """Handle a chosen custom ICC profile file."""
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file:
-                path = file.get_path()
-                if path:
-                    self._custom_path = path
-                    self._custom_row.set_subtitle(os.path.basename(path))
-                    if self._settings is not None:
-                        self._settings.set("custom_profile_path", str(path))
-        dialog.destroy()
+    def _on_custom_profile_chosen(self, files):
+        """The file dialog's answer: the custom ICC profile."""
+        path = files[0].get_path()
+        if path:
+            self._custom_path = path
+            self._custom_row.set_subtitle(os.path.basename(path))
+            if self._settings is not None:
+                self._settings.set("custom_profile_path", str(path))
 
     def _on_choose_dir(self, row):
-        """Open a directory chooser for the export destination."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose export destination",
-            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        """Ask for the export destination folder (issue #255)."""
+        folder = (
+            self._settings.get("last_output_dir") if self._settings is not None else None
         )
-        if self._settings is not None:
-            folder = self._settings.get("last_output_dir")
-            if folder and os.path.isdir(str(folder)):
-                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
-        dialog.connect("response", self._on_dir_chosen)
-        dialog.show()
+        kit.choose_files(
+            self,
+            kit.SELECT_FOLDER,
+            "Choose export destination",
+            self._on_dir_chosen,
+            folder=folder,
+        )
 
-    def _on_dir_chosen(self, dialog, response):
-        """Handle directory chooser response."""
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file:
-                path = file.get_path()
-                if path:
-                    self._output_dir = path
-                    self._output_label.set_text(path)
-                    if self._settings is not None:
-                        self._settings.set("last_output_dir", str(path))
-                    self._update_export_state()
-                    _notify(self, "Export destination set")
-        dialog.destroy()
+    def _on_dir_chosen(self, files):
+        """The folder dialog's answer: the export destination."""
+        path = files[0].get_path()
+        if path:
+            self._output_dir = path
+            self._output_label.set_text(path)
+            if self._settings is not None:
+                self._settings.set("last_output_dir", str(path))
+            self._update_export_state()
+            kit.show_toast(self, "Export destination set")
 
     def _on_raw_archive_toggled(self, _row, _param):
         """A raw archive needs no positive (issue #112)."""
@@ -419,6 +408,7 @@ class ExportPage(Gtk.Box):
             return
 
         self._exporting = True
+        self._banner.clear()  # a new try: the last error no longer applies
         self._export_button.set_sensitive(False)
         self._status_label.set_text("Exporting…")
         self._progress_bar.set_visible(True)
@@ -558,13 +548,14 @@ class ExportPage(Gtk.Box):
                     label=self._profile_label or "The profile", reason=skipped
                 )
             self._status_label.set_text(status)
-            _notify(
+            kit.show_toast(
                 self,
                 EXPORT_COMPLETE_NO_PROFILE_TOAST if skipped else EXPORT_COMPLETE_TOAST,
             )
         else:
-            errors = result.get("errors", ["unknown error"])
-            self._status_label.set_text(
-                f"Export failed: {'; '.join(errors)}"
+            errors = result.get("errors") or ["unknown error"]
+            self._status_label.set_text("")
+            self._banner.show(
+                f"Export failed: {'; '.join(str(e) for e in errors)}",
+                EXPORT_FAILED_NEXT_STEP,
             )
-            _notify(self, "Export failed")

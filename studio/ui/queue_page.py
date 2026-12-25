@@ -35,7 +35,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GLib, Gio
+from gi.repository import Adw, Gtk, GLib
 
 import os
 import threading
@@ -44,9 +44,9 @@ from pathlib import Path
 from .. import edit_io, presets, recipe
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
+from . import kit
 from .a11y import set_accessible_label
 from .recovery_options import make_recovery_group
-from .plain_text import plain_row
 from .scan_jobs_view import ScanJobsView
 
 # --- the mode switcher (issue #103) --------------------------------------
@@ -66,27 +66,44 @@ MODE_LABELS = {
 
 # --- Apply Preset wording -----------------------------------------------
 
-PRESET_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
-PRESET_STOPPED_TEXT = (
-    "Stopped — {ok} of {total} files saved; the file already running finished"
-)
 NOT_TIFF_TEXT = "Not a TIFF — skipped"
 SETTINGS_FILE_LABEL = "Settings File…"
 
 #: Extensions the preset apply accepts; everything else is skipped.
 _TIFF_SUFFIXES = (".tif", ".tiff")
+#: What the "Choose scan files" dialog of both lists offers.
+_IMAGE_PATTERNS = ("*.tiff", "*.tif", "*.ppm", "*.jpg", "*.jpeg", "*.png")
+
+# --- one wording and one feedback style (issue #255) ---------------------
+
+#: Convert mode counts files (a file is converted once all its converters
+#: ran and one passed; the stop lands between conversions); Apply Preset
+#: counts files saved (the stop lands between files).
+FILES_CONVERTED = kit.FILES_CONVERTED
+FILES_SAVED = kit.FILES_SAVED
+
+#: ``Clear Queue`` asks first (River, 2026-12-25), in both modes.
+CLEAR_QUEUE_LABEL = "Clear Queue"
+CLEAR_QUEUE_HEADING = "Clear the queue?"
+CLEAR_QUEUE_BODY = (
+    "{count} leave the list. The files themselves are not touched."
+)
+
+#: The next step each error banner gives.
+QUEUE_FAILED_NEXT_STEP = (
+    "Run the queue again; files that finished keep their results."
+)
+CONVERSIONS_FAILED_NEXT_STEP = (
+    "Each file's row names the converters that failed — check those "
+    "converters, then run the queue again."
+)
+PRESET_FAILED_NEXT_STEP = (
+    "Check that the files and their folder can be written, then apply "
+    "the preset again."
+)
+PRESET_UNREADABLE_NEXT_STEP = "Choose another preset or settings file."
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
-
-    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
-    through their toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
 
 
 class QueuePage(Gtk.Box):
@@ -153,6 +170,11 @@ class QueuePage(Gtk.Box):
         title.set_halign(Gtk.Align.START)
         header_box.append(title)
 
+        # --- Errors (issue #255): top of the pane, under the header; the
+        # Scan Jobs mode reports here too ---
+        self._banner = kit.ErrorBanner()
+        self.append(self._banner)
+
         # --- Mode switcher (issue #103) ---
         switcher_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         switcher_box.add_css_class("linked")
@@ -185,7 +207,7 @@ class QueuePage(Gtk.Box):
         self._build_preset_body(preset_body)
 
         self._scan_jobs_view = ScanJobsView(
-            settings=self._settings, job_queue=self._job_queue
+            settings=self._settings, job_queue=self._job_queue, banner=self._banner
         )
         self._mode_stack.add_named(self._scan_jobs_view, MODE_SCAN)
 
@@ -214,7 +236,7 @@ class QueuePage(Gtk.Box):
         add_button.connect("clicked", self._on_add_files)
         add_box.append(add_button)
 
-        clear_button = Gtk.Button(label="Clear Queue")
+        clear_button = Gtk.Button(label=CLEAR_QUEUE_LABEL)
         clear_button.set_tooltip_text("Remove all files from the queue")
         clear_button.connect("clicked", self._on_clear)
         add_box.append(clear_button)
@@ -280,9 +302,8 @@ class QueuePage(Gtk.Box):
         self._run_button.set_sensitive(False)
         controls_box.append(self._run_button)
 
-        # --- Progress ---
-        self._progress_label = Gtk.Label(label="")
-        self._progress_label.set_halign(Gtk.Align.START)
+        # --- Progress: one sentence, "N of M …" (issue #255) ---
+        self._progress_label = kit.status_line()
         body.append(self._progress_label)
 
         self._progress_bar = Gtk.ProgressBar()
@@ -311,7 +332,7 @@ class QueuePage(Gtk.Box):
         self._preset_add_button.connect("clicked", self._on_preset_add_files)
         add_box.append(self._preset_add_button)
 
-        self._preset_clear_button = Gtk.Button(label="Clear Queue")
+        self._preset_clear_button = Gtk.Button(label=CLEAR_QUEUE_LABEL)
         self._preset_clear_button.set_tooltip_text(
             "Remove all files from the preset list"
         )
@@ -410,10 +431,7 @@ class QueuePage(Gtk.Box):
         self._preset_progress_bar.set_visible(False)
         body.append(self._preset_progress_bar)
 
-        self._preset_summary_label = Gtk.Label(label="")
-        self._preset_summary_label.set_halign(Gtk.Align.START)
-        self._preset_summary_label.set_wrap(True)
-        self._preset_summary_label.set_xalign(0.0)
+        self._preset_summary_label = kit.status_line()
         body.append(self._preset_summary_label)
 
         self._update_preset_controls()
@@ -455,42 +473,41 @@ class QueuePage(Gtk.Box):
     # --- Apply Preset: the file list ------------------------------------
 
     def _on_preset_add_files(self, button):
-        """Open a file chooser to add files to the preset list."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose scan files",
-            action=Gtk.FileChooserAction.OPEN,
-            select_multiple=True,
-        )
-        if self._settings is not None:
-            folder = self._settings.get("last_input_dir")
-            if folder and os.path.isdir(str(folder)):
-                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
-        filter_img = Gtk.FileFilter()
-        filter_img.set_name("Image files")
-        for ext in ["*.tiff", "*.tif", "*.ppm", "*.jpg", "*.jpeg", "*.png"]:
-            filter_img.add_pattern(ext)
-        dialog.add_filter(filter_img)
-        dialog.connect("response", self._on_preset_files_chosen)
-        dialog.show()
+        """Ask for files to add to the preset list (issue #255)."""
+        self._choose_scan_files(self._on_preset_files_chosen)
 
-    def _on_preset_files_chosen(self, dialog, response):
-        """Handle file selection for the preset list."""
+    def _choose_scan_files(self, on_chosen):
+        """The one "Choose scan files" dialog of both lists."""
+        folder = (
+            self._settings.get("last_input_dir") if self._settings is not None else None
+        )
+        kit.choose_files(
+            self,
+            kit.OPEN_MULTIPLE,
+            "Choose scan files",
+            on_chosen,
+            filters=[kit.file_filter("Image files", *_IMAGE_PATTERNS)],
+            folder=folder,
+        )
+
+    def _add_chosen_files(self, files, add):
+        """Add each chosen local file with ``add``; toast and return the count."""
         added = 0
-        if response == Gtk.ResponseType.ACCEPT:
-            files = dialog.get_files()
-            for file in files:
-                path = file.get_path()
-                if path and Path(path).exists():
-                    self._add_preset_file(path)
-                    added += 1
-                    if self._settings is not None:
-                        self._settings.set(
-                            "last_input_dir", str(Path(path).parent)
-                        )
-        dialog.destroy()
+        for file in files:
+            path = file.get_path()
+            if path and Path(path).exists():
+                add(path)
+                added += 1
+                if self._settings is not None:
+                    self._settings.set("last_input_dir", str(Path(path).parent))
         if added:
             plural = "s" if added != 1 else ""
-            _notify(self, f"Added {added} file{plural} to the queue")
+            kit.show_toast(self, f"Added {added} file{plural} to the queue")
+        return added
+
+    def _on_preset_files_chosen(self, files):
+        """The file dialog's answer for the preset list."""
+        self._add_chosen_files(files, self._add_preset_file)
         self._update_preset_controls()
 
     def _add_preset_file(self, path):
@@ -504,7 +521,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "tiff": tiff, "row": None}
         self._preset_queue.append(entry)
 
-        row = plain_row(
+        row = kit.plain_row(
             title=Path(path).name,
             subtitle=path if tiff else NOT_TIFF_TEXT,
         )
@@ -515,7 +532,27 @@ class QueuePage(Gtk.Box):
         self._update_preset_controls()
 
     def _on_preset_clear(self, button):
-        """Clear all files from the preset list."""
+        """``Clear Queue``: ask, then empty the preset list (issue #255)."""
+        self._confirm_clear(len(self._preset_queue), self.clear_preset_list)
+
+    def _confirm_clear(self, count, clear):
+        """Ask before ``Clear Queue`` empties a list of ``count`` files.
+
+        An empty list has nothing to lose, so nothing is asked or done.
+        """
+        if not count:
+            return
+        noun = "1 file" if count == 1 else f"{count} files"
+        kit.confirm(
+            self,
+            CLEAR_QUEUE_HEADING,
+            CLEAR_QUEUE_BODY.format(count=noun),
+            CLEAR_QUEUE_LABEL,
+            clear,
+        )
+
+    def clear_preset_list(self):
+        """Empty the Apply Preset list (after ``Clear Queue`` was confirmed)."""
         self._preset_queue.clear()
         child = self._preset_file_list.get_first_child()
         while child is not None:
@@ -547,26 +584,17 @@ class QueuePage(Gtk.Box):
 
     def _on_settings_file(self, button):
         """``Settings File…``: pick a recipe .json or sidecar (decision D7)."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose a settings file",
-            action=Gtk.FileChooserAction.OPEN,
-            select_multiple=False,
+        kit.choose_files(
+            self,
+            kit.OPEN,
+            "Choose a settings file",
+            self._on_settings_file_chosen,
+            filters=[kit.file_filter("Recipe files", "*.json")],
         )
-        filter_json = Gtk.FileFilter()
-        filter_json.set_name("Recipe files")
-        filter_json.add_pattern("*.json")
-        dialog.add_filter(filter_json)
-        dialog.connect("response", self._on_settings_file_chosen)
-        dialog.show()
 
-    def _on_settings_file_chosen(self, dialog, response):
+    def _on_settings_file_chosen(self, files):
         """Apply the chosen recipe file with ``replace_all=True`` (D7)."""
-        path = None
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file is not None:
-                path = file.get_path()
-        dialog.destroy()
+        path = files[0].get_path()
         if path:
             self.apply_settings_file(path)
 
@@ -608,7 +636,7 @@ class QueuePage(Gtk.Box):
                 self._preset_directory(), name, file=file
             )["ops"]
         except (ValueError, OSError) as exc:
-            self._set_preset_summary(str(exc))
+            self._banner.show(str(exc), PRESET_UNREADABLE_NEXT_STEP)
             return []
         return self._run_preset(
             str(name).strip(), ops, replace_all=False, run_sync=run_sync
@@ -627,10 +655,12 @@ class QueuePage(Gtk.Box):
             loaded = recipe.load(path)
         except recipe.NewerRecipeError:
             # Saved by a newer version: say so, like the Edit pane (#304).
-            self._set_preset_summary(recipe.newer_file_note(Path(path).name))
+            self._banner.show(
+                recipe.newer_file_note(Path(path).name), PRESET_UNREADABLE_NEXT_STEP
+            )
             return []
         except (ValueError, OSError) as exc:
-            self._set_preset_summary(str(exc))
+            self._banner.show(str(exc), PRESET_UNREADABLE_NEXT_STEP)
             return []
         return self._run_preset(
             Path(path).name, loaded.ops, replace_all=True, run_sync=run_sync
@@ -653,17 +683,22 @@ class QueuePage(Gtk.Box):
         total = len(paths)
         self._stop_requested = False
         self._running = True
+        self._banner.clear()  # a new try: the last error no longer applies
         self._preset_progress_bar.set_fraction(0.0)
         self._preset_progress_bar.set_visible(True)
+        self._set_preset_summary(FILES_SAVED.running(0, total))
         self._update_preset_controls()
+        landed = {"ok": 0, "failed": 0}
 
-        def progress(index, _total, _result):
-            # The summary wording with the running counts while it works.
+        def progress(index, _total, result):
+            # The one sentence with the running counts while it works.
+            ok = isinstance(result, dict) and result.get("ok")
+            landed["ok" if ok else "failed"] += 1
             GLib.idle_add(
                 self._set_preset_progress,
                 index,
                 total,
-                PRESET_STATUS_TEXT.format(name=display, ok=index, total=total),
+                FILES_SAVED.running(landed["ok"], total, landed["failed"]),
             )
 
         def work():
@@ -697,17 +732,35 @@ class QueuePage(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     def _finish_preset(self, display, results, total):
-        """Idle callback: the apply ended — honest summary (issue #103)."""
+        """Idle callback: the apply ended — honest summary (issues #103, #255).
+
+        The summary line and the toast say the same sentence; files that
+        could not be saved also raise a banner with the next step.
+        """
         ok = sum(1 for item in results if item.get("ok"))
+        failures = [item for item in results if not item.get("ok")]
         stopped = self._stop_requested and len(results) < total
         if stopped:
-            summary = PRESET_STOPPED_TEXT.format(ok=ok, total=total)
+            summary = FILES_SAVED.stopped(ok, total, len(failures))
         else:
-            summary = PRESET_STATUS_TEXT.format(
-                name=display, ok=ok, total=total
-            )
+            summary = FILES_SAVED.finished(ok, total, len(failures))
         # Settings files this version could not read were kept (#144).
-        self._set_preset_summary(summary + edit_io.batch_kept_part(results))
+        kept = edit_io.batch_kept_part(results)
+        if kept and stopped:
+            # The stopped sentence already ends with a full stop.
+            summary += " " + kept.lstrip("; ") + "."
+        else:
+            summary += kept
+        self._set_preset_summary(summary)
+        kit.show_toast(self, summary)
+        if failures:
+            first = failures[0]
+            name = Path(str(first.get("path", ""))).name
+            self._banner.show(
+                f'Preset "{display}" could not be saved to {name}: '
+                f'{first.get("message", "")}',
+                PRESET_FAILED_NEXT_STEP,
+            )
         self._running = False
         self._preset_progress_bar.set_visible(False)
         self._update_preset_controls()
@@ -789,42 +842,12 @@ class QueuePage(Gtk.Box):
         self._update_run_state()
 
     def _on_add_files(self, button):
-        """Open a file chooser to add multiple files to the queue."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose scan files",
-            action=Gtk.FileChooserAction.OPEN,
-            select_multiple=True,
-        )
-        if self._settings is not None:
-            folder = self._settings.get("last_input_dir")
-            if folder and os.path.isdir(str(folder)):
-                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
-        filter_img = Gtk.FileFilter()
-        filter_img.set_name("Image files")
-        for ext in ["*.tiff", "*.tif", "*.ppm", "*.jpg", "*.jpeg", "*.png"]:
-            filter_img.add_pattern(ext)
-        dialog.add_filter(filter_img)
-        dialog.connect("response", self._on_files_chosen)
-        dialog.show()
+        """Ask for files to add to the queue (issue #255)."""
+        self._choose_scan_files(self._on_files_chosen)
 
-    def _on_files_chosen(self, dialog, response):
-        """Handle file selection."""
-        added = 0
-        if response == Gtk.ResponseType.ACCEPT:
-            files = dialog.get_files()
-            for file in files:
-                path = file.get_path()
-                if path and Path(path).exists():
-                    self._add_to_queue(path)
-                    added += 1
-                    if self._settings is not None:
-                        self._settings.set(
-                            "last_input_dir", str(Path(path).parent)
-                        )
-        dialog.destroy()
-        if added:
-            plural = "s" if added != 1 else ""
-            _notify(self, f"Added {added} file{plural} to the queue")
+    def _on_files_chosen(self, files):
+        """The file dialog's answer for the queue."""
+        self._add_chosen_files(files, self._add_to_queue)
         self._update_run_state()
 
     def _add_to_queue(self, path):
@@ -832,7 +855,7 @@ class QueuePage(Gtk.Box):
         entry = {"path": path, "status": "pending", "result": None}
         self._queue.append(entry)
 
-        row = plain_row(
+        row = kit.plain_row(
             title=Path(path).name,
             subtitle=path,
         )
@@ -850,7 +873,11 @@ class QueuePage(Gtk.Box):
         self._update_run_state()
 
     def _on_clear(self, button):
-        """Clear all files from the queue."""
+        """``Clear Queue``: ask, then empty the queue (issue #255)."""
+        self._confirm_clear(len(self._queue), self.clear_queue)
+
+    def clear_queue(self):
+        """Empty the Convert queue (after ``Clear Queue`` was confirmed)."""
         self._queue.clear()
         child = self._file_list.get_first_child()
         while child is not None:
@@ -901,8 +928,10 @@ class QueuePage(Gtk.Box):
         self._running = True
         self._run_button.set_sensitive(False)
         self._stop_requested = False
+        self._banner.clear()  # a new try: the last error no longer applies
         self._progress_bar.set_visible(True)
-        _notify(self, "Queue started")
+        self._progress_label.set_text(FILES_CONVERTED.running(0, len(self._queue)))
+        kit.show_toast(self, "Queue started")
 
         total_files = len(self._queue)
         total_jobs = total_files * len(selected)
@@ -937,7 +966,7 @@ class QueuePage(Gtk.Box):
 
                     GLib.idle_add(
                         self._set_progress_label,
-                        f"Processing {Path(input_path).name} with {adapter_name}…",
+                        FILES_CONVERTED.running(*_file_counts(self._queue)),
                         completed / total_jobs,
                     )
 
@@ -1067,24 +1096,30 @@ class QueuePage(Gtk.Box):
         self._update_run_state()
 
         if run_error is not None:
-            self._progress_label.set_text(f"Queue failed — {run_error}")
-            _notify(self, "Queue failed")
+            self._progress_label.set_text("")
+            self._banner.show(f"The queue failed: {run_error}", QUEUE_FAILED_NEXT_STEP)
             return GLib.SOURCE_REMOVE
 
-        # Count successes
-        total_jobs = total_files * len(adapters_used)
-        successes = sum(
-            1
-            for entry in self._queue
-            for info in (entry.get("result") or {}).values()
-            if info.get("status") == "pass"
-        )
-
-        self._progress_label.set_text(
-            f"Queue complete: {successes}/{total_jobs} conversions succeeded"
-        )
-        _notify(self, f"Queue complete — {successes}/{total_jobs} conversions succeeded")
+        summary = FILES_CONVERTED.finished(*_file_counts(self._queue))
+        self._progress_label.set_text(summary)
+        kit.show_toast(self, summary)
+        self._show_conversion_failures()
         return GLib.SOURCE_REMOVE
+
+    def _show_conversion_failures(self):
+        """A banner when any conversion of this run failed (issue #255)."""
+        failed = [
+            name
+            for entry in self._queue
+            for name, info in (entry.get("result") or {}).items()
+            if info.get("status") != "pass"
+        ]
+        if failed:
+            plural = "s" if len(failed) != 1 else ""
+            self._banner.show(
+                f"{len(failed)} conversion{plural} failed",
+                CONVERSIONS_FAILED_NEXT_STEP,
+            )
 
     def _queue_stopped(self, completed_jobs, total_jobs):
         """Handle a queue stopped via Escape (issue #8).
@@ -1095,8 +1130,19 @@ class QueuePage(Gtk.Box):
         self._running = False
         self._progress_bar.set_visible(False)
         self._update_run_state()
-        self._progress_label.set_text(
-            f"Queue stopped — {completed_jobs}/{total_jobs} conversions ran"
-        )
-        _notify(self, "Queue stopped")
+        summary = FILES_CONVERTED.stopped(*_file_counts(self._queue))
+        self._progress_label.set_text(summary)
+        kit.show_toast(self, summary)
+        self._show_conversion_failures()
         return GLib.SOURCE_REMOVE
+
+
+def _file_counts(queue):
+    """``(converted, total, failed)`` files of a Convert-mode queue (issue #255).
+
+    A file is converted once all its converters ran and one passed
+    (status ``done``); it failed when all ran and none passed (status
+    ``error``). Files not finished yet count in the total only.
+    """
+    statuses = [entry.get("status") for entry in queue]
+    return statuses.count("done"), len(statuses), statuses.count("error")

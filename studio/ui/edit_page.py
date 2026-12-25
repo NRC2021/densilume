@@ -42,12 +42,13 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from .. import adjust, edit_io, presets  # noqa: E402
 from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
+from . import kit  # noqa: E402
 from .a11y import set_accessible_label  # noqa: E402
 from .adjust_panel import AdjustmentPanel  # noqa: E402
 from .live_preview import LivePreviewController  # noqa: E402
@@ -72,6 +73,11 @@ SAVE_OK_TEXT = "Saved {render_name} and its settings"
 #: note.
 SAVE_OK_NOTE_TEXT = SAVE_OK_TEXT + " — {message}"
 SAVE_FAIL_TEXT = "Could not save: {message}"
+#: The next step of the error banner after a failed save (issue #255).
+SAVE_FAILED_NEXT_STEP = (
+    "Check that the file's folder can be written and has free space, then "
+    "click Save Edited Copy again."
+)
 BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
 BATCH_SKIPPED_TEXT = (
     'Preset "{name}": {ok} of {total} files saved; {skipped} archive(s) skipped'
@@ -95,6 +101,10 @@ ZOOM_OUT_TOOLTIP = "Zoom out"
 VIEW_AFTER_TOOLTIP = "Show the file with its adjustments"
 VIEW_BEFORE_TOOLTIP = "Show the file without adjustments"
 OPEN_FAILED_TEXT = "Could not open {file}: {message}"
+#: The next step of the error banner after a file failed to open (#255).
+OPEN_FAILED_NEXT_STEP = (
+    "Check that the file is a readable TIFF scan, then open it again."
+)
 
 # --- the full-resolution view at pixel size (issue #98) -----------------
 
@@ -158,16 +168,6 @@ def _render_full(image, recipe, show_clipping=False):
     return rendered
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
-
-    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
-    through their toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
 
 
 def _dpi_pair(info):
@@ -191,7 +191,7 @@ class EditPage(Gtk.Box):
     """
 
     def __init__(self, settings=None, presets_dir=None, **kwargs):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=12, **kwargs)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12, **kwargs)
         self.set_margin_top(8)
         self.set_margin_bottom(8)
         self.set_margin_start(8)
@@ -258,7 +258,7 @@ class EditPage(Gtk.Box):
         self._toolbar = RecipeToolbar(
             get_recipe=self._get_panel_recipe,
             set_recipe=self._on_settings_applied,
-            notify=self._toast,
+            notify=lambda message: kit.show_toast(self, message),
             presets_dir=self._presets_dir,
         )
 
@@ -280,8 +280,14 @@ class EditPage(Gtk.Box):
     # --- UI construction -------------------------------------------------
 
     def _build_ui(self):
+        # Errors (issue #255): top of the pane, full width, above the
+        # file list and the editor.
+        self._banner = kit.ErrorBanner()
+        self.append(self._banner)
+
         self._stack = Gtk.Stack()
         self._stack.set_hexpand(True)
+        self._stack.set_vexpand(True)
         self.append(self._stack)
 
         # The empty pane carries its own ``Open Files…`` (issue #372): the
@@ -449,6 +455,7 @@ class EditPage(Gtk.Box):
         """
         added = 0
         first_new = None
+        self._banner.clear()  # a new try: the last error no longer applies
         for path in paths:
             item = Path(path)
             key = str(item)
@@ -458,7 +465,7 @@ class EditPage(Gtk.Box):
             if target is None:
                 continue
             if target.note:
-                self._toast(target.note)
+                kit.show_toast(self, target.note)
             self._docs[key] = {
                 "target": target,
                 "recipe": target.recipe,
@@ -492,7 +499,7 @@ class EditPage(Gtk.Box):
             try:
                 target = opener(item)
             except ValueError as exc:
-                self._toast(OPEN_FAILED_TEXT.format(file=item.name, message=exc))
+                self._open_failed(item.name, exc)
                 return None
             if target is not None:
                 return target
@@ -501,48 +508,30 @@ class EditPage(Gtk.Box):
         try:
             return edit_io.file_target(item)
         except (OSError, ValueError) as exc:
-            self._toast(OPEN_FAILED_TEXT.format(file=item.name, message=exc))
+            self._open_failed(item.name, exc)
             return None
 
     def _on_open_files_clicked(self, _button):
-        """``Open Files…`` — Gtk.FileDialog.open_multiple with filters.
-
-        One ``TIFF scans`` filter plus one filter per registered opener
-        (issue #75).
+        """``Open Files…`` — one ``TIFF scans`` filter plus one filter per
+        registered opener (issue #75), through the kit's file dialog
+        (issue #255).
         """
-        dialog = Gtk.FileDialog(title=OPEN_FILES_LABEL)
-        filter_tiff = Gtk.FileFilter()
-        filter_tiff.set_name("TIFF scans")
-        filter_tiff.add_pattern("*.tiff")
-        filter_tiff.add_pattern("*.tif")
-        filters = Gio.ListStore.new(Gtk.FileFilter)
-        filters.append(filter_tiff)
-        for _opener, patterns, filter_name in self._openers:
-            entry = Gtk.FileFilter()
-            entry.set_name(filter_name)
-            for pattern in patterns:
-                entry.add_pattern(pattern)
-            filters.append(entry)
-        dialog.set_filters(filters)
-        parent = self.get_root()
-        dialog.open_multiple(
-            parent if isinstance(parent, Gtk.Window) else None,
-            None,
-            self._on_open_files_dialog,
+        filters = [kit.file_filter("TIFF scans", "*.tiff", "*.tif")]
+        filters.extend(
+            kit.file_filter(filter_name, *patterns)
+            for _opener, patterns, filter_name in self._openers
+        )
+        kit.choose_files(
+            self,
+            kit.OPEN_MULTIPLE,
+            OPEN_FILES_LABEL,
+            self._on_open_files_chosen,
+            filters=filters,
         )
 
-    def _on_open_files_dialog(self, source, result):
-        try:
-            files = source.open_multiple_finish(result)
-        except GLib.Error:
-            return  # the chooser was cancelled
-        paths = []
-        for index in range(files.get_n_items()):
-            item = files.get_item(index)
-            path = item.get_path() if item is not None else None
-            if path:
-                paths.append(path)
-        self.open_files(paths)
+    def _on_open_files_chosen(self, files):
+        """The file dialog's answer: open every local file chosen."""
+        self.open_files([file.get_path() for file in files if file.get_path()])
 
     def _add_file_row(self, name, key):
         row = Gtk.ListBoxRow()
@@ -815,7 +804,7 @@ class EditPage(Gtk.Box):
         try:
             self._panel.set_recipe(recipe)
         except ValueError as exc:
-            self._toast(str(exc))
+            kit.show_toast(self, str(exc))
         finally:
             self._applying = False
 
@@ -1058,7 +1047,7 @@ class EditPage(Gtk.Box):
             self._live.cancel()
             self._canvas.clear_preview()
             self._proxy_overlay = None
-            self._toast(OPEN_FAILED_TEXT.format(file=Path(path).name, message=error))
+            self._open_failed(Path(path).name, error)
             return False
         doc["base"] = base
         doc["render_base"] = render_base if render_base is not None else base
@@ -1175,6 +1164,7 @@ class EditPage(Gtk.Box):
                 "message": NO_FILE_TEXT,
             }
         recipe = doc["recipe"]
+        self._banner.clear()  # a new try: the last error no longer applies
 
         def run():
             result = edit_io.save_target(doc["target"], recipe)
@@ -1195,10 +1185,28 @@ class EditPage(Gtk.Box):
             render_name = Path(render).name if render else ""
             message = result.get("message") or ""
             text = SAVE_OK_NOTE_TEXT if message else SAVE_OK_TEXT
-            self._toast(text.format(render_name=render_name, message=message))
+            kit.show_toast(self, text.format(render_name=render_name, message=message))
         else:
-            self._toast(SAVE_FAIL_TEXT.format(message=result.get("message", "")))
+            self.show_error(
+                SAVE_FAIL_TEXT.format(message=result.get("message", "")),
+                SAVE_FAILED_NEXT_STEP,
+            )
         return False
+
+    def show_error(self, problem, next_step):
+        """Show an error and its next step at the top of the pane (#255).
+
+        Also the way an opener (``register_opener``) reports a file it
+        recognised but cannot open, e.g. a raw archive that fails its
+        checksum check.
+        """
+        self._banner.show(problem, next_step)
+
+    def _open_failed(self, name, reason):
+        """A file could not be opened: say so with the next step (#255)."""
+        self.show_error(
+            OPEN_FAILED_TEXT.format(file=name, message=reason), OPEN_FAILED_NEXT_STEP
+        )
 
     # --- batch (Apply Preset to All Files…) ------------------------------
 
@@ -1341,9 +1349,6 @@ class EditPage(Gtk.Box):
         self._apply_all_button.set_sensitive(not self._batch_running)
 
     # --- small helpers ---------------------------------------------------
-
-    def _toast(self, message):
-        _notify(self, str(message))
 
     def _set_status(self, message):
         self._status_label.set_text(str(message))

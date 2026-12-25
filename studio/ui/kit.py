@@ -1,0 +1,606 @@
+"""The UI kit: shared controls for feedback and plain text (issue #255).
+
+Every pane shows progress, errors, confirmations and names the same way,
+because every pane uses these controls instead of its own copy:
+
+- **Plain text** — :func:`plain_row` (issue #219): an ``Adw.ActionRow``
+  whose title and subtitle are never read as Pango markup, so a name
+  such as "Rolls & Scans" or "Roll <3>.tif" shows exactly as written.
+- **Toasts** — :func:`show_toast`: a short note when something
+  finishes. It goes to the nearest *toast host* (see below), which is
+  the main window in the app.
+- **Error banners** — :class:`ErrorBanner`: an error, always with a
+  next step, at the top of a pane under its header. It stays until it
+  is closed or the action that failed is started again (River,
+  2026-12-25).
+- **Confirmations** — :func:`confirm`: an ``Adw.AlertDialog`` that asks
+  before a destructive action. Cancel is the default; only the
+  destructive answer runs the action.
+- **Progress wording** — :class:`ProgressWording`: one sentence, "N of M
+  ‹things› ‹verb›", while running, when done and when stopped, e.g.
+  ``3 of 8 files converted…``, ``Done — 7 of 8 files converted, 1
+  failed`` and ``Stopped — 3 of 8 files converted. The file already
+  running finished first.`` (River, 2026-12-25).
+- **Status line** — :func:`status_line`: a pane's one-line status,
+  plain text that wraps.
+- **Status light** — :class:`StatusLightRow`: a coloured light that is
+  never shown without its words; the words are also part of the
+  light's accessible name, so the state never depends on colour alone.
+- **Numeric readout** — :class:`NumericReadout`: a number with tabular
+  figures and an accessible name that includes the value.
+- **File dialogs** — :func:`choose_files`: ``Gtk.FileDialog`` (GTK
+  4.10+) with one place for its asynchronous answer, a cancel that does
+  nothing, and filters and a starting folder.
+- **Scaffolding** — :class:`ScrollingSection` and :class:`ActionBar`:
+  a scrolling pane body and a row of primary actions. Panes adopt them
+  in the later layout work (#251); this issue only adds them.
+
+**Toast hosts.** :func:`show_toast` gives the toast to the nearest
+widget, from the caller's widget up through its parents and then its
+window's transient parents, that has a callable public ``show_toast``
+attribute. ``StudioWindow.show_toast`` puts it on the main window's
+toast overlay; the Preview window has none of its own, so its toasts
+reach the main window through its transient parent. A pane built on its
+own (as tests do) has no host and its toasts are dropped;
+``tests/gui_harness.collect_toasts`` gives such a pane a host that
+records them.
+
+**Threads.** Every function here touches widgets and must run on the
+GTK main thread. Work on a worker thread reports back through
+``GLib.idle_add`` first.
+
+**Markup.** Text from a file name, a path or an error is never parsed
+as markup anywhere here: each control switches markup off explicitly
+instead of trusting a libadwaita default that has changed between
+versions.
+
+APIs are limited to GTK 4.10+ and libadwaita 1.5+, the oldest versions
+CI may run.
+
+Issue: https://github.com/NRC2021/densilume/issues/255
+
+Run the tests from the repo root:
+
+    GTK_A11Y=none python3 -m unittest tests.test_kit tests.test_feedback -v
+"""
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+
+from .a11y import set_accessible_label  # noqa: E402
+
+# --- plain text (issue #219) ---------------------------------------------
+
+
+def plain_row(title="", subtitle=None, **props):
+    """A new ``Adw.ActionRow`` whose title and subtitle are plain text,
+    never markup.
+
+    ``props`` are any other construct properties of the row. Markup is
+    switched off before the title and subtitle are set, so later
+    ``set_title``/``set_subtitle`` calls are plain text too. Use it for
+    every row whose title or subtitle can hold a file or folder name, a
+    path, a user-chosen name or an error message (issue #219).
+    """
+    row = Adw.ActionRow(**props)
+    row.set_use_markup(False)
+    row.set_title("" if title is None else str(title))
+    if subtitle is not None:
+        row.set_subtitle(str(subtitle))
+    return row
+
+
+def status_line(text=""):
+    """A pane's status line: plain text, left-aligned, wrapping.
+
+    Long paths and error text wrap instead of widening the window.
+    """
+    label = Gtk.Label()
+    label.set_use_markup(False)
+    label.set_text(str(text))
+    label.set_halign(Gtk.Align.START)
+    label.set_xalign(0.0)
+    label.set_wrap(True)
+    return label
+
+
+# --- toasts -------------------------------------------------------------
+
+#: How long a toast stays, in seconds.
+TOAST_TIMEOUT_SECONDS = 5
+
+
+def make_toast(message):
+    """A plain-text ``Adw.Toast`` for ``message`` (markup switched off)."""
+    toast = Adw.Toast(title=str(message))
+    toast.set_use_markup(False)
+    toast.set_timeout(TOAST_TIMEOUT_SECONDS)
+    return toast
+
+
+def toast_host(widget):
+    """The nearest toast host for ``widget``, or None.
+
+    Looks at ``widget``, then each parent up to its window, then the
+    window's transient parents. A host is anything with a callable
+    public ``show_toast`` attribute.
+    """
+    # Each visited object is kept alive in ``seen``: PyGObject hands out
+    # short-lived wrappers, and a freed wrapper's id() can be reused by
+    # the next one, which would end the walk early.
+    seen = {}
+    current = widget
+    while current is not None and id(current) not in seen:
+        seen[id(current)] = current
+        host = getattr(current, "show_toast", None)
+        if callable(host):
+            return current
+        parent = current.get_parent() if isinstance(current, Gtk.Widget) else None
+        if parent is None and isinstance(current, Gtk.Window):
+            parent = current.get_transient_for()
+        current = parent
+    return None
+
+
+def show_toast(widget, message):
+    """Raise a toast for ``widget`` on its toast host (see the module doc).
+
+    A widget without a host (a pane built on its own) drops the toast.
+    Main thread only.
+    """
+    host = toast_host(widget)
+    if host is not None:
+        host.show_toast(str(message))
+
+
+# --- error banners -----------------------------------------------------
+
+#: The banner's one button: it closes the banner.
+BANNER_CLOSE_LABEL = "Close"
+
+
+def banner_text(problem, next_step):
+    """``problem`` and ``next_step`` as one banner sentence pair.
+
+    Both are required: an error banner always says what to do next.
+    """
+    problem = str(problem or "").strip()
+    next_step = str(next_step or "").strip()
+    if not problem or not next_step:
+        raise ValueError("an error banner needs a problem and a next step")
+    if problem[-1] not in ".!?…":
+        problem += "."
+    return f"{problem} {next_step}"
+
+
+class ErrorBanner(Adw.Bin):
+    """An error with its next step, full width at the top of a pane.
+
+    Hidden until :meth:`show`; it stays until the person clicks
+    ``Close`` or the pane calls :meth:`clear` (when the action that
+    failed starts again or succeeds). Plain text: a file name with
+    ``&`` or ``<`` shows exactly as written.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._banner = Adw.Banner()
+        self._banner.set_use_markup(False)
+        self._banner.set_button_label(BANNER_CLOSE_LABEL)
+        self._banner.set_revealed(False)
+        self._banner.connect("button-clicked", lambda _banner: self.clear())
+        self.set_child(self._banner)
+        # Hidden, it takes no room at all: a pane's box spacing would
+        # otherwise leave a gap under the header for an empty banner.
+        self.set_visible(False)
+
+    def show(self, problem, next_step):
+        """Show ``problem`` and ``next_step`` (both required)."""
+        self._banner.set_title(banner_text(problem, next_step))
+        self.set_visible(True)
+        self._banner.set_revealed(True)
+
+    def clear(self):
+        """Hide the banner (the problem was closed or is fixed)."""
+        self._banner.set_revealed(False)
+        self.set_visible(False)
+
+    def is_shown(self):
+        """True while the banner shows an error."""
+        return self.get_visible() and self._banner.get_revealed()
+
+    def get_text(self):
+        """The banner's text (problem and next step), shown or not."""
+        return self._banner.get_title()
+
+
+# --- confirmations -----------------------------------------------------
+
+#: The safe answer of every confirmation; it is also the default.
+CANCEL_LABEL = "Cancel"
+#: Response ids of a confirmation.
+RESPONSE_CANCEL = "cancel"
+RESPONSE_CONFIRM = "confirm"
+
+
+def confirm(widget, heading, body, confirm_label, on_confirm):
+    """Ask before a destructive action; run ``on_confirm()`` only on yes.
+
+    Shows an ``Adw.AlertDialog`` over ``widget``'s window with
+    ``Cancel`` (the default, also what Escape answers) and
+    ``confirm_label`` styled as destructive. Heading and body are plain
+    text. The dialog is shown only over a libadwaita window, as every
+    window of the app is; a widget outside one gets no dialog and the
+    action never runs. Returns the dialog.
+    """
+    dialog = Adw.AlertDialog()
+    dialog.set_heading_use_markup(False)
+    dialog.set_body_use_markup(False)
+    dialog.set_heading(str(heading))
+    dialog.set_body(str(body))
+    dialog.add_response(RESPONSE_CANCEL, CANCEL_LABEL)
+    dialog.add_response(RESPONSE_CONFIRM, str(confirm_label))
+    dialog.set_response_appearance(
+        RESPONSE_CONFIRM, Adw.ResponseAppearance.DESTRUCTIVE
+    )
+    dialog.set_default_response(RESPONSE_CANCEL)
+    dialog.set_close_response(RESPONSE_CANCEL)
+
+    def on_response(_dialog, response):
+        if response == RESPONSE_CONFIRM:
+            on_confirm()
+
+    dialog.connect("response", on_response)
+    root = widget.get_root()
+    if isinstance(root, (Adw.ApplicationWindow, Adw.Window)):
+        dialog.present(root)
+    return dialog
+
+
+def show_message(widget, heading, body, close_label="Close"):
+    """Show a plain-text ``Adw.AlertDialog`` with one Close answer.
+
+    For information only (the keyboard shortcut list). Shown over a
+    libadwaita window, like :func:`confirm`. Returns the dialog.
+    """
+    dialog = Adw.AlertDialog()
+    dialog.set_heading_use_markup(False)
+    dialog.set_body_use_markup(False)
+    dialog.set_heading(str(heading))
+    dialog.set_body(str(body))
+    dialog.add_response("close", str(close_label))
+    dialog.set_default_response("close")
+    dialog.set_close_response("close")
+    root = widget.get_root()
+    if isinstance(root, (Adw.ApplicationWindow, Adw.Window)):
+        dialog.present(root)
+    return dialog
+
+
+# --- progress wording ------------------------------------------------------
+
+
+class ProgressWording:
+    """One sentence for a batch: "N of M ‹things› ‹verb›" (issue #255).
+
+    The count is what finished successfully; failures are added as
+    ", N failed". The same sentence is used while running, when done
+    and when stopped (River, 2026-12-25). ``count_text`` and
+    ``one_text`` are the count's templates for several things and for
+    one (``"{done} of {total} files converted"``); ``running_item``
+    names what the honest stop waits for, which is not always one of
+    the things counted (the Queue counts files but stops between
+    conversions). Every sentence is a template here, so the manual can
+    quote it word for word.
+    """
+
+    #: While the batch runs.
+    RUNNING_TEXT = "{count}…"
+    #: When every item ran.
+    FINISHED_TEXT = "Done — {count}"
+    #: After an honest stop: the item already running finished first.
+    STOPPED_TEXT = "Stopped — {count}. The {item} already running finished first."
+    #: Added to the count, after a comma, when anything failed.
+    FAILED_TEXT = "{failed} failed"
+
+    def __init__(self, count_text, one_text, running_item):
+        self.count_text = count_text
+        self.one_text = one_text
+        self.running_item = running_item
+
+    def count(self, done, total, failed=0):
+        """``3 of 8 files converted`` (``, 1 failed`` when any failed)."""
+        template = self.one_text if total == 1 else self.count_text
+        text = template.format(done=done, total=total)
+        if failed:
+            text += ", " + self.FAILED_TEXT.format(failed=failed)
+        return text
+
+    def running(self, done, total, failed=0):
+        """While the batch runs: ``3 of 8 files converted…``."""
+        return self.RUNNING_TEXT.format(count=self.count(done, total, failed))
+
+    def finished(self, done, total, failed=0):
+        """When every item ran: ``Done — 8 of 8 files converted``."""
+        return self.FINISHED_TEXT.format(count=self.count(done, total, failed))
+
+    def stopped(self, done, total, failed=0):
+        """After an honest stop: ``Stopped — 3 of 8 files converted. The
+        file already running finished first.``"""
+        return self.STOPPED_TEXT.format(
+            count=self.count(done, total, failed), item=self.running_item
+        )
+
+
+#: Convert pane: each selected converter on the scan.
+CONVERTERS_FINISHED = ProgressWording(
+    "{done} of {total} converters finished",
+    "{done} of {total} converter finished",
+    running_item="converter",
+)
+#: Convert pane, Convert Selected Frames: every frame × converter.
+CONVERSIONS_FINISHED = ProgressWording(
+    "{done} of {total} conversions finished",
+    "{done} of {total} conversion finished",
+    running_item="conversion",
+)
+#: Queue pane, Convert mode: a file counts once all its converters ran
+#: and one passed; the stop lands between conversions.
+FILES_CONVERTED = ProgressWording(
+    "{done} of {total} files converted",
+    "{done} of {total} file converted",
+    running_item="conversion",
+)
+#: Queue pane, Apply Preset mode: the stop lands between files.
+FILES_SAVED = ProgressWording(
+    "{done} of {total} files saved",
+    "{done} of {total} file saved",
+    running_item="file",
+)
+#: Queue pane, Scan Jobs mode: the stop lands between exposures.
+EXPOSURES_SCANNED = ProgressWording(
+    "{done} of {total} exposures scanned",
+    "{done} of {total} exposure scanned",
+    running_item="exposure",
+)
+
+
+# --- status light -----------------------------------------------------------
+
+#: Status light states and the style class each one colours the light with.
+LIGHT_OK = "ok"
+LIGHT_WARNING = "warning"
+LIGHT_ERROR = "error"
+LIGHT_IDLE = "idle"
+_LIGHT_CLASSES = {
+    LIGHT_OK: "success",
+    LIGHT_WARNING: "warning",
+    LIGHT_ERROR: "error",
+    LIGHT_IDLE: "dim-label",
+}
+#: The light itself: a filled circle from the icon theme.
+LIGHT_ICON = "media-record-symbolic"
+
+
+class StatusLightRow(Adw.ActionRow):
+    """A row with a coloured status light and its words (issue #255).
+
+    The light is the row's prefix and its words are the row's title:
+    :meth:`set_status` sets both at once, so the light is never shown
+    without words. The light's accessible name is ``"<subject>:
+    <words>"``, so its state is in its name and never only in its
+    colour. Title and subtitle are plain text.
+    """
+
+    def __init__(self, subject, state=LIGHT_IDLE, title="", subtitle=""):
+        super().__init__()
+        self.set_use_markup(False)
+        self._subject = str(subject)
+        self._state = None
+        self._light = Gtk.Image.new_from_icon_name(LIGHT_ICON)
+        self._light.set_valign(Gtk.Align.CENTER)
+        self.add_prefix(self._light)
+        self.set_status(state, title or "…", subtitle)
+
+    def set_status(self, state, title, subtitle=""):
+        """Show ``state`` with ``title`` as its words (both required)."""
+        if state not in _LIGHT_CLASSES:
+            raise ValueError(f"unknown status light state: {state!r}")
+        title = str(title or "").strip()
+        if not title:
+            raise ValueError("a status light always has words beside it")
+        for css_class in _LIGHT_CLASSES.values():
+            self._light.remove_css_class(css_class)
+        self._light.add_css_class(_LIGHT_CLASSES[state])
+        self._state = state
+        self.set_title(title)
+        self.set_subtitle(str(subtitle or ""))
+        set_accessible_label(self._light, f"{self._subject}: {title}")
+
+    def get_state(self):
+        """The light's state: one of the ``LIGHT_*`` constants."""
+        return self._state
+
+
+# --- numeric readout --------------------------------------------------------
+
+
+class NumericReadout(Gtk.Box):
+    """A number with tabular figures, named with its value (issue #255).
+
+    ``set_value(12.5, "mm", digits=1)`` shows ``12.5 mm``; the accessible
+    name is ``"<name>: 12.5 mm"``, so a screen reader hears the value.
+    """
+
+    def __init__(self, name, value=None, unit="", digits=0):
+        super().__init__()
+        self._name = str(name)
+        self._label = Gtk.Label()
+        self._label.set_use_markup(False)
+        self._label.add_css_class("numeric")
+        self.append(self._label)
+        self.set_value(value, unit, digits)
+
+    def set_value(self, value, unit="", digits=0):
+        """Show ``value`` (None shows a dash) with ``digits`` decimals."""
+        if value is None:
+            text = "—"
+        else:
+            text = f"{float(value):.{int(digits)}f}"
+            if unit:
+                text += f" {unit}"
+        self._label.set_text(text)
+        set_accessible_label(self, f"{self._name}: {text}")
+
+    def get_text(self):
+        """The readout as shown."""
+        return self._label.get_text()
+
+
+# --- scaffolding (adopted pane by pane in the layout work, #251) ------------
+
+
+class ScrollingSection(Gtk.ScrolledWindow):
+    """A pane body that scrolls vertically, with the panes' margins.
+
+    ``append`` adds a child to the inner vertical box.
+    """
+
+    def __init__(self, spacing=16, margin=24):
+        super().__init__()
+        self.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.set_vexpand(True)
+        self._box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(self._box, f"set_margin_{side}")(margin)
+        self.set_child(self._box)
+
+    def append(self, widget):
+        """Add ``widget`` at the end of the section."""
+        self._box.append(widget)
+
+    def get_body(self):
+        """The inner vertical box."""
+        return self._box
+
+
+class ActionBar(Gtk.Box):
+    """A centred row of actions; the primary one is a large pill button."""
+
+    def __init__(self, spacing=12):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=spacing)
+        self.set_halign(Gtk.Align.CENTER)
+        self.set_margin_top(8)
+
+    def add_primary(self, button):
+        """Add ``button`` styled as the pane's main action."""
+        button.add_css_class("suggested-action")
+        button.add_css_class("pill")
+        button.set_size_request(200, 48)
+        self.append(button)
+        return button
+
+    def add(self, button):
+        """Add a secondary action."""
+        self.append(button)
+        return button
+
+
+# --- file dialogs -----------------------------------------------------------
+
+#: What a file dialog picks.
+OPEN = "open"
+OPEN_MULTIPLE = "open_multiple"
+SAVE = "save"
+SELECT_FOLDER = "select_folder"
+_DIALOG_CALLS = {
+    OPEN: ("open", "open_finish"),
+    OPEN_MULTIPLE: ("open_multiple", "open_multiple_finish"),
+    SAVE: ("save", "save_finish"),
+    SELECT_FOLDER: ("select_folder", "select_folder_finish"),
+}
+#: Toast when the file dialog itself could not open (rare: the desktop's
+#: file chooser failed). Cancelling a dialog is not a failure.
+CHOOSER_FAILED_TEXT = "The file chooser could not open: {message}"
+
+
+def file_filter(name, *patterns):
+    """A ``Gtk.FileFilter`` called ``name`` matching ``patterns``."""
+    entry = Gtk.FileFilter()
+    entry.set_name(name)
+    for pattern in patterns:
+        entry.add_pattern(pattern)
+    return entry
+
+
+def _was_dismissed(error):
+    """True for the errors a closed or cancelled dialog finishes with."""
+    return any(
+        error.matches(Gtk.DialogError.quark(), int(code))
+        for code in (Gtk.DialogError.DISMISSED, Gtk.DialogError.CANCELLED)
+    )
+
+
+def _chosen_files(answer):
+    """The ``Gio.File`` objects a finished dialog returned."""
+    if answer is None:
+        return []
+    if isinstance(answer, Gio.File):
+        return [answer]
+    files = []
+    for index in range(answer.get_n_items()):
+        item = answer.get_item(index)
+        if item is not None:
+            files.append(item)
+    return files
+
+
+def choose_files(
+    widget, mode, title, on_chosen, filters=(), folder=None, name=None
+):
+    """Ask for files with ``Gtk.FileDialog``; call ``on_chosen(files)``.
+
+    ``mode`` is :data:`OPEN`, :data:`OPEN_MULTIPLE`, :data:`SAVE` or
+    :data:`SELECT_FOLDER`. ``on_chosen`` gets a list of ``Gio.File``
+    (one for every mode but OPEN_MULTIPLE); a file may be non-local, so
+    its ``get_path()`` can be None. A cancelled dialog calls nothing. A
+    dialog that could not open raises a toast. ``filters`` are
+    ``Gtk.FileFilter`` objects (the first is the default); ``folder`` is
+    a local folder to start in, used only when it exists; ``name`` is
+    the suggested file name for SAVE. Returns the dialog.
+    """
+    begin, finish = _DIALOG_CALLS[mode]
+    dialog = Gtk.FileDialog()
+    dialog.set_title(str(title))
+    dialog.set_modal(True)
+    filters = list(filters)
+    if filters:
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        for entry in filters:
+            store.append(entry)
+        dialog.set_filters(store)
+        dialog.set_default_filter(filters[0])
+    if folder and GLib.file_test(str(folder), GLib.FileTest.IS_DIR):
+        dialog.set_initial_folder(Gio.File.new_for_path(str(folder)))
+    if name:
+        dialog.set_initial_name(str(name))
+
+    def on_finished(source, result):
+        try:
+            answer = getattr(source, finish)(result)
+        except GLib.Error as error:
+            if not _was_dismissed(error):
+                show_toast(widget, CHOOSER_FAILED_TEXT.format(message=error.message))
+            return
+        files = _chosen_files(answer)
+        if files:
+            on_chosen(files)
+
+    root = widget.get_root()
+    parent = root if isinstance(root, Gtk.Window) else None
+    getattr(dialog, begin)(parent, None, on_finished)
+    return dialog

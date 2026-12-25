@@ -185,6 +185,35 @@ for several). This routing is unchanged by the Edit pane: to edit the
 file instead, click `Open in Edit` on the Convert pane's input row
 (see [Editing existing files (the Edit pane)](#editing-existing-files-the-edit-pane)).
 
+### How the app reports progress, problems and questions
+
+Every pane tells you things the same way:
+
+- **Progress** is one sentence that counts what has finished, the same
+  sentence while the work runs (ending in "…"), when it is done and
+  when you stopped it: for example `3 of 8 files converted` while the
+  Queue runs, `Done — 8 of 8 files converted` at the end, `1 failed`
+  added after a comma when something failed, and
+  `Stopped — 3 of 8 files converted. The conversion already running finished first.`
+  after a stop. The Convert pane counts converters, the Queue counts
+  files, and Scan Jobs counts exposures.
+- **When something finishes**, a short notification (a toast) appears
+  at the bottom of the window for a few seconds.
+- **When something goes wrong**, a banner appears across the top of
+  the pane, under its title. It says what went wrong and what to do
+  next, and it stays until you click its `Close` button or start that
+  action again.
+- **Before something that cannot be undone** — deleting a saved layout
+  in the preview window, and `Clear Queue` on the Queue pane — the app
+  asks first. `Cancel` is the default answer and changes nothing.
+- **File choosers** are the desktop's own file dialog. Closing it
+  without choosing changes nothing; in the rare case the dialog itself
+  cannot open, a notification says
+  `The file chooser could not open: <message>`.
+
+Names are shown exactly as written everywhere, including names with
+"&" or "<" in them.
+
 ## Scanning workflow
 
 *Screenshot: Scan pane with a ready scanner — TODO (to be captured on a desktop session)*
@@ -193,7 +222,11 @@ file instead, click `Open in Edit` on the Convert pane's input row
 
 "Scanner Status" reads `Checking…` while the app looks for the
 scanner (at startup, and after `Refresh`), then shows one of three
-states:
+states. A coloured light beside the words shows the same state — green
+when ready, amber when not ready, red when no scanner is found or the
+check failed, grey while checking — and is never shown without its
+words; a screen reader reads the light as `Scanner status` followed by
+those words.
 
 1. **`Epson Perfection V550 — Ready`** (device name beneath) —
    `Start Scan` is enabled.
@@ -214,6 +247,10 @@ in Scan Jobs), `Refresh` leaves the scanner alone and shows
 `The scanner is busy — click Refresh when the scan has finished`.
 
 ### Scan settings
+
+The group's description reads `Capture is always 8-bit, the most this
+scanner can deliver; the output bit depth is upconverted after the
+scan.`
 
 - **`Resolution`**: 400, 800, 1600, or 3200 dpi; remembered between
   runs.
@@ -310,9 +347,18 @@ Click `Start Scan`. The button disables, the status reads `Scanning…`,
 and a progress bar pulses while the scan runs in the background (the
 window stays responsive; acquisition gives up after 600 seconds). On
 success: `Scan complete: <path> (<size> MiB in <seconds>s)`, and the
-scan is handed to Convert. On failure: `Scan failed:` plus the reason
-— follow it, power-cycle (solid green), `Refresh`, then retry. Only
-one app uses the scanner at a time; close `iscan` first.
+scan is handed to Convert. On failure, the banner at the top of the
+pane reads `Scan failed: <reason>` followed by the next step: `If the
+scanner stopped answering, power-cycle it, wait for a solid green
+light and click Refresh; otherwise check the Save to… folder and scan
+again.` A failed `Preview` reads `Preview scan failed: <reason>` with
+the same next step. If the scan worked but the conversion to a deeper
+`Output Bit Depth` failed, the status reads
+`Scan captured (8-bit) at <path>` and the banner reads
+`The depth conversion failed: <reason>` followed by `The 8-bit capture
+is untouched at <path>; use it, or choose another Output Bit Depth and
+scan again.` Only one app uses the scanner at a time; close `iscan`
+first.
 
 **A second scan never replaces the first.** Without a batch name, the
 first `Start Scan` after you choose a file under `Save to…` writes
@@ -457,8 +503,11 @@ replaces the current exposure boxes with the chosen layout and the
 status reads `Layout "NAME" loaded — N exposure boxes (per-exposure
 settings reset).` — boxes outside the scan area are clamped into it
 and the status notes `M boxes clamped to the scan area`. `Rename…`
-and `Delete` act on the chosen layout; delete asks nothing — it is
-only a box list — and the status confirms `Layout "NAME" deleted.`.
+and `Delete` act on the chosen layout. `Delete` asks first —
+`Delete layout "NAME"?` with `Its saved exposure boxes are deleted.
+Your scans are never touched.` — and only its `Delete` answer deletes;
+`Cancel` keeps the layout. The status then confirms
+`Layout "NAME" deleted.`.
 Layouts store GEOMETRY only: the boxes in millimetres plus the scan
 source they were saved under (and your optional notes); per-exposure
 settings — brightness, contrast, multi-pass, levels, film profile,
@@ -1784,6 +1833,11 @@ receive the untouched file. The row behaves the same whether the file
 was chosen here, handed over by "Open With", or double-clicked in the
 Library (whose status line summarises the saved settings too).
 
+For a strip with several photos, the `Detect frames` row (subtitle
+`Split a multi-frame strip scan into individual frames`) finds the
+frames, and `Convert Selected Frames` converts the ticked ones, each
+into its own folder.
+
 | Adapter | Tool | Speed | Default output | Strengths | Caveats |
 |---|---|---|---|---|---|
 | `negpy` | NegPy 0.71.1 (AppImage) | ~3 s | Full-frame 16-bit sRGB TIFF | Best-preserved full frame; 16-bit depth | AppImage extracted on first use (one-time delay) |
@@ -1813,21 +1867,37 @@ same). Each adapter folder also contains `<adapter>_manifest.json`
 recording the exact command, tool version, output hashes, stats and
 warnings of that one run — read it when something goes wrong.
 
-The checked adapters run **one after another**, in list order; the
-status line shows `Converting with <adapter> (<n>/<total>)…`. It says
-`Done — {passed}/{total} adapters succeeded` only once every adapter
-has finished, and Compare then receives every result. **Stop is
-honest:** `Escape` lands between adapters — the one already running
-finishes, the rest do not start, and the status reads
-`Stopped — {ran}/{total} adapters ran`; Compare receives the results
-of the adapters that ran. If the scan's folder can't be written (a
-read-only mount, another user's folder), nothing runs: the status
-reads `Conversion not started — can't create <folder>: <reason>`, a
-toast says the same, and `Convert` stays clickable.
+The checked adapters run **one after another**, in list order. While
+they run, the status line counts the converters that have finished,
+`2 of 5 converters finished` (with "…" until the end). It says
+`Done — 5 of 5 converters finished` only once every adapter has
+finished (with `1 failed` added after a comma when one failed), the
+same sentence appears as a notification, and Compare then receives
+every result. A converter that failed also raises a banner at the top
+of the pane — `darktable failed`, or the number and names of several —
+followed by `The Results list below says why and what to try; then
+convert again.` **Stop is honest:** `Escape` lands between adapters —
+the one already running finishes, the rest do not start, and the
+status reads
+`Stopped — 1 of 5 converters finished. The converter already running finished first.`;
+Compare receives the results of the adapters that ran. If the scan's
+folder can't be written (a read-only mount, another user's folder),
+nothing runs: the banner reads
+`Conversion not started — can't create <folder>: <reason>` followed by
+`Move the scan to a folder you can write to, or fix that folder's
+permissions, then try again.`, and `Convert` stays clickable.
 `Convert Selected Frames` reports the same problem as
-`Frames not converted — can't create <folder>: <reason>`. An adapter
-whose own folder can't be made gets an error row under "Results", and
-the others still run.
+`Frames not converted — can't create <folder>: <reason>`; while it
+runs it counts `1 of 2 frames extracted` and then
+`1 of 4 conversions finished`, and ends with
+`Done — 4 of 4 conversions finished`. If no frame can be cut out of
+the scan, the banner reads `No frame could be extracted from the scan`
+followed by `The rows under Results say why; check that the scan's
+folder can be written, then try again.` An adapter whose own folder
+can't be made gets an error row under "Results", and the others still
+run. Anything else that stops a run from starting reads
+`Conversion not started — <reason>` with `Try again; if it keeps
+failing, restart Densilume.`
 
 ### Recovery options
 
@@ -1852,16 +1922,29 @@ Click `Add Files…` to select multiple scans (`.tif`, `.tiff`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`), check the adapters (NegPy and darktable are
 pre-checked when available), then `Run Queue`. Files process
 sequentially, each into its own `<scanname>_converted/<adapter>/`
-folder, ending with `Queue complete: X/Y conversions succeeded` —
-counting that run only, never an earlier one. Each finished file shows
-a check; a file where no conversion succeeded (a converter failed, or
-its folder could not be written) shows an error icon instead, and the
-queue carries on with the next file. A file where only some
-conversions failed keeps its check, and its row names them after the
-path (`— failed: darktable`). If the queue itself breaks, the summary
-reads `Queue failed — …` with the error, and the files it did not
-reach go back to waiting. The same Recovery settings apply; `Clear
-Queue` empties the list.
+folder. The status line counts files: `1 of 3 files converted` while
+it runs (with "…"), ending with `Done — 3 of 3 files converted` —
+counting that run only, never an earlier one. A file counts as
+converted once all its converters ran and at least one succeeded; a
+file where none succeeded counts as failed (`1 failed`, after a
+comma). Each finished file shows a check; a file where no conversion
+succeeded (a converter failed, or its folder could not be written)
+shows an error icon instead, and the queue carries on with the next
+file. A file where only some conversions failed keeps its check, and
+its row names them after the path (`— failed: darktable`). When any
+conversion failed, a banner at the top of the pane gives the count
+(`3 conversions failed`) and `Each file's row names the converters
+that failed — check those converters, then run the queue again.`
+`Escape` stops the queue between conversions:
+`Stopped — 1 of 3 files converted. The conversion already running finished first.`
+If the queue itself breaks, the banner reads
+`The queue failed: <error>` with `Run the queue again; files that
+finished keep their results.`, and the files it did not reach go back
+to waiting. The same Recovery settings apply. `Clear Queue` empties
+the list after asking — `Clear the queue?` with
+`3 files leave the list. The files themselves are not touched.` — and
+only its `Clear Queue` answer clears; `Cancel` keeps the list. An
+empty list has nothing to clear, so nothing is asked.
 
 ### The Queue pane's three modes
 
@@ -1909,9 +1992,11 @@ different things:
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
   carry. If the file was saved by a newer version of Densilume, the
-  status line says `{file} was saved by a newer version of Densilume —
-  nothing was applied` (GitHub #304); a file that is really broken
-  still shows the reason it could not be read.
+  banner at the top of the pane says `{file} was saved by a newer
+  version of Densilume — nothing was applied` (GitHub #304); a file
+  that is really broken still shows the reason it could not be read.
+  Either way the banner adds `Choose another preset or settings
+  file.`, as it does for a preset that cannot be read.
 
 Retouch strokes are the one exception to both: they belong to the
 file they were painted on. Each file keeps its own strokes, and the
@@ -1924,18 +2009,26 @@ file's own, the file's own markers go with it.
 Either way every TIFF is saved as a new edited copy beside the
 original — never over it — with its settings sidecar, and one file's
 failure is recorded while the rest continue. The status line counts
-the work as `Preset "{name}": {ok} of {total} files saved`. `Stop`
+the work as `2 of 3 files saved` while it runs (with "…"). `Stop`
 (tooltip `Stop after the file in progress (it finishes honestly)`;
 screen-reader label `Stop applying`) is honest: the file already
 running finishes, and the summary wording is pinned — every finished
-run reports `Preset "{name}": {ok} of {total} files saved`, while a
-run that stops early reports `Stopped — {ok} of {total} files saved;
-the file already running finished` instead. A stop must say it
-stopped. Either summary ends with `; {kept} settings file(s) this version
-could not read kept` when some files had settings this version could
-not read, and with `; {kept} settings file(s) saved by a newer version
-kept` when some had settings saved by a newer version (see
-[Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+run reports `Done — 3 of 3 files saved` (with `1 failed` added after
+a comma when a file could not be saved), while a run that stops early
+reports
+`Stopped — 1 of 3 files saved. The file already running finished first.`
+instead. A stop must say it stopped. The finished summary ends with
+`; {kept} settings file(s) this version could not read kept` when some
+files had settings this version could not read, and with
+`; {kept} settings file(s) saved by a newer version kept` when some
+had settings saved by a newer version (see
+[Settings files this version cannot read](#settings-files-this-version-cannot-read));
+after a stop the same part follows as its own sentence. A file that
+could not be saved raises a banner,
+`Preset "<name>" could not be saved to <file>: <reason>`, with
+`Check that the files and their folder can be written, then apply the
+preset again.` The `Clear Queue` button here asks first, as in
+`Convert` mode.
 
 ### Queued scan jobs (the job manager)
 
@@ -1969,14 +2062,20 @@ progress (it finishes honestly)`; screen-reader label `Stop scan
 jobs`) — like `Escape` — lands between exposures: the exposure in
 progress finishes and its files are written. A multi-pass or
 noise-reduction exposure finishes all its passes and is merged before
-the run stops. The progress line counts `{done} of {total}
-exposures processed` (failed ones included), and the summary reports
-what happened: `Scan jobs finished — {ok} of {total} exposures
-scanned`, `Scan jobs stopped — {ok} of {total} exposures scanned`
-when your Stop left exposures unscanned, or `Scan jobs failed —
-{error}`. A Stop pressed during the last exposure lets the run finish,
-so it says `finished`. Either summary adds `, {failed} failed —
-{job}, exposure {n}: {error}` when some failed, naming the first failure. One exposure's
+the run stops. The progress line counts the exposures scanned,
+`2 of 6 exposures scanned` (with "…"; a failed exposure is counted
+apart, as `1 failed` after a comma, never as scanned), and the summary
+reports what happened: `Done — 6 of 6 exposures scanned`, or
+`Stopped — 2 of 6 exposures scanned. The exposure already running finished first.`
+when your Stop left exposures unscanned. A Stop pressed during the
+last exposure lets the run finish, so it says `Done`. When some
+exposures failed, a banner names the first one —
+`roll, exposure 2 failed: <error>` — followed by `If the scanner
+stopped answering, power-cycle it and wait for a solid green light;
+then run the scan jobs again.` If the run itself breaks, the banner
+reads `Scan jobs failed: <error>` with the same next step; if another
+scan holds the scanner, it gives that reason with `Wait for the other
+scan to finish, then click Run Scan Jobs again.` One exposure's
 failure is recorded and the rest continue. A job whose output folder
 cannot be created, read or written (its drive was unplugged, or the
 folder or its parent is read-only) counts each of its exposures as
@@ -2043,7 +2142,10 @@ Four routes lead in:
 
 "Open With" from the file manager still opens one TIFF in Convert —
 that routing is unchanged — and `Open in Edit` there moves it to
-Edit. When a file's saved settings exist but cannot be read, the pane
+Edit. A file that cannot be opened at all raises a banner at the top
+of the pane, `Could not open {file}: {message}`, followed by `Check
+that the file is a readable TIFF scan, then open it again.` When a
+file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings. When they were saved
 by a newer version of Densilume, it toasts `Saved settings for {file}
@@ -2122,7 +2224,10 @@ byte-for-byte untouched:
   [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
 
 A clean save toasts `Saved {render_name} and its settings`; anything
-that goes wrong is reported as `Could not save: {message}`. A save
+that goes wrong is reported in a banner at the top of the pane as
+`Could not save: {message}`, followed by `Check that the file's folder
+can be written and has free space, then click Save Edited Copy
+again.` A save
 that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
@@ -2453,7 +2558,10 @@ The "Ready for Export" row confirms it: `Selected: <file>
    first row, `Raw archive`, changes what the archive holds — see
    [Raw archive mode](#raw-archive-mode).
 4. **`Export Archive`** — enabled once a positive is selected, the
-   original is known, and a destination is chosen.
+   original is known, and a destination is chosen. If the export
+   fails, a banner at the top of the pane reads `Export failed: <reason>`
+   followed by `Check that the destination folder exists, can be
+   written and has free space, then click Export Archive again.`
 
 ### What the archive contains
 
@@ -2614,15 +2722,17 @@ the manifest's `checksums` is re-hashed: every archived file must
 exist and match its recorded SHA-256, the manifest must name the
 archived capture, and the archived settings (when present) must still
 load. (Settings saved by a newer version of Densilume are not a
-failure; see above.) An archive that fails any of this does not open; the pane says
-what is wrong with:
+failure; see above.) An archive that fails any of this does not open; the banner
+at the top of the pane says what is wrong with:
 
 ```
 Archive {folder} failed its checksum check: {details}
 ```
 
 `{folder}` is the archive folder's name and `{details}` lists each
-problem — a missing file, a checksum mismatch, and so on. The same
+problem — a missing file, a checksum mismatch, and so on. The banner
+adds the next step: `A file in the archive changed after it was
+written; open a backup copy of the archive instead.` The same
 SHA-256 values let you verify an archive by hand years from now, as
 with any other export.
 
@@ -2691,11 +2801,11 @@ leader or the gap between frames.
    has no usable negadoctor entry, the pane shows `Save failed: ...`
    and nothing is written.
 
-**Using the preset:** the saved-preset label shows how the darktable
-adapter accepts a custom XMP via its `xmp_path` option — used when
-driving adapters from code or scripts, since the Convert pane runs
-adapters with default options (darktable's default is its colour
-preset).
+**Using the preset:** the saved-preset label ends with `The Convert
+pane still converts with darktable's standard colour preset, not this
+one.` The Convert pane runs adapters with default options; the
+darktable adapter accepts a custom XMP only through its `xmp_path`
+option, when driving adapters from code or scripts.
 
 ## Troubleshooting common issues
 

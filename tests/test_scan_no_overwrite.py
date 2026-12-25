@@ -39,6 +39,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from studio import jobs  # noqa: E402
+from tests import file_dialog_support  # noqa: E402
+from tests import gui_harness as harness  # noqa: E402
 from tests.test_scan_page_depth import (  # noqa: E402
     GTK_AVAILABLE,
     HEALTHY_SCANNER,
@@ -194,9 +196,11 @@ class StartScanTests(unittest.TestCase):
         return self.page._status_label.get_text()
 
     def choose_in_dialog(self, path):
-        dialog = mock.Mock()
-        dialog.get_file.return_value = self.Gio.File.new_for_path(str(path))
-        self.page._on_output_chosen(dialog, self.Gtk.ResponseType.ACCEPT)
+        """Click "Save to…" and pick ``path`` in its save dialog (a stand-in)."""
+        with file_dialog_support.fake_file_dialogs() as dialogs:
+            harness.click(harness.find(self.page, "list-item", "Save to…"))
+        self.assertEqual(dialogs.last.method, "save")
+        dialogs.last.choose(path)
 
     def test_two_scans_to_the_same_file_keep_both(self):
         chosen = self.tmp / "roll.tiff"

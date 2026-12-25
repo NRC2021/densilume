@@ -16,8 +16,16 @@ from gi.repository import Adw, Gtk, GdkPixbuf
 from pathlib import Path
 from datetime import datetime
 
-from .plain_text import plain_row
+from . import kit
 from ..negadoctor_xmp import save_measured_preset
+
+
+#: The last line after a preset is saved: what the file is for, in words
+#: for a photographer (issue #255; it replaced a line of adapter code).
+PRESET_SAVED_NOTE = (
+    "The Convert pane still converts with darktable's standard colour "
+    "preset, not this one."
+)
 
 
 def srgb_to_linear(value: float) -> float:
@@ -28,16 +36,6 @@ def srgb_to_linear(value: float) -> float:
     return ((v + 0.055) / 1.055) ** 2.4
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
-
-    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
-    through their toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
 
 
 class CalibrationPage(Gtk.Box):
@@ -86,7 +84,7 @@ class CalibrationPage(Gtk.Box):
         )
         self.append(input_frame)
 
-        self._input_row = plain_row(
+        self._input_row = kit.plain_row(
             title="No file selected",
             subtitle="Click to choose a TIFF scan with visible film base",
         )
@@ -164,7 +162,7 @@ class CalibrationPage(Gtk.Box):
         self.append(results_frame)
         self._results_frame = results_frame
 
-        self._result_row = plain_row(
+        self._result_row = kit.plain_row(
             title="Not measured yet",
             subtitle="Measure a region to see the film base density",
         )
@@ -234,26 +232,18 @@ class CalibrationPage(Gtk.Box):
             self._input_row.set_subtitle(f"Error loading preview: {e}")
 
     def _on_choose_input(self, row):
-        """Open a file chooser for the calibration scan."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose a scan TIFF",
-            action=Gtk.FileChooserAction.OPEN,
+        """Ask for the calibration scan (issue #255)."""
+        kit.choose_files(
+            self,
+            kit.OPEN,
+            "Choose a scan TIFF",
+            self._on_input_chosen,
+            filters=[kit.file_filter("Image files", "*.tiff", "*.tif")],
         )
-        filter_img = Gtk.FileFilter()
-        filter_img.set_name("Image files")
-        filter_img.add_pattern("*.tiff")
-        filter_img.add_pattern("*.tif")
-        dialog.add_filter(filter_img)
-        dialog.connect("response", self._on_input_chosen)
-        dialog.show()
 
-    def _on_input_chosen(self, dialog, response):
-        """Handle input file selection."""
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file:
-                self.set_input_path(file.get_path())
-        dialog.destroy()
+    def _on_input_chosen(self, files):
+        """The file dialog's answer: the calibration scan."""
+        self.set_input_path(files[0].get_path())
 
     def _on_measure(self, button):
         """Measure the film base density in the selected region."""
@@ -333,11 +323,9 @@ class CalibrationPage(Gtk.Box):
 
         self._preset_label.set_text(
             f"Saved: {output_path}\n"
-            f"Dmin: ({r:.6f}, {g:.6f}, {b:.6f})\n"
-            f"Use this preset with the darktable adapter via: "
-            f'options={{"xmp_path": "{output_path}"}}'
+            f"Dmin: ({r:.6f}, {g:.6f}, {b:.6f})\n" + PRESET_SAVED_NOTE
         )
-        _notify(self, "Preset saved")
+        kit.show_toast(self, "Preset saved")
 
 
 def _wrap_in_row(widget: Gtk.Widget, title: str) -> Adw.ActionRow:

@@ -36,8 +36,21 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib
 
 from .. import jobs
+from . import kit
 from .a11y import set_accessible_label
-from .plain_text import plain_row
+
+#: The one sentence of a Scan Jobs run (issue #255): it counts exposures
+#: scanned; the stop lands between exposures.
+EXPOSURES_SCANNED = kit.EXPOSURES_SCANNED
+
+#: The next step each error banner gives (issue #255).
+SCAN_JOBS_FAILED_NEXT_STEP = (
+    "If the scanner stopped answering, power-cycle it and wait for a solid "
+    "green light; then run the scan jobs again."
+)
+SCANNER_BUSY_NEXT_STEP = (
+    "Wait for the other scan to finish, then click Run Scan Jobs again."
+)
 
 
 class ScanJobsView(Gtk.Box):
@@ -59,7 +72,7 @@ class ScanJobsView(Gtk.Box):
     / stopped between exposures / the scanner-busy sentence).
     """
 
-    def __init__(self, settings=None, job_queue=None, **kwargs):
+    def __init__(self, settings=None, job_queue=None, banner=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12, **kwargs)
         self.set_margin_top(12)
         self.set_margin_bottom(12)
@@ -71,6 +84,13 @@ class ScanJobsView(Gtk.Box):
         self._jobs_by_row = {}
         self._running = False
         self._stop_requested = False
+        self._landed = {"ok": 0, "failed": 0}
+        #: Errors go to the host pane's banner (the Queue pane passes its
+        #: own, issue #255); a view built on its own shows its own.
+        self._banner = banner
+        if self._banner is None:
+            self._banner = kit.ErrorBanner()
+            self.append(self._banner)
 
         self._build_ui()
         self.refresh()
@@ -140,10 +160,7 @@ class ScanJobsView(Gtk.Box):
         self._progress_bar.set_visible(False)
         self.append(self._progress_bar)
 
-        self._summary_label = Gtk.Label(label="")
-        self._summary_label.set_halign(Gtk.Align.START)
-        self._summary_label.set_wrap(True)
-        self._summary_label.set_xalign(0.0)
+        self._summary_label = kit.status_line()
         self.append(self._summary_label)
 
         self._update_controls()
@@ -161,7 +178,7 @@ class ScanJobsView(Gtk.Box):
         queued = self._job_queue.list()
         for job in queued:
             count = len(job.exposures)
-            row = plain_row(
+            row = kit.plain_row(
                 title=job.name,
                 subtitle=f"{count} exposure" + ("s" if count != 1 else ""),
             )
@@ -220,8 +237,11 @@ class ScanJobsView(Gtk.Box):
         self._running = True
         self._stop_requested = False
         total = sum(len(job.exposures) for job in queued)
+        self._landed = {"ok": 0, "failed": 0}
+        self._banner.clear()  # a new try: the last error no longer applies
         self._progress_bar.set_fraction(0.0)
         self._progress_bar.set_visible(True)
+        self._summary_label.set_text(EXPOSURES_SCANNED.running(0, total))
         self._update_controls()
         threading.Thread(
             target=self._run_worker, args=(queued, total), daemon=True
@@ -238,7 +258,7 @@ class ScanJobsView(Gtk.Box):
                 queued,
                 stop_check=lambda: self._stop_requested,
                 progress=lambda done, all_done, result: GLib.idle_add(
-                    self._set_progress, done, all_done
+                    self._set_progress, done, all_done, result
                 ),
             )
             run_error = None
@@ -247,13 +267,19 @@ class ScanJobsView(Gtk.Box):
             run_error = str(exc)
         GLib.idle_add(self._run_finished, results, total, run_error, queued)
 
-    def _set_progress(self, done, total):
-        """Idle callback: one exposure landed (scanned or failed)."""
+    def _set_progress(self, done, total, result=None):
+        """Idle callback: one exposure landed (scanned or failed).
+
+        The count is the exposures scanned; a failed one is counted
+        apart, as ", N failed" (issues #216, #255).
+        """
         self._progress_bar.set_fraction(done / total if total else 1.0)
-        # "processed", not "scanned": a failed exposure counts here
-        # too (issue #216).
+        ok = isinstance(result, dict) and bool(result.get("ok"))
+        self._landed["ok" if ok else "failed"] += 1
         self._summary_label.set_text(
-            f"{done} of {total} exposures processed"
+            EXPOSURES_SCANNED.running(
+                self._landed["ok"], total, self._landed["failed"]
+            )
         )
         return GLib.SOURCE_REMOVE
 
@@ -266,14 +292,18 @@ class ScanJobsView(Gtk.Box):
         self._running = False
         self._progress_bar.set_visible(False)
         if run_error is not None:
-            summary = f"Scan jobs failed — {run_error}"
+            self._summary_label.set_text("")
+            self._banner.show(
+                f"Scan jobs failed: {run_error}", SCAN_JOBS_FAILED_NEXT_STEP
+            )
         elif results and all(
             result.get("error") == jobs.SCANNER_BUSY_ERROR
             for result in results
         ):
             # The scanner belongs to another scan: nothing ran and the
             # honest sentence comes from studio.jobs, never restated.
-            summary = jobs.SCANNER_BUSY_ERROR
+            self._summary_label.set_text("")
+            self._banner.show(jobs.SCANNER_BUSY_ERROR, SCANNER_BUSY_NEXT_STEP)
         else:
             ok = sum(1 for result in results if result.get("ok"))
             failed = sum(1 for result in results if result.get("error"))
@@ -283,20 +313,25 @@ class ScanJobsView(Gtk.Box):
             skipped = len(results) < total or any(
                 result.get("stopped") for result in results
             )
-            verb = "stopped" if skipped else "finished"
-            summary = f"Scan jobs {verb} — {ok} of {total} exposures scanned"
+            if skipped:
+                summary = EXPOSURES_SCANNED.stopped(ok, total, failed)
+            else:
+                summary = EXPOSURES_SCANNED.finished(ok, total, failed)
+            self._summary_label.set_text(summary)
+            kit.show_toast(self, summary)
             if failed:
-                summary += f", {failed} failed"
+                # The first failure is named with its job and exposure
+                # number (issue #216).
                 first = _first_failure(results, queued)
-                if first is not None:
-                    summary += f" — {first}"
-        self._summary_label.set_text(summary)
+                self._banner.show(
+                    first or "An exposure failed", SCAN_JOBS_FAILED_NEXT_STEP
+                )
         self._update_controls()
         return GLib.SOURCE_REMOVE
 
 
 def _first_failure(results, queued):
-    """``"<job>, exposure <n>: <error>"`` for the first failure (#216).
+    """``"<job>, exposure <n> failed: <error>"`` for the first failure (#216).
 
     ``run_jobs`` returns one record per exposure, job by job and in
     order (a stop only cuts the tail), so the records line up with the
@@ -313,6 +348,6 @@ def _first_failure(results, queued):
             continue
         if index < len(places):
             name, nn = places[index]
-            return f"{name}, exposure {nn}: {error}"
+            return f"{name}, exposure {nn} failed: {error}"
         return error
     return None

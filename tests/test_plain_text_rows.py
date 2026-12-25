@@ -140,13 +140,9 @@ class NamesWithMarkupCharactersShowInFullTests(unittest.TestCase):
         import studio.ui.convert_page as convert_module
         from studio.settings import Settings
 
-        for name, value in (
-            ("get_all_adapters", lambda: []),
-            ("_notify", mock.Mock()),
-        ):
-            patcher = mock.patch.object(convert_module, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(convert_module, "get_all_adapters", lambda: [])
+        patcher.start()
+        self.addCleanup(patcher.stop)
         page = self.in_window(
             convert_module.ConvertPage(
                 settings=Settings(path=self.tmp / "settings.json")
@@ -177,7 +173,7 @@ class NamesWithMarkupCharactersShowInFullTests(unittest.TestCase):
         from studio.ui.window import StudioWindow
 
         fake = mock.Mock()
-        StudioWindow._show_toast(fake, f"Opened {FILE_NAME}")
+        StudioWindow.show_toast(fake, f"Opened {FILE_NAME}")  # issue #255
 
         toast = fake._toast_overlay.add_toast.call_args.args[0]
         self.assertEqual(toast.get_title(), f"Opened {FILE_NAME}")

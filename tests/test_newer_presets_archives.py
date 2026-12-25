@@ -50,6 +50,8 @@ from studio.raw_archive import (  # noqa: E402
     open_archive,
     verify_archive,
 )
+from tests import file_dialog_support  # noqa: E402
+from tests import gui_harness as harness  # noqa: E402
 from tests.test_raw_archive_ui import _GuiMixin, snapshot_tree  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
@@ -643,7 +645,8 @@ class QueueNewerTests(_GuiMixin, unittest.TestCase):
         self.assertEqual(self.src.read_bytes(), self.src_bytes)
 
     def _summary(self):
-        return self.page._preset_summary_label.get_text()
+        """What the pane says went wrong: its error banner (issue #255)."""
+        return " ".join(harness.banner_texts(self.page))
 
     def test_the_dropdown_lists_a_newer_preset_with_its_mark(self):
         presets.save_preset(self.preset_dir, "Warm", [LEVELS])
@@ -712,17 +715,13 @@ class QueueNewerTests(_GuiMixin, unittest.TestCase):
         self.assertTrue(self._summary())
 
     def _choose_settings_file(self, path):
-        """Answer the file chooser the way GTK does: its ``response`` handler."""
-        Gtk = self.Gtk
+        """Click ``Settings File…`` and pick ``path`` in its file dialog.
 
-        class Chooser:
-            def get_file(self_inner):
-                return mock.Mock(get_path=lambda: str(path))
-
-            def destroy(self_inner):
-                pass
-
-        self.page._on_settings_file_chosen(Chooser(), Gtk.ResponseType.ACCEPT)
+        The dialog is a stand-in ``Gtk.FileDialog`` (issue #255).
+        """
+        with file_dialog_support.fake_file_dialogs() as dialogs:
+            harness.click(harness.find(self.page, "button", "Apply a settings file"))
+        dialogs.last.choose(path)
 
 
 def make_newer_archive(tmp):
@@ -828,7 +827,7 @@ class NewerArchiveEditPaneTests(_GuiMixin, unittest.TestCase):
 
     def test_the_toast_says_newer_never_checksum(self):
         toasts = []
-        self.page._toast = lambda message: toasts.append(str(message))
+        self.page.show_toast = lambda message: toasts.append(str(message))
         self.assertEqual(self.page.open_files([str(self.archive)]), 1)
         self.assertEqual(len(toasts), 1, toasts)
         self.assertIn(NEWER_TEXT, toasts[0])

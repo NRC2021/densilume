@@ -46,14 +46,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("Gdk", "4.0")
 
-from gi.repository import Adw, Gtk, GLib, Gio
+from gi.repository import Adw, Gtk, GLib
 
 from .. import acquire, depth, jobs, startup
 from ..acquire import list_scanners, scan_8bit
 from ..export import batch_base_name, reserve_batch_index, sanitize_batch_name
+from . import kit
 from .a11y import set_accessible_label
 from .preview_canvas import PREVIEW_FILE
-from .plain_text import plain_row
 from .preview_window import PreviewWindow
 
 #: Preview-quality choice ids in ComboRow order (issues #46/#54/#55).
@@ -62,6 +62,28 @@ PREVIEW_QUALITY_IDS = ("detailed", "fast", "ultra")
 #: Toast when Refresh is clicked while something is scanning (issue #176).
 #: The user manual quotes it verbatim (Scanner status).
 REFRESH_BUSY_TEXT = "The scanner is busy — click Refresh when the scan has finished"
+
+#: The scanner status light's subject: its accessible name is
+#: "Scanner status: <the row's words>" (issue #255).
+SCANNER_STATUS_SUBJECT = "Scanner status"
+
+#: The Scan Settings group's description: why capture is 8-bit, in words
+#: for a photographer (issue #255; the verified limit is ADR-0006's).
+SCAN_SETTINGS_DESCRIPTION = (
+    "Capture is always 8-bit, the most this scanner can deliver; the "
+    "output bit depth is upconverted after the scan."
+)
+
+#: The next step each error banner gives (issue #255).
+SCAN_FAILED_NEXT_STEP = (
+    "If the scanner stopped answering, power-cycle it, wait for a solid "
+    "green light and click Refresh; otherwise check the Save to… folder "
+    "and scan again."
+)
+DEPTH_FAILED_NEXT_STEP = (
+    "The 8-bit capture is untouched at {capture}; use it, or choose another "
+    "Output Bit Depth and scan again."
+)
 
 
 def create_scanner_probe():
@@ -96,16 +118,6 @@ def create_output_depth_probe():
     return probe_output_depths
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
-
-    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
-    through their toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
 
 
 class ScanPage(Gtk.Box):
@@ -152,12 +164,18 @@ class ScanPage(Gtk.Box):
         header.append(title)
         self.append(header)
 
-        # --- Scanner status ---
+        # --- Errors (issue #255): top of the pane, under the header ---
+        self._banner = kit.ErrorBanner()
+        self.append(self._banner)
+
+        # --- Scanner status: a light with its words (issue #255) ---
         status_frame = Adw.PreferencesGroup(
             title="Scanner Status",
             description="The Epson V550 must be powered on and ready to scan.",
         )
-        self._status_row = plain_row(title="Checking…")
+        self._status_row = kit.StatusLightRow(
+            SCANNER_STATUS_SUBJECT, kit.LIGHT_IDLE, "Checking…"
+        )
         status_frame.add(self._status_row)
         self._refresh_button = Gtk.Button(label="Refresh")
         self._refresh_button.connect("clicked", self._on_refresh)
@@ -168,10 +186,7 @@ class ScanPage(Gtk.Box):
         # --- Scan settings ---
         settings_frame = Adw.PreferencesGroup(
             title="Scan Settings",
-            description=(
-                "Capture is always 8-bit (ADR-0006); the output bit "
-                "depth is upconverted after the scan."
-            ),
+            description=SCAN_SETTINGS_DESCRIPTION,
         )
         self.append(settings_frame)
 
@@ -344,23 +359,28 @@ class ScanPage(Gtk.Box):
         self._scanner_ready = state == startup.SCANNER_READY
 
         if state == startup.SCANNER_READY:
-            self._status_row.set_title("Epson Perfection V550 — Ready")
-            self._status_row.set_subtitle(f"Device: {result.ready_scanner.device_name}")
+            self._status_row.set_status(
+                kit.LIGHT_OK,
+                "Epson Perfection V550 — Ready",
+                f"Device: {result.ready_scanner.device_name}",
+            )
             self._scan_button.set_sensitive(not self.is_busy())
             self._preview_button.set_sensitive(not self.is_busy())
             self._status_label.set_text("")
         elif state == startup.SCANNER_NOT_READY:
-            self._status_row.set_title("Scanner detected but not ready")
-            self._status_row.set_subtitle(
+            self._status_row.set_status(
+                kit.LIGHT_WARNING,
+                "Scanner detected but not ready",
                 "Power-cycle the scanner and wait for a solid green light, "
-                "then click Refresh."
+                "then click Refresh.",
             )
             self._scan_button.set_sensitive(False)
             self._preview_button.set_sensitive(False)
         else:
-            self._status_row.set_title("No scanner detected")
-            self._status_row.set_subtitle(
-                "Connect the V550, power it on, and click Refresh."
+            self._status_row.set_status(
+                kit.LIGHT_ERROR,
+                "No scanner detected",
+                "Connect the V550, power it on, and click Refresh.",
             )
             self._scan_button.set_sensitive(False)
             self._preview_button.set_sensitive(False)
@@ -368,8 +388,11 @@ class ScanPage(Gtk.Box):
     def apply_scanner_check_failure(self, message):
         """Show that the scanner probe raised or timed out. UI thread only."""
         self._scanner_ready = False
-        self._status_row.set_title("Scanner check failed")
-        self._status_row.set_subtitle(f"{message}. Click Refresh to try again.")
+        self._status_row.set_status(
+            kit.LIGHT_ERROR,
+            "Scanner check failed",
+            f"{message}. Click Refresh to try again.",
+        )
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
 
@@ -397,14 +420,13 @@ class ScanPage(Gtk.Box):
             or preview_busy
             or not jobs.SCANNER_LOCK.acquire(blocking=False)
         ):
-            _notify(self, REFRESH_BUSY_TEXT)
+            kit.show_toast(self, REFRESH_BUSY_TEXT)
             return
         self._scanner_check_running = True
         self._refresh_button.set_sensitive(False)
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
-        self._status_row.set_title("Checking…")
-        self._status_row.set_subtitle("")
+        self._status_row.set_status(kit.LIGHT_IDLE, "Checking…")
         probe = create_scanner_probe()
 
         def run_probe():
@@ -548,39 +570,31 @@ class ScanPage(Gtk.Box):
         return folder if folder and os.path.isdir(str(folder)) else None
 
     def _on_choose_output(self, row):
-        """Open a file chooser for the output path."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose scan output location",
-            action=Gtk.FileChooserAction.SAVE,
+        """Ask where the scan file is saved (a save dialog, issue #255)."""
+        kit.choose_files(
+            self,
+            kit.SAVE,
+            "Choose scan output location",
+            self._on_output_chosen,
+            filters=[kit.file_filter("TIFF files", "*.tiff", "*.tif")],
+            folder=self._remembered_folder("last_output_dir"),
+            name="densilume_scan.tiff",
         )
-        dialog.set_current_name("densilume_scan.tiff")
-        folder = self._remembered_folder("last_output_dir")
-        if folder:
-            dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
 
-        filter_tiff = Gtk.FileFilter()
-        filter_tiff.set_name("TIFF files")
-        filter_tiff.add_pattern("*.tiff")
-        filter_tiff.add_pattern("*.tif")
-        dialog.add_filter(filter_tiff)
+    def _on_output_chosen(self, files):
+        """The save dialog's answer: the scan output path.
 
-        dialog.connect("response", self._on_output_chosen)
-        dialog.show()
-
-    def _on_output_chosen(self, dialog, response):
-        """Handle the output file chooser response."""
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file:
-                path = file.get_path()
-                if path:
-                    self._output_path_label.set_text(path)
-                    self._output_path = path
-                    self._output_confirmed = True
-                    if self._settings is not None:
-                        self._settings.set("last_output_dir", str(Path(path).parent))
-                    _notify(self, f"Scans will be saved as {Path(path).name}")
-        dialog.destroy()
+        The dialog already asked before replacing an existing file, so
+        the next scan may write it (issue #286).
+        """
+        path = files[0].get_path()
+        if path:
+            self._output_path_label.set_text(path)
+            self._output_path = path
+            self._output_confirmed = True
+            if self._settings is not None:
+                self._settings.set("last_output_dir", str(Path(path).parent))
+            kit.show_toast(self, f"Scans will be saved as {Path(path).name}")
 
     def _on_batch_changed(self, row):
         """Persist the batch-name field (issue #105)."""
@@ -624,11 +638,12 @@ class ScanPage(Gtk.Box):
         started and the caller releases the lock (issue #183).
         """
         self._scan_running = True
+        self._banner.clear()  # a new try: the last error no longer applies
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
         self._status_label.set_text("Scanning…")
         self._start_progress()
-        _notify(self, "Scan started — follow the progress below")
+        kit.show_toast(self, "Scan started — follow the progress below")
 
         # Parse settings
         res_map = {0: 400, 1: 800, 2: 1600, 3: 3200}
@@ -737,7 +752,7 @@ class ScanPage(Gtk.Box):
             f"({size_mb:.1f} MiB in {result['duration']:.1f}s)"
         )
         self._scan_result = result
-        _notify(self, "Scan complete")
+        kit.show_toast(self, "Scan complete")
 
         # Store the path for the Convert pane
         self._last_scan_path = result["output_path"]
@@ -775,25 +790,26 @@ class ScanPage(Gtk.Box):
             )
             self._scan_result = result
             self._last_scan_path = chosen
-            _notify(self, "Scan complete")
+            kit.show_toast(self, "Scan complete")
 
             root = self.get_ancestor(Gtk.Window)
             if root and hasattr(root, "on_scan_complete"):
                 root.on_scan_complete(chosen)
         else:
-            self._status_label.set_text(
-                f"Scan captured (8-bit) at {capture_path}, but the depth "
-                f"conversion failed: {conversion.get('error')} — the 8-bit "
-                f"capture file is untouched and still available."
+            self._status_label.set_text(f"Scan captured (8-bit) at {capture_path}")
+            self._banner.show(
+                f"The depth conversion failed: {conversion.get('error')}",
+                DEPTH_FAILED_NEXT_STEP.format(capture=capture_path),
             )
 
     def _scan_error(self, error_msg):
-        """Handle a scan failure."""
+        """Handle a scan failure: a banner with the next step (issue #255)."""
         self._scan_running = False
         self._stop_progress()
         self._scan_button.set_sensitive(self._scanner_ready)
         self._preview_button.set_sensitive(self._scanner_ready)
-        self._status_label.set_text(f"Scan failed: {error_msg}")
+        self._status_label.set_text("")
+        self._banner.show(f"Scan failed: {error_msg}", SCAN_FAILED_NEXT_STEP)
 
     # --- preview window (issue #55) --------------------------------------
 
@@ -833,9 +849,9 @@ class ScanPage(Gtk.Box):
                 on_scan_completed=self._route_outputs,
             )
             window.set_busy_provider(self.is_busy)
-            # The preview window's toasts reuse the MAIN window's
-            # overlay (issue #14's) — no second overlay (issue #56).
-            window.set_toast_sink(lambda title: _notify(self, title))
+            # The preview window's toasts reach the MAIN window's
+            # overlay through its transient parent (kit.show_toast,
+            # issue #255) — no second overlay (issue #56).
             root = self.get_ancestor(Gtk.Window)
             if root is not None:
                 window.set_transient_for(root)
@@ -877,11 +893,12 @@ class ScanPage(Gtk.Box):
         quality = getattr(self, "_preview_quality", "detailed")
 
         self._preview_running = True
+        self._banner.clear()  # a new try: the last error no longer applies
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
         self._status_label.set_text("Scanning a preview of the whole platen…")
         self._start_progress()
-        _notify(self, "Preview scan started")
+        kit.show_toast(self, "Preview scan started")
 
         def do_preview():
             try:
@@ -909,9 +926,13 @@ class ScanPage(Gtk.Box):
         self._restore_scan_buttons()
 
     def _preview_failed(self, message):
-        """Honest failure: the page recovers, nothing is inferred."""
+        """Honest failure: the page recovers, nothing is inferred.
+
+        The Scan pane shows a banner with the next step (issue #255).
+        """
         self._preview_finished()
-        self._status_label.set_text(f"Preview scan failed: {message}")
+        self._status_label.set_text("")
+        self._banner.show(f"Preview scan failed: {message}", SCAN_FAILED_NEXT_STEP)
         if self._preview_window is not None:
             self._preview_window.set_status(f"Preview scan failed: {message}")
 

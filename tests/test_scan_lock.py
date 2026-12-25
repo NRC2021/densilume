@@ -39,6 +39,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from tests.startup_support import stub_startup_probes, wait_for_startup  # noqa: E402
 
+from tests import gui_harness as harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 HEALTHY_SCANNER = SimpleNamespace(
@@ -333,7 +335,11 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         page._on_scan(None)  # fails
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertFalse(jobs.SCANNER_LOCK.locked())
-        self.assertIn("Scan failed", page._status_label.get_text())
+        # Issue #255: a failure is the pane's banner, with its next step.
+        self.assertEqual(
+            harness.banner_texts(page),
+            [f"Scan failed: stub failure. {scan_module.SCAN_FAILED_NEXT_STEP}"],
+        )
 
         # An unexpected error gives the lock back too, and is reported
         # like any other failure: the page never stays busy.
@@ -341,7 +347,10 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         page._on_scan(None)
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertFalse(jobs.SCANNER_LOCK.locked())
-        self.assertEqual(page._status_label.get_text(), "Scan failed: unexpected")
+        self.assertEqual(
+            harness.banner_texts(page),
+            [f"Scan failed: unexpected. {scan_module.SCAN_FAILED_NEXT_STEP}"],
+        )
         self.assertTrue(page._scan_button.get_sensitive())
         self.assertEqual(len(self.scan_calls), 3)
 
@@ -352,7 +361,11 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         self.assertFalse(jobs.SCANNER_LOCK.locked())
         self.assertFalse(page.is_busy())
         self.assertEqual(
-            page._status_label.get_text(), "Scan failed: can't start new thread"
+            harness.banner_texts(page),
+            [
+                "Scan failed: can't start new thread. "
+                + scan_module.SCAN_FAILED_NEXT_STEP
+            ],
         )
         self.assertTrue(page._scan_button.get_sensitive())
 
@@ -361,8 +374,11 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         self.assertFalse(jobs.SCANNER_LOCK.locked())
         self.assertFalse(page.is_busy())
         self.assertEqual(
-            page._status_label.get_text(),
-            "Preview scan failed: can't start new thread",
+            harness.banner_texts(page),
+            [
+                "Preview scan failed: can't start new thread. "
+                + scan_module.SCAN_FAILED_NEXT_STEP
+            ],
         )
         self.assertEqual(self.scan_calls, [])
         self.assertEqual(self.preview_calls, [])
@@ -370,6 +386,7 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
         page._on_scan(None)  # the scanner is free for the next scan
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertIn("Scan complete", page._status_label.get_text())
+        self.assertEqual(harness.banner_texts(page), [])  # the new try cleared it
 
     def test_the_lock_is_held_during_a_preview_and_released_after(self):
         page = self.make_page()

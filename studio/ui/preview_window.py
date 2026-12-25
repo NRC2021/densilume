@@ -88,11 +88,11 @@ from ..export import (
     reserve_batch_index,
     sanitize_batch_name,
 )
+from . import kit
 from .a11y import set_accessible_label
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
 from .pipette_controller import PipetteController
-from .plain_text import plain_row
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
     MM_PER_INCH,
@@ -128,6 +128,14 @@ BUILT_IN_PROTECTED_STATUS = (
     "Built-in layouts can't be renamed or deleted — load it and use "
     "Save… to keep your own copy."
 )
+
+#: The confirmation before a saved layout is deleted (issue #255,
+#: River 2026-12-25: one of the two actions that ask first).
+DELETE_LAYOUT_HEADING = 'Delete layout "{name}"?'
+DELETE_LAYOUT_BODY = (
+    "Its saved exposure boxes are deleted. Your scans are never touched."
+)
+DELETE_LAYOUT_LABEL = "Delete"
 
 #: Test Scan products in the DISPOSABLE cache directory. The raw
 #: capture is never adjusted in place; when the exposure sets software
@@ -817,7 +825,6 @@ class PreviewWindow(Adw.Window):
         #: Optional callable(title) raising a toast on the MAIN
         #: window's overlay (issue #56) — the preview window never
         #: grows a second ToastOverlay (issue #14 owns the one).
-        self._toast_sink = None
 
         self._scan_config = {
             "resolution": 400,
@@ -1293,7 +1300,7 @@ class PreviewWindow(Adw.Window):
         sidebar.append(self._adjust_panel)
 
         # --- saved settings (issue #74) ---------------------------------
-        self._recipe_row = plain_row(title="Saved settings")
+        self._recipe_row = kit.plain_row(title="Saved settings")
         self._recipe_row.set_subtitle("Scan this exposure to save its settings")
         self._save_recipe_button = Gtk.Button(label="Save Settings to Capture")
         self._save_recipe_button.set_valign(Gtk.Align.CENTER)
@@ -1592,15 +1599,6 @@ class PreviewWindow(Adw.Window):
         """Callable -> True while something ELSE holds the scanner."""
         self._busy_elsewhere = provider
 
-    def set_toast_sink(self, sink):
-        """Callable(title) that raises toasts on the main window (issue #56)."""
-        self._toast_sink = sink
-
-    def _toast(self, title):
-        """Raise a toast through the sink; silent without one (tests)."""
-        if self._toast_sink is not None:
-            self._toast_sink(title)
-
     def is_busy(self):
         """True while this window runs a scan (Test Scan or session)."""
         if self._session_running or self._test_running:
@@ -1805,7 +1803,7 @@ class PreviewWindow(Adw.Window):
                 "Nothing to save — draw or detect exposure boxes first."
             )
             return
-        self._open_layout_dialog("save").present()
+        self._open_layout_dialog("save").present(self)
 
     def _on_layout_load_clicked(self, button):
         """"Load": replace the exposure boxes with the chosen layout."""
@@ -1820,11 +1818,27 @@ class PreviewWindow(Adw.Window):
         if selected[0] == "built-in":
             self.set_status(BUILT_IN_PROTECTED_STATUS)
             return
-        self._open_layout_dialog("rename", initial=selected[1]).present()
+        self._open_layout_dialog("rename", initial=selected[1]).present(self)
 
     def _on_layout_delete_clicked(self, button):
-        """"Delete": remove the chosen layout (no confirmation needed)."""
-        self._delete_selected_layout()
+        """"Delete": ask, then remove the chosen layout (issue #255).
+
+        Deleting a saved layout is one of the two actions that ask first
+        (River, 2026-12-25). Nothing to delete, or a built-in layout,
+        only reports, without asking.
+        """
+        selected = self._selected_layout()
+        if selected is None or selected[0] == "built-in":
+            self._delete_selected_layout()
+            return
+        name = selected[1]
+        kit.confirm(
+            self,
+            DELETE_LAYOUT_HEADING.format(name=name),
+            DELETE_LAYOUT_BODY,
+            DELETE_LAYOUT_LABEL,
+            lambda: self._delete_layout_named(name),
+        )
 
     def _open_layout_dialog(self, mode, initial=""):
         """Build the name (+ notes) dialog for Save…/Rename… (issue #102).
@@ -1847,9 +1861,11 @@ class PreviewWindow(Adw.Window):
             heading = "Rename Layout"
             body = "Choose a new name for this layout."
             accept_id, accept_label = "rename", "Rename"
-        dialog = Adw.MessageDialog(heading=heading, body=body)
-        dialog.set_transient_for(self)
-        dialog.set_modal(True)
+        dialog = Adw.AlertDialog()
+        dialog.set_heading_use_markup(False)
+        dialog.set_body_use_markup(False)
+        dialog.set_heading(heading)
+        dialog.set_body(body)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         name_entry = Gtk.Entry()
         name_entry.set_text(initial)
@@ -1869,6 +1885,7 @@ class PreviewWindow(Adw.Window):
             accept_id, Adw.ResponseAppearance.SUGGESTED
         )
         dialog.set_default_response(accept_id)
+        dialog.set_close_response("cancel")
         self._layout_dialog = dialog
         self._layout_name_entry = name_entry
         self._layout_notes_entry = notes_entry
@@ -1887,7 +1904,10 @@ class PreviewWindow(Adw.Window):
             elif response == "rename":
                 self._rename_layout_to(self._layout_name_entry.get_text())
         finally:
-            dialog.destroy()
+            # Closing an Adw.AlertDialog that was never presented logs an
+            # Adwaita-CRITICAL; tests answer it without presenting it.
+            if dialog.get_root() is not None:
+                dialog.close()
 
     def _save_layout_as(self, name, notes=""):
         """Save every exposure's mm box as the named layout (issue #102).
@@ -2008,7 +2028,10 @@ class PreviewWindow(Adw.Window):
         if selected[0] == "built-in":
             self.set_status(BUILT_IN_PROTECTED_STATUS)
             return
-        name = selected[1]
+        self._delete_layout_named(selected[1])
+
+    def _delete_layout_named(self, name):
+        """Delete the user layout ``name`` — never the scans themselves."""
         try:
             removed = layouts.delete_layout(self._layout_dir, name)
         except ValueError as exc:
@@ -2466,32 +2489,23 @@ class PreviewWindow(Adw.Window):
             _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
             backup = kept_as
         except (OSError, ValueError) as exc:
-            self._toast(f"Settings could not be saved: {exc}")
+            kit.show_toast(self, f"Settings could not be saved: {exc}")
             return
-        self._toast(_saved_message(name, kept, backup))
+        kit.show_toast(self, _saved_message(name, kept, backup))
 
     def _on_load_recipe_clicked(self, button):
-        """Pick a capture whose saved settings to apply (issue #74)."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose a capture with saved settings",
-            action=Gtk.FileChooserAction.OPEN,
-            transient_for=self,
+        """Pick a capture whose saved settings to apply (issues #74, #255)."""
+        kit.choose_files(
+            self,
+            kit.OPEN,
+            "Choose a capture with saved settings",
+            self._on_load_recipe_chosen,
+            filters=[kit.file_filter("TIFF captures", "*.tiff", "*.tif")],
         )
-        image_filter = Gtk.FileFilter()
-        image_filter.set_name("TIFF captures")
-        image_filter.add_pattern("*.tiff")
-        image_filter.add_pattern("*.tif")
-        dialog.add_filter(image_filter)
-        dialog.connect("response", self._on_load_recipe_chosen)
-        self._load_dialog = dialog  # keep a reference while it is open
-        dialog.show()
 
-    def _on_load_recipe_chosen(self, dialog, response):
-        path = None
-        if response == Gtk.ResponseType.ACCEPT and dialog.get_file() is not None:
-            path = dialog.get_file().get_path()
-        dialog.destroy()
-        self._load_dialog = None
+    def _on_load_recipe_chosen(self, files):
+        """The file dialog's answer: the capture whose settings to apply."""
+        path = files[0].get_path()
         if path:
             self.apply_saved_settings(path)
 
@@ -2584,11 +2598,11 @@ class PreviewWindow(Adw.Window):
                         percent=_strength_percent(partial_look["strength"]),
                     )
                 )
-            self._toast(" — ".join(parts))
+            kit.show_toast(self, " — ".join(parts))
         elif loaded["status"] == "missing":
-            self._toast(f"No saved settings for {name} — using defaults")
+            kit.show_toast(self, f"No saved settings for {name} — using defaults")
         else:
-            self._toast(recipe.unreadable_note(loaded["status"], name, then="using"))
+            kit.show_toast(self, recipe.unreadable_note(loaded["status"], name, then="using"))
 
     # --- live preview (issue #73) ----------------------------------------
 
@@ -2804,7 +2818,7 @@ class PreviewWindow(Adw.Window):
                 f"Test-scanning Exposure "
                 f"{self._canvas.get_selected_index() + 1}…"
             )
-            self._toast("Test scan started")
+            kit.show_toast(self, "Test scan started")
             threading.Thread(
                 target=self._test_scan_worker,
                 args=(snapshot, mm, brightness, contrast, config),
@@ -2854,7 +2868,7 @@ class PreviewWindow(Adw.Window):
         self._set_session_ui(False)
         adjustments = ", ".join(steps) if steps else "none"
         self.set_status(f"Test scan ready: {result_path}")
-        self._toast("Test scan ready")
+        kit.show_toast(self, "Test scan ready")
 
         window = Adw.Window(title="Test Scan — Densilume Studio")
         window.set_default_size(900, 700)
@@ -2900,7 +2914,7 @@ class PreviewWindow(Adw.Window):
         self._test_running = False
         self._set_session_ui(False)
         self.set_status(f"Test scan failed: {message}")
-        self._toast("Test scan failed")
+        kit.show_toast(self, "Test scan failed")
 
     # --- Scan Selected Exposures (issue #46 flow, moved here in #55) -----
 
@@ -2997,14 +3011,14 @@ class PreviewWindow(Adw.Window):
         self._start_progress()
         split = bool(self._split_check.get_active())
         if split:
-            self._toast(
+            kit.show_toast(self, 
                 f"Scanning once — splitting into {len(selected)} files"
                 + (" and archiving" if post is not None else "")
             )
         elif post is None:
-            self._toast(f"Scanning {len(selected)} exposures — one file each")
+            kit.show_toast(self, f"Scanning {len(selected)} exposures — one file each")
         else:
-            self._toast(
+            kit.show_toast(self, 
                 f"Scanning and archiving {len(selected)} exposures"
             )
 
@@ -3666,11 +3680,11 @@ class PreviewWindow(Adw.Window):
 
         self.set_status("; ".join(parts))
         if stopped:
-            self._toast("Scan session stopped")
+            kit.show_toast(self, "Scan session stopped")
         elif outputs:
-            self._toast(f"Scan session finished — {len(outputs)} file(s)")
+            kit.show_toast(self, f"Scan session finished — {len(outputs)} file(s)")
         else:
-            self._toast("Scan session finished")
+            kit.show_toast(self, "Scan session finished")
 
         # Routing: exactly one output feeds the Convert page like a
         # completed scan; several go to the Queue page — the Scan page's
@@ -3691,7 +3705,7 @@ class PreviewWindow(Adw.Window):
                 "Stopping — the scan in progress will finish, then the "
                 "session ends."
             )
-            self._toast("Stopping after the current scan…")
+            kit.show_toast(self, "Stopping after the current scan…")
 
     def _on_stop_clicked(self, button):
         self.request_stop()

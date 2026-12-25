@@ -435,7 +435,7 @@ class PreviewWindowWordingTests(_SidecarWindowCase):
         exposure["capture_path"] = str(capture)
         exposure["sharpen"] = 2.0
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window._on_save_recipe(None)
         return toasts
 
@@ -494,7 +494,7 @@ class ConvertAndLibraryWordingTests(unittest.TestCase):
         patcher = mock.patch.object(convert_module, "get_all_adapters", lambda: [])
         patcher.start()
         self.addCleanup(patcher.stop)
-        notify_patcher = mock.patch.object(convert_module, "_notify")
+        notify_patcher = mock.patch("studio.ui.kit.show_toast")  # issue #255
         notify = notify_patcher.start()
         self.addCleanup(notify_patcher.stop)
         return ConvertPage(settings=Settings(path=self.tmp / "settings.json")), notify

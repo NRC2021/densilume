@@ -258,8 +258,9 @@ def owner(widget, cls):
 def toplevels(cls=None):
     """Every toplevel window (of type ``cls``, when given).
 
-    Windows the app opens on its own, such as the Preview window or an
-    ``Adw.MessageDialog``, are not inside the main window's tree.
+    Windows the app opens on its own, such as the Preview window, are
+    not inside the main window's tree. (A dialog is an
+    ``Adw.AlertDialog`` inside its window: use :func:`visible_dialog`.)
     """
     _adw, _glib, gtk = _gtk()
     return [w for w in gtk.Window.list_toplevels() if cls is None or isinstance(w, cls)]
@@ -281,6 +282,82 @@ def visible_texts(root):
 def shows_text(root, text):
     """True when a reachable label under ``root`` shows exactly ``text``."""
     return text in visible_texts(root)
+
+
+# --- feedback: toasts and dialogs (issue #255) ----------------------------
+
+
+def collect_toasts(widget):
+    """Record the toasts ``widget`` and everything inside it raise.
+
+    Returns the list the toast messages are appended to. The app's
+    toasts go to the nearest *toast host* (``studio.ui.kit.show_toast``:
+    the nearest widget, up through parents and transient parents, with a
+    public ``show_toast`` callable); this makes ``widget`` that host, for
+    a pane built on its own or a window whose toasts a test reads.
+    """
+    messages = []
+    widget.show_toast = messages.append
+    return messages
+
+
+def banner_texts(root):
+    """The text of every error banner shown under ``root``, in tree order.
+
+    An error banner (``studio.ui.kit.ErrorBanner``) is an ``Adw.Banner``
+    at the top of a pane; it counts while it is revealed and reachable.
+    Its text is the problem followed by the next step.
+    """
+    adw, _glib, _gtk_module = _gtk()
+    return [
+        widget.get_title()
+        for widget in walk(root)
+        if isinstance(widget, adw.Banner)
+        and widget.get_revealed()
+        and is_reachable(widget)
+    ]
+
+
+def close_banner(root):
+    """Click the ``Close`` button of the one error banner shown under ``root``."""
+    adw, _glib, _gtk_module = _gtk()
+    shown = [
+        widget
+        for widget in walk(root)
+        if isinstance(widget, adw.Banner) and widget.get_revealed() and is_reachable(widget)
+    ]
+    if len(shown) != 1:
+        raise LookupError(f"{len(shown)} error banners shown under {type(root).__name__}")
+    click(find(shown[0], "button", "Close"))
+
+
+def visible_dialog(window):
+    """The ``Adw.Dialog`` shown over ``window`` now, or None."""
+    return window.get_visible_dialog()
+
+
+def dialog_texts(dialog):
+    """The text of every label in ``dialog``, in tree order.
+
+    A dialog's sheet animates in, so in an unpresented test window its
+    contents are never "reachable"; this reads them anyway.
+    """
+    _adw, _glib, gtk = _gtk()
+    return [w.get_text() for w in walk(dialog) if isinstance(w, gtk.Label)]
+
+
+def respond(dialog, name):
+    """Click the response button called ``name`` in an ``Adw.AlertDialog``.
+
+    The button is found by role and name like any control; it may be
+    unreachable only because the dialog's sheet is still animating in,
+    which never finishes in an unpresented test window.
+    """
+    button = find(dialog, "button", name, reachable=None)
+    if not button.is_sensitive():
+        raise NotUsable(f"cannot click {_describe(button)}: it is insensitive")
+    button.emit("clicked")
+    wait_idle()
 
 
 # --- driving --------------------------------------------------------------

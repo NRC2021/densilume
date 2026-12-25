@@ -34,7 +34,12 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from studio import recipe as recipes  # noqa: E402
-from studio.raw_archive import OPENED_NOTE, export_raw_archive  # noqa: E402
+from studio.raw_archive import (  # noqa: E402
+    CHECKSUM_FAILED_NEXT_STEP,
+    OPENED_NOTE,
+    export_raw_archive,
+)
+from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -179,8 +184,8 @@ class RawArchiveUiTests(_GuiMixin, unittest.TestCase):
 
     # --- checksum failure (decision D11) ----------------------------------
 
-    def test_corrupted_archive_shows_the_checksum_toast_and_opens_nothing(self):
-        """The opener's own toast and None — never a raised ValueError."""
+    def test_corrupted_archive_shows_the_checksum_banner_and_opens_nothing(self):
+        """The opener's own banner (issue #255) and None — never a ValueError."""
         capture = self.archive / "scan.tiff"
         before = hashlib.sha256(capture.read_bytes()).hexdigest()
         data = bytearray(capture.read_bytes())
@@ -191,18 +196,18 @@ class RawArchiveUiTests(_GuiMixin, unittest.TestCase):
         # must not write anything either.
         self.archive_bytes = snapshot_tree(self.archive)
 
-        toasts = []
-        self.page._toast = lambda message: toasts.append(str(message))
         self.assertEqual(self._open(self.archive), 0)
         self.assertIsNone(self.page.get_current_path())
+        # Issue #255: the opener's error is a banner with the next step.
         self.assertEqual(
-            toasts,
+            harness.banner_texts(self.page),
             [
                 "Archive roll_01 failed its checksum check: "
-                f"Checksum mismatch: scan.tiff (expected {before}, got {after})"
+                f"Checksum mismatch: scan.tiff (expected {before}, got {after}). "
+                + CHECKSUM_FAILED_NEXT_STEP
             ],
         )
-        self.assertNotIn("Could not open", toasts[0])
+        self.assertNotIn("Could not open", harness.banner_texts(self.page)[0])
         self.assertEqual(snapshot_tree(self.archive), self.archive_bytes)
 
     # --- what the opener claims -------------------------------------------
