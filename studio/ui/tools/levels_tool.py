@@ -173,7 +173,7 @@ class LevelsTool(Tool):
         view_row.append(self.stacked_toggle)
         self.clipping_toggle = Gtk.ToggleButton(label=CLIPPING_LABEL)
         self.clipping_toggle.set_tooltip_text(CLIPPING_TOOLTIP)
-        set_accessible_label(self.clipping_toggle, "Show clipped pixels")
+        set_accessible_label(self.clipping_toggle, CLIPPING_LABEL)
         self.clipping_toggle.connect("toggled", self._on_clipping_toggled)
         view_row.append(self.clipping_toggle)
         self.card.append(view_row)
@@ -198,10 +198,10 @@ class LevelsTool(Tool):
         # --- black/white-point pipettes (issue #80, PAR-13) ---------------
         pipette_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.black_pipette = self._make_pipette(
-            "black", PICK_BLACK_LABEL, PICK_BLACK_TOOLTIP, "Pick the black point"
+            "black", PICK_BLACK_LABEL, PICK_BLACK_TOOLTIP, PICK_BLACK_LABEL
         )
         self.white_pipette = self._make_pipette(
-            "white", PICK_WHITE_LABEL, PICK_WHITE_TOOLTIP, "Pick the white point"
+            "white", PICK_WHITE_LABEL, PICK_WHITE_TOOLTIP, PICK_WHITE_LABEL
         )
         pipette_row.append(self.black_pipette)
         pipette_row.append(self.white_pipette)

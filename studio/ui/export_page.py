@@ -171,7 +171,7 @@ class ExportPage(Gtk.Box):
             else 0
         )
         self._profile_row.set_selected(initial)
-        set_accessible_label(self._profile_row, "Embedded ICC profile")
+        set_accessible_label(self._profile_row, "Embedded profile (ICC)")
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
@@ -252,7 +252,7 @@ class ExportPage(Gtk.Box):
         self._export_button.add_css_class("pill")
         self._export_button.set_size_request(200, 48)
         self._export_button.set_tooltip_text("Export the archive (Ctrl+E)")
-        set_accessible_label(self._export_button, "Export archive")
+        set_accessible_label(self._export_button, "Export Archive")
         self._export_button.connect("clicked", self._on_export)
         self._export_button.set_sensitive(False)
         button_box.append(self._export_button)
