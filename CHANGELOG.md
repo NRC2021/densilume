@@ -707,6 +707,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`tests/test_preview_seam.py`), suite 1037 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
 
+- **The Guide's grain step says what its tool does** (GitHub #201). It
+  used to say "Add grain" and then highlight `Grain reduction`, which
+  does the opposite. It is now called `Reduce grain and noise`.
+
+- **Library thumbnails always show their own file's picture**
+  (GitHub #220). Scans from one session, whose names start the same way,
+  could show each other's picture or none.
+
+- **Each `Presets` menu lists the presets that exist** (GitHub #204). A
+  preset saved or deleted in the Preview window now shows, or goes, in
+  the Edit pane's menu too, and the other way round.
+
+- **16-, 48- and 64-bit outputs keep the scan's dpi** (GitHub #208).
+  Other programs opened them at the wrong physical size.
+
+- **A wrong value in `settings.json` no longer stops the window opening**
+  (GitHub #207). The app uses the default for that one setting. Before,
+  it kept running with no window at all.
+
+- **Presets with similar names no longer overwrite each other**
+  (GitHub #199). Saving "B/W punchy" after "B&W punchy" is refused with a
+  message, so you can pick another name. Saving under the same name still
+  updates the preset.
+
+- **A damaged settings file or preset no longer crashes the Edit pane or
+  freezes a render** (GitHub #200). The file opens with default settings
+  and a note, and the preset is left out of the `Presets` menu.
+
+- **Calibration's `Save darktable XMP preset` works** (GitHub #218). It
+  always failed before. The preset now holds the measured film-base Dmin
+  in the values darktable reads.
+
+- **Export no longer damages a positive to add an ICC profile**
+  (GitHub #205). A 16-bit positive was cut to 8-bit, a greyscale one got
+  an RGB profile and a JPEG was compressed again. Such files are now
+  archived byte for byte, and the manifest says why the profile was left
+  out.
+
+- **Noise reduction works when a folder or file name has a curly
+  bracket** (GitHub #215), such as `Roll {2026}`. The scan used to fail
+  with a cryptic error.
+
+- **Names containing `&` or `<` show in full** (GitHub #219). Files,
+  folders and messages such as "Rolls & Scans" appeared as a blank row.
+
+- **Converting a scan again keeps the earlier results** (GitHub #212).
+  Each run gets its own folder (`negpy/`, then `negpy-2/`), and the new
+  results show up in Compare.
+
+- **Export archives the scan you converted** (GitHub #206), not whichever
+  file was scanned or opened last. The first result of a session is ready
+  to export straight away.
+
+- **`Convert Selected Frames` names each frame by its own number**
+  (GitHub #214) and never overwrites an earlier one. Converting frame 3
+  alone used to overwrite frame 1.
+
+- **Convert says `Done` only when every converter has finished**
+  (GitHub #211). Converters run one after another, `Escape` stops before
+  the next one, and a folder that can't be written no longer freezes the
+  pane.
+
+- **The Queue carries on past a read-only folder** (GitHub #213). Its
+  summary counts only the current run, and a file whose conversions all
+  failed no longer gets a green tick.
+
+- **16-bit greyscale files open in Edit with their real tones**
+  (GitHub #196). They opened almost completely white, and `Save Edited
+  Copy` wrote an all-white file. Frame detection works on them too.
+
+- **The Edit pane never shows the previous photo for a file that fails to
+  load** (GitHub #203). The picture area stays empty instead.
+
+- **`Apply Preset to All Files…` keeps your unsaved changes**
+  (GitHub #197). It used to go back to each file's last saved settings.
+
 - **Scanning the next strip never overwrites the previous one**
   (GitHub #193), **Start Scan never overwrites the previous scan when
   there is no batch name** (GitHub #286) and **a repeat scan saves
@@ -774,6 +850,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   already have still check out and open as before.
 
 ### Governance
+
+- **CI retries its package install** (GitHub #248), so a package source
+  that hiccups no longer fails a pull request.
+
+- **The project guide's file tree lists the startup checks and the
+  loading overlay** (GitHub #246).
+
+- **The task board shows five merged fixes as finished** (GitHub #185):
+  #144, #156, #165, #173 and #191.
 
 - **M0 implementation plans merged** (2026-12-02): three work-block
   plans for the rest of milestone M0 (Editing foundation), each written
