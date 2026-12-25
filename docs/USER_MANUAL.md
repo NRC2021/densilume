@@ -429,8 +429,8 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
   converted colour, inside the box or outside it. A click reads the
   spot where the button went down; a press that moves the pointer more
   than 4 screen pixels before you let go is a drag and reads nothing.
-  The same holds for the `Add Point`, `Pick Black Point` and `Pick
-  White Point` pipettes.
+  The same holds for the `Add Point`, `Pick Black Point`, `Pick White
+  Point` and `Pick Hue` pipettes.
 
 The scroll wheel always zooms at the cursor. The zoom controls are
 zoom out / zoom in (the magnifier icons), `Fit` (the whole preview in
@@ -1047,7 +1047,21 @@ unaffected.
     shows only for `Custom 1` and `Custom 2`: the hue the custom range
     is centred on (0 red, 60 yellow, 120 green, 180 cyan, 240 blue,
     300 magenta). They start at 30 (orange, for skin tones) and 210
-    (sky blue).
+    (sky blue). Instead of typing degrees you can take the hue from the
+    picture: turn on `Pick Hue` on that row (`Click a colour in the
+    image to centre this custom range on it`) and click the colour once.
+    The status line says `Click a colour in the image to centre Custom 1
+    on it.` while it waits and `Custom 1 is now centred on hue N°.`
+    afterwards. The hue is the colour's as `Selective colour` receives
+    it, after the tools that run before it such as `White balance`,
+    `Film profile` and `Levels`, so on a finished picture it can differ
+    from the colour you see. It is an average over 5 × 5 pixels of the
+    live preview, so a single grain does not decide it. A grey spot has
+    no hue: the range keeps the one it has, and the status line says
+    `That spot is grey, so it has no hue to pick. Custom 1 stays at
+    N°.` The pick is one undo step in the Edit pane, even while the
+    range changes no colour yet. Choosing another range or switching to
+    Beginner ends a pick that is still waiting.
 
   `Range width` (`Degrees each range reaches from its centre`), 10–180,
   default 60, is shared by every range: a range's effect fades out
@@ -1349,8 +1363,8 @@ unaffected.
   A pick (or a marker drag, or `Use as white balance`) is read in the
   background whenever a step that runs before the picked one is on,
   such as Smart Heal, retouching or `Negative conversion`, or the white
-  balance for a black or white point. The picture (in the `Edit` pane
-  the full-size file) is first worked out up to the
+  balance for a black or white point or for `Pick Hue`. The picture (in
+  the `Edit` pane the full-size file) is first worked out up to the
   picked step, and the window keeps responding while that runs: the
   status line says `Reading the picked spot…` until the result is
   applied. The next pick for the same step, while the steps before it
@@ -2125,8 +2139,9 @@ with the same settings reuses that render. If it cannot be made, the
 status line says `Full-resolution view failed: …` and the reduced copy
 stays on screen.
 
-The `White balance` card's `Add Point` and the `Levels` card's `Pick
-Black Point` / `Pick White Point` pipettes work on this canvas too.
+The `White balance` card's `Add Point`, the `Levels` card's `Pick
+Black Point` / `Pick White Point` and the `Selective colour` card's
+`Pick Hue` pipettes work on this canvas too.
 After one click in the image the canvas goes back to the tool it was
 using, including the `Retouch` brush. Neutral-point markers can be
 dragged in any tool except an active `Retouch` brush. Every pick, move

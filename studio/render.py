@@ -216,8 +216,10 @@ def _lut_ops(recipe, grey_source=False):
     declares ``LEAVES_GREY_UNCHANGED`` is skipped instead: the 8-bit engine
     returns an ``L`` image from it unchanged, so leaving it out renders the
     same picture, and it must not force the 8-bit fallback (issue #290).
-    Every other op without a LUT is still refused. The recipe is not
-    changed.
+    Every other op without a LUT is still refused, unless its settings
+    change nothing (``is_identity``: a custom selective-colour hue that is
+    picked but not used yet, issue #179), when there is nothing to carry.
+    The recipe is not changed.
     """
     pairs = []
     for op in oplib.validate_ops(recipe.ops):
@@ -226,12 +228,14 @@ def _lut_ops(recipe, grey_source=False):
             continue  # never renders (issue #81), so nothing to carry
         if grey_source and getattr(module, "LEAVES_GREY_UNCHANGED", False) is True:
             continue
+        params = {key: value for key, value in op.items() if key not in ("op", "v")}
         if not callable(getattr(module, "lut", None)):
+            if module.is_identity(params):
+                continue
             raise ValueError(
                 f"op {op['op']!r} is not a per-channel 1-D op and cannot be "
                 "rendered at depth 16/48 yet; use depth '8' for this recipe"
             )
-        params = {key: value for key, value in op.items() if key not in ("op", "v")}
         pairs.append((module, params))
     return pairs
 

@@ -14,6 +14,11 @@ The ``Selective colour`` rows of the reusable AdjustmentPanel:
   neighbouring hues from crossing;
 - ``Custom hue`` (degrees) sets a custom range's centre; it shows only
   while ``Custom 1`` or ``Custom 2`` is selected;
+- ``Pick Hue``, on that row, is a pipette (issue #179): the page samples
+  the clicked spot where ``selective_color`` acts and calls
+  :meth:`SelectiveColorTool.set_range_center`, ONE change. Choosing
+  another range, Beginner or a grey file ends a pick that is still
+  waiting, since each hides or locks its button;
 - ``Range width`` (degrees) is the falloff shared by every range.
   Changing it moves the ``Hue shift`` bounds; narrowing it below a
   range's stored shift clamps that shift to the new cap, in the same
@@ -31,7 +36,13 @@ live-preview worker, never on the GTK thread: ``affected_area_view``
 snapshots the settings on the GTK thread and returns the drawing for the
 worker (issue #295).
 
+A custom range's centre is kept in the recipe as soon as it differs from
+its default, even while the range changes no colour yet (issue #179):
+picking or typing the hue is the first step of using a custom range, so
+it can be undone and is still there when the file is opened again.
+
 Issue: https://github.com/NRC2021/densilume/issues/83
+Issue: https://github.com/NRC2021/densilume/issues/179
 """
 
 import json
@@ -82,6 +93,11 @@ MASK_TOOLTIP = (
 
 #: The custom ranges (the only ones with a settable centre).
 CUSTOM_RANGES = tuple(name for name, _ in sc.CUSTOM_DEFAULTS)
+
+#: The custom range's pipette (issue #179), documented verbatim in the
+#: user manual.
+PICK_HUE_LABEL = "Pick Hue"
+PICK_HUE_TOOLTIP = "Click a colour in the image to centre this custom range on it"
 
 
 class _UpstreamCache:
@@ -190,6 +206,11 @@ class SelectiveColorTool(Tool):
         )
         set_accessible_label(self.center_row, "Custom hue (selective colour)")
         self.center_row.connect("notify::value", self._on_center_changed)
+        self.pick_hue_button = self._make_pipette(
+            "hue", PICK_HUE_LABEL, PICK_HUE_TOOLTIP,
+            f"{PICK_HUE_LABEL} for selective colour",
+        )
+        self.center_row.add_suffix(self.pick_hue_button)
 
         self.width_row = spin_row(
             "Range width", "Degrees each range reaches from its centre",
@@ -233,6 +254,22 @@ class SelectiveColorTool(Tool):
         if not 0 <= index < len(sc.RANGES):
             index = 0
         return sc.RANGES[index]
+
+    def selected_range_label(self):
+        """The selected range as ``Colour range`` names it, e.g. ``"Custom 1"``."""
+        return RANGE_LABELS[sc.RANGES.index(self.selected_range())]
+
+    def range_center(self, name):
+        """The centre hue of range ``name`` in degrees."""
+        return sc.range_center(self._values, name)
+
+    def set_range_center(self, name, hue):
+        """Centre custom range ``name`` on ``hue`` degrees (a pick); emits ONCE."""
+        if name not in CUSTOM_RANGES:
+            raise ValueError(f"only a custom range has a settable hue, got {name!r}")
+        self._values = sc.validate({**self._values, f"{name}_center": hue})
+        self._sync_rows()
+        self._emit()
 
     def _sync_rows(self, sender=None):
         """Show the selected range's values in the rows (never emits).
@@ -299,12 +336,17 @@ class SelectiveColorTool(Tool):
             self._loading = False
 
     def _params(self):
-        if sc.is_identity(self._values):
+        if sc.is_identity(self._values) and all(
+            self._values[f"{name}_center"] == default
+            for name, default in sc.CUSTOM_DEFAULTS
+        ):
             return None
         return dict(self._values)
 
     def set_single_band(self, single_band):
         """Lock the tool on a grey file (no colour to select); never emits."""
+        if single_band:
+            self._cancel_pipette()
         self._loading = True
         try:
             if single_band:
@@ -325,11 +367,13 @@ class SelectiveColorTool(Tool):
         It must not leave the mask on with no way to turn it off: suspend
         it and bring it back in Expert, as Levels does for ``Show
         clipping`` (Luz, PR #166 review). View only: never emits a recipe
-        change; the toggle's handler sends ``view-changed``.
+        change; the toggle's handler sends ``view-changed``. A waiting
+        ``Pick Hue`` ends too (issue #179).
         """
         was_expert = self.is_expert()
         super().set_expert(expert)
         if was_expert and not self.is_expert():
+            self._cancel_pipette()
             self._mask_suspended = self.mask_row.get_active()
             self.mask_row.set_active(False)
         elif not was_expert and self.is_expert() and self._mask_suspended:
@@ -387,6 +431,8 @@ class SelectiveColorTool(Tool):
     def _on_range_selected(self, _row, _pspec):
         if self._loading:
             return
+        # Issue #179: a waiting pick was for the range that was selected.
+        self._cancel_pipette()
         self._sync_rows()
         # View-only: the recipe is unchanged; the mask follows the range.
         if self.show_affected_area():
