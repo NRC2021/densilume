@@ -655,6 +655,10 @@ class EditPage(Gtk.Box):
         """Focus the adjustment tool for ``op_id``; False when it has none."""
         return bool(self._panel.focus_tool(op_id))
 
+    def apply_local_contrast_check(self, available):
+        """Pass the startup check's answer to the panel (issue #180)."""
+        self._panel.apply_local_contrast_check(available)
+
     def add_canvas_tool(self, widget):
         """Append ``widget`` to the canvas toolbar, after the view toggles."""
         self._canvas_toolbar.append(widget)

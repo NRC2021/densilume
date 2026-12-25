@@ -132,7 +132,7 @@ sidebar; Scan is selected. The header-bar menu (top right) has
 
 While the app starts, a dark overlay covers the sidebar and the panes.
 In front of it, a card shows a spinner, the heading `Starting
-Densilume Studio…` and a list of what the app is checking. The four
+Densilume Studio…` and a list of what the app is checking. The five
 checks run at the same time, and each adds a line when it starts and
 another when it finishes:
 
@@ -142,10 +142,11 @@ another when it finishes:
 | The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
 | 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
 | Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
+| Local contrast | `Checking local contrast…` | `Local contrast: CLAHE (filmscan venv)` or `Local contrast: PIL fallback — the filmscan venv cannot run CLAHE` |
 
 A check that goes wrong adds a warning line instead, such as
 `Scanner check failed: no answer after 45 s`, and the app carries on
-without that answer. The overlay disappears once all four checks have
+without that answer. The overlay disappears once all five checks have
 finished, usually within a few seconds; the slowest case is about 30
 seconds, when the scanner does not answer. Until then the panes and
 the keyboard shortcuts do not respond. The header bar stays usable, so
@@ -1209,9 +1210,11 @@ unaffected.
     into clipping. It is not the same method as CLAHE and is weaker at
     the same setting. The two methods look different; both keep grey
     pixels grey, so a black-and-white picture stays neutral. Before the
-    first preview the note is a
-    guess from whether the helper is installed; after each preview it
-    names the method that preview really used. A saved file — an Edit
+    first preview the note says what the app found when it started: can
+    the helper run CLAHE (this needs OpenCV installed in it)? If that
+    check has not finished, the note is `Checking how local contrast
+    will run…`. After each preview it names the method that preview
+    really used. A saved file — an Edit
     pane save, or the `_adjusted` file a scan writes — records the
     method in its TIFF description (`engines
     adaptive_contrast=cv2-clahe` or `…=pil-usm`), and a raw archive

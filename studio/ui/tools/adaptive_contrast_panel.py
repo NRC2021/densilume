@@ -12,11 +12,15 @@ it, and ``Auto`` leaves a hand-set ``Mask size`` alone.
 The ``Local contrast`` note names the path that runs: CLAHE in the
 filmscan venv when it is available, otherwise the labelled in-process
 PIL fallback — the fallback is never silent (issue #85). Until the first
-live render it shows the venv probe's guess; from then on each live
+live render it shows what the startup check found: can the venv import
+OpenCV, which CLAHE needs (``venv_worker.opencv_check``, issue #180).
+Building the tool only reads that answer, never waits for it; while
+there is none, the note says so. From the first live render on, each
 result reports the engine that really ran (``set_live_engines``), so a
-venv without cv2, a crash or a timeout shows as the fallback.
+crash or a timeout shows as the fallback too.
 
 Issue: https://github.com/NRC2021/densilume/issues/85
+Issue: https://github.com/NRC2021/densilume/issues/180
 """
 
 import gi
@@ -35,18 +39,28 @@ from ._common import (  # noqa: E402
     spin_value,
 )
 
-#: Which local-contrast path runs: guessed from the venv probe until a
-#: live render reports the engine that really ran. The wording is the
+#: Which local-contrast path runs: from the startup check until a live
+#: render reports the engine that really ran. The wording is the
 #: op module's — the save message says the same words (issue #85) — and
 #: is documented verbatim in docs/USER_MANUAL.md.
 VENV_NOTE = adaptive_contrast.ENGINE_CLAHE_NOTE
 FALLBACK_NOTE = adaptive_contrast.ENGINE_FALLBACK_NOTE
+
+#: The note while the startup check has not answered (issue #180).
+CHECKING_NOTE = "Checking how local contrast will run…"
 
 #: The tool's first row: it names the tool and holds the Auto button.
 AUTO_ROW_TITLE = "Adaptive contrast — Auto suggestion"
 
 #: The Auto row before a source image has been measured.
 AUTO_IDLE_SUBTITLE = "From the preview's luma percentiles — writes explicit values"
+
+
+def _note_for_check(available):
+    """The note for the OpenCV check's answer (None: no answer yet)."""
+    if available is None:
+        return CHECKING_NOTE
+    return VENV_NOTE if available else FALLBACK_NOTE
 
 
 def _default_mask_size():
@@ -149,8 +163,10 @@ class AdaptiveContrastTool(Tool):
         set_accessible_label(self.local_row, "Local contrast")
         self.local_row.connect("notify::value", self._on_local_changed)
 
+        #: True once a live render has named the engine that really ran.
+        self._is_engine_reported = False
         self.note_label = Gtk.Label(
-            label=VENV_NOTE if venv_worker.available() else FALLBACK_NOTE
+            label=_note_for_check(venv_worker.opencv_check.get_answer())
         )
         self.note_label.add_css_class("dim-label")
         self.note_label.set_wrap(True)
@@ -205,6 +221,15 @@ class AdaptiveContrastTool(Tool):
         else:
             self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
 
+    def apply_local_contrast_check(self, available):
+        """Show the startup check's answer in the note; never emits (issue #180).
+
+        Ignored once a live render has reported its engine: what really
+        ran beats what the check expected.
+        """
+        if not self._is_engine_reported:
+            self.note_label.set_label(_note_for_check(bool(available)))
+
     def set_live_engines(self, engines):
         """Show the engine a live render used for local contrast; never emits.
 
@@ -212,6 +237,8 @@ class AdaptiveContrastTool(Tool):
         without local contrast records nothing for this op and leaves the
         note as it was.
         """
+        if (engines or {}).get(self.OP_ID):
+            self._is_engine_reported = True
         self._show_engine_note(
             engines,
             {
