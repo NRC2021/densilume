@@ -1123,9 +1123,12 @@ unaffected.
   the grey mix. In the Edit pane a greyscale file is already black and
   white, so every row is greyed out and the switch's tooltip reads
   `This file has one grey channel: it is already black and white`.
+- `Saved profiles` (`Your own negative conversions and film looks, as
+  files you can share`), in Expert mode — use, save and share your own
+  film profiles. See [Saved profiles](#saved-profiles).
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
-  400). The honest limit is the row's subtitle: `Inspired by stock
+  400), followed by the looks you saved or imported yourself. The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
   after stocks, not measured manufacturer curves. In Expert mode,
   `Profile strength` (`1.00 = the full look; lower blends it out`,
@@ -2337,6 +2340,54 @@ store.
   file also has a setting this version does not know. A misspelt
   setting name looks the same as a newer one, so it is listed and
   kept the same way.
+
+### Saved profiles
+
+A film profile is a file that holds one of two things: a **negative
+conversion** with its curves, for one film on one scanner, or a **film
+look**. The eight looks that come with Densilume are such files too. The
+`Saved profiles` row sits right above `Film profile` in the Adjustments
+panel, in the `Edit` pane and in the Preview window. It shows in Expert
+mode only, because a profile can set curves and a look, which Beginner
+mode does not show. The row's own text says what the last click did.
+
+The `Profiles` menu (`Use, save, import, export or delete a film
+profile`) lists your profiles, each with its kind behind its name
+(`negative conversion` or `film look`); its tooltip says who made it,
+which version it is and where its values come from.
+
+- **Use one** by clicking it. It sets the tools it covers, where you can
+  see and change every value, and it is one step for `Undo`. Like a
+  preset it only adds or replaces: a conversion saved without curves
+  leaves the picture's own curves alone. A negative conversion needs a
+  colour scan, so a file with one grey channel is refused. Your film
+  looks are also in the `Film profile` list.
+- `Save as Profile…` saves what the panel shows now. `What to save`
+  offers `Negative conversion` and `Film look`, as far as they are on: `A
+  negative conversion is saved with its curves, a film look with its
+  strength.` Give it a `Profile name`; `Made by (optional)` is for
+  sharing and stays empty unless you fill it in. `Where the values come
+  from` may not be empty: it starts as `my own settings — not
+  manufacturer data`, and the honest answer is what makes a shared
+  profile worth trusting. Saving under the same name again replaces that
+  profile and raises its version by one. A name that one of Densilume's
+  own profiles has is refused.
+- `Import Profile…` copies a profile file someone gave you into your own
+  profiles. It never replaces one you have: if the name is taken, the new
+  one gets a number behind its name. A file that is not a sound profile
+  is refused and the row says why.
+- `Export Profile…` writes any profile, also one of the eight looks, to a
+  file you choose. To make a look of your own by the numbers, export
+  one, change its `contrast`, `warmth` or `base_rgb` in a text editor,
+  and import it again.
+- `Delete Profile…` asks first. `Pictures already edited with it keep
+  their settings.`
+
+Your profiles are in `~/.config/densilume/profiles/`, one JSON file each.
+A finished edit never needs them: a picture's settings hold the values
+themselves, also for a film look. So a look from another computer, or one
+you changed or deleted since, still shows in the `Film profile` list, as
+`{name} (from this file)`, and the picture looks as it did.
 
 ### Apply a preset to every open file
 

@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "portra-800",
+  "name": "Portra 800",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Densilume Studio",
+  "note": "inspired by stock characteristics — not manufacturer data",
+  "settings": {
+    "film": "color",
+    "base_rgb": [
+      234,
+      202,
+      182
+    ],
+    "contrast": 0.85,
+    "warmth": 0.45
+  }
+}

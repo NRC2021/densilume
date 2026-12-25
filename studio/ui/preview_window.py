@@ -77,6 +77,7 @@ from .. import acquire, adjust, depth, framedetect, jobs, layouts, pipettes, pre
 from .. import filmprofiles, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
+from ..ops import film_look as film_look_op
 from ..ops import levels as levels_op
 from ..ops import neutral as neutral_op
 from ..ops import sharpen as sharpen_op
@@ -393,12 +394,15 @@ def _strength_percent(strength):
     return str(percent)
 
 
-def _profile_name(profile_id):
-    """A film profile's display name; its id when the profile is unknown."""
+def _look_name(look):
+    """A ``film_look`` op's display name; its id when the profile is unknown."""
+    own = look.get(film_look_op.LOOK_PARAM)
+    if own is not None:
+        return own["name"]
     try:
-        return filmprofiles.get_profile(profile_id)["name"]
+        return filmprofiles.get_profile(look["profile"])["name"]
     except KeyError:
-        return str(profile_id)
+        return str(look["profile"])
 
 
 def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
@@ -418,7 +422,7 @@ def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
     if loaded not in existing_recipe.ops:
         return None
     shown = next((op for op in new_recipe.ops if op["op"] == "film_look"), None)
-    if shown is None or shown["profile"] != loaded["profile"]:
+    if shown is None or dict(shown, strength=None) != dict(loaded, strength=None):
         return None
     return dict(loaded)
 
@@ -804,7 +808,14 @@ class PreviewWindow(Adw.Window):
     ``studio.acquire`` and never touch the real V550.
     """
 
-    def __init__(self, settings=None, on_scan_completed=None, presets_dir=None, **kwargs):
+    def __init__(
+        self,
+        settings=None,
+        on_scan_completed=None,
+        presets_dir=None,
+        profiles_dir=None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.set_title(WINDOW_TITLE)
         self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
@@ -850,6 +861,7 @@ class PreviewWindow(Adw.Window):
         self._layout_notes_entry = None
 
         # Named setting presets (issue #75) — injectable for tests.
+        self._profiles_dir = profiles_dir
         self._presets_dir = (
             presets_dir if presets_dir is not None else presets.default_presets_dir()
         )
@@ -1253,7 +1265,9 @@ class PreviewWindow(Adw.Window):
         # New sharpening starts brightness-only, as in the Edit pane: a
         # scan applies its radius, threshold and mode too (issue #98,
         # River's option A, 2026-12-22).
-        self._adjust_panel = AdjustmentPanel(settings=self._settings)
+        self._adjust_panel = AdjustmentPanel(
+            settings=self._settings, profiles_dir=self._profiles_dir
+        )
         self._adjust_panel.connect("changed", self._on_adjustments_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current recipe and box.
@@ -2580,7 +2594,7 @@ class PreviewWindow(Adw.Window):
             if partial_look is not None:
                 parts.append(
                     LOADED_LOOK_FULL_PART.format(
-                        profile=_profile_name(partial_look["profile"]),
+                        profile=_look_name(partial_look),
                         percent=_strength_percent(partial_look["strength"]),
                     )
                 )

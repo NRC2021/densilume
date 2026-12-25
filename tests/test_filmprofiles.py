@@ -1,4 +1,4 @@
-"""Issue #52 — film stock profiles (studio/filmprofiles).
+"""Issues #52 and #91 — film stock profiles (studio/filmprofiles).
 
 Headless and scanner-free. Covers the Block A contract: exactly 8
 profiles with unique ids and the honest "not manufacturer data" note
@@ -8,7 +8,12 @@ is a plain copy, strength 1.0 visibly changes pixels, partial
 strength blends. Inputs are never mutated or closed and a real TIFF
 on disk stays byte-identical (originals are sacred).
 
+Issue #91 moved the eight looks from code to files:
+``MigrationGoldenTests`` compares every one, at several strengths, with a
+frozen copy of the table and the drawing code they came from.
+
 Issue: https://github.com/NRC2021/densilume/issues/52
+Issue: https://github.com/NRC2021/densilume/issues/91
 
 Run from the repo root:
 
@@ -28,6 +33,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import studio.filmprofiles as filmprofiles
+from studio import adjust
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -191,6 +197,78 @@ class ApplyProfileTests(unittest.TestCase):
         for bad in (-0.1, 1.5, "1", None):
             with self.assertRaises(ValueError, msg=bad):
                 filmprofiles.apply_profile(img, "portra-400", bad)
+
+
+#: The catalogue exactly as it was in code before issue #91. Never edit:
+#: it is what the files in ``studio/profiles/`` are compared with.
+FROZEN_NOTE = "inspired by stock characteristics — not manufacturer data"
+FROZEN_LOOKS = (
+    ("portra-400", "Portra 400", "color", (232, 206, 190), 0.90, 0.35),
+    ("portra-800", "Portra 800", "color", (234, 202, 182), 0.85, 0.45),
+    ("ektar-100", "Ektar 100", "color", (226, 218, 210), 1.30, -0.15),
+    ("gold-200", "Gold 200", "color", (238, 212, 172), 1.10, 0.50),
+    ("ultramax-400", "UltraMax 400", "color", (234, 210, 180), 1.15, 0.35),
+    ("hp5-plus", "HP5 Plus", "bw", (224, 221, 216), 1.15, 0.10),
+    ("tri-x-400", "Tri-X 400", "bw", (228, 220, 208), 1.30, 0.15),
+    ("delta-400", "Delta 400", "bw", (222, 223, 225), 1.10, -0.10),
+)
+
+
+def frozen_apply(image, look, strength):
+    """``apply_profile`` as it was before issue #91, on one frozen entry."""
+    _id, _name, _kind, base_rgb, contrast, warmth = look
+    to_luma = image.mode == "L"
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+
+    def table(function):
+        return [min(255, max(0, int(round(function(v))))) for v in range(256)]
+
+    luma = 0.299 * base_rgb[0] + 0.587 * base_rgb[1] + 0.114 * base_rgb[2]
+    full = adjust.apply_white_balance(rgb, tuple(luma / base for base in base_rgb))
+    steep = table(lambda v: 127.5 + (v - 127.5) * contrast)
+    full = Image.merge("RGB", [band.point(steep) for band in full.split()])
+    shifts = (16.0 * warmth, 4.0 * warmth, -16.0 * warmth)
+    full = Image.merge(
+        "RGB",
+        [
+            band.point(table(lambda v, shift=shift: v + shift))
+            for band, shift in zip(full.split(), shifts)
+        ],
+    )
+    out = Image.blend(rgb, full, strength)
+    return out.convert("L") if to_luma else out
+
+
+class MigrationGoldenTests(unittest.TestCase):
+    """#91: the looks read from files are the looks that were in code."""
+
+    def test_the_catalogue_is_unchanged_and_in_the_same_order(self):
+        self.assertEqual(
+            filmprofiles.list_profiles(),
+            [
+                {
+                    "id": profile_id, "name": name, "kind": kind, "base_rgb": base,
+                    "contrast": contrast, "warmth": warmth, "note": FROZEN_NOTE,
+                }
+                for profile_id, name, kind, base, contrast, warmth in FROZEN_LOOKS
+            ],
+        )
+
+    def test_every_look_renders_byte_identically(self):
+        color = Image.new("RGB", (256, 3))
+        color.putdata(
+            [(x, 255 - x, (x * 7) % 256) for x in range(256)]
+            + [(x, x, x) for x in range(256)]
+            + [((x * 3) % 256, x, 255 - x) for x in range(256)]
+        )
+        for image in (color, color.convert("L"), color.convert("RGBA")):
+            for look in FROZEN_LOOKS:
+                for strength in (0.333, 0.6, 1.0):
+                    with self.subTest(look=look[0], mode=image.mode, strength=strength):
+                        got = filmprofiles.apply_profile(image, look[0], strength)
+                        want = frozen_apply(image, look, strength)
+                        self.assertEqual(got.mode, want.mode)
+                        self.assertEqual(got.tobytes(), want.tobytes())
 
 
 if __name__ == "__main__":

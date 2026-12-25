@@ -42,10 +42,17 @@ saturation into their own tools in ONE "changed" emission. One
 measurement runs at a time: while either measures, both buttons are
 insensitive.
 
+The ``Saved profiles`` row (issue #91), right above ``Film profile``,
+uses, saves and shares film profiles (``studio/ui/profiles_row.py``).
+Using one goes through :meth:`AdjustmentPanel.apply_profile_ops`: ONE
+"changed" emission, however many tools it sets. Like ``Restore faded colour`` it
+sets tools only Expert shows, so the row is Expert-only too.
+
 Issue: https://github.com/NRC2021/densilume/issues/73
 Issue: https://github.com/NRC2021/densilume/issues/79
 Issue: https://github.com/NRC2021/densilume/issues/86
 Issue: https://github.com/NRC2021/densilume/issues/87
+Issue: https://github.com/NRC2021/densilume/issues/91
 
 Run from the repo root:
 
@@ -65,8 +72,10 @@ from gi.repository import Adw, GObject, Gtk  # noqa: E402
 from .. import auto, ops  # noqa: E402
 from ..recipe import DEFAULT_OUTPUT, Recipe  # noqa: E402
 from .auto_runner import AutoToneRunner  # noqa: E402
+from .profiles_row import ProfilesRow  # noqa: E402
 from .tools import TOOL_CLASSES  # noqa: E402
 from .tools._common import set_accessible_label, sync_source_button  # noqa: E402
+from .tools.invert_panel import SINGLE_BAND_TOOLTIP as INVERT_SINGLE_BAND  # noqa: E402
 
 #: The group's title (plan §6).
 PANEL_TITLE = "Adjustments"
@@ -191,7 +200,12 @@ class AdjustmentPanel(Gtk.Box):
     }
 
     def __init__(
-        self, settings=None, auto_start_worker=None, auto_post_to_main=None, **kwargs
+        self,
+        settings=None,
+        auto_start_worker=None,
+        auto_post_to_main=None,
+        profiles_dir=None,
+        **kwargs,
     ):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0, **kwargs)
         self._group = Adw.PreferencesGroup(title=PANEL_TITLE)
@@ -240,6 +254,12 @@ class AdjustmentPanel(Gtk.Box):
                 self._group.add(row)
         if RESTORE_ROW_BEFORE not in tool_ids:
             self._group.add(self.restore_row)
+        self.profiles_row = ProfilesRow(
+            get_recipe=self.get_recipe,
+            apply_ops=self.apply_profile_ops,
+            on_looks_changed=self._on_own_looks_changed,
+            directory=profiles_dir,
+        )
         #: op_id -> Tool, in display order (plan §2.6).
         self.tools = {}
         for tool_class in TOOL_CLASSES:
@@ -250,12 +270,16 @@ class AdjustmentPanel(Gtk.Box):
             self.tools[tool.OP_ID] = tool
             if tool.OP_ID == RESTORE_ROW_BEFORE:
                 self._group.add(self.restore_row)
+            if tool.OP_ID == ops.film_look.ID:
+                self._group.add(self.profiles_row)
             for row in tool.rows:
                 self._group.add(row)
             tool.on_view_changed = self._on_tool_view_changed
             if tool.OP_ID == AUTO_ROWS_AFTER:
                 for row in auto_rows:
                     self._group.add(row)
+        # Now that the Film profile list it fills exists (issue #91).
+        self.profiles_row.refresh()
         self._build_mode_switch()
         self.set_mode(self._stored_mode(), persist=False)
         # Both windows share one settings object, and the mode is ONE
@@ -320,6 +344,7 @@ class AdjustmentPanel(Gtk.Box):
         # Its results land in Curves and Colour balance, which only Expert
         # shows, so the row is Expert-only too (River, issue #86).
         self.restore_row.set_visible(mode == MODE_EXPERT)
+        self.profiles_row.set_visible(mode == MODE_EXPERT)
         if persist and self._settings is not None:
             self._settings.set(MODE_SETTINGS_KEY, mode)
 
@@ -412,6 +437,25 @@ class AdjustmentPanel(Gtk.Box):
         ops_list.extend(copy.deepcopy(op) for op in self._passthrough)
         ops_list.sort(key=lambda op: ops.CANONICAL_ORDER.index(op["op"]))
         return Recipe(ops=ops_list, source=self._source, output=self._output)
+
+    def apply_profile_ops(self, steps):
+        """Set the tools a film profile covers, as ONE "changed" (issue #91).
+
+        ``steps`` are recipe steps (``profile_files.get_profile_ops``);
+        every other tool keeps its values. ValueError, with nothing
+        changed, for a negative conversion on a grey file: like the
+        ``Negative conversion`` switch, it needs a colour scan.
+        """
+        if self._single_band and any(op["op"] == ops.invert.ID for op in steps):
+            raise ValueError(INVERT_SINGLE_BAND)
+        for op in steps:
+            self.tools[op["op"]].load_params(
+                {key: value for key, value in op.items() if key not in ("op", "v")}
+            )
+        self._on_tool_changed()
+
+    def _on_own_looks_changed(self, looks):
+        self.tools[ops.film_look.ID].set_own_looks(looks)
 
     def passthrough_ops(self):
         """Deep copies of the kept registered ops (issue #75 seam).

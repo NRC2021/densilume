@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "tri-x-400",
+  "name": "Tri-X 400",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Densilume Studio",
+  "note": "inspired by stock characteristics — not manufacturer data",
+  "settings": {
+    "film": "bw",
+    "base_rgb": [
+      228,
+      220,
+      208
+    ],
+    "contrast": 1.3,
+    "warmth": 0.15
+  }
+}
