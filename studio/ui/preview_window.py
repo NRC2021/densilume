@@ -246,16 +246,16 @@ VIEW_AFTER_TOOLTIP = (
     "Show the selected exposure with its adjustments "
     "(\\ switches Before and After)"
 )
-VIEW_AFTER_ACCESSIBLE = "Show adjusted preview"
+VIEW_AFTER_ACCESSIBLE = f"{VIEW_AFTER} (adjusted preview)"
 VIEW_BEFORE = "Before"
 VIEW_BEFORE_TOOLTIP = (
     "Show the selected exposure without adjustments "
     "(\\ switches Before and After)"
 )
-VIEW_BEFORE_ACCESSIBLE = "Show original preview"
+VIEW_BEFORE_ACCESSIBLE = f"{VIEW_BEFORE} (original preview)"
 VIEW_SPLIT = "Split"
 VIEW_SPLIT_TOOLTIP = "Left half without adjustments, right half with them"
-VIEW_SPLIT_ACCESSIBLE = "Show before and after side by side"
+VIEW_SPLIT_ACCESSIBLE = f"{VIEW_SPLIT} (before and after side by side)"
 
 
 # The per-exposure pipeline moved to :mod:`studio.jobs` (issue #103).
@@ -996,7 +996,7 @@ class PreviewWindow(Adw.Window):
         self._zoom_100_button = Gtk.Button(label="100%")
         self._zoom_100_button.add_css_class("tool-button")
         self._zoom_100_button.set_tooltip_text("Show pixels at 1:1")
-        set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
+        set_accessible_label(self._zoom_100_button, "100% zoom")
         self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
         toolbar.append(self._zoom_100_button)
 
@@ -1037,16 +1037,16 @@ class PreviewWindow(Adw.Window):
             "Find individual photos in the current preview at the "
             "chosen sensitivity (no new scan)"
         )
-        set_accessible_label(self._detect_button, "Detect frames")
+        set_accessible_label(self._detect_button, "Detect Frames")
         self._detect_button.connect("clicked", self._on_detect_frames)
         toolbar.append(self._detect_button)
 
-        self._sensitivity_button = Gtk.MenuButton(label="Sensitivity: 50")
+        self._sensitivity_button = Gtk.MenuButton()
+        self._show_sensitivity(50)
         self._sensitivity_button.set_tooltip_text(
             "Frame-detection sensitivity (0..100) — higher finds more, "
             "smaller boxes; lower is stricter"
         )
-        set_accessible_label(self._sensitivity_button, "Detection sensitivity")
         popover = Gtk.Popover()
         popover_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6
@@ -1098,7 +1098,7 @@ class PreviewWindow(Adw.Window):
         self._layout_save_button.set_tooltip_text(
             "Save the current exposure boxes as a named layout"
         )
-        set_accessible_label(self._layout_save_button, "Save layout")
+        set_accessible_label(self._layout_save_button, "Save… (layout)")
         self._layout_save_button.connect("clicked", self._on_layout_save_clicked)
         toolbar.append(self._layout_save_button)
 
@@ -1117,7 +1117,7 @@ class PreviewWindow(Adw.Window):
         self._layout_rename_button.set_tooltip_text(
             "Rename the chosen layout"
         )
-        set_accessible_label(self._layout_rename_button, "Rename layout")
+        set_accessible_label(self._layout_rename_button, "Rename… (layout)")
         self._layout_rename_button.connect(
             "clicked", self._on_layout_rename_clicked
         )
@@ -1163,7 +1163,7 @@ class PreviewWindow(Adw.Window):
         self._add_button.set_tooltip_text(
             "Add a 36 × 24 mm exposure box centered in the current view"
         )
-        set_accessible_label(self._add_button, "Add exposure")
+        set_accessible_label(self._add_button, "+ Add Exposure")
         self._add_button.connect("clicked", self._on_add_exposure)
         sidebar.append(self._add_button)
 
@@ -1184,7 +1184,7 @@ class PreviewWindow(Adw.Window):
         self._brightness_row.set_tooltip_text(
             "Brightness shift for this exposure, -100 to 100"
         )
-        set_accessible_label(self._brightness_row, "Exposure brightness")
+        set_accessible_label(self._brightness_row, "Brightness (selected exposure)")
         self._brightness_row.connect(
             "notify::value", self._on_brightness_changed
         )
@@ -1200,7 +1200,7 @@ class PreviewWindow(Adw.Window):
         self._contrast_row.set_tooltip_text(
             "Contrast shift for this exposure, -100 to 100"
         )
-        set_accessible_label(self._contrast_row, "Exposure contrast")
+        set_accessible_label(self._contrast_row, "Contrast (selected exposure)")
         self._contrast_row.connect("notify::value", self._on_contrast_changed)
         self._settings_group.add(self._contrast_row)
 
@@ -1213,7 +1213,7 @@ class PreviewWindow(Adw.Window):
             "Capture stays 8-bit; the align and merge are software."
         )
         set_accessible_label(
-            self._multi_switch, "Multi-pass capture, auto-align and merge"
+            self._multi_switch, "Multi-pass capture (auto-align and merge)"
         )
         self._multi_switch.connect("notify::active", self._on_multi_toggled)
         self._settings_group.add(self._multi_switch)
@@ -1301,7 +1301,7 @@ class PreviewWindow(Adw.Window):
             "Write this exposure's settings to a .densilume.json file beside "
             "its last capture (the capture itself is never modified)"
         )
-        set_accessible_label(self._save_recipe_button, "Save settings to capture")
+        set_accessible_label(self._save_recipe_button, "Save Settings to Capture")
         self._save_recipe_button.connect("clicked", self._on_save_recipe)
         self._recipe_row.add_suffix(self._save_recipe_button)
         self._load_recipe_button = Gtk.Button(label="Load Settings from Capture…")
@@ -1309,7 +1309,7 @@ class PreviewWindow(Adw.Window):
         self._load_recipe_button.set_tooltip_text(
             "Apply the settings saved beside an earlier capture to this exposure"
         )
-        set_accessible_label(self._load_recipe_button, "Load settings from capture")
+        set_accessible_label(self._load_recipe_button, "Load Settings from Capture…")
         self._load_recipe_button.connect("clicked", self._on_load_recipe_clicked)
         self._recipe_row.add_suffix(self._load_recipe_button)
         self._settings_group.add(self._recipe_row)
@@ -1354,7 +1354,7 @@ class PreviewWindow(Adw.Window):
             "Scan ONLY the selected exposure's box at its current "
             "settings and show the result (originals are never modified)"
         )
-        set_accessible_label(self._test_scan_button, "Test scan")
+        set_accessible_label(self._test_scan_button, "Test Scan")
         self._test_scan_button.connect("clicked", self._on_test_scan)
         actions.append(self._test_scan_button)
 
@@ -1366,7 +1366,7 @@ class PreviewWindow(Adw.Window):
             "Scan every ticked exposure to its own file"
         )
         set_accessible_label(
-            self._scan_exposures_button, "Scan selected exposures"
+            self._scan_exposures_button, "Scan Selected Exposures…"
         )
         self._scan_exposures_button.connect("clicked", self._on_scan_exposures)
         actions.append(self._scan_exposures_button)
@@ -1420,7 +1420,7 @@ class PreviewWindow(Adw.Window):
             "archive the results into archive/ (originals are never "
             "modified)"
         )
-        set_accessible_label(self._scan_archive_button, "Scan and archive")
+        set_accessible_label(self._scan_archive_button, "Scan & Archive")
         self._scan_archive_button.connect("clicked", self._on_scan_archive)
         archive_box.append(self._scan_archive_button)
 
@@ -1435,7 +1435,7 @@ class PreviewWindow(Adw.Window):
             "manager — nothing is scanned now"
         )
         set_accessible_label(
-            self._add_to_scan_jobs_button, "Add to scan jobs"
+            self._add_to_scan_jobs_button, "Add to Scan Jobs"
         )
         self._add_to_scan_jobs_button.connect(
             "clicked", self._on_add_to_scan_jobs
@@ -1552,7 +1552,7 @@ class PreviewWindow(Adw.Window):
         self._use_wb_button.set_tooltip_text(
             "Compute white-balance gains from the last picked pixel"
         )
-        set_accessible_label(self._use_wb_button, "Use picked pixel as white balance")
+        set_accessible_label(self._use_wb_button, "Use as white balance (picked pixel)")
         self._use_wb_button.connect("clicked", self._on_use_wb)
         bottom.append(self._use_wb_button)
 
@@ -1697,8 +1697,17 @@ class PreviewWindow(Adw.Window):
         self._run_detection()
 
     def _on_sensitivity_changed(self, scale):
-        value = int(scale.get_value())
-        self._sensitivity_button.set_label(f"Sensitivity: {value}")
+        self._show_sensitivity(int(scale.get_value()))
+
+    def _show_sensitivity(self, value):
+        """Show ``value`` on the Sensitivity button, and in its name.
+
+        The accessible name begins with the words the button shows
+        (issue #384), so it changes with the label.
+        """
+        label = f"Sensitivity: {value}"
+        self._sensitivity_button.set_label(label)
+        set_accessible_label(self._sensitivity_button, f"{label} (frame detection)")
 
     def _run_detection(self):
         """Detection is a helper: results become editable exposures.

@@ -345,7 +345,8 @@ class StudioWindow(Adw.ApplicationWindow):
         row.set_child(box)
 
         row.set_tooltip_text(f"Switch to {title} (Ctrl+{position})")
-        set_accessible_label(row, f"Switch to {title}")
+        # The name begins with the words the row shows (issue #384).
+        set_accessible_label(row, f"{title} pane")
         return row
 
     def _build_page(self, page_id: str, title: str) -> Gtk.Widget:

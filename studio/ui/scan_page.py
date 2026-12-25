@@ -251,7 +251,7 @@ class ScanPage(Gtk.Box):
             "is sharp enough to pinpoint frames — a full TPU area "
             "takes ~60–120 s"
         )
-        set_accessible_label(self._quality_row, "Preview quality")
+        set_accessible_label(self._quality_row, "Preview Quality")
         self._quality_row.connect("notify::selected", self._on_quality_changed)
         settings_frame.add(self._quality_row)
 
@@ -286,7 +286,7 @@ class ScanPage(Gtk.Box):
             "letters, digits, '.', '_' and '-' become '-'. Left empty, "
             "today's naming is kept."
         )
-        set_accessible_label(self._batch_row, "Batch name")
+        set_accessible_label(self._batch_row, "Batch name (optional)")
         self._batch_row.connect("changed", self._on_batch_changed)
         output_frame.add(self._batch_row)
 
@@ -300,7 +300,7 @@ class ScanPage(Gtk.Box):
         self._scan_button.add_css_class("pill")
         self._scan_button.set_size_request(200, 48)
         self._scan_button.set_tooltip_text("Start an 8-bit scan (Ctrl+S)")
-        set_accessible_label(self._scan_button, "Start scan")
+        set_accessible_label(self._scan_button, "Start Scan")
         self._scan_button.connect("clicked", self._on_scan)
         button_box.append(self._scan_button)
 
