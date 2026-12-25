@@ -1490,7 +1490,7 @@ it does not tag, rename, or clean up your scans.
 scan job for the job manager — nothing is scanned now. Its tooltip
 says exactly that (`Queue every ticked exposure as one scan job for
 the job manager — nothing is scanned now`) and its screen-reader
-label is `Add to scan jobs`; the button is enabled only while at
+label is `Add to Scan Jobs`; the button is enabled only while at
 least one exposure is ticked. Queuing takes a SNAPSHOT: the boxes
 and settings are copied into the job, so later edits here never
 change what was queued. The confirmation is the toast `Added
@@ -1869,9 +1869,10 @@ Queue` empties the list.
 ### The Queue pane's three modes
 
 The `Queue` pane starts with a mode switcher under its title:
-`Convert` | `Apply Preset` | `Scan Jobs`. Each button's tooltip —
-also its screen-reader label — is `Switch to Convert`, `Switch to
-Apply Preset` or `Switch to Scan Jobs`. The mode you leave the pane
+`Convert` | `Apply Preset` | `Scan Jobs`. Each button's tooltip is
+`Switch to Convert`, `Switch to Apply Preset` or `Switch to Scan
+Jobs`; its screen-reader label is the words on the button followed
+by "mode", such as "Convert mode". The mode you leave the pane
 in is remembered between sessions (in
 `~/.config/densilume/settings.json`, like the other choices);
 `Convert` is the fallback.
@@ -1903,11 +1904,11 @@ different things:
 
 - The **preset dropdown** (`The preset to apply`) holds your named
   presets. `Apply Preset` (tooltip `Apply the selected preset to
-  every TIFF in the list`; screen-reader label `Apply preset`)
+  every TIFF in the list`; screen-reader label `Apply Preset`)
   **merges** the preset's ops into each file's saved settings — it
   adds or replaces, never removes.
 - **`Settings File…`** (tooltip `Apply a whole recipe file to every
-  TIFF in the list`; screen-reader label `Apply a settings file`)
+  TIFF in the list`; screen-reader label `Settings File…`)
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
@@ -1955,7 +1956,7 @@ jobs queued` and `Add ticked exposures from the Preview window to
 queue them here.` `Remove` (tooltip `Remove the highlighted job`;
 screen-reader label `Remove job`) drops the highlighted job, and
 `Run Scan Jobs` (tooltip `Run the queued scan jobs`; screen-reader
-label `Run scan jobs`) runs every queued job in order, exposure by
+label `Run Scan Jobs`) runs every queued job in order, exposure by
 exposure.
 
 **Output names never overwrite.** A queued job writes the same

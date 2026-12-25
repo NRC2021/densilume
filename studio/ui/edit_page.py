@@ -94,6 +94,9 @@ ZOOM_IN_TOOLTIP = "Zoom in"
 ZOOM_OUT_TOOLTIP = "Zoom out"
 VIEW_AFTER_TOOLTIP = "Show the file with its adjustments"
 VIEW_BEFORE_TOOLTIP = "Show the file without adjustments"
+# Accessible names begin with the words on the button (issue #384).
+VIEW_AFTER_NAME = f"{VIEW_AFTER} (with adjustments)"
+VIEW_BEFORE_NAME = f"{VIEW_BEFORE} (without adjustments)"
 OPEN_FAILED_TEXT = "Could not open {file}: {message}"
 
 # --- the full-resolution view at pixel size (issue #98) -----------------
@@ -350,13 +353,13 @@ class EditPage(Gtk.Box):
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         self._view_buttons = {}
         first = None
-        for mode, label, tooltip in (
-            ("after", VIEW_AFTER, VIEW_AFTER_TOOLTIP),
-            ("before", VIEW_BEFORE, VIEW_BEFORE_TOOLTIP),
+        for mode, label, tooltip, name in (
+            ("after", VIEW_AFTER, VIEW_AFTER_TOOLTIP, VIEW_AFTER_NAME),
+            ("before", VIEW_BEFORE, VIEW_BEFORE_TOOLTIP, VIEW_BEFORE_NAME),
         ):
             button = Gtk.ToggleButton(label=label)
             button.set_tooltip_text(tooltip)
-            set_accessible_label(button, tooltip)
+            set_accessible_label(button, name)
             button.connect("toggled", self._on_view_toggled, mode)
             if first is None:
                 first = button
