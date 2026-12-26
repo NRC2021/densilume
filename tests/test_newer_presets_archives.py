@@ -41,6 +41,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from studio import ops as oplib  # noqa: E402
 from studio import presets  # noqa: E402
 from studio import recipe as recipes  # noqa: E402
@@ -821,6 +823,9 @@ class NewerArchiveEditPaneTests(_GuiMixin, unittest.TestCase):
         )
         patch.start()
         self.addCleanup(patch.stop)
+        # Opening the archive loads its scan on a worker thread: let that
+        # land here, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.page = EditPage(presets_dir=self.tmp / "presets")
 
     def tearDown(self):

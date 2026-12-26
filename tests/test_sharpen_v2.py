@@ -39,6 +39,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from PIL import Image, ImageChops, ImageFilter  # noqa: E402
 
 from studio import adjust, ops, recipe as recipes, render  # noqa: E402
@@ -588,6 +590,9 @@ class FullResolutionViewTests(unittest.TestCase):
         proxy = mock.patch("studio.render.render_proxy", side_effect=self.fake_proxy)
         proxy.start()
         self.addCleanup(proxy.stop)
+        # The page still loads the file and counts its histogram on worker
+        # threads: let that land here, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.full_calls = []
         self.full_modes = []
         self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")

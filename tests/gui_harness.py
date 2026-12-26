@@ -48,8 +48,15 @@ is not checked.
 not use: unreachable or insensitive. ``Gtk.Widget.activate()`` alone is
 not trusted: it returns True on an insensitive button.
 
+**Background work.** A test that starts a page's worker threads (opening
+a file in the Edit pane, a live preview) waits for them before it ends,
+so none of that work runs inside a later test:
+:func:`finish_work_before_cleanup` (or :func:`wait_for_workers`) does
+it (issue #403).
+
 Issue: https://github.com/NRC2021/densilume/issues/254
 Issue: https://github.com/NRC2021/densilume/issues/384
+Issue: https://github.com/NRC2021/densilume/issues/403
 
 Run the tests that use it from the repo root, e.g.:
 
@@ -57,6 +64,7 @@ Run the tests that use it from the repo root, e.g.:
 """
 
 import sys
+import threading
 import time
 
 
@@ -492,6 +500,75 @@ def wait_until(predicate, timeout=5.0):
         if not context.iteration(False):
             time.sleep(0.002)
     return True
+
+
+#: Seconds: longer than every debounce timer a page arms (the live
+#: preview's, the Edit pane's edits' and the stage histograms', 120 ms
+#: each; tests.test_gui_harness checks it), so a timer armed before
+#: :func:`wait_for_workers` starts is due once this has passed.
+DEBOUNCE_WAIT = 0.15
+
+
+def running_threads():
+    """The threads alive now, for :func:`wait_for_workers` (issue #403)."""
+    return frozenset(threading.enumerate())
+
+
+def _started_since(before):
+    return [thread for thread in threading.enumerate() if thread not in before]
+
+
+def wait_for_workers(before, timeout=10.0, debounce=False):
+    """Run the main loop until the work started since ``before`` has landed.
+
+    A page does its slow work (loading a file, counting a histogram,
+    rendering a preview) on a worker thread that hands the result back
+    through ``GLib.idle_add``, and that result may start more work. A
+    test that ends before all of it lands leaves it to run inside a
+    later test, against that test's stubs (issue #403).
+
+    ``before`` is :func:`running_threads`, taken before the work began.
+    Returns True once every thread started since then has ended and the
+    main context has nothing ready to run, False when ``timeout`` seconds
+    pass first. A timer that is not due yet is not "ready": with
+    ``debounce=True`` the main loop first runs for :data:`DEBOUNCE_WAIT`
+    seconds, so a debounce timer still armed fires and its work is
+    waited for too.
+    """
+    _adw, glib, _gtk_module = _gtk()
+    context = glib.MainContext.default()
+    if debounce:
+        wait_until(lambda: False, DEBOUNCE_WAIT)
+    return wait_until(
+        lambda: not _started_since(before) and not context.pending(), timeout
+    )
+
+
+def finish_work(test_case, before, debounce=False, timeout=10.0):
+    """Fail ``test_case`` unless the work started since ``before`` lands.
+
+    :func:`wait_for_workers`, with a failure naming the threads still
+    running after ``timeout`` seconds. Call it where the test's stubs are
+    still in place: first thing in a ``tearDown`` that stops them, or
+    through :func:`finish_work_before_cleanup`.
+    """
+    if not wait_for_workers(before, timeout, debounce):
+        names = ", ".join(thread.name for thread in _started_since(before))
+        test_case.fail(
+            f"background work still running {timeout} s after the test: "
+            f"{names or 'callbacks keep the main loop busy'}"
+        )
+
+
+def finish_work_before_cleanup(test_case, debounce=False, timeout=10.0):
+    """Make ``test_case`` wait, as it ends, for the work it starts from now on.
+
+    Registers :func:`finish_work` as a cleanup. Cleanups run last in,
+    first out, so call this after the test's patches have registered
+    their ``patch.stop``: the work then lands while its stubs are still
+    in place.
+    """
+    test_case.addCleanup(finish_work, test_case, running_threads(), debounce, timeout)
 
 
 # --- writing tests --------------------------------------------------------

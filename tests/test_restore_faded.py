@@ -73,6 +73,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from studio import auto  # noqa: E402
 from studio import ops  # noqa: E402
 from studio import recipe as recipe_module  # noqa: E402
@@ -1270,6 +1272,9 @@ class RestoreEditPaneTests(_DisplayTestCase):
         stub_scanner_probes(self)  # this test pumps the main loop
         self.tmp = make_scratch_dir()
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        # The histogram count and the last live render land here, never
+        # in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
 
     def _pump_until(self, condition, seconds=15):
         from gi.repository import GLib

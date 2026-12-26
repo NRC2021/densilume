@@ -380,6 +380,9 @@ class AdaptiveAutoTests(_DisplayTestCase):
         self.changes = []
         self.panel.connect("changed", lambda _panel: self.changes.append(1))
         self.tool = self.panel.tools["adaptive_contrast"]
+        # The stage histograms' debounced count lands here, never in a
+        # later test (#403).
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
 
     def show(self, ops):
         self.panel.set_recipe(Recipe(ops=ops))
@@ -461,6 +464,9 @@ class EditPaneTests(_DisplayTestCase):
 
         folder = Path(tempfile.mkdtemp(prefix="pn-converted-", dir=_SCRATCH_BASE)).resolve()
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        # The last live render and stage count land here, never in a
+        # later test (#403).
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         path = folder / "negative.tiff"
         negative = colour_negative()
         negative.save(path)
@@ -499,6 +505,9 @@ class UseAsWhiteBalanceTests(_DisplayTestCase):
         self.negative.save(path)
         self.window = PreviewWindow(settings=Settings(path=self.folder / "settings.json"))
         self.addCleanup(self.window.destroy)
+        # The live preview's and the stage histograms' debounced work
+        # lands before the window goes, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         with mock.patch("studio.framedetect.detect_frames", return_value={"frames": []}):
             self.window.show_preview({
                 "width": self.negative.width,

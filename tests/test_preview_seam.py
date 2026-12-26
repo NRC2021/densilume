@@ -76,6 +76,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 # The recipe API and the film profiles are pure: importable headless.
 from studio import filmprofiles  # noqa: E402
 from studio import recipe as recipe_module  # noqa: E402
@@ -343,8 +345,12 @@ class AdjustmentSeamTests(_DisplayTestCase):
         self.tmp = make_scratch_dir()
         self._windows = []
         stub_scanner_probes(self)  # these tests may pump the main loop
+        self.threads_before = gui_harness.running_threads()
 
     def tearDown(self):
+        # A live render still running or not yet shown lands here, never
+        # in a later test (#403).
+        gui_harness.finish_work(self, self.threads_before)
         for window in self._windows:
             window._live.cancel()  # never let a timer outlive the test
             window.destroy()
@@ -474,7 +480,8 @@ class AdjustmentSeamTests(_DisplayTestCase):
         render_calls = []
 
         def fake_render(image, recipe_obj):
-            render_calls.append([op["op"] for op in recipe_obj.to_dict()["ops"]])
+            ops = [op["op"] for op in recipe_obj.to_dict()["ops"]]
+            render_calls.append((image.size, ops))
             return Image.new("RGB", image.size, (10, 20, 30))
 
         window = PreviewWindow(settings=Settings(path=self.tmp / "settings.json"))
@@ -506,11 +513,16 @@ class AdjustmentSeamTests(_DisplayTestCase):
             )
         ):
             window._adjust_panel.tools["sharpen"].row.set_value(2.5)
+            # Only a render of this window's own picture counts: work an
+            # earlier test left behind may render another one (#403).
+            def own_renders():
+                return [ops for size, ops in render_calls if size == (width, height)]
+
             self.assertTrue(
-                wait_until(lambda: render_calls, timeout=10.0),
-                "the live preview never rendered",
+                wait_until(own_renders, timeout=10.0),
+                f"the live preview never rendered the picture: {render_calls}",
             )
-        self.assertEqual(render_calls[-1], ["retouch", "levels", "sharpen"])
+        self.assertEqual(own_renders()[-1], ["retouch", "levels", "sharpen"])
         self.assertEqual(window._canvas.exposures[0]["sharpen"], 2.5)
 
     def test_preview_tiff_is_never_modified(self):

@@ -31,6 +31,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 
@@ -133,11 +135,13 @@ class EmptyEditPaneOpenFilesTests(unittest.TestCase):
         ]
         for patch in self.patches:
             patch.start()
+            self.addCleanup(patch.stop)
+        # Opening a file loads it on a worker thread: let that land here,
+        # never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")
 
     def tearDown(self):
-        for patch in self.patches:
-            patch.stop()
         self.assertEqual(self.src.read_bytes(), self.src_bytes, "a.tiff was modified")
 
     def _stack(self):

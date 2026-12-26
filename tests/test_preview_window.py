@@ -121,6 +121,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 # Pure batch-naming helpers (issue #105) are headless-testable: no
 # GTK, no display, no scanner — they run in every environment.
 from studio.export import (  # noqa: E402
@@ -504,8 +506,12 @@ class PreviewWindowTests(_DisplayTestCase):
     def setUp(self):
         self.tmp = make_scratch_dir()
         self._windows = []
+        self.threads_before = gui_harness.running_threads()
 
     def tearDown(self):
+        # A pick arms the live preview's debounce: its render lands before
+        # the windows go, never in a later test (#403).
+        gui_harness.finish_work(self, self.threads_before, debounce=True)
         for window in self._windows:
             window.destroy()
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -976,9 +982,12 @@ class TestScanTests(_DisplayTestCase):
             patcher = mock.patch.object(preview_window_module, name, path)
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.threads_before = gui_harness.running_threads()
 
     def tearDown(self):
-        wait_until(lambda: False, timeout=0.1)
+        # The test scan and the live preview's debounced render land
+        # before the windows go, never in a later test (#403).
+        gui_harness.finish_work(self, self.threads_before, debounce=True)
         for window in self._windows:
             window.destroy()
         shutil.rmtree(self.tmp, ignore_errors=True)

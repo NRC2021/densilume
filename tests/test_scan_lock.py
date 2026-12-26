@@ -37,6 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from tests.startup_support import stub_startup_probes, wait_for_startup  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
@@ -478,6 +480,7 @@ class PreviewWindowHoldsTheScannerLockTests(_GuiTestCase):
             self.addCleanup(patcher.stop)
 
     def _make_window(self):
+        threads_before = gui_harness.running_threads()
         window = PreviewWindow(
             settings=Settings(path=self.tmp / "settings.json"),
             on_scan_completed=self.routed.append,
@@ -488,6 +491,9 @@ class PreviewWindowHoldsTheScannerLockTests(_GuiTestCase):
             if window._test_window is not None
             else None
         )
+        # The live preview's debounced render lands before the window
+        # goes, never in a later test (#403).
+        self.addCleanup(gui_harness.finish_work, self, threads_before, debounce=True)
         window.set_scan_config(
             {
                 "resolution": 254,
