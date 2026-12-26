@@ -122,11 +122,28 @@ class EditPageTests(unittest.TestCase):
         )
 
     def test_loaded_file_feeds_the_panel_histograms(self):
-        """Review fix: the Levels/Curves histograms show the open file."""
+        """Review fix: the Levels/Curves histograms show the open file.
+
+        The counts are made on a worker thread and land a moment after
+        the picture (issue #352), so the main context is iterated.
+        """
+        import time
+
+        from gi.repository import GLib
+
         self.page.open_files([str(self.src)])
         self._load_now(self.src, False)
         panel = self.page._panel
+        context = GLib.MainContext.default()
+        deadline = time.monotonic() + 5.0
+        while (
+            panel.tools["curves"].widget.get_counts() is None
+            and time.monotonic() < deadline
+        ):
+            if not context.iteration(False):
+                time.sleep(0.005)
         self.assertIsNotNone(panel.tools["curves"].widget.get_counts())
+        self.assertIsNotNone(panel.tools["levels"].histogram._counts)
         self.assertTrue(panel.tools["curves"].channel_dropdown.get_sensitive())
 
     def test_grey_file_locks_the_per_channel_curves(self):

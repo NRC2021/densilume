@@ -126,6 +126,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from .depth import usable_dpi
+
 #: ``PRAGMA application_id`` of a Densilume archive ("DSLM").
 APPLICATION_ID = 0x44534C4D
 
@@ -409,15 +411,16 @@ def _image_details(path):
 
     Only what the file itself says: the TIFF/EXIF DateTime, Make and Model,
     and the pixel size, mode and resolution. Anything absent is None, and
-    an unreadable image gives all None. The file is only read.
+    an unreadable image gives all None. A damaged resolution tag (0/0 or
+    1/0, issue #385) leaves out only the resolution. The file is only read.
     """
     try:
         with Image.open(path) as image:
             exif = image.getexif()
             settings = {"size": list(image.size), "mode": image.mode}
-            dpi = image.info.get("dpi")
+            dpi = usable_dpi(image.info.get("dpi"))
             if dpi:
-                settings["dpi"] = [round(float(v), 3) for v in dpi[:2]]
+                settings["dpi"] = [round(v, 3) for v in dpi[:2]]
     except Exception:
         return None, None, None
     when = exif.get(306)

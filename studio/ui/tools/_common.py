@@ -66,6 +66,9 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
 from ... import ops  # noqa: E402
+# The one naming helper (issue #254), re-exported so every tool keeps
+# importing it from here: ``from ._common import set_accessible_label``.
+from ..a11y import set_accessible_label  # noqa: E402,F401
 
 #: Parameter kinds that get an automatic Expert numeric row (issue #87).
 AUTO_NUMERIC_KINDS = ("int", "number", "number3")
@@ -110,14 +113,6 @@ def release_canvas(canvas, owner):
 def canvas_owner(canvas):
     """The canvas tool that owns ``canvas``'s left button, or None."""
     return getattr(canvas, _OWNER_ATTR, None)
-
-
-def set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _step_for(lo, hi):

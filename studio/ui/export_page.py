@@ -25,6 +25,7 @@ from ..icc import (
     available_choices,
     get_profile,
 )
+from .a11y import set_accessible_label
 from .plain_text import plain_row
 
 
@@ -46,18 +47,6 @@ PROFILE_ROW_TOOLTIP = (
 PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
 EXPORT_COMPLETE_TOAST = "Export complete"
 EXPORT_COMPLETE_NO_PROFILE_TOAST = "Export complete — no ICC profile embedded"
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _notify(widget, title):
@@ -182,7 +171,7 @@ class ExportPage(Gtk.Box):
             else 0
         )
         self._profile_row.set_selected(initial)
-        _set_accessible_label(self._profile_row, "Embedded ICC profile")
+        set_accessible_label(self._profile_row, "Embedded profile (ICC)")
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
@@ -242,7 +231,7 @@ class ExportPage(Gtk.Box):
         )
         self._quality_spin.set_valign(Gtk.Align.CENTER)
         self._quality_spin.set_tooltip_text("JPEG quality for the contact sheet (1–100)")
-        _set_accessible_label(self._quality_spin, "JPEG quality for the contact sheet")
+        set_accessible_label(self._quality_spin, "JPEG quality for the contact sheet")
         quality_row = Adw.ActionRow(
             title="JPEG Quality",
             subtitle="Compression quality for the contact sheet (1–100)",
@@ -263,7 +252,7 @@ class ExportPage(Gtk.Box):
         self._export_button.add_css_class("pill")
         self._export_button.set_size_request(200, 48)
         self._export_button.set_tooltip_text("Export the archive (Ctrl+E)")
-        _set_accessible_label(self._export_button, "Export archive")
+        set_accessible_label(self._export_button, "Export Archive")
         self._export_button.connect("clicked", self._on_export)
         self._export_button.set_sensitive(False)
         button_box.append(self._export_button)

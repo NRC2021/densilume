@@ -36,8 +36,10 @@ result is applied only if, back on the window thread, the image is the
 same object and the ops before the target op are unchanged (for a pin
 move, the points too); otherwise it is dropped with ``STALE_TEXT``. A
 change to the target op or a later one keeps the pick, since the
-sample a new click would read is the same. The Preview window samples
-a small preview crop and keeps ``background=False``.
+sample a new click would read is the same. The Preview window works in
+the background too (issue #177): its crop is smaller, but Smart Heal on
+an ``Ultra`` preview still takes seconds. ``get_image()`` must therefore
+return the same object while the picture has not changed.
 
 The neutral points are drawn as numbered canvas pins
 (:meth:`refresh_markers`) whenever the White balance tool's points
@@ -54,6 +56,7 @@ click and gives it back afterwards, unless another canvas tool took the
 canvas while the pipette waited, which is the user's newer choice.
 
 Issue: https://github.com/NRC2021/densilume/issues/80
+Issue: https://github.com/NRC2021/densilume/issues/177
 """
 
 import json
@@ -89,7 +92,7 @@ STALE_TEXT = "The picture changed before the pick was read, so it was not used â
 class _SampleJob:
     """One background sample: what it reads and how its result is used."""
 
-    def __init__(self, image, key, kind, frac, apply, failed, still_valid):
+    def __init__(self, image, key, kind, frac, apply, failed, still_valid, radius):
         self.image = image
         self.key = key
         self.kind = kind
@@ -97,6 +100,7 @@ class _SampleJob:
         self.apply = apply
         self.failed = failed
         self.still_valid = still_valid
+        self.radius = radius
 
 
 class PipetteController:
@@ -122,7 +126,7 @@ class PipetteController:
         #: (key, image, rendered): the last op-input render, so dragging
         #: a pin on a big file does not re-render the ops before it.
         self._cache = None
-        #: Issue #298: render off the window thread (the Edit pane).
+        #: Issues #298, #177: render off the window thread (both pages).
         self._background = bool(background)
         self._start_worker = start_worker or (
             lambda fn: threading.Thread(target=fn, daemon=True).start()
@@ -243,25 +247,9 @@ class PipetteController:
             return self._cache[2]
         return None
 
-    def sample(self, kind, fx, fy, radius=pipettes.SAMPLE_RADIUS):
-        """``kind``'s sample at a normalised point, where its op acts.
-
-        Always synchronous. Raises ValueError when there is no image (or
-        the pick is bad).
-        """
-        image = self._get_image()
-        if image is None:
-            raise ValueError("no image to sample")
-        recipe = self._panel.get_recipe()
-        target = pipettes.TARGET_OP[kind]
-        key = self._source_key(image, recipe, target)
-        source = self._cached_source(key, image)
-        if source is None:
-            source = pipettes.op_input(image, recipe, target)
-            self._cache = (key, image, source)
-        return pipettes.sample_mean(source, fx, fy, radius)
-
-    def _sample_then(self, kind, frac, apply, failed, still_valid=None):
+    def _sample_then(
+        self, kind, frac, apply, failed, still_valid=None, radius=pipettes.SAMPLE_RADIUS
+    ):
         """Read ``kind``'s sample at ``frac``, then call ``apply(rgb)``.
 
         Synchronous (``apply`` runs before this returns) unless the
@@ -286,12 +274,12 @@ class PipetteController:
             source = pipettes.op_input(image, recipe, target)  # no render needed
             self._cache = (key, image, source)
         if source is not None:
-            apply(pipettes.sample_mean(source, *frac))
+            apply(pipettes.sample_mean(source, *frac, radius))
             return
         # Snapshot: later edits on the window thread never leak into the
         # worker's render (the LivePreviewController does the same).
         snapshot = Recipe.from_dict(recipe.to_dict())
-        job = _SampleJob(image, key, kind, frac, apply, failed, still_valid)
+        job = _SampleJob(image, key, kind, frac, apply, failed, still_valid, radius)
         self._job = job
         self._set_status(SAMPLING_TEXT)
         self._start_worker(lambda: self._read_sample(job, snapshot, target))
@@ -300,7 +288,7 @@ class PipetteController:
         """Worker thread: render and sample, then hand back to the window thread."""
         try:
             source = pipettes.op_input(job.image, recipe, target)
-            rgb = pipettes.sample_mean(source, *job.frac)
+            rgb = pipettes.sample_mean(source, *job.frac, job.radius)
         except Exception as exc:  # reported on the window thread, never raised
             self._post(self._sample_done, job, None, None, str(exc))
             return
@@ -337,17 +325,31 @@ class PipetteController:
                 job.failed(str(exc))
         return False  # one-shot idle callback
 
-    def neutral_point_at(self, x, y, radius=pipettes.SAMPLE_RADIUS):
-        """A ``neutral.points`` entry for preview px ``(x, y)``, or None outside.
+    def pick_neutral_point(self, x, y, apply, failed, radius=pipettes.SAMPLE_RADIUS):
+        """Read a ``neutral.points`` entry at preview px ``(x, y)``; False outside.
 
+        ``apply(point)`` gets it, or ``failed(message_or_None)`` runs, by
+        the rules of a pipette click (:meth:`_sample_then`): at once when
+        nothing has to be rendered first, else when the worker is done.
         ``radius=0`` samples the single pixel (the Preview window's
         ``Use as white balance`` flow, so its one-point gains match the
-        RGB readout exactly). Raises ValueError on an unusable sample.
+        RGB readout exactly). While another pick is being read this one
+        is not used (``BUSY_TEXT``). Raises ValueError on an unusable
+        sample read at once.
         """
         frac = self._fraction(x, y)
         if frac is None:
-            return None
-        return pipettes.neutral_point(*frac, self.sample("neutral", *frac, radius))
+            return False
+        if self.busy:
+            self._set_status(BUSY_TEXT)
+            return True
+        self._sample_then(
+            "neutral", frac,
+            apply=lambda rgb: apply(pipettes.neutral_point(*frac, rgb)),
+            failed=failed,
+            radius=radius,
+        )
+        return True
 
     # --- canvas hooks -----------------------------------------------------
 

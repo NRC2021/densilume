@@ -91,7 +91,7 @@ class ToGreyTool(Tool):
         self.preset_row.set_subtitle(PRESET_SUBTITLE)
         self.preset_row.set_model(Gtk.StringList.new(list(PRESET_LABELS)))
         self.preset_row.set_tooltip_text("Set every colour row at once")
-        set_accessible_label(self.preset_row, "Black and white filter preset")
+        set_accessible_label(self.preset_row, f"{PRESET_TITLE} (black and white)")
         self.preset_row.connect("notify::selected", self._on_preset_selected)
 
         self.range_rows = {}
@@ -100,7 +100,7 @@ class ToGreyTool(Tool):
             row.set_tooltip_text(
                 f"How light {label.lower()} turn in black and white, -100 to 100 percent"
             )
-            set_accessible_label(row, f"Black and white {label.lower()}")
+            set_accessible_label(row, f"{label} (black and white)")
             row.connect("notify::value", self._make_range_handler(name))
             self.range_rows[name] = row
 
@@ -109,7 +109,7 @@ class ToGreyTool(Tool):
         self.output_row.set_tooltip_text(
             "Save the grey image with three equal channels or as one grey channel"
         )
-        set_accessible_label(self.output_row, "Black and white output")
+        set_accessible_label(self.output_row, f"{OUTPUT_TITLE} (black and white)")
         self.output_row.connect("notify::selected", self._on_output_selected)
 
         self.rows = [

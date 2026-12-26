@@ -133,11 +133,7 @@ class EmptyEditPaneOpenFilesTests(unittest.TestCase):
         ]
         for patch in self.patches:
             patch.start()
-        with mock.patch.object(
-            edit_page, "_set_accessible_label", wraps=edit_page._set_accessible_label
-        ) as labeller:
-            self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")
-        self.named = [(call.args[0], call.args[1]) for call in labeller.call_args_list]
+        self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")
 
     def tearDown(self):
         for patch in self.patches:
@@ -176,7 +172,10 @@ class EmptyEditPaneOpenFilesTests(unittest.TestCase):
         button = self._shown_open_button()
         self.assertTrue(button.get_visible())
         self.assertTrue(button.get_sensitive())
-        self.assertIn((button, self.edit_page.OPEN_FILES_LABEL), self.named)
+        # Issue #254: the one naming helper records the name it gives.
+        from studio.ui.a11y import accessible_label
+
+        self.assertEqual(accessible_label(button), self.edit_page.OPEN_FILES_LABEL)
 
     def test_it_runs_the_same_chooser_and_opens_the_chosen_tiff(self):
         """The empty button's chooser opens a TIFF into the editor.

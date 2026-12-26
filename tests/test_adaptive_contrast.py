@@ -1112,6 +1112,7 @@ GTK_AVAILABLE = _gtk_available()
 if GTK_AVAILABLE:
     from studio.ui.adjust_panel import AdjustmentPanel
     from studio.ui.tools.adaptive_contrast_panel import (
+        CHECKING_NOTE,
         FALLBACK_NOTE,
         VENV_NOTE,
         AdaptiveContrastTool,
@@ -1571,8 +1572,10 @@ class AdaptiveContrastToolTests(_DisplayTestCase):
         self.assertFalse(self.tool.note_label.get_visible())
         self.tool.local_row.set_value(0.5)
         self.assertTrue(self.tool.note_label.get_visible())
-        expected = VENV_NOTE if venv_worker.available() else FALLBACK_NOTE
-        self.assertEqual(self.tool.note_label.get_text(), expected)
+        # Which note, before a preview: tests/test_local_contrast_check.py.
+        self.assertIn(
+            self.tool.note_label.get_text(), (VENV_NOTE, FALLBACK_NOTE, CHECKING_NOTE)
+        )
         self.tool.local_row.set_value(0.0)
         self.assertFalse(self.tool.note_label.get_visible())
 

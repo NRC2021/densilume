@@ -162,21 +162,21 @@ class SelectiveColorTool(Tool):
         self.hue_row.set_tooltip_text(
             "Rotate the selected range's hue; the wider the range, the further it can turn"
         )
-        set_accessible_label(self.hue_row, "Selective colour hue shift")
+        set_accessible_label(self.hue_row, "Hue shift (selective colour)")
         self.saturation_row = spin_row(
             "Saturation", "Percent; -100 turns the range grey", 0, -100, 100, 1, 10
         )
         self.saturation_row.set_tooltip_text(
             "Change the selected range's saturation, -100 to 100 percent"
         )
-        set_accessible_label(self.saturation_row, "Selective colour saturation")
+        set_accessible_label(self.saturation_row, "Saturation (selective colour)")
         self.lightness_row = spin_row(
             "Lightness", "Percent; toward white or black", 0, -100, 100, 1, 10
         )
         self.lightness_row.set_tooltip_text(
             "Lighten or darken the selected range, -100 to 100 percent"
         )
-        set_accessible_label(self.lightness_row, "Selective colour lightness")
+        set_accessible_label(self.lightness_row, "Lightness (selective colour)")
         for key, row in self._adjust_rows():
             row.connect("notify::value", self._make_adjust_handler(key))
 
@@ -188,7 +188,7 @@ class SelectiveColorTool(Tool):
             "The hue this custom range is centred on: 0 red, 60 yellow, "
             "120 green, 180 cyan, 240 blue, 300 magenta"
         )
-        set_accessible_label(self.center_row, "Selective colour custom hue")
+        set_accessible_label(self.center_row, "Custom hue (selective colour)")
         self.center_row.connect("notify::value", self._on_center_changed)
 
         self.width_row = spin_row(
@@ -198,13 +198,13 @@ class SelectiveColorTool(Tool):
         self.width_row.set_tooltip_text(
             "How far around the colour wheel every range reaches, 10 to 180 degrees"
         )
-        set_accessible_label(self.width_row, "Selective colour range width")
+        set_accessible_label(self.width_row, "Range width (selective colour)")
         self.width_row.connect("notify::value", self._on_width_changed)
 
         self.mask_row = Adw.SwitchRow(title=MASK_LABEL)
         self.mask_row.set_subtitle(MASK_SUBTITLE)
         self.mask_row.set_tooltip_text(MASK_TOOLTIP)
-        set_accessible_label(self.mask_row, "Show the selected colour range's affected area")
+        set_accessible_label(self.mask_row, f"{MASK_LABEL} (selective colour)")
         self.mask_row.connect("notify::active", self._on_mask_toggled)
 
         self.rows = [
