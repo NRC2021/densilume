@@ -123,7 +123,7 @@ class ScanJobsView(Gtk.Box):
         self._run_button.add_css_class("suggested-action")
         self._run_button.add_css_class("pill")
         self._run_button.set_tooltip_text("Run the queued scan jobs")
-        set_accessible_label(self._run_button, "Run scan jobs")
+        set_accessible_label(self._run_button, "Run Scan Jobs")
         self._run_button.connect("clicked", self._on_run_clicked)
         controls_box.append(self._run_button)
 
