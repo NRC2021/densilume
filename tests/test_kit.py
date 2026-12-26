@@ -226,6 +226,81 @@ class KitControlTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             banner.show("Scan failed", "")
 
+    def test_each_action_keeps_its_own_error(self):
+        banner = self.kit.ErrorBanner()
+        self.box.append(banner)
+        banner.show("Scan failed", "Scan again.", action="scan")
+        banner.show("Preview failed", "Preview again.", action="preview")
+        self.assertEqual(
+            harness.banner_texts(self.window), ["Preview failed. Preview again."]
+        )
+        banner.clear("save")  # an action with no error changes nothing
+        banner.clear("preview")
+        self.assertEqual(harness.banner_texts(self.window), ["Scan failed. Scan again."])
+
+        banner.show("Preview failed", "Preview again.", action="preview")
+        harness.close_banner(self.window)  # the one shown; the other comes back
+        self.assertEqual(harness.banner_texts(self.window), ["Scan failed. Scan again."])
+        harness.close_banner(self.window)
+        self.assertEqual(harness.banner_texts(self.window), [])
+
+    def test_an_error_on_a_page_that_is_sliding_away_raises_a_toast(self):
+        stack = self.Gtk.Stack(
+            transition_type=self.Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
+            transition_duration=2000,
+        )
+        banner = self.kit.ErrorBanner(pane="Export")
+        page = self.Gtk.Box()
+        page.append(banner)
+        stack.add_named(page, "export")
+        stack.add_named(self.Gtk.Label(label="Scan pane"), "scan")
+        self.box.append(stack)
+        toasts = harness.collect_toasts(self.window)
+        self.window.present()
+        self.assertTrue(harness.wait_until(page.get_mapped))
+        banner.show("Export failed: disk full.", "Export again.")
+        self.assertEqual(toasts, [], "in view, the banner is enough")
+
+        stack.set_visible_child_name("scan")
+        banner.show("Export failed: disk full.", "Export again.", announce=False)
+        self.assertEqual(toasts, [])
+        banner.show("Export failed: disk full.", "Export again.")
+        self.assertEqual(toasts, ["Export failed: disk full — see the Export pane"])
+
+    def test_a_long_problem_never_hides_the_next_step(self):
+        """Every line is laid out, also in a narrow window; the tooltip
+        has the whole problem."""
+        self.window.set_default_size(420, 400)
+        banner = self.kit.ErrorBanner()
+        self.box.append(banner)
+        self.window.present()
+        problem = "Export failed: " + "a file could not be written, " * 60
+        banner.show(problem, "Free some space, then export again.")
+        self.assertTrue(harness.wait_until(self.window.get_mapped))
+        harness.wait_until(lambda: False, timeout=0.3)
+
+        [text] = harness.banner_texts(self.window)
+        self.assertLess(len(text), 400)
+        self.assertTrue(text.endswith("… Free some space, then export again."), text)
+        [label] = [
+            widget
+            for widget in harness.walk(banner)
+            if isinstance(widget, self.Gtk.Label) and widget.get_text() == text
+        ]
+        self.assertFalse(label.get_layout().is_ellipsized(), "part of the text is cut off")
+        self.assertGreater(label.get_layout().get_line_count(), 3)
+        self.assertEqual(banner.get_tooltip_text(), problem.strip())
+
+        banner.show("Export failed", "Try again.")
+        self.assertIsNone(banner.get_tooltip_text())
+
+    def test_names_and_texts_are_shortened_at_a_word(self):
+        self.assertEqual(self.kit.shorten("two\nlines", 20), "two lines")
+        self.assertEqual(self.kit.shorten("one two three four", 14), "one two three…")
+        self.assertEqual(self.kit.shorten("/a" * 20, 10), "/a/a/a/a/…")
+        self.assertEqual(self.kit.list_names("abcdef"), "a, b, c, d, e, f")
+        self.assertEqual(self.kit.list_names("abcdefgh"), "a, b, c, d, e, f and 2 more")
+
     # --- confirmations -------------------------------------------------------
 
     def test_a_confirmation_runs_only_on_its_destructive_answer(self):

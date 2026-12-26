@@ -25,7 +25,12 @@ accessible name.
 5. ``ConfirmationTests`` — ``Clear Queue`` (both modes) and deleting a
    saved layout ask first and ``Cancel`` changes nothing; removing a
    scan job still does not ask.
-6. ``StatusLightAndMarkupTests`` — the scanner light's state is in its
+6. ``ErrorsAreNotLostTests`` — from the review of PR #402: an error stays
+   until its own action starts again, every file or frame that failed is
+   counted and named, a failure in a pane that is not in view raises a
+   toast, and Library, Calibration and the Preview window have the
+   banner too.
+7. ``StatusLightAndMarkupTests`` — the scanner light's state is in its
    accessible name; names with ``&`` or ``<`` show exactly in a toast,
    a banner and a dialog, with markup switched off; no visible text
    names an issue, an ADR or ``options=``.
@@ -767,7 +772,316 @@ class ConfirmationTests(_WindowTestCase):
         self.assertTrue(harness.shows_text(window, f'Layout "{name}" deleted.'))
 
 
-# --- 6. the status light, names, and visible text ----------------------------------
+# --- 6. errors are not lost (the review of PR #402) --------------------------------
+
+
+class ErrorsAreNotLostTests(_WindowTestCase):
+    """What went wrong stays in sight, complete, until it is dealt with."""
+
+    def run_with(self, **stub):
+        patcher = mock.patch.object(
+            self.queue_module if stub.pop("queue", False) else self.convert_module,
+            "run_with_recovery",
+            **stub,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def unreadable(self, name):
+        path = self.tmp / name
+        path.write_bytes(b"not a tiff at all")
+        self.originals[path] = path.read_bytes()
+        return path
+
+    def cut_short(self, name):
+        """A TIFF whose header reads but whose picture does not."""
+        path = make_tiff(self.tmp / name)
+        whole = path.read_bytes()
+        path.write_bytes(whole[: len(whole) // 2])
+        return path, whole
+
+    # --- an error belongs to its own action ---
+
+    def test_running_the_queue_keeps_the_scan_jobs_error(self):
+        import studio.acquire as acquire_module
+        from studio import jobs
+        from studio.ui.scan_jobs_view import ScanJobsView
+        from tests.test_scan_jobs_view import make_exposure
+
+        def broken_scan(*_args, **_kwargs):
+            raise acquire_module.AcquisitionError("lamp error")
+
+        patcher = mock.patch.object(acquire_module, "scan_frame", broken_scan)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.run_with(queue=True, side_effect=converter_result(failing={"a.tiff"}))
+        window = self.make_window()
+        window.add_scan_job(
+            jobs.ScanJob(
+                name="roll",
+                exposures=[make_exposure()],
+                output={"dir": str(self.tmp / "jobs")},
+            )
+        )
+        window.handle_opened_files([str(self.original("a.tiff")), str(self.original("b.tiff"))])
+        queue = self.show(window, "queue")
+        harness.click(harness.find_labelled(queue, "toggle-button", "Scan Jobs"))
+        harness.find_instance(queue, ScanJobsView).refresh()
+        harness.click(harness.find_labelled(queue, "button", "Run Scan Jobs"))
+        [scan_error] = self.wait_for_banner(queue)
+        self.assertIn("lamp error", scan_error)
+
+        harness.click(harness.find_labelled(queue, "toggle-button", "Convert"))
+        run = harness.find_labelled(queue, "button", "Run Queue")
+        harness.click(run)
+        self.assertEqual(harness.banner_texts(queue), [scan_error])
+        self.wait_for_text(queue, "Done — 1 of 2 files converted, 1 failed")
+        [queue_error] = harness.banner_texts(queue)
+        self.assertTrue(queue_error.startswith("2 conversions failed"), queue_error)
+        harness.close_banner(queue)
+        self.assertEqual(harness.banner_texts(queue), [scan_error])
+
+    def test_saving_keeps_the_error_of_a_file_that_did_not_open(self):
+        window = self.make_window()
+        edit = self.show(window, "edit")
+        with mock.patch("studio.render.render_proxy", side_effect=lambda image, recipe: image):
+            edit.open_files([str(self.unreadable("bad.tif")), str(self.original("good.tif"))])
+            [error] = harness.banner_texts(edit)
+            self.assertTrue(harness.wait_until(lambda: edit.get_current_base() is not None))
+            self.assertTrue(edit.save_current(run_sync=True)["ok"])
+        self.assertEqual(harness.banner_texts(edit), [error])
+
+    # --- opening files in Edit ---
+
+    def test_every_file_that_cannot_be_opened_is_named(self):
+        import studio.ui.edit_page as edit_module
+
+        def refuse(path):
+            if Path(path).name in ("a.tif", "b.tif"):
+                raise ValueError(f"{Path(path).name} is no TIFF")
+            return real(path)
+
+        real = edit_module.edit_io.file_target
+        window = self.make_window()
+        edit = self.show(window, "edit")
+        files = [str(self.original(name)) for name in ("a.tif", "b.tif", "c.tif")]
+        with mock.patch.object(edit_module.edit_io, "file_target", refuse), mock.patch(
+            "studio.render.render_proxy", side_effect=lambda image, recipe: image
+        ):
+            self.assertEqual(edit.open_files(files), 1)
+            self.assertEqual(
+                harness.banner_texts(edit),
+                [
+                    "2 files could not be opened: a.tif, b.tif. "
+                    + edit_module.OPEN_SEVERAL_FAILED_NEXT_STEP
+                ],
+            )
+            details = harness.owner(
+                harness.find_instance(edit, self.Adw.Banner), self.Adw.Bin
+            ).get_tooltip_text()
+            self.assertEqual(
+                details.splitlines(),
+                [
+                    "Could not open a.tif: a.tif is no TIFF",
+                    "Could not open b.tif: b.tif is no TIFF",
+                ],
+            )
+            self.assertTrue(harness.wait_until(lambda: edit.get_current_base() is not None))
+
+    def test_opening_a_repaired_file_again_loads_it(self):
+        path, whole = self.cut_short("scan.tif")
+        window = self.make_window()
+        edit = self.show(window, "edit")
+        with mock.patch("studio.render.render_proxy", side_effect=lambda image, recipe: image):
+            edit.open_files([str(path)])
+            [first] = self.wait_for_banner(edit)
+            self.assertTrue(first.startswith("Could not open scan.tif: "), first)
+
+            # Still broken: opening it again says so again.
+            edit.open_files([str(path)])
+            self.assertEqual(self.wait_for_banner(edit), [first])
+
+            path.write_bytes(whole)
+            self.assertEqual(edit.open_files([str(path)]), 0, "it is in the list already")
+            self.assertTrue(harness.wait_until(lambda: edit.get_current_base() is not None))
+        self.assertEqual(harness.banner_texts(edit), [])
+
+    # --- a pane that is not in view ---
+
+    def test_a_failure_in_another_pane_raises_a_toast(self):
+        import studio.ui.export_page as export_module
+
+        started, finish = threading.Event(), threading.Event()
+        self.addCleanup(finish.set)
+
+        def slow_failure(*_args, **_kwargs):
+            started.set()
+            finish.wait(10)
+            raise OSError("No space left on device")
+
+        window = self.make_window()
+        toasts = harness.collect_toasts(window)
+        export = self.show(window, "export")
+        export.set_export_data(
+            str(self.original("scan.tiff")), str(self.original("positive.tiff")), {}
+        )
+        (self.tmp / "archives").mkdir()
+        self.choose_in_dialog(
+            harness.find(export, "list-item", "Choose destination…"), self.tmp / "archives"
+        )
+        text = "Export failed: No space left on device — see the Export pane"
+        with mock.patch("studio.export.export_scan", side_effect=slow_failure):
+            harness.click(harness.find_labelled(export, "button", "Export Archive"))
+            self.assertTrue(harness.wait_until(started.is_set))
+            self.show(window, "scan")
+            finish.set()
+            self.assertTrue(harness.wait_until(lambda: text in toasts), toasts)
+            self.show(window, "export")
+            self.assertEqual(
+                harness.banner_texts(export),
+                [
+                    "Export failed: No space left on device. "
+                    + export_module.EXPORT_FAILED_NEXT_STEP
+                ],
+            )
+            # In view, the banner says it and no toast repeats it.
+            del toasts[:]
+            harness.click(harness.find_labelled(export, "button", "Export Archive"))
+            self.wait_for_banner(export)
+        self.assertEqual([toast for toast in toasts if "failed" in toast], [])
+
+    # --- counts and summaries ---
+
+    def test_an_unreadable_preset_file_removes_the_last_done(self):
+        from studio import presets
+
+        presets.save_preset(presets.default_presets_dir(), "Warm", [LEVELS])
+        window = self.make_window()
+        queue = self.show(window, "queue")
+        harness.click(harness.find_labelled(queue, "toggle-button", "Apply Preset"))
+        self.choose_in_dialog(
+            harness.find(queue, "button", "Add Files…"), self.original("a.tiff")
+        )
+        broken = self.tmp / "broken.json"
+        broken.write_text("{oops")
+        for apply in (
+            lambda: queue.apply_settings_file(str(broken)),
+            lambda: queue.apply_preset("No such preset"),
+        ):
+            queue.apply_preset("Warm", run_sync=True)
+            self.wait_for_text(queue, "Done — 1 of 1 file saved")
+            apply()
+            self.assertEqual(len(harness.banner_texts(queue)), 1)
+            self.assertFalse(harness.shows_text(queue, "Done — 1 of 1 file saved"))
+
+    def test_a_frame_that_was_not_cut_out_is_counted_and_named(self):
+        real_extract = self.convert_module.extract_frame
+
+        def extract(source, box, output):
+            if Path(output).stem == "frame_02":
+                return {"success": False, "error": "No space left on device", "path": None}
+            return real_extract(source, box, output)
+
+        boxes = [{"x0": 12 * i, "y0": 0, "x1": 12 * i + 12, "y1": 32} for i in range(4)]
+        found = {"frames": boxes, "orientation": "horizontal", "count": 4, "error": None}
+        self.run_with(side_effect=converter_result(failing={"frame_03.tif"}))
+        window = self.make_window()
+        toasts = harness.collect_toasts(window)
+        convert = self.show(window, "convert")
+        convert.set_input_path(str(self.original("strip.tiff")))
+        for name in NAMES:
+            box = harness.find(convert, "checkbox", f"{name} converter")
+            harness.toggle(box, name == "darktable")
+        with mock.patch.object(
+            self.convert_module, "detect_frames", lambda path: found
+        ), mock.patch.object(self.convert_module, "extract_frame", extract):
+            harness.click(harness.find(convert, "list-item", "Detect frames"))
+            harness.wait_idle()
+            harness.click(harness.find_labelled(convert, "button", "Convert Selected Frames"))
+            done = "Done — 2 of 4 conversions finished, 2 failed"
+            self.wait_for_text(convert, done)
+        self.assertIn(done, toasts)
+        [banner] = harness.banner_texts(convert)
+        self.assertEqual(
+            banner,
+            "frame_02 could not be cut out of the scan; frame_03 · darktable failed. "
+            + self.convert_module.CONVERSION_FAILED_NEXT_STEP,
+        )
+
+    def test_a_long_list_of_failures_names_a_few_and_counts_the_rest(self):
+        names = [f"frame_{number:02d}" for number in range(1, 21)]
+        problem = self.convert_module.kit.list_names(names)
+        self.assertTrue(problem.endswith("frame_06 and 14 more"), problem)
+
+    def test_clear_queue_waits_for_a_running_queue(self):
+        held = HeldRuns(converter_result())
+        self.addCleanup(held.let_all)
+        self.run_with(queue=True, side_effect=held)
+        window = self.make_window()
+        window.handle_opened_files([str(self.original("a.tiff")), str(self.original("b.tiff"))])
+        queue = self.show(window, "queue")
+        clear = harness.find(queue, "button", self.queue_module.CLEAR_QUEUE_LABEL)
+        self.assertTrue(clear.get_sensitive())
+        harness.click(harness.find_labelled(queue, "button", "Run Queue"))
+        self.assertTrue(harness.wait_until(lambda: held.started))
+        self.assertFalse(clear.get_sensitive())
+        queue.clear_queue()  # a question that was still open is answered late
+        held.let_all()
+        self.wait_for_text(queue, "Done — 2 of 2 files converted")
+        self.assertTrue(clear.get_sensitive())
+
+    # --- the panes that had no banner ---
+
+    def test_a_library_folder_that_is_gone_shows_a_banner(self):
+        import studio.ui.library_page as library_module
+
+        folder = self.tmp / "roll"
+        folder.mkdir()
+        window = self.make_window()
+        library = self.show(window, "library")
+        self.assertEqual(harness.banner_texts(library), [], "no error before it is used")
+        [row] = [
+            row
+            for row in harness.find_all(library, "list-item", reachable=True)
+            if row.get_subtitle() == "Click to choose a different directory"
+        ]
+        self.choose_in_dialog(row, folder)
+        folder.rmdir()
+        refresh = harness.find_labelled(library, "button", "Refresh")
+        harness.click(refresh)
+        self.assertEqual(
+            harness.banner_texts(library),
+            [f"The folder {folder} does not exist. {library_module.FOLDER_FAILED_NEXT_STEP}"],
+        )
+        folder.mkdir()
+        harness.click(refresh)
+        self.assertEqual(harness.banner_texts(library), [])
+
+    def test_calibration_errors_show_a_banner(self):
+        import studio.ui.calibration_page as calibration_module
+
+        window = self.make_window()
+        calibration = self.show(window, "calibration")
+        calibration.set_input_path(str(self.unreadable("bad.tif")))
+        [banner] = harness.banner_texts(calibration)
+        self.assertTrue(banner.startswith("Could not open bad.tif: "), banner)
+
+        harness.click(harness.find_labelled(calibration, "button", "Measure Dmin"))
+        [banner] = harness.banner_texts(calibration)
+        self.assertTrue(banner.startswith("Measurement failed: "), banner)
+        harness.close_banner(calibration)
+        harness.close_banner(calibration)
+
+        calibration.set_input_path(str(self.original("scan.tiff")))
+        harness.click(harness.find_labelled(calibration, "button", "Measure Dmin"))
+        self.assertEqual(harness.banner_texts(calibration), [])
+        harness.click(harness.find(calibration, "button", "Save darktable XMP preset"))
+        [banner] = harness.banner_texts(calibration)
+        self.assertTrue(banner.startswith("The preset template is missing: "), banner)
+        self.assertTrue(banner.endswith(calibration_module.TEMPLATE_MISSING_NEXT_STEP))
+
+
+# --- 7. the status light, names, and visible text ----------------------------------
 
 
 class StatusLightAndMarkupTests(_WindowTestCase):

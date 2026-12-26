@@ -108,6 +108,20 @@ OPEN_FAILED_TEXT = "Could not open {file}: {message}"
 OPEN_FAILED_NEXT_STEP = (
     "Check that the file is a readable TIFF scan, then open it again."
 )
+OPEN_SEVERAL_FAILED_TEXT = "{count} files could not be opened: {names}"
+OPEN_SEVERAL_FAILED_NEXT_STEP = (
+    "Open them one at a time to see why, and what to do about each."
+)
+
+#: The actions whose errors the banner keeps apart. A file that is in the
+#: list but whose picture did not load has one of its own (_load_action).
+OPEN_ACTION = "open"
+SAVE_ACTION = "save"
+
+
+def _load_action(path):
+    return f"load {path}"
+
 
 # --- the full-resolution view at pixel size (issue #98) -----------------
 
@@ -285,7 +299,9 @@ class EditPage(Gtk.Box):
     def _build_ui(self):
         # Errors (issue #255): top of the pane, full width, above the
         # file list and the editor.
-        self._banner = kit.ErrorBanner()
+        self._banner = kit.ErrorBanner(pane="Edit")
+        self._open_failures = None  # a list while open_files runs
+        self._opening_name = ""  # the file being opened, for that list
         self.append(self._banner)
 
         self._stack = Gtk.Stack()
@@ -453,42 +469,81 @@ class EditPage(Gtk.Box):
 
         Registered openers see every path first (folders and non-TIFFs
         included); what none claims falls back to the TIFF file target.
-        Unreadable files are skipped (with a toast). The first NEW file
-        is selected. A file already open is left alone.
+        Unreadable files are skipped, and one banner names them all. The
+        first NEW file is selected. A file already open is left alone,
+        unless its picture did not load: then it is tried again.
         """
         added = 0
         first_new = None
-        self._banner.clear()  # a new try: the last error no longer applies
-        for path in paths:
-            item = Path(path)
-            key = str(item)
-            if key in self._docs:
-                continue
-            target = self._claim_target(item)
-            if target is None:
-                continue
-            if target.note:
-                kit.show_toast(self, target.note)
-            self._docs[key] = {
-                "target": target,
-                "recipe": target.recipe,
-                "history": RecipeHistory(target.recipe),
-                "base": None,
-                "render_base": None,
-                "dpi": _DEFAULT_DPI,
-                # adjust.histogram of "base", counted off the GTK thread
-                # once per file and kept for every later switch (#352).
-                "histogram": None,
-            }
-            self._order.append(key)
-            self._add_file_row(target.label or item.name, key)
-            added += 1
-            if first_new is None:
-                first_new = key
+        first_retry = None
+        self._banner.clear(OPEN_ACTION)  # a new try: its last error is over
+        self._open_failures = []
+        try:
+            for path in paths:
+                item = Path(path)
+                key = str(item)
+                if key in self._docs:
+                    if self._docs[key]["load_failed"] and first_retry is None:
+                        first_retry = key
+                    continue
+                target = self._claim_target(item)
+                if target is None:
+                    continue
+                if target.note:
+                    kit.show_toast(self, target.note)
+                self._docs[key] = {
+                    "target": target,
+                    "recipe": target.recipe,
+                    "history": RecipeHistory(target.recipe),
+                    "base": None,
+                    "render_base": None,
+                    "dpi": _DEFAULT_DPI,
+                    # adjust.histogram of "base", counted off the GTK thread
+                    # once per file and kept for every later switch (#352).
+                    "histogram": None,
+                    # True once reading its picture failed: opening the file
+                    # again then tries again instead of doing nothing.
+                    "load_failed": False,
+                }
+                self._order.append(key)
+                self._add_file_row(target.label or item.name, key)
+                added += 1
+                if first_new is None:
+                    first_new = key
+        finally:
+            self._show_open_failures()
         if added:
             self._stack.set_visible_child_name("editor")
             self._select_path(first_new)
+        elif first_retry is not None:
+            self._retry_load(first_retry)
         return added
+
+    def _show_open_failures(self):
+        """One banner for every file this open could not read (#255)."""
+        failures, self._open_failures = self._open_failures, None
+        if not failures:
+            return
+        if len(failures) == 1:
+            [(_name, problem, next_step)] = failures
+            self._banner.show(problem, next_step, action=OPEN_ACTION)
+            return
+        self._banner.show(
+            OPEN_SEVERAL_FAILED_TEXT.format(
+                count=len(failures),
+                names=kit.list_names([name for name, _problem, _step in failures]),
+            ),
+            OPEN_SEVERAL_FAILED_NEXT_STEP,
+            action=OPEN_ACTION,
+            details="\n".join(problem for _name, problem, _step in failures),
+        )
+
+    def _retry_load(self, key):
+        """Read the picture of a listed file again, its settings kept."""
+        if key == self._current:
+            self._start_load(key)
+        else:
+            self._select_path(key)
 
     def _claim_target(self, item):
         """The EditTarget for one path, or None when nothing claims it.
@@ -498,6 +553,7 @@ class EditPage(Gtk.Box):
         target. An opener that raises ValueError reports the failure as
         ``Could not open {file}: {message}`` and the path is skipped.
         """
+        self._opening_name = item.name
         for opener, _patterns, _filter_name in self._openers:
             try:
                 target = opener(item)
@@ -1006,6 +1062,7 @@ class EditPage(Gtk.Box):
     def _start_load(self, path):
         self._load_generation += 1
         generation = self._load_generation
+        self._banner.clear(_load_action(path))  # a new try for this file
         doc = self._docs.get(path)
         image_path = doc["target"].image_path if doc is not None else path
 
@@ -1054,8 +1111,14 @@ class EditPage(Gtk.Box):
             self._live.cancel()
             self._canvas.clear_preview()
             self._proxy_overlay = None
-            self._open_failed(Path(path).name, error)
+            doc["load_failed"] = True
+            self._banner.show(
+                OPEN_FAILED_TEXT.format(file=Path(path).name, message=error),
+                OPEN_FAILED_NEXT_STEP,
+                action=_load_action(path),
+            )
             return False
+        doc["load_failed"] = False
         doc["base"] = base
         doc["render_base"] = render_base if render_base is not None else base
         doc["dpi"] = dpi
@@ -1171,7 +1234,7 @@ class EditPage(Gtk.Box):
                 "message": NO_FILE_TEXT,
             }
         recipe = doc["recipe"]
-        self._banner.clear()  # a new try: the last error no longer applies
+        self._banner.clear(SAVE_ACTION)  # a new try: its last error is over
 
         def run():
             result = edit_io.save_target(doc["target"], recipe)
@@ -1194,20 +1257,25 @@ class EditPage(Gtk.Box):
             text = SAVE_OK_NOTE_TEXT if message else SAVE_OK_TEXT
             kit.show_toast(self, text.format(render_name=render_name, message=message))
         else:
-            self.show_error(
+            self._banner.show(
                 SAVE_FAIL_TEXT.format(message=result.get("message", "")),
                 SAVE_FAILED_NEXT_STEP,
+                action=SAVE_ACTION,
             )
         return False
 
     def show_error(self, problem, next_step):
-        """Show an error and its next step at the top of the pane (#255).
+        """Report a file that could not be opened, with the next step (#255).
 
-        Also the way an opener (``register_opener``) reports a file it
+        An opener (``register_opener``) calls this for a file it
         recognised but cannot open, e.g. a raw archive that fails its
-        checksum check.
+        checksum check. While several files open, the failures are
+        collected and one banner names them all.
         """
-        self._banner.show(problem, next_step)
+        if self._open_failures is not None:
+            self._open_failures.append((self._opening_name, problem, next_step))
+        else:
+            self._banner.show(problem, next_step, action=OPEN_ACTION)
 
     def _open_failed(self, name, reason):
         """A file could not be opened: say so with the next step (#255)."""

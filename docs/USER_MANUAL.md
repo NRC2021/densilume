@@ -203,7 +203,15 @@ Every pane tells you things the same way:
 - **When something goes wrong**, a banner appears across the top of
   the pane, under its title. It says what went wrong and what to do
   next, and it stays until you click its `Close` button or start that
-  action again.
+  same action again; starting something else leaves it there. When
+  several things went wrong, the newest is shown, and closing it brings
+  back the one before. A very long reason is shortened on screen: rest
+  the pointer on the banner to read all of it. If it happens in a pane
+  you are not looking at, a notification names the problem and the
+  pane: `{problem} — see the {pane} pane`. The preview window has the
+  same banner at its top. Smaller notes, such as a click outside the
+  picture or a live preview that could not be drawn, stay in the
+  status line.
 - **Before something that cannot be undone** — deleting a saved layout
   in the preview window, and `Clear Queue` on the Queue pane — the app
   asks first. `Cancel` is the default answer and changes nothing.
@@ -1473,7 +1481,11 @@ scan`, and `Scan Selected Exposures…` and `Scan & Archive` (with
 `Scan once, split into exposures` on or off) scan nothing and report
 every ticked exposure as failed with that sentence, as in `No
 exposures were scanned; 3 of 3 exposure(s) failed — exposure 1: The
-scanner is busy with another scan`.
+scanner is busy with another scan`. A failed test scan raises a banner
+at the top of the window, `Test scan failed: <reason>`, and so does a
+session in which an exposure failed; both add `If the scanner stopped
+answering, power-cycle it and wait for a solid green light; then scan
+again.`
 
 **Scan once, split into exposures.** The `Scan once, split into
 exposures` checkbox (off by default, above the scan buttons) governs
@@ -1658,7 +1670,7 @@ The `Saved settings` row in the settings group holds the two buttons:
   (only the settings kept are named, for example just `sharpen radius`).
   The panel, and the next scan from this window, still use the values
   shown here. One you set back to its default here stays at the
-  default. A failure toasts
+  default. A failure raises the banner
   `Settings could not be saved: <reason>` — the scan files themselves
   are never lost either way (a sidecar failure during a scan is
   reported in the session summary as `settings not saved: <reason>`).
@@ -1798,7 +1810,9 @@ The same honesty as everywhere else in the app:
 
 The Library pane browses a folder of scans: click the "Scan Directory"
 row to choose one (default `~/Pictures`; your choice is remembered),
-or `Refresh` to rescan it. Every image file (`.tiff`, `.tif`, `.ppm`,
+or `Refresh` to rescan it. If the chosen folder is gone or cannot be
+read, a banner says so with `Choose another folder below, or connect
+the drive it is on and click Refresh.` Every image file (`.tiff`, `.tif`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`) appears as a thumbnail card with its name and
 size. Double-click a file to send it to the Convert pane — exactly as
 if you had just scanned it, so Export will treat it as the original.
@@ -1910,7 +1924,9 @@ permissions, then try again.`, and `Convert` stays clickable.
 `Frames not converted — can't create <folder>: <reason>`; while it
 runs it counts `1 of 2 frames extracted` and then
 `1 of 4 conversions finished`, and ends with
-`Done — 4 of 4 conversions finished`. If no frame can be cut out of
+`Done — 4 of 4 conversions finished`. A frame that cannot be cut out
+counts as failed conversions, and the banner names it
+(`frame_02 could not be cut out of the scan`). If no frame can be cut out of
 the scan, the banner reads `No frame could be extracted from the scan`
 followed by `The rows under Results say why; check that the scan's
 folder can be written, then try again.` An adapter whose own folder
@@ -1957,6 +1973,7 @@ conversion failed, a banner at the top of the pane gives the count
 that failed — check those converters, then run the queue again.`
 `Escape` stops the queue between conversions:
 `Stopped — 1 of 3 files converted. The conversion already running finished first.`
+`Clear Queue` is greyed out until the queue has stopped or finished.
 If the queue itself breaks, the banner reads
 `The queue failed: <error>` with `Run the queue again; files that
 finished keep their results.`, and the files it did not reach go back
@@ -2165,7 +2182,11 @@ Four routes lead in:
 that routing is unchanged — and `Open in Edit` there moves it to
 Edit. A file that cannot be opened at all raises a banner at the top
 of the pane, `Could not open {file}: {message}`, followed by `Check
-that the file is a readable TIFF scan, then open it again.` When a
+that the file is a readable TIFF scan, then open it again.` Opening it
+again reads it afresh, also when it is already in the file list. When
+several files cannot be opened, one banner names them,
+`2 files could not be opened: a.tif, b.tif`, followed by `Open them one
+at a time to see why, and what to do about each.` When a
 file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings. When they were saved
@@ -2821,8 +2842,12 @@ leader or the gap between frames.
    template's negadoctor Dmin replaced by your measured values (all
    other negadoctor settings are kept). The file is read back before
    the pane shows the saved path and the stored values; if the template
-   has no usable negadoctor entry, the pane shows `Save failed: ...`
-   and nothing is written.
+   has no usable negadoctor entry, a banner reads `Save failed: ...`
+   and nothing is written. A scan that cannot be opened
+   (`Could not open <file>: <reason>`), a measurement that fails
+   (`Measurement failed: <reason>`) and a missing template
+   (`The preset template is missing: <path>`) each raise a banner with
+   the next step too.
 
 **Using the preset:** the saved-preset label ends with `The Convert
 pane still converts with darktable's standard colour preset, not this

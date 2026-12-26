@@ -52,6 +52,9 @@ SCANNER_BUSY_NEXT_STEP = (
     "Wait for the other scan to finish, then click Run Scan Jobs again."
 )
 
+#: Its errors in the Queue pane's banner, apart from the other modes'.
+SCAN_JOBS_ACTION = "scan jobs"
+
 
 class ScanJobsView(Gtk.Box):
     """The queued scan jobs: list, run, honest stop (issue #103).
@@ -238,7 +241,7 @@ class ScanJobsView(Gtk.Box):
         self._stop_requested = False
         total = sum(len(job.exposures) for job in queued)
         self._landed = {"ok": 0, "failed": 0}
-        self._banner.clear()  # a new try: the last error no longer applies
+        self._banner.clear(SCAN_JOBS_ACTION)  # a new try: its last error is over
         self._progress_bar.set_fraction(0.0)
         self._progress_bar.set_visible(True)
         self._summary_label.set_text(EXPOSURES_SCANNED.running(0, total))
@@ -294,7 +297,9 @@ class ScanJobsView(Gtk.Box):
         if run_error is not None:
             self._summary_label.set_text("")
             self._banner.show(
-                f"Scan jobs failed: {run_error}", SCAN_JOBS_FAILED_NEXT_STEP
+                f"Scan jobs failed: {run_error}",
+                SCAN_JOBS_FAILED_NEXT_STEP,
+                action=SCAN_JOBS_ACTION,
             )
         elif results and all(
             result.get("error") == jobs.SCANNER_BUSY_ERROR
@@ -303,7 +308,11 @@ class ScanJobsView(Gtk.Box):
             # The scanner belongs to another scan: nothing ran and the
             # honest sentence comes from studio.jobs, never restated.
             self._summary_label.set_text("")
-            self._banner.show(jobs.SCANNER_BUSY_ERROR, SCANNER_BUSY_NEXT_STEP)
+            self._banner.show(
+                jobs.SCANNER_BUSY_ERROR,
+                SCANNER_BUSY_NEXT_STEP,
+                action=SCAN_JOBS_ACTION,
+            )
         else:
             ok = sum(1 for result in results if result.get("ok"))
             failed = sum(1 for result in results if result.get("error"))
@@ -324,7 +333,10 @@ class ScanJobsView(Gtk.Box):
                 # number (issue #216).
                 first = _first_failure(results, queued)
                 self._banner.show(
-                    first or "An exposure failed", SCAN_JOBS_FAILED_NEXT_STEP
+                    first or "An exposure failed",
+                    SCAN_JOBS_FAILED_NEXT_STEP,
+                    action=SCAN_JOBS_ACTION,
+                    announce=False,  # the summary toast says it failed
                 )
         self._update_controls()
         return GLib.SOURCE_REMOVE

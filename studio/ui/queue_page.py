@@ -103,7 +103,9 @@ PRESET_FAILED_NEXT_STEP = (
 )
 PRESET_UNREADABLE_NEXT_STEP = "Choose another preset or settings file."
 
-
+#: The actions whose errors the banner keeps apart; Scan Jobs has its own.
+CONVERT_ACTION = "convert"
+PRESET_ACTION = "preset"
 
 
 class QueuePage(Gtk.Box):
@@ -128,6 +130,7 @@ class QueuePage(Gtk.Box):
         self._loading = False  # suppress save-on-restore
         self._queue = []  # list of {"path": str, "status": str, "result": dict}
         self._running_own = False  # a Convert/Apply Preset batch runs
+        self._convert_running = False  # a Convert-mode queue runs
         self._stop_requested = False  # Escape sets this (issue #8)
         self._adapters = {}
         # Apply Preset mode (issue #103).
@@ -172,7 +175,7 @@ class QueuePage(Gtk.Box):
 
         # --- Errors (issue #255): top of the pane, under the header; the
         # Scan Jobs mode reports here too ---
-        self._banner = kit.ErrorBanner()
+        self._banner = kit.ErrorBanner(pane="Queue")
         self.append(self._banner)
 
         # --- Mode switcher (issue #103) ---
@@ -236,10 +239,10 @@ class QueuePage(Gtk.Box):
         add_button.connect("clicked", self._on_add_files)
         add_box.append(add_button)
 
-        clear_button = Gtk.Button(label=CLEAR_QUEUE_LABEL)
-        clear_button.set_tooltip_text("Remove all files from the queue")
-        clear_button.connect("clicked", self._on_clear)
-        add_box.append(clear_button)
+        self._clear_button = Gtk.Button(label=CLEAR_QUEUE_LABEL)
+        self._clear_button.set_tooltip_text("Remove all files from the queue")
+        self._clear_button.connect("clicked", self._on_clear)
+        add_box.append(self._clear_button)
 
         add_row = Adw.ActionRow(title="Batch files")
         add_row.set_activatable(False)
@@ -634,7 +637,7 @@ class QueuePage(Gtk.Box):
                 self._preset_directory(), name, file=file
             )["ops"]
         except (ValueError, OSError) as exc:
-            self._banner.show(str(exc), PRESET_UNREADABLE_NEXT_STEP)
+            self._show_preset_error(str(exc), PRESET_UNREADABLE_NEXT_STEP)
             return []
         return self._run_preset(
             str(name).strip(), ops, replace_all=False, run_sync=run_sync
@@ -645,24 +648,31 @@ class QueuePage(Gtk.Box):
 
         ``Settings File…`` (decision D7): a recipe ``.json`` or a
         sidecar applied as a whole recipe — the file's ops REPLACE
-        each file's saved op set. Bad input never raises: the reason
-        lands in the summary line. Same ``run_sync`` contract as
+        each file's saved op set. Bad input never raises: the banner
+        gives the reason. Same ``run_sync`` contract as
         :meth:`apply_preset`.
         """
         try:
             loaded = recipe.load(path)
         except recipe.NewerRecipeError:
             # Saved by a newer version: say so, like the Edit pane (#304).
-            self._banner.show(
+            self._show_preset_error(
                 recipe.newer_file_note(Path(path).name), PRESET_UNREADABLE_NEXT_STEP
             )
             return []
         except (ValueError, OSError) as exc:
-            self._banner.show(str(exc), PRESET_UNREADABLE_NEXT_STEP)
+            self._show_preset_error(str(exc), PRESET_UNREADABLE_NEXT_STEP)
             return []
         return self._run_preset(
             Path(path).name, loaded.ops, replace_all=True, run_sync=run_sync
         )
+
+    def _show_preset_error(self, problem, next_step):
+        """Nothing was applied: the banner says why, and the summary of an
+        earlier run goes, so no "Done" stands under the error."""
+        if not self._running:
+            self._set_preset_summary("")
+        self._banner.show(problem, next_step, action=PRESET_ACTION)
 
     def _run_preset(self, display, ops, replace_all, run_sync) -> list:
         """One apply batch over the list's TIFFs (issue #103).
@@ -681,7 +691,7 @@ class QueuePage(Gtk.Box):
         total = len(paths)
         self._stop_requested = False
         self._running = True
-        self._banner.clear()  # a new try: the last error no longer applies
+        self._banner.clear(PRESET_ACTION)  # a new try: its last error is over
         self._preset_progress_bar.set_fraction(0.0)
         self._preset_progress_bar.set_visible(True)
         self._set_preset_summary(FILES_SAVED.running(0, total))
@@ -758,6 +768,8 @@ class QueuePage(Gtk.Box):
                 f'Preset "{display}" could not be saved to {name}: '
                 f'{first.get("message", "")}',
                 PRESET_FAILED_NEXT_STEP,
+                action=PRESET_ACTION,
+                announce=False,  # the summary toast above says it failed
             )
         self._running = False
         self._preset_progress_bar.set_visible(False)
@@ -875,7 +887,12 @@ class QueuePage(Gtk.Box):
         self._confirm_clear(len(self._queue), self.clear_queue)
 
     def clear_queue(self):
-        """Empty the Convert queue (after ``Clear Queue`` was confirmed)."""
+        """Empty the Convert queue (after ``Clear Queue`` was confirmed).
+
+        Not while it runs: the run counts its results in this list.
+        """
+        if self._convert_running:
+            return
         self._queue.clear()
         child = self._file_list.get_first_child()
         while child is not None:
@@ -894,7 +911,12 @@ class QueuePage(Gtk.Box):
         ]
 
     def _update_run_state(self):
-        """Enable the run button if we have files and adapters."""
+        """Enable the run button if we have files and adapters.
+
+        ``Clear Queue`` waits for a running queue to end: the summary and
+        each file's result are read from the list.
+        """
+        self._clear_button.set_sensitive(not self._convert_running)
         has_files = len(self._queue) > 0
         has_adapters = any(c.get_active() for c in self._adapter_checks.values())
         self._run_button.set_sensitive(has_files and has_adapters and not self._running)
@@ -924,9 +946,10 @@ class QueuePage(Gtk.Box):
             return
 
         self._running = True
-        self._run_button.set_sensitive(False)
+        self._convert_running = True
+        self._update_run_state()
         self._stop_requested = False
-        self._banner.clear()  # a new try: the last error no longer applies
+        self._banner.clear(CONVERT_ACTION)  # a new try: its last error is over
         self._progress_bar.set_visible(True)
         self._progress_label.set_text(FILES_CONVERTED.running(0, len(self._queue)))
         kit.show_toast(self, "Queue started")
@@ -1090,12 +1113,17 @@ class QueuePage(Gtk.Box):
         the summary then says so instead of claiming the queue completed.
         """
         self._running = False
+        self._convert_running = False
         self._progress_bar.set_visible(False)
         self._update_run_state()
 
         if run_error is not None:
             self._progress_label.set_text("")
-            self._banner.show(f"The queue failed: {run_error}", QUEUE_FAILED_NEXT_STEP)
+            self._banner.show(
+                f"The queue failed: {run_error}",
+                QUEUE_FAILED_NEXT_STEP,
+                action=CONVERT_ACTION,
+            )
             return GLib.SOURCE_REMOVE
 
         summary = FILES_CONVERTED.finished(*_file_counts(self._queue))
@@ -1117,6 +1145,8 @@ class QueuePage(Gtk.Box):
             self._banner.show(
                 f"{len(failed)} conversion{plural} failed",
                 CONVERSIONS_FAILED_NEXT_STEP,
+                action=CONVERT_ACTION,
+                announce=False,  # the summary toast says it failed
             )
 
     def _queue_stopped(self, completed_jobs, total_jobs):
@@ -1126,6 +1156,7 @@ class QueuePage(Gtk.Box):
         it stayed pending. The queue can be edited and run again.
         """
         self._running = False
+        self._convert_running = False
         self._progress_bar.set_visible(False)
         self._update_run_state()
         summary = FILES_CONVERTED.stopped(*_file_counts(self._queue))

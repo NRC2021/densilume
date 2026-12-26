@@ -956,9 +956,8 @@ class DetectionTests(_DisplayTestCase):
     def test_bad_preview_result_is_honest(self):
         window = self.make_window()
         window.show_preview({"width": 0, "height": 0, "dpi": (1.0, 1.0)})
-        self.assertIn(
-            "no usable image", window._status_label.get_text()
-        )
+        [banner] = harness.banner_texts(window)
+        self.assertIn("no usable image", banner)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -1097,11 +1096,11 @@ class TestScanTests(_DisplayTestCase):
         self.install_scan_stub(fail=True)
         window = self.make_window()
         window._test_scan_button.emit("clicked")
-        ok = wait_until(
-            lambda: "Test scan failed" in window._status_label.get_text()
-        )
-        self.assertTrue(ok)
-        self.assertIn("stubbed", window._status_label.get_text())
+        self.assertTrue(wait_until(lambda: harness.banner_texts(window)))
+        [banner] = harness.banner_texts(window)
+        self.assertIn("Test scan failed", banner)
+        self.assertIn("stubbed", banner)
+        self.assertTrue(banner.endswith(preview_window_module.SCAN_FAILED_NEXT_STEP))
         self.assertTrue(window._test_scan_button.get_sensitive())
         self.assertFalse(window._test_running)
 
@@ -1448,6 +1447,9 @@ class ScanSessionTests(_DisplayTestCase):
         self.assertIn("1 of 3 exposure(s) failed", status)
         self.assertIn("exposure 2", status)
         self.assertIn("scan exploded (stubbed)", status)
+        [banner] = harness.banner_texts(window)
+        self.assertTrue(banner.startswith("1 of 3 exposure(s) failed — exposure 2: "))
+        self.assertTrue(banner.endswith(preview_window_module.SCAN_FAILED_NEXT_STEP))
 
     def test_stop_flag_prevents_later_exposures(self):
         window = self.make_window()

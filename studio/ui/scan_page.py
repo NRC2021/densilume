@@ -85,6 +85,10 @@ DEPTH_FAILED_NEXT_STEP = (
     "Output Bit Depth and scan again."
 )
 
+#: The actions whose errors the banner keeps apart.
+SCAN_ACTION = "scan"
+PREVIEW_ACTION = "preview"
+
 
 def create_scanner_probe():
     """A blocking scanner probe for a worker thread (issue #176).
@@ -165,7 +169,7 @@ class ScanPage(Gtk.Box):
         self.append(header)
 
         # --- Errors (issue #255): top of the pane, under the header ---
-        self._banner = kit.ErrorBanner()
+        self._banner = kit.ErrorBanner(pane="Scan")
         self.append(self._banner)
 
         # --- Scanner status: a light with its words (issue #255) ---
@@ -638,7 +642,7 @@ class ScanPage(Gtk.Box):
         started and the caller releases the lock (issue #183).
         """
         self._scan_running = True
-        self._banner.clear()  # a new try: the last error no longer applies
+        self._banner.clear(SCAN_ACTION)  # a new try: its last error is over
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
         self._status_label.set_text("Scanning…")
@@ -800,6 +804,7 @@ class ScanPage(Gtk.Box):
             self._banner.show(
                 f"The depth conversion failed: {conversion.get('error')}",
                 DEPTH_FAILED_NEXT_STEP.format(capture=capture_path),
+                action=SCAN_ACTION,
             )
 
     def _scan_error(self, error_msg):
@@ -809,7 +814,9 @@ class ScanPage(Gtk.Box):
         self._scan_button.set_sensitive(self._scanner_ready)
         self._preview_button.set_sensitive(self._scanner_ready)
         self._status_label.set_text("")
-        self._banner.show(f"Scan failed: {error_msg}", SCAN_FAILED_NEXT_STEP)
+        self._banner.show(
+            f"Scan failed: {error_msg}", SCAN_FAILED_NEXT_STEP, action=SCAN_ACTION
+        )
 
     # --- preview window (issue #55) --------------------------------------
 
@@ -893,7 +900,8 @@ class ScanPage(Gtk.Box):
         quality = getattr(self, "_preview_quality", "detailed")
 
         self._preview_running = True
-        self._banner.clear()  # a new try: the last error no longer applies
+        self._banner.clear(PREVIEW_ACTION)  # a new try: its last error is over
+        window.clear_preview_error()
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
         self._status_label.set_text("Scanning a preview of the whole platen…")
@@ -928,13 +936,15 @@ class ScanPage(Gtk.Box):
     def _preview_failed(self, message):
         """Honest failure: the page recovers, nothing is inferred.
 
-        The Scan pane shows a banner with the next step (issue #255).
+        The Scan pane and the Preview window each show a banner with the
+        next step (issue #255).
         """
         self._preview_finished()
         self._status_label.set_text("")
-        self._banner.show(f"Preview scan failed: {message}", SCAN_FAILED_NEXT_STEP)
+        problem = f"Preview scan failed: {message}"
+        self._banner.show(problem, SCAN_FAILED_NEXT_STEP, action=PREVIEW_ACTION)
         if self._preview_window is not None:
-            self._preview_window.set_status(f"Preview scan failed: {message}")
+            self._preview_window.show_preview_error(problem)
 
     def _preview_done(self, result):
         """Idle callback: the preview landed — hand it to the window."""

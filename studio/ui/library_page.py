@@ -26,6 +26,12 @@ SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
 THUMB_WIDTH = 200
 THUMB_HEIGHT = 150
 
+#: The error banner's next step when the folder cannot be listed (#255).
+FOLDER_FAILED_NEXT_STEP = (
+    "Choose another folder below, or connect the drive it is on and click "
+    "Refresh."
+)
+
 
 class LibraryPage(Gtk.Box):
     """Library pane for browsing and selecting scan files."""
@@ -45,7 +51,7 @@ class LibraryPage(Gtk.Box):
             if saved and os.path.isdir(str(saved)):
                 self._current_dir = str(saved)
         self._build_ui()
-        self._refresh_listing()
+        self._refresh_listing(at_startup=True)
 
     def _build_ui(self):
         # --- Header ---
@@ -77,6 +83,10 @@ class LibraryPage(Gtk.Box):
         self._open_edit_button.set_sensitive(False)
         self._open_edit_button.connect("clicked", self._on_open_in_edit)
         header_box.append(self._open_edit_button)
+
+        # --- Errors (issue #255): top of the pane, under the header ---
+        self._banner = kit.ErrorBanner(pane="Library")
+        self.append(self._banner)
 
         # --- Directory bar ---
         dir_frame = Adw.PreferencesGroup(
@@ -159,8 +169,14 @@ class LibraryPage(Gtk.Box):
                 self._settings.set("library_dir", str(self._current_dir))
             self._refresh_listing()
 
-    def _refresh_listing(self):
-        """Scan the current directory for image files and populate the grid."""
+    def _refresh_listing(self, at_startup=False):
+        """Scan the current directory for image files and populate the grid.
+
+        ``at_startup`` is the first listing, before the person has asked
+        for anything: a missing folder (a new account may have no
+        ``~/Pictures``) is then a plain note, not an error.
+        """
+        self._banner.clear()  # a new try: the last error no longer applies
         # Clear existing entries
         child = self._flow_box.get_first_child()
         while child is not None:
@@ -169,8 +185,9 @@ class LibraryPage(Gtk.Box):
             child = next_child
 
         if not os.path.isdir(self._current_dir):
-            self._count_label.set_text("Directory does not exist")
-            self._stack.set_visible_child_name("empty")
+            self._show_folder_error(
+                f"The folder {self._current_dir} does not exist", at_startup
+            )
             return
 
         files = []
@@ -183,8 +200,10 @@ class LibraryPage(Gtk.Box):
                 if ext in SCAN_EXTENSIONS:
                     files.append(path)
         except OSError as e:
-            self._count_label.set_text(f"Cannot list directory: {e}")
-            self._stack.set_visible_child_name("empty")
+            self._show_folder_error(
+                f"The folder {self._current_dir} cannot be read: {e.strerror or e}",
+                at_startup,
+            )
             return
 
         if not files:
@@ -199,6 +218,13 @@ class LibraryPage(Gtk.Box):
         for path in files:
             child = self._create_file_item(path)
             self._flow_box.append(child)
+
+    def _show_folder_error(self, problem, at_startup):
+        """The folder cannot be listed: a banner, and no files (#255)."""
+        self._stack.set_visible_child_name("empty")
+        self._count_label.set_text(problem if at_startup else "")
+        if not at_startup:
+            self._banner.show(problem, FOLDER_FAILED_NEXT_STEP)
 
     def _create_file_item(self, path: str) -> Gtk.FlowBoxChild:
         """Create a FlowBoxChild with a thumbnail and filename for a scan file."""

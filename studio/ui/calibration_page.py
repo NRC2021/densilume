@@ -27,6 +27,29 @@ PRESET_SAVED_NOTE = (
     "preset, not this one."
 )
 
+#: The next step each error banner gives (issue #255).
+LOAD_FAILED_NEXT_STEP = "Choose another TIFF scan."
+MEASURE_FAILED_NEXT_STEP = (
+    "Check that the scan still opens and that the region lies inside it, "
+    "then measure again."
+)
+TEMPLATE_MISSING_NEXT_STEP = (
+    "Reinstall Densilume's converter tools to get it back, then save again."
+)
+SAVE_FAILED_NEXT_STEP = (
+    "Check that the preset folder can be written and has free space, then "
+    "save again."
+)
+
+#: The actions whose errors the banner keeps apart.
+LOAD_ACTION = "load"
+MEASURE_ACTION = "measure"
+SAVE_ACTION = "save"
+
+#: The result row before anything is measured.
+NOT_MEASURED_TITLE = "Not measured yet"
+NOT_MEASURED_SUBTITLE = "Measure a region to see the film base density"
+
 
 def srgb_to_linear(value: float) -> float:
     """Convert an sRGB value (0-255) to a linear value (0.0-1.0)."""
@@ -66,6 +89,10 @@ class CalibrationPage(Gtk.Box):
         title.set_halign(Gtk.Align.START)
         header.append(title)
         self.append(header)
+
+        # --- Errors (issue #255): top of the pane, under the header ---
+        self._banner = kit.ErrorBanner(pane="Calibration")
+        self.append(self._banner)
 
         desc = Gtk.Label()
         desc.set_text(
@@ -163,8 +190,8 @@ class CalibrationPage(Gtk.Box):
         self._results_frame = results_frame
 
         self._result_row = kit.plain_row(
-            title="Not measured yet",
-            subtitle="Measure a region to see the film base density",
+            title=NOT_MEASURED_TITLE,
+            subtitle=NOT_MEASURED_SUBTITLE,
         )
         self._result_row.set_activatable(False)
         results_frame.add(self._result_row)
@@ -204,6 +231,7 @@ class CalibrationPage(Gtk.Box):
 
     def _generate_preview(self, path):
         """Generate a preview thumbnail of the scan."""
+        self._banner.clear(LOAD_ACTION)  # a new try: its last error is over
         try:
             from PIL import Image
 
@@ -229,7 +257,11 @@ class CalibrationPage(Gtk.Box):
             self._w_spin.set_value(min(200, width // 4))
             self._h_spin.set_value(min(100, height // 8))
         except Exception as e:
-            self._input_row.set_subtitle(f"Error loading preview: {e}")
+            self._banner.show(
+                f"Could not open {Path(path).name}: {e}",
+                LOAD_FAILED_NEXT_STEP,
+                action=LOAD_ACTION,
+            )
 
     def _on_choose_input(self, row):
         """Ask for the calibration scan (issue #255)."""
@@ -249,6 +281,7 @@ class CalibrationPage(Gtk.Box):
         """Measure the film base density in the selected region."""
         if not self._input_path:
             return
+        self._banner.clear(MEASURE_ACTION)  # a new try: its last error is over
 
         x = int(self._x_spin.get_value())
         y = int(self._y_spin.get_value())
@@ -267,7 +300,7 @@ class CalibrationPage(Gtk.Box):
             # Compute mean RGB
             pixels = list(region.getdata())
             if not pixels:
-                self._result_row.set_title("Region is empty")
+                self._measure_failed("the region is empty")
                 return
 
             n = len(pixels)
@@ -292,12 +325,27 @@ class CalibrationPage(Gtk.Box):
             self._save_button.set_sensitive(True)
             im.close()
         except Exception as e:
-            self._result_row.set_title(f"Measurement failed: {e}")
+            self._measure_failed(e)
+
+    def _measure_failed(self, reason):
+        """No new value: the banner says why, and no older one is left
+        standing as if it were the answer (#255)."""
+        self._measured_dmin = None
+        self._save_button.set_sensitive(False)
+        self._result_row.set_title(NOT_MEASURED_TITLE)
+        self._result_row.set_subtitle(NOT_MEASURED_SUBTITLE)
+        self._banner.show(
+            f"Measurement failed: {reason}",
+            MEASURE_FAILED_NEXT_STEP,
+            action=MEASURE_ACTION,
+        )
 
     def _on_save_preset(self, button):
         """Save the measured Dmin as a darktable XMP preset."""
         if not self._measured_dmin:
             return
+        self._banner.clear(SAVE_ACTION)  # a new try: its last error is over
+        self._preset_label.set_text("")
 
         lin_r, lin_g, lin_b = self._measured_dmin
 
@@ -306,7 +354,11 @@ class CalibrationPage(Gtk.Box):
         template_path = xmp_dir / "negadoctor_color_base.xmp"
 
         if not template_path.exists():
-            self._preset_label.set_text(f"Template not found: {template_path}")
+            self._banner.show(
+                f"The preset template is missing: {template_path}",
+                TEMPLATE_MISSING_NEXT_STEP,
+                action=SAVE_ACTION,
+            )
             return
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -318,7 +370,9 @@ class CalibrationPage(Gtk.Box):
                 template_path, output_path, (lin_r, lin_g, lin_b)
             )
         except (OSError, ValueError) as e:
-            self._preset_label.set_text(f"Save failed: {e}")
+            self._banner.show(
+                f"Save failed: {e}", SAVE_FAILED_NEXT_STEP, action=SAVE_ACTION
+            )
             return
 
         self._preset_label.set_text(

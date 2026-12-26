@@ -373,20 +373,21 @@ class ScanPaneHoldsTheScannerLockTests(_GuiTestCase):
             page._on_preview(None)
         self.assertFalse(jobs.SCANNER_LOCK.locked())
         self.assertFalse(page.is_busy())
-        self.assertEqual(
-            harness.banner_texts(page),
-            [
-                "Preview scan failed: can't start new thread. "
-                + scan_module.SCAN_FAILED_NEXT_STEP
-            ],
+        preview_error = (
+            "Preview scan failed: can't start new thread. "
+            + scan_module.SCAN_FAILED_NEXT_STEP
         )
+        self.assertEqual(harness.banner_texts(page), [preview_error])
         self.assertEqual(self.scan_calls, [])
         self.assertEqual(self.preview_calls, [])
 
         page._on_scan(None)  # the scanner is free for the next scan
         self.assertTrue(wait_until(lambda: not page.is_busy()))
         self.assertIn("Scan complete", page._status_label.get_text())
-        self.assertEqual(harness.banner_texts(page), [])  # the new try cleared it
+        # The new scan cleared the scan's error, never the preview's.
+        self.assertEqual(harness.banner_texts(page), [preview_error])
+        harness.close_banner(page)
+        self.assertEqual(harness.banner_texts(page), [])
 
     def test_the_lock_is_held_during_a_preview_and_released_after(self):
         page = self.make_page()
@@ -570,7 +571,8 @@ class PreviewWindowHoldsTheScannerLockTests(_GuiTestCase):
         window._test_scan_button.emit("clicked")
         self.assertTrue(wait_until(lambda: not window._test_running))
         self.assertFalse(jobs.SCANNER_LOCK.locked())
-        self.assertIn("Test scan failed", window._status_label.get_text())
+        [banner] = harness.banner_texts(window)
+        self.assertIn("Test scan failed", banner)
         self.assertEqual(len(self.frame_calls), 1)
 
     def test_a_test_scan_that_cannot_start_frees_the_scanner(self):
@@ -580,8 +582,11 @@ class PreviewWindowHoldsTheScannerLockTests(_GuiTestCase):
         self.assertFalse(jobs.SCANNER_LOCK.locked())
         self.assertFalse(window._test_running)
         self.assertEqual(
-            window._status_label.get_text(),
-            "Test scan failed: can't start new thread",
+            harness.banner_texts(window),
+            [
+                "Test scan failed: can't start new thread. "
+                + preview_module.SCAN_FAILED_NEXT_STEP
+            ],
         )
         self.assertTrue(window._test_scan_button.get_sensitive())
         self.assertEqual(self.frame_calls, [])

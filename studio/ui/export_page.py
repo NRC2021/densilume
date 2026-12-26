@@ -93,7 +93,7 @@ class ExportPage(Gtk.Box):
         self.append(header)
 
         # --- Errors (issue #255): top of the pane, under the header ---
-        self._banner = kit.ErrorBanner()
+        self._banner = kit.ErrorBanner(pane="Export")
         self.append(self._banner)
 
         # --- Export summary (with a friendly empty state) ---

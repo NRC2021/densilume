@@ -69,7 +69,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from .a11y import set_accessible_label  # noqa: E402
 
@@ -177,37 +177,124 @@ def banner_text(problem, next_step):
     return f"{problem} {next_step}"
 
 
-class ErrorBanner(Adw.Bin):
-    """An error with its next step, full width at the top of a pane.
+#: The longest problem a banner spells out; the rest is in its tooltip,
+#: so the next step after it is never pushed out of the banner.
+PROBLEM_LIMIT = 300
+#: The longest problem a toast repeats for a pane that is not in view.
+TOAST_PROBLEM_LIMIT = 120
+#: The most names a problem lists before "and N more".
+NAMES_LIMIT = 6
+#: The toast for an error in a pane that is not in view.
+ERROR_ELSEWHERE_TOAST = "{problem} — see the {pane} pane"
 
-    Hidden until :meth:`show`; it stays until the person clicks
-    ``Close`` or the pane calls :meth:`clear` (when the action that
-    failed starts again or succeeds). Plain text: a file name with
-    ``&`` or ``<`` shows exactly as written.
+
+def shorten(text, limit):
+    """``text`` on one line, cut at a word to at most ``limit`` characters.
+
+    A cut text ends in "…"; a text that fits is returned as it is.
+    """
+    text = " ".join(str(text).splitlines()).strip()
+    if len(text) <= limit:
+        return text
+    cut = text[: limit - 1]
+    head, space, _rest = cut.rpartition(" ")
+    # One very long word (a path) is cut where the limit falls.
+    if space and len(head) > limit // 2:
+        cut = head
+    return cut.rstrip(" ,;:.") + "…"
+
+
+def list_names(names):
+    """``a, b, c``, or the first six names and ``and N more``."""
+    names = [str(name) for name in names]
+    if len(names) <= NAMES_LIMIT:
+        return ", ".join(names)
+    return f"{', '.join(names[:NAMES_LIMIT])} and {len(names) - NAMES_LIMIT} more"
+
+
+def is_out_of_view(widget):
+    """True when ``widget`` is on a page its ``Gtk.Stack`` does not show.
+
+    The stack is asked for its page, not GTK for what is drawn: while
+    one page slides out and another in, GTK counts both as visible.
+    """
+    parent = widget.get_parent()
+    while parent is not None:
+        if isinstance(parent, Gtk.Stack) and parent.get_visible_child() is not widget:
+            return True
+        widget, parent = parent, parent.get_parent()
+    return False
+
+
+class ErrorBanner(Adw.Bin):
+    """The errors of a pane, each with its next step, at the top of it.
+
+    Hidden until :meth:`show`. Each error belongs to one ``action`` (a
+    name the pane chooses; a pane with one action needs none). It stays
+    until the person clicks ``Close`` or the pane calls :meth:`clear`
+    for that same action, when it starts again or succeeds, so starting
+    one action never removes the error of another. The newest error is
+    shown; closing or clearing it brings back the one before.
+
+    ``pane`` is the pane's title in the sidebar. An error that arrives
+    while another pane is in view also raises a toast that names it.
+    Plain text: a file name with ``&`` or ``<`` shows exactly as written.
     """
 
-    def __init__(self, **kwargs):
+    def __init__(self, pane=None, **kwargs):
         super().__init__(**kwargs)
+        self._pane = pane
+        self._errors = {}  # action -> (text, tooltip), oldest first
         self._banner = Adw.Banner()
         self._banner.set_use_markup(False)
         self._banner.set_button_label(BANNER_CLOSE_LABEL)
         self._banner.set_revealed(False)
-        self._banner.connect("button-clicked", lambda _banner: self.clear())
+        self._banner.connect("button-clicked", lambda _banner: self.close())
+        _show_every_line(self._banner)
         self.set_child(self._banner)
         # Hidden, it takes no room at all: a pane's box spacing would
         # otherwise leave a gap under the header for an empty banner.
         self.set_visible(False)
 
-    def show(self, problem, next_step):
-        """Show ``problem`` and ``next_step`` (both required)."""
-        self._banner.set_title(banner_text(problem, next_step))
-        self.set_visible(True)
-        self._banner.set_revealed(True)
+    def show(self, problem, next_step, action="", details=None, announce=True):
+        """Show ``problem`` and ``next_step`` (both required) for ``action``.
 
-    def clear(self):
-        """Hide the banner (the problem was closed or is fixed)."""
-        self._banner.set_revealed(False)
-        self.set_visible(False)
+        A problem over ``PROBLEM_LIMIT`` characters is shortened and the
+        tooltip has all of it; ``details`` is a fuller text for the
+        tooltip. ``announce=False`` is for a caller that raises its own
+        toast about the same failure.
+        """
+        short = shorten(problem or "", PROBLEM_LIMIT)
+        text = banner_text(short, next_step)
+        full = str(details or problem).strip()
+        self._errors.pop(action, None)  # the newest error goes last
+        self._errors[action] = (text, full if full != short else None)
+        self._show_newest()
+        if announce and self._pane and is_out_of_view(self):
+            problem = shorten(problem, TOAST_PROBLEM_LIMIT).rstrip(".")
+            show_toast(
+                self, ERROR_ELSEWHERE_TOAST.format(problem=problem, pane=self._pane)
+            )
+
+    def clear(self, action=""):
+        """Drop the error of ``action`` (it is being tried again, or fixed)."""
+        if self._errors.pop(action, None) is not None:
+            self._show_newest()
+
+    def close(self):
+        """``Close``: drop the error shown; an earlier one shows again."""
+        if self._errors:
+            self._errors.popitem()
+        self._show_newest()
+
+    def _show_newest(self):
+        shown = bool(self._errors)
+        if shown:
+            text, tooltip = list(self._errors.values())[-1]
+            self._banner.set_title(text)
+            self.set_tooltip_text(tooltip)
+        self._banner.set_revealed(shown)
+        self.set_visible(shown)
 
     def is_shown(self):
         """True while the banner shows an error."""
@@ -216,6 +303,28 @@ class ErrorBanner(Adw.Bin):
     def get_text(self):
         """The banner's text (problem and next step), shown or not."""
         return self._banner.get_title()
+
+
+def _show_every_line(banner):
+    """Let ``banner``'s text wrap to as many lines as it needs.
+
+    ``Adw.Banner`` cuts its title after three lines, and the next step
+    comes last. It has no property for this, so its label is looked up;
+    if a later libadwaita builds it differently, nothing changes.
+    """
+    waiting = [banner]
+    while waiting:
+        widget = waiting.pop()
+        if isinstance(widget, Gtk.Label) and widget.get_lines() > 1:
+            widget.set_ellipsize(Pango.EllipsizeMode.NONE)
+            widget.set_lines(-1)
+            return
+        child = widget.get_first_child()
+        while child is not None:
+            # The Close button has a label of its own.
+            if not isinstance(child, Gtk.Button):
+                waiting.append(child)
+            child = child.get_next_sibling()
 
 
 # --- confirmations -----------------------------------------------------

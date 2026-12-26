@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from studio import negadoctor_xmp  # noqa: E402
+from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -219,10 +220,10 @@ class CalibrationSaveTests(unittest.TestCase):
         self.assertEqual(self._saved(), [])
         self.assertEqual(sorted(p.name for p in self.xmp_dir.iterdir()),
                          ["negadoctor_color_base.xmp"])
-        label = self.page._preset_label.get_text()
-        self.assertIn("Save failed", label)
-        self.assertIn("no negadoctor entry", label)
-        self.assertNotIn("Saved:", label)
+        [banner] = harness.banner_texts(self.page)
+        self.assertIn("Save failed", banner)
+        self.assertIn("no negadoctor entry", banner)
+        self.assertFalse(any("Saved:" in t for t in harness.visible_texts(self.page)))
 
 
 if __name__ == "__main__":
