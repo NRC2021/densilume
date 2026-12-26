@@ -397,7 +397,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dark border of the film holder, and writes plain numbers you can edit:
   `Film base`, `Black density` and `White density` for each channel, and
   `Output gamma`. Scans from the Preview window apply it too.
-  Black-and-white negatives are a separate, later feature (#92).
+  Black-and-white negatives and slides have their own choices (#92).
 
 - **Convert to black and white** (GitHub #84). A colour scan turns black
   and white with six sliders that set how bright each colour becomes, or
@@ -419,6 +419,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every frame keeps its stars, colour label and tags, the roll keeps its
   name and project, and a scan whose bytes changed on the way is flagged.
   Archive only for now; its button comes with the light table (#115).
+
+- **Black-and-white negatives and slides in the negative conversion**
+  (GitHub #92). `Negative conversion` has a `Film` choice: `Colour
+  negative`, `Black-and-white negative` or `Slide (positive)`. A
+  black-and-white negative comes out as true neutral grey, with no
+  orange-mask handling. A slide is not inverted: it starts exactly as
+  scanned, and `Auto` sets a black and white point for each channel. A
+  scan saved with its settings remembers its Film Type, so a slide opens
+  as a slide; the scanner has no black-and-white setting, so you pick
+  that one yourself.
+  Colour negatives convert exactly as before.
+
+- **Auto tone** (GitHub #79). One click below `Negative conversion` sets
+  the black and white points and the midtones and removes a colour cast,
+  with neutral, punchy and soft styles. The result lands in the ordinary
+  `Levels` and `Curves` controls, where you can keep adjusting it, and
+  one `Undo` takes it back. It moves the picture's average brightness by
+  a limited amount, so a dusk scene stays dark and a bright one stays
+  bright.
+
+- **Densitometer** (GitHub #81). In the Edit pane, turn on `Pick` and
+  point anywhere to read the colour there; `Shift+click` pins up to
+  eight points that show their value in the file as opened next to their
+  value with your current edits. Readings come as RGB, RGB percent, HSL,
+  LAB or density, from one preview pixel or a 3 × 3 or 5 × 5 average.
+  Pinned points are saved with the edited copy.
+
+- **Descreening for magazine and book scans** (GitHub #99). A `descreen`
+  step smooths away the printed dot pattern. You give the print's screen
+  frequency, and the step reads the scan's own resolution, so one setting
+  works at any scan size. There is no control for it in the window yet:
+  it is used through a settings file.
+
+- **Fold an accidentally created roll back into the old one**
+  (GitHub #335). When a renamed folder was already added to the archive
+  as a new roll, the archive can merge the two: every frame keeps the old
+  roll's stars, colour label and tags, anything only the new roll had is
+  kept too, and a record of the new roll stays behind. Archive only for
+  now; its button comes with the light table (#115).
+
+- **Beginner and Expert modes in the Adjustments panel** (GitHub #87).
+  `Beginner` shows only the essential controls. `Expert`, the default,
+  shows every control and gives each setting a number field and a reset.
+  Switching only hides or shows controls: a hidden setting keeps its value
+  and still applies. The choice is remembered, and the Preview window and
+  the Edit pane always show the same mode.
+
+- **Restore faded colour** (GitHub #86). One click helps bring back an
+  old print or slide whose colours have faded: it stretches each colour to
+  its full range and lifts saturation. The values land in the ordinary
+  `Curves` and `Saturation` controls, where you can change them, and
+  `Colour balance` is set to neutral. A picture's own colours stay, so a
+  blue sky stays blue. The button shows in `Expert` only, and in the
+  Edit pane one `Undo` takes the change back.
+
+- **More control over sharpening** (GitHub #98). `Sharpen` gains a
+  radius, a threshold, a `Brightness only` switch that sharpens without
+  colour fringes, and two presets, `Scan default` and `Print`. Scans from
+  the Preview window use them too. New sharpening starts with `Brightness
+  only` on; settings saved earlier look exactly as they did. In the Edit
+  pane, zooming to pixel size or closer now shows the whole picture
+  rendered at full resolution, so you judge the real result.
 
 ### Changed
 
@@ -577,6 +639,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The mask is drawn in the background with the preview it belongs to; it
   used to hold the window for about two thirds of a second after every
   change with `Smart Heal` on. The mask itself looks the same.
+
+- **Noise reduction by averaging keeps its extra precision in 16-, 48-
+  and 64-bit outputs** (GitHub #336). The deep file used to be the 8-bit
+  average made wider; it now keeps the finer tones the passes measured,
+  and its description says it was averaged from 8-bit passes. The 8-bit
+  file is the same as before. An exposure with software adjustments
+  still gets the ordinary upconversion.
+
+- **Convert to black and white needs far less memory on big scans**
+  (GitHub #351). A 24-megapixel image with a coloured filter peaked at
+  about 2.1 GB and now peaks at about 0.43 GB, with identical pixels.
+
+- **Adaptive contrast needs far less memory on big scans** (GitHub #315).
+  With all three controls on a 24-megapixel image, the built-in method
+  goes from 1.2 GB to 0.66 GB and the stronger external one from 4.0 GB
+  to 0.54 GB, with identical pixels and no loss of speed.
+
+- **`Restore faded colour` lifts saturation only as much as the picture
+  has faded** (GitHub #375). A badly faded print or slide still gets the
+  full lift, and a picture that is barely faded, or not at all, gets
+  little or none. A picture that lost only its colour, not its contrast, gets
+  little or no lift too; raise `Saturation` by hand for those.
 
 ### Fixed
 
@@ -773,6 +857,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so two different scans of one size got the same one. Archives you
   already have still check out and open as before.
 
+- **Presets and archives saved by a newer version of Densilume are kept
+  and named** (GitHub #304). Such a preset stays in the list, marked
+  `(saved by a newer version)`, and saving over its name keeps the old
+  file as a backup. A raw archive with newer settings opens with default
+  settings and says why, instead of reporting a failed checksum check.
+
+- **A preset with a setting this version doesn't know is kept and named
+  too** (GitHub #358). A newer version can add a setting to a tool you
+  already have. Such a preset used to vanish from the list, and saving
+  over its name replaced it with no backup.
+
+- **Clicking through number fields no longer changes a loaded setting**
+  (GitHub #296). A value with more digits than the field shows, such as
+  a midtone of 1.237, used to be rounded when the field lost focus, with
+  an undo step you did not make.
+
+- **A film profile saved below full strength no longer makes the Preview
+  window drop the whole settings file** (GitHub #300). Everything else
+  loads, the profile loads at full strength with a message that says so,
+  and saving back beside the same capture keeps the file's own strength.
+
+- **Neutral-point markers come back on the right spot after the box
+  moved** (GitHub #318). Loading an exposure's own settings again puts
+  each marker on the film it was picked from. A marker outside the box is
+  left out, and the white balance stays exactly the saved one.
+
+- **Exposures split from one scan keep its resolution** (GitHub #334).
+  With `Scan once, split into exposures`, each file now records the
+  scan's dpi, so other programs show the right print size.
+
+- **The upconversion note shows in every viewer** (GitHub #349). 48- and
+  64-bit files carried a second, technical description that some programs
+  showed instead of the note.
+
+- **A grey file saved at 16 or 48 bits keeps that depth with selective
+  colour in its settings** (GitHub #350), as it already did with colour
+  balance and saturation (#290).
+
+- **A grey file saved at 16 or 48 bits keeps that depth with `Convert to
+  black and white` in its settings** (GitHub #359). White balance no
+  longer tints a grey file saved at 48 bits either, and a colour-negative
+  conversion on a grey file is refused there, as at 8 and 16 bits.
+
+- **Edited copies keep the scan's resolution** (GitHub #353). `Save Edited
+  Copy`, `Apply Preset to All Files` and a re-edit of a raw archive now
+  record the scan's dpi at every depth, so other programs show the right
+  print size. A file with a damaged resolution tag still saves, with none.
+
+- **A pipette pick in the Edit pane no longer freezes the window**
+  (GitHub #298). On a big scan with `Smart Heal` on, a pick could hold
+  the window for more than ten seconds. The spot is now read in the
+  background while the status line says `Reading the picked spot…`. The
+  pick itself takes about as long as before.
+
+- **A black-and-white scan's 48- and 64-bit files open properly**
+  (GitHub #360). With `Grey output` on `Greyscale (one channel)`, the
+  48-bit file was really a one-channel file and the 64-bit file opened
+  as a stack of thin strips. Both are now normal pictures with three
+  equal channels.
+
+- **An empty Edit pane has something to click** (GitHub #372). An `Open
+  Files…` button now sits under its message. Before, the button appeared
+  only once a file was already open.
+
+- **Measuring points never change a scan** (GitHub #299). An exposure that
+  carries Densitometer points now renders exactly as it does without them.
+  Nothing in the app puts points on an exposure yet, so no scan made so
+  far was affected.
+
+- **The live preview works for a large file with a damaged resolution
+  tag** (GitHub #371). It treats such a file as having no resolution
+  instead of stopping with `division by zero`.
+
+- **A black-and-white negative keeps one value per row** (GitHub #357).
+  After an edit, the red, green and blue boxes of a row in `Negative
+  conversion` always save the same number. Before, a value loaded with
+  more digits than the box shows could stay behind in two of them.
+
+- **`Copy Selected Settings…` lists only what can be copied**
+  (GitHub #319). Retouch strokes and Densitometer points stay with their
+  own picture, so they are no longer listed.
+
+- **One reset button per field in Selective colour** (GitHub #380).
+  `Hue shift`, `Saturation` and `Lightness` each showed eight identical
+  reset buttons in `Expert`, and `Custom hue` two.
+
+- **`Expert` shows only the rows that apply after working in `Beginner`**
+  (GitHub #379). Neutral points removed in `Beginner` came back as rows
+  whose buttons did nothing, and so did the notes of tools that had been
+  turned off.
+
+- **Levels work in `Beginner` after `Auto tone` or a pick** (GitHub #378).
+  `Black point`, `Mid gamma`, `White point` and the histogram markers had
+  stopped changing the picture. They now move all three colours together,
+  so the colour correction is kept.
+
+- **A file with a damaged resolution tag opens in the Edit pane**
+  (GitHub #385). On some computers it failed with `division by zero`. It
+  now opens at the default resolution, works with `Descreen`, and its
+  edited copy is saved without a dpi.
+
+- **The window stays responsive while a large file opens in Edit**
+  (GitHub #352). The picture shows first, and the `Levels` and `Curves`
+  histograms fill in a moment later. Clicking back to an open file shows
+  them at once.
+
+- **Screen readers name the converter check boxes** (GitHub #254) in
+  Convert and the Queue. The app's tests now find controls by those names
+  too, the way a person does.
+
 ### Governance
 
 - **M0 implementation plans merged** (2026-12-02): three work-block
@@ -801,6 +995,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CLAUDE.md` rewritten with the as-built architecture, commands and
   invariants. `ARCHITECTURE.md` and `docs/standards.md` are marked as
   describing the parked Rust design.
+
+- **The op-version rule covers new parameters** (GitHub #305). An
+  optional parameter that is absent by default keeps a tool at version 1;
+  a change to existing output still needs a new version.
+
+- **The labelling rule names averaged files** (GitHub #362, Luz's
+  decision, 2026-12-23). A 16-, 48- or 64-bit file averaged from several
+  passes says so (#336) instead of carrying the upconversion note. It
+  still says the capture is 8-bit.
+
+- **CI has 10 minutes instead of 5** (GitHub #367), so a slow machine no
+  longer fails a good pull request.
 
 ---
 

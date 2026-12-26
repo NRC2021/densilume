@@ -201,8 +201,9 @@ derives its invalid cases from `PARAMS`).
   (`hdr._require_new_output`, the `depth.py` snapshot check).
 - **Honest labelling (ADR-0006/0009).** Software features never claim "AI", "ICE" or
   "infrared". Film looks say "inspired by stock characteristics — not manufacturer data".
-  16/48/64-bit outputs are labelled upconversions. Capture is 8-bit: 16-bit is a verified
-  hardware limitation, so do not try to "fix" it.
+  16/48/64-bit outputs are labelled upconversions, except a file averaged from several passes
+  (#336), which says "Averaged from N aligned 8-bit passes" instead and still says that capture
+  is 8-bit. Capture is 8-bit: 16-bit is a verified hardware limitation, so do not try to "fix" it.
 - **`scanimage` option order.** `--source` (plus `--film-type`) comes before every other
   option, because epkowa silently resets resolution on a source change (PR #51 regression
   test). Preview uses only the `--preview=yes` equals form. The "ultra" preview is a normal
