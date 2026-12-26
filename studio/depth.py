@@ -295,6 +295,30 @@ _X_RESOLUTION = 282
 _Y_RESOLUTION = 283
 
 
+def usable_dpi(raw):
+    """A resolution as a tuple of floats, or None when it is not usable.
+
+    Issue #385: the one rule for "a usable dpi" (PR #366 review). ``raw``
+    is what PIL keeps in ``info["dpi"]``: a number or a pair, where a
+    0/0 or 1/0 tag is NaN or cannot be turned into a float at all
+    (``ZeroDivisionError``, depending on the Pillow). Every value must be
+    positive and finite, else the whole value counts as missing. Never
+    raises: a bad tag in a file is data, not a bad parameter.
+    """
+    if raw is None:
+        return None
+    try:
+        if isinstance(raw, (tuple, list)):
+            values = tuple(float(v) for v in raw)
+        else:
+            values = (float(raw),)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if values and all(math.isfinite(v) and v > 0 for v in values):
+        return values
+    return None
+
+
 def recorded_dpi(path):
     """The dpi a TIFF at ``path`` records, or None when it records none.
 
@@ -314,13 +338,7 @@ def recorded_dpi(path):
             dpi = im.info.get("dpi")
     except (OSError, ValueError):
         return None
-    if not dpi:
-        return None
-    try:
-        values = tuple(float(v) for v in dpi)
-    except (TypeError, ValueError, ZeroDivisionError):
-        return None
-    return values if all(math.isfinite(v) and v > 0 for v in values) else None
+    return usable_dpi(dpi)
 
 
 def _copy_passthrough(source: Path, target: Path) -> None:

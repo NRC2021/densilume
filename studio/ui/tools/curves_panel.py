@@ -221,13 +221,27 @@ class CurvesWidget(Gtk.Widget):
         return list(self._points[self._channel][index])
 
     def set_source(self, image):
-        """Show the histogram of ``image`` (a PIL image or None)."""
-        if image is None:
+        """Show the histogram of ``image`` (a PIL image or None).
+
+        Only red, green and blue are drawn, so only they are counted
+        (``adjust.channel_histogram``, no luma pass; issue #352).
+        """
+        self.set_counts(adjust.channel_histogram(image) if image is not None else None)
+
+    def set_counts(self, histogram):
+        """Show counts already made: red, green and blue lists, or None.
+
+        ``adjust.histogram``'s dict fits (its luma is not drawn). The Edit
+        pane counts its full-size file on a worker thread and hands the
+        counts here, so the GTK thread never walks the pixels (issue #352).
+        """
+        if histogram is None:
             self._counts = None
         else:
-            hist = adjust.histogram(image)
             self._counts = {
-                "red": hist["red"], "green": hist["green"], "blue": hist["blue"]
+                "red": histogram["red"],
+                "green": histogram["green"],
+                "blue": histogram["blue"],
             }
         self.queue_draw()
 
@@ -551,6 +565,10 @@ class CurvesTool(Tool):
     def set_source_image(self, image):
         """Feed the curve's histogram (a PIL image or None); never emits."""
         self.widget.set_source(image)
+
+    def set_source_histogram(self, histogram):
+        """Feed counts made elsewhere (issue #352; see set_counts); never emits."""
+        self.widget.set_counts(histogram)
 
     def set_single_band(self, single_band):
         """Lock the Channel dropdown to Master on a grey file; never emits."""

@@ -1,6 +1,6 @@
 """Startup checks behind the loading overlay (issue #176).
 
-When the main window opens, four slow probes have to answer before the
+When the main window opens, five slow probes have to answer before the
 app is ready to use:
 
 - the scanner (``scanimage -L``, up to 30 s);
@@ -8,7 +8,9 @@ app is ready to use:
   ``minilab --version``, up to 30 s);
 - 48/64-bit output support (the filmscan venv probe, up to 30 s);
 - edge-preserving noise reduction (``studio.denoise.check``, which runs
-  the venv's real denoise code path, up to 20 s; issue #97).
+  the venv's real denoise code path, up to 20 s; issue #97);
+- local contrast (``studio.venv_worker.opencv_check``: can the filmscan
+  venv import OpenCV, up to 30 s; issue #180).
 
 Run on the GTK main loop, they froze the window long enough for the
 desktop to offer "Force Quit". This module runs them instead, each on
@@ -39,11 +41,12 @@ EVENT_STARTED = "started"
 EVENT_FINISHED = "finished"
 EVENT_FAILED = "failed"
 
-#: Ids of the four startup checks.
+#: Ids of the five startup checks.
 CHECK_SCANNER = "scanner"
 CHECK_CONVERTERS = "converters"
 CHECK_OUTPUT_DEPTHS = "output-depths"
 CHECK_NOISE_REDUCTION = "noise-reduction"
+CHECK_LOCAL_CONTRAST = "local-contrast"
 
 #: Seconds a check may take before it is reported as failed. Longer
 #: than every probe's own subprocess timeout (30 s), so a probe that
@@ -57,6 +60,7 @@ SCANNER_STARTED_TEXT = "Looking for the scanner…"
 CONVERTERS_STARTED_TEXT = "Checking the converters…"
 OUTPUT_DEPTHS_STARTED_TEXT = "Checking 48/64-bit output support…"
 NOISE_REDUCTION_STARTED_TEXT = "Checking noise reduction…"
+LOCAL_CONTRAST_STARTED_TEXT = "Checking local contrast…"
 
 #: Scanner states (``ScannerCheckResult.get_state()``).
 SCANNER_READY = "ready"
@@ -172,6 +176,13 @@ def describe_noise_reduction_result(status: Dict[str, Any]) -> str:
     if status.get("available"):
         return "Noise reduction: edge-preserving (filmscan venv)"
     return f"Noise reduction: median-filter fallback — {status.get('reason')}"
+
+
+def describe_local_contrast_result(available: bool) -> str:
+    """One overlay line for the local-contrast check (``OpenCvCheck.run``)."""
+    if available:
+        return "Local contrast: CLAHE (filmscan venv)"
+    return "Local contrast: PIL fallback — the filmscan venv cannot run CLAHE"
 
 
 def describe_failure(label: str, reason: str) -> str:

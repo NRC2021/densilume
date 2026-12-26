@@ -1,4 +1,4 @@
-"""Issue #8 — keyboard shortcuts and accessibility.
+"""Issue #8 — keyboard shortcuts and accessibility (on the GUI harness, #254).
 
 Two layers (mirrors tests/test_settings.py):
 
@@ -14,17 +14,22 @@ Two layers (mirrors tests/test_settings.py):
    criteria against the real widget tree. The window is built
    WITHOUT an application (as in test_settings), so accelerators are
    not installed; the window-scoped actions underneath are the
-   testable core and are activated directly. Adapter discovery is
-   stubbed with fakes, so no real converter tool and no scanner is
-   ever touched.
+   testable core and are activated directly. Controls are found the
+   way a person and a screen reader find them, by role and accessible
+   name through ``tests/gui_harness.py`` (issue #254), not through the
+   pages' private attributes. Adapter discovery is stubbed with fakes,
+   so no real converter tool and no scanner is ever touched; a scan
+   or preview shortcut is proven to reach its handler by holding the
+   app's scanner lock, so the handler stops before any scan.
 
 Issue: https://github.com/NRC2021/densilume/issues/8
+Issue: https://github.com/NRC2021/densilume/issues/254
 
 Run from the repo root:
 
-    python3 -m unittest discover -s tests -v
+    GTK_A11Y=none python3 -m unittest tests.test_shortcuts -v
 
-or with the pre-existing venv's pytest:
+or with the pre-existing venv's pytest (the GUI tests skip there):
 
     /home/river/.venvs/filmscan/bin/python -m pytest tests/ -q
 """
@@ -40,6 +45,8 @@ from unittest import mock
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -85,14 +92,17 @@ class ShortcutHelpTextTests(unittest.TestCase):
         self.assertEqual(len(tokens), 4 + 8 + 2 + 2)
 
 
+
+
 class ShortcutGuiWiringTests(unittest.TestCase):
     """Shortcut actions, automated end to end (skips without a display).
 
     The window is built without an application (as in test_settings),
     so accelerators are not installed; the actions underneath are
     activated directly instead. Adapter lists are stubbed so window
-    construction never touches a real converter tool, and the scan
-    probe is idle-queued and never runs.
+    construction never touches a real converter tool, and the startup
+    probes are stubbed. Controls are found by role and accessible name
+    (``tests/gui_harness.py``); a pane is reached by its public class.
     """
 
     @classmethod
@@ -135,16 +145,35 @@ class ShortcutGuiWiringTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
         from studio.settings import Settings
+        from studio.ui.calibration_page import CalibrationPage
+        from studio.ui.compare_page import ComparePage
+        from studio.ui.convert_page import ConvertPage
+        from studio.ui.edit_page import EditPage
+        from studio.ui.export_page import ExportPage
+        from studio.ui.library_page import LibraryPage
+        from studio.ui.queue_page import QueuePage
+        from studio.ui.scan_page import ScanPage
         from studio.ui.window import PAGES, SHORTCUT_HELP_TEXT, StudioWindow
 
         self.Settings = Settings
         self.StudioWindow = StudioWindow
         self.PAGES = PAGES
         self.SHORTCUT_HELP_TEXT = SHORTCUT_HELP_TEXT
-        self._windows = []
+        #: Each pane's public class, by its id in PAGES.
+        self.page_classes = {
+            "scan": ScanPage,
+            "library": LibraryPage,
+            "convert": ConvertPage,
+            "compare": ComparePage,
+            "export": ExportPage,
+            "queue": QueuePage,
+            "calibration": CalibrationPage,
+            "edit": EditPage,
+        }
+        self.windows = []
 
     def tearDown(self):
-        for window in self._windows:
+        for window in self.windows:
             window.destroy()
         import shutil
 
@@ -163,9 +192,37 @@ class ShortcutGuiWiringTests(unittest.TestCase):
 
         stub_startup_probes(self)
         window = self.StudioWindow(settings=settings)
-        self._windows.append(window)
+        self.windows.append(window)
         self.assertTrue(wait_for_startup(window), "startup never finished")
         return window
+
+    def page(self, window, page_id):
+        """The pane ``page_id`` (an id in PAGES), found by its class."""
+        return harness.find_instance(window, self.page_classes[page_id])
+
+    def nav_row(self, window, title):
+        """The sidebar row a screen reader calls "<title> pane" (issue #384)."""
+        return harness.find(window, "list-item", f"{title} pane")
+
+    def show_pane(self, window, page_id):
+        """Switch panes with the pane's Ctrl+<n> action, as a person would."""
+        position = [pid for pid, _title, _icon in self.PAGES].index(page_id) + 1
+        window.activate_action(f"win.page-{position}", None)
+        harness.wait_idle()
+        return self.page(window, page_id)
+
+    def hold_scanner(self):
+        """Hold the app's one-scanner lock until the test ends.
+
+        A scan or preview that reaches its handler then stops at once
+        with ``jobs.SCANNER_BUSY_ERROR`` on the Scan pane's status line,
+        which proves the handler ran without scanning anything.
+        """
+        from studio import jobs
+
+        self.assertTrue(jobs.SCANNER_LOCK.acquire(blocking=False), "scanner lock already held")
+        self.addCleanup(jobs.SCANNER_LOCK.release)
+        return jobs.SCANNER_BUSY_ERROR
 
     def test_page_actions_switch_panes(self):
         """Ctrl+1..8 — each numbered action selects its sidebar pane.
@@ -173,99 +230,141 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         Numbering is 1-based over the PAGES order (scan, library,
         convert, compare, export, queue, calibration, edit), so page-3
         is the Convert pane, page-4 the Compare pane and page-8 the
-        Edit pane.
+        Edit pane. After each action the pane's sidebar row is the
+        selected one and its pane is the only one reachable.
         """
         window = self.make_window()
-        for position, (page_id, _title, _icon) in enumerate(self.PAGES, start=1):
+        for position, (page_id, title, _icon) in enumerate(self.PAGES, start=1):
             window.activate_action(f"win.page-{position}", None)
-            self.assertEqual(
-                window._stack.get_visible_child_name(),
-                page_id,
-                f"win.page-{position} must switch the stack to {page_id}",
-            )
-            self.assertIs(
-                window._list_box.get_selected_row(),
-                window._nav_rows[page_id],
+            harness.wait_idle()
+            self.assertTrue(
+                self.nav_row(window, title).is_selected(),
                 f"win.page-{position} must select the {page_id} sidebar row",
+            )
+            reachable = [
+                other
+                for other in self.page_classes
+                if harness.is_reachable(self.page(window, other))
+            ]
+            self.assertEqual(
+                reachable, [page_id], f"win.page-{position} must show the {page_id} pane only"
             )
 
     def test_open_file_action_feeds_the_convert_pane(self):
         """Ctrl+O — nav switches to Convert and opens its file chooser."""
         window = self.make_window()
-        convert = window._pages["convert"]
-        with mock.patch.object(convert, "_on_choose_input") as choose:
+        with mock.patch("studio.ui.convert_page.Gtk.FileChooserNative") as chooser_cls:
             window.activate_action("win.open-file", None)
-        choose.assert_called_once_with(None)
-        self.assertEqual(window._stack.get_visible_child_name(), "convert")
+        chooser_cls.assert_called_once()
+        self.assertEqual(chooser_cls.call_args.kwargs["title"], "Choose a scan TIFF")
+        chooser_cls.return_value.show.assert_called_once_with()
+        self.assertTrue(self.nav_row(window, "Convert").is_selected())
+        self.assertTrue(harness.is_reachable(self.page(window, "convert")))
 
     def test_scan_action_respects_the_readiness_gate(self):
-        """Ctrl+S — starts a scan only while the scan button is enabled."""
+        """Ctrl+S — starts a scan only while the Start Scan button is enabled."""
         window = self.make_window()
-        scan = window._pages["scan"]
-        with mock.patch.object(scan, "_on_scan") as do_scan:
-            scan._scan_button.set_sensitive(True)
-            window.activate_action("win.scan", None)
-            self.assertEqual(do_scan.call_count, 1)
-            self.assertEqual(window._stack.get_visible_child_name(), "scan")
+        scan = self.page(window, "scan")
+        button = harness.find(scan, "button", "Start Scan")
 
-            # No scanner → button insensitive → Ctrl+S must not scan.
-            scan._scan_button.set_sensitive(False)
-            window.activate_action("win.scan", None)
-            self.assertEqual(do_scan.call_count, 1, "gate was bypassed")
+        # No scanner → button insensitive → Ctrl+S must not scan, and says why.
+        self.assertFalse(button.get_sensitive())
+        window.activate_action("win.scan", None)
+        harness.wait_idle()
+        self.assertTrue(
+            harness.shows_text(window, "The scanner isn't ready yet — check the Scan pane"),
+            "a blocked Ctrl+S must explain itself",
+        )
+
+        # Ready → Ctrl+S reaches the scan handler, which finds the
+        # scanner held and stops before scanning.
+        busy = self.hold_scanner()
+        self.assertFalse(harness.shows_text(scan, busy))
+        button.set_sensitive(True)
+        window.activate_action("win.scan", None)
+        harness.wait_idle()
+        self.assertTrue(harness.shows_text(scan, busy), "Ctrl+S never reached the scan handler")
+        self.assertTrue(self.nav_row(window, "Scan").is_selected())
 
     def test_preview_action_respects_the_readiness_gate(self):
-        """Ctrl+P — previews only while the preview button is enabled."""
-        window = self.make_window()
-        scan = window._pages["scan"]
-        with mock.patch.object(scan, "_on_preview") as do_preview:
-            scan._preview_button.set_sensitive(True)
-            window.activate_action("win.preview", None)
-            self.assertEqual(do_preview.call_count, 1)
-            self.assertEqual(window._stack.get_visible_child_name(), "scan")
+        """Ctrl+P — previews only while the Preview button is enabled."""
+        from studio.ui.preview_window import PreviewWindow
 
-            # No scanner → button insensitive → Ctrl+P must not preview.
-            scan._preview_button.set_sensitive(False)
-            window.activate_action("win.preview", None)
-            self.assertEqual(do_preview.call_count, 1, "gate was bypassed")
+        window = self.make_window()
+        self.addCleanup(lambda: [w.destroy() for w in harness.toplevels(PreviewWindow)])
+        scan = self.page(window, "scan")
+        button = harness.find(scan, "button", "Preview the scan")
+
+        # No scanner → button insensitive → Ctrl+P must not preview.
+        self.assertFalse(button.get_sensitive())
+        window.activate_action("win.preview", None)
+        harness.wait_idle()
+        self.assertTrue(
+            harness.shows_text(window, "Preview needs a ready scanner — check the Scan pane"),
+            "a blocked Ctrl+P must explain itself",
+        )
+        self.assertEqual(harness.toplevels(PreviewWindow), [], "gate was bypassed")
+
+        # Ready → Ctrl+P reaches the preview handler, which finds the
+        # scanner held and stops before scanning.
+        busy = self.hold_scanner()
+        button.set_sensitive(True)
+        window.activate_action("win.preview", None)
+        harness.wait_idle()
+        self.assertTrue(harness.shows_text(scan, busy), "Ctrl+P never reached the preview handler")
+        self.assertTrue(self.nav_row(window, "Scan").is_selected())
 
     def test_export_action_respects_the_readiness_gate(self):
-        """Ctrl+E — exports only while the export button is enabled."""
+        """Ctrl+E — exports only while the Export Archive button is enabled."""
         window = self.make_window()
-        export = window._pages["export"]
+        export = self.page(window, "export")
+        button = harness.find(export, "button", "Export Archive", reachable=None)
+        # Not moved (#254): with nothing converted, only the export
+        # handler itself shows that Ctrl+E reached it, so it is patched.
         with mock.patch.object(export, "_on_export") as do_export:
-            export._export_button.set_sensitive(True)
+            # Nothing to export → button insensitive → no export, and says why.
+            self.assertFalse(button.get_sensitive())
+            window.activate_action("win.export", None)
+            harness.wait_idle()
+            self.assertEqual(do_export.call_count, 0, "gate was bypassed")
+            self.assertTrue(
+                harness.shows_text(window, "Nothing to export yet — convert a scan first"),
+                "a blocked Ctrl+E must explain itself",
+            )
+
+            button.set_sensitive(True)
             window.activate_action("win.export", None)
             self.assertEqual(do_export.call_count, 1)
-            self.assertEqual(window._stack.get_visible_child_name(), "export")
-
-            # Nothing to export → button insensitive → no export.
-            export._export_button.set_sensitive(False)
-            window.activate_action("win.export", None)
-            self.assertEqual(do_export.call_count, 1, "gate was bypassed")
+        self.assertTrue(self.nav_row(window, "Export").is_selected())
+        self.assertTrue(harness.is_reachable(export))
 
     def test_cancel_action_requests_stop(self):
-        """Escape — sets the stop flags on Convert and Queue; no-op-safe."""
+        """Escape — asks Convert and Queue to stop; no-op-safe, repeatable."""
         window = self.make_window()
-        convert = window._pages["convert"]
-        queue = window._pages["queue"]
-
-        window.activate_action("win.cancel", None)
-        self.assertTrue(convert._stop_requested)
-        self.assertTrue(queue._stop_requested)
-        self.assertFalse(convert._progress_bar.get_visible())
-        self.assertFalse(queue._progress_bar.get_visible())
-
-        # A fresh batch start clears the flags; Escape arms them again.
-        convert._stop_requested = False
-        queue._stop_requested = False
-        window.activate_action("win.cancel", None)
-        self.assertTrue(convert._stop_requested)
-        self.assertTrue(queue._stop_requested)
+        convert = self.page(window, "convert")
+        queue = self.page(window, "queue")
+        with mock.patch.object(
+            convert, "request_stop", wraps=convert.request_stop
+        ) as convert_stop, mock.patch.object(
+            queue, "request_stop", wraps=queue.request_stop
+        ) as queue_stop:
+            window.activate_action("win.cancel", None)
+            self.assertEqual(convert_stop.call_count, 1)
+            self.assertEqual(queue_stop.call_count, 1)
+            # Escape again: each pane is asked again.
+            window.activate_action("win.cancel", None)
+            self.assertEqual(convert_stop.call_count, 2)
+            self.assertEqual(queue_stop.call_count, 2)
+        for pane in (convert, queue):
+            bars = harness.find_all(pane, "progress-bar")
+            self.assertTrue(bars, f"{type(pane).__name__} has no progress bar")
+            for bar in bars:
+                self.assertFalse(bar.get_visible(), "a progress bar stayed up after Escape")
 
     def test_undo_redo_reach_only_the_edit_pane(self):
         """Ctrl+Z / Ctrl+Shift+Z call the Edit page only while it is visible."""
         window = self.make_window()
-        edit = window._pages["edit"]
+        edit = self.page(window, "edit")
 
         window.activate_action("win.page-8", None)  # the Edit pane
         with mock.patch.object(edit, "undo") as undo, mock.patch.object(
@@ -296,43 +395,58 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         dialog_cls.return_value.present.assert_called_once()
 
     def test_primary_controls_have_tooltips(self):
-        """Acceptance: tooltips display on hover for interactive elements."""
+        """Acceptance: tooltips display on hover for interactive elements.
+
+        Each control is found on its own pane by role and accessible
+        name, as a screen reader announces it.
+        """
         window = self.make_window()
-        for page_id, row in window._nav_rows.items():
-            tooltip = row.get_tooltip_text()
+        for _page_id, title, _icon in self.PAGES:
+            tooltip = self.nav_row(window, title).get_tooltip_text()
             self.assertTrue(
                 tooltip and tooltip.startswith("Switch to "),
-                f"nav row {page_id} tooltip: {tooltip!r}",
+                f"nav row {title} tooltip: {tooltip!r}",
             )
             self.assertIn("Ctrl+", tooltip)
 
-        scan = window._pages["scan"]
-        self.assertIn("Ctrl+S", scan._scan_button.get_tooltip_text())
-        self.assertTrue(scan._refresh_button.get_tooltip_text())
-        self.assertTrue(scan._res_row.get_tooltip_text())
-        self.assertTrue(scan._source_row.get_tooltip_text())
-        self.assertTrue(scan._output_row.get_tooltip_text())
-
-        convert = window._pages["convert"]
-        self.assertTrue(convert._convert_button.get_tooltip_text())
-        self.assertTrue(convert._input_row.get_tooltip_text())
-        self.assertTrue(convert._input_clear.get_tooltip_text())
-
-        export = window._pages["export"]
-        self.assertIn("Ctrl+E", export._export_button.get_tooltip_text())
-        self.assertTrue(export._output_row.get_tooltip_text())
-        self.assertTrue(export._contact_sheet_check.get_tooltip_text())
-        self.assertTrue(export._quality_spin.get_tooltip_text())
-        self.assertTrue(export._profile_row.get_tooltip_text())
-        self.assertTrue(export._custom_row.get_tooltip_text())
-
-        queue = window._pages["queue"]
-        self.assertTrue(queue._run_button.get_tooltip_text())
+        expected = {
+            "scan": [
+                ("button", "Start Scan", "Ctrl+S"),
+                ("button", "Refresh", None),
+                ("list-item", "Resolution", None),
+                ("list-item", "Source", None),
+                ("list-item", "Save to…", None),
+            ],
+            "convert": [
+                ("button", "Convert", None),
+                ("list-item", "No file selected", None),
+                ("button", "Clear", None),
+            ],
+            "export": [
+                ("button", "Export Archive", "Ctrl+E"),
+                ("list-item", "Choose destination…", None),
+                ("checkbox", "Generate contact sheet", None),
+                ("spin-button", "JPEG quality for the contact sheet", None),
+                ("list-item", "Embedded profile (ICC)", None),
+                ("list-item", "Custom profile file", None),
+            ],
+            "queue": [("button", "Run Queue", None)],
+        }
+        for page_id, controls in expected.items():
+            pane = self.show_pane(window, page_id)
+            for role, name, shortcut in controls:
+                with self.subTest(pane=page_id, control=name):
+                    tooltip = harness.find(pane, role, name).get_tooltip_text()
+                    self.assertTrue(tooltip, f"{name} on {page_id} has no tooltip")
+                    if shortcut:
+                        self.assertIn(shortcut, tooltip)
 
     def test_focus_traversal_left_intact(self):
         """Sidebar rows stay focusable; nothing sets can_focus=False."""
         window = self.make_window()
-        for page_id, row in window._nav_rows.items():
+        rows = [self.nav_row(window, title) for _page_id, title, _icon in self.PAGES]
+        self.assertEqual(len(rows), 8)
+        for (page_id, _title, _icon), row in zip(self.PAGES, rows):
             self.assertTrue(row.get_focusable(), f"nav row {page_id} must stay focusable")
 
 

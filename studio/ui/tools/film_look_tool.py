@@ -70,7 +70,7 @@ class FilmLookTool(Tool):
         self.strength_row.set_digits(2)
         self.strength_row.set_subtitle(STRENGTH_SUBTITLE)
         self.strength_row.set_tooltip_text("Film profile strength, 0 to 1")
-        set_accessible_label(self.strength_row, "Film profile strength")
+        set_accessible_label(self.strength_row, f"{STRENGTH_TITLE} (film profile)")
         self.strength_row.connect("notify::value", self._on_strength)
         self.rows = [self.row, self.strength_row]
         #: False in the Preview window: its scans apply a profile at full

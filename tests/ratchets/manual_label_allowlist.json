@@ -1,0 +1,213 @@
+{
+  "about": "Labels docs/USER_MANUAL.md quotes that tests/test_ratchets.py cannot find in the app's strings (issue #254). composed: the app builds the text at runtime from parts; markup: the code string holds Pango markup; not-ui: a formula, variable or file line, not UI text. Remove an entry once its label is found or no longer quoted; the list shrinks to empty in #277.",
+  "labels": [
+    {
+      "label": "Selected for export: …",
+      "reason": "markup"
+    },
+    {
+      "label": "PATH",
+      "reason": "not-ui"
+    },
+    {
+      "label": "Scanner check failed: no answer after 45 s",
+      "reason": "composed"
+    },
+    {
+      "label": "Layout \"NAME\" loaded — N exposure boxes (per-exposure settings reset).",
+      "reason": "composed"
+    },
+    {
+      "label": "M boxes clamped to the scan area",
+      "reason": "composed"
+    },
+    {
+      "label": "noise reduction: averaged 4 passes",
+      "reason": "composed"
+    },
+    {
+      "label": "Shadows (Cyan–Red)",
+      "reason": "composed"
+    },
+    {
+      "label": "Shadows (Magenta–Green)",
+      "reason": "composed"
+    },
+    {
+      "label": "Shadows (Yellow–Blue)",
+      "reason": "composed"
+    },
+    {
+      "label": "Colour balance · -100 to 100",
+      "reason": "composed"
+    },
+    {
+      "label": "Saturation · -1 to 1",
+      "reason": "composed"
+    },
+    {
+      "label": "Saturation · 0 to 1",
+      "reason": "composed"
+    },
+    {
+      "label": "\\",
+      "reason": "not-ui"
+    },
+    {
+      "label": "D = −log10 T",
+      "reason": "not-ui"
+    },
+    {
+      "label": "Midtones (middle tones)",
+      "reason": "composed"
+    },
+    {
+      "label": "… white.",
+      "reason": "composed"
+    },
+    {
+      "label": "White point set per channel: …",
+      "reason": "composed"
+    },
+    {
+      "label": "engines adaptive_contrast=cv2-clahe",
+      "reason": "not-ui"
+    },
+    {
+      "label": "engines noise_reduction=cv2-nlmeans",
+      "reason": "not-ui"
+    },
+    {
+      "label": "Could not use that pick: Four neutral points is the most — remove one to add another",
+      "reason": "composed"
+    },
+    {
+      "label": "Gain (red)",
+      "reason": "composed"
+    },
+    {
+      "label": "Gain (green)",
+      "reason": "composed"
+    },
+    {
+      "label": "Gain (blue)",
+      "reason": "composed"
+    },
+    {
+      "label": "White balance · 0 to 255",
+      "reason": "composed"
+    },
+    {
+      "label": "mm × dpi / 25.4",
+      "reason": "not-ui"
+    },
+    {
+      "label": "Settings saved beside <name> — kept from the existing settings: <tools>",
+      "reason": "composed"
+    },
+    {
+      "label": "— the settings file saved by a newer version of Densilume was kept as <file>",
+      "reason": "composed"
+    },
+    {
+      "label": "— the settings file this version could not read was kept as <file>",
+      "reason": "composed"
+    },
+    {
+      "label": "Settings loaded from <name> — not applied in this window: <tools>",
+      "reason": "composed"
+    },
+    {
+      "label": "Settings loaded from <name> — film profile Portra 400 loaded at full strength (saved at 50%)",
+      "reason": "composed"
+    },
+    {
+      "label": "Settings saved beside <name> — kept from the existing settings: film profile strength 50%",
+      "reason": "composed"
+    },
+    {
+      "label": "Settings saved beside <name> — kept from the existing settings: sharpen radius, threshold and brightness-only",
+      "reason": "composed"
+    },
+    {
+      "label": "Saved settings for <name> were saved by a newer version of Densilume — using defaults",
+      "reason": "composed"
+    },
+    {
+      "label": "were saved by a newer version of Densilume",
+      "reason": "composed"
+    },
+    {
+      "label": "Saved settings for <file> were saved by a newer version of Densilume — starting from defaults",
+      "reason": "composed"
+    },
+    {
+      "label": "Saved settings for <file> were saved by a newer version of Densilume — using defaults",
+      "reason": "composed"
+    },
+    {
+      "label": "the settings file saved by a newer version of Densilume was kept as <file>",
+      "reason": "composed"
+    },
+    {
+      "label": "Selected: <path> —",
+      "reason": "composed"
+    },
+    {
+      "label": "Frames not converted — can't create <folder>: <reason>",
+      "reason": "composed"
+    },
+    {
+      "label": "— failed: darktable",
+      "reason": "composed"
+    },
+    {
+      "label": "{n} exposures",
+      "reason": "composed"
+    },
+    {
+      "label": ", {failed} failed — {job}, exposure {n}: {error}",
+      "reason": "composed"
+    },
+    {
+      "label": "TIFF · RGB",
+      "reason": "composed"
+    },
+    {
+      "label": "Selected for export: <file> (<adapter>)",
+      "reason": "markup"
+    },
+    {
+      "label": "Saved settings for {file} were saved by a newer version of Densilume — starting from defaults",
+      "reason": "composed"
+    },
+    {
+      "label": "Saved {render_name} and its settings — {message}",
+      "reason": "composed"
+    },
+    {
+      "label": "lpi 0",
+      "reason": "not-ui"
+    },
+    {
+      "label": "DR DG DB",
+      "reason": "not-ui"
+    },
+    {
+      "label": "{name} (saved by a newer version)",
+      "reason": "composed"
+    },
+    {
+      "label": "Saved preset \"{name}\" — the preset saved by a newer version of Densilume was kept as <file>",
+      "reason": "composed"
+    },
+    {
+      "label": "The positive has 16 bits per channel: adding a profile would mean re-encoding it, which can lose bit depth and metadata, so the positive was archived unchanged, without the profile.",
+      "reason": "composed"
+    },
+    {
+      "label": "Saved settings for {folder} were saved by a newer version of Densilume — starting from defaults",
+      "reason": "composed"
+    }
+  ]
+}

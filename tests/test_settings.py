@@ -14,13 +14,17 @@ Two layers:
    headless backend here) and skip politely without one. Adapter
    discovery is stubbed with fakes, so no real converter tool and no
    scanner is ever touched; the ScanPage scanner probe is queued via
-   GLib.idle_add and never fires because no main loop runs.
+   GLib.idle_add and never fires because no main loop runs. Controls
+   are found the way a person and a screen reader find them, by role
+   and accessible name through ``tests/gui_harness.py`` (issue #254),
+   not through the pages' private attributes.
 
 Issue: https://github.com/NRC2021/densilume/issues/3
+Issue: https://github.com/NRC2021/densilume/issues/254
 
 Run from the repo root:
 
-    python3 -m unittest discover -s tests -v
+    GTK_A11Y=none python3 -m unittest tests.test_settings -v
 
 or with the pre-existing venv's pytest:
 
@@ -41,6 +45,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from studio.settings import DEFAULTS, SETTINGS_PATH, Settings  # noqa: E402
+from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -310,29 +315,49 @@ class SettingsGuiWiringTests(unittest.TestCase):
                 window = self.make_window(Settings(path=self.path))
                 self.assertIsNotNone(window)
 
+    def page(self, window, cls):
+        """The pane of class ``cls`` in ``window`` (issue #254: no ``_pages``)."""
+        return harness.find_instance(window, cls)
+
+    def show_pane(self, window, position, cls):
+        """Switch to pane ``position`` with its Ctrl+<n> action, as a person would."""
+        window.activate_action(f"win.page-{position}", None)
+        harness.wait_idle()
+        return self.page(window, cls)
+
     def test_scan_preferences_survive_a_restart(self):
         """Change resolution + source, 'restart', values are restored."""
+        from studio.ui.scan_page import ScanPage
+
         first = self.make_window()
-        scan = first._pages["scan"]
-        scan._res_row.set_selected(2)      # 1600 dpi
-        scan._source_row.set_selected(1)   # Transparency Unit
+        scan = self.page(first, ScanPage)
+        harness.set_value(harness.find(scan, "list-item", "Resolution"), 2)  # 1600 dpi
+        harness.set_value(harness.find(scan, "list-item", "Source"), 1)  # Transparency Unit
         self.assertEqual(self.on_disk()["resolution_index"], 2)
         self.assertEqual(self.on_disk()["source_index"], 1)
 
         second = self.make_window()  # fresh window, same settings file
-        scan2 = second._pages["scan"]
-        self.assertEqual(scan2._res_row.get_selected(), 2)
-        self.assertEqual(scan2._source_row.get_selected(), 1)
-        self.assertTrue(scan2._film_row.get_visible(), "film type must reappear for TPU")
+        scan2 = self.page(second, ScanPage)
+        self.assertEqual(harness.value(harness.find(scan2, "list-item", "Resolution")), 2)
+        self.assertEqual(harness.value(harness.find(scan2, "list-item", "Source")), 1)
+        film = harness.find(scan2, "list-item", "Film Type", reachable=None)
+        self.assertTrue(harness.is_reachable(film), "film type must reappear for TPU")
 
     def test_adapter_checkboxes_survive_a_restart(self):
-        """Convert and Queue checkbox states persist independently."""
+        """Convert and Queue checkbox states persist independently.
+
+        Each converter's check box is named after its converter, as the
+        row beside it shows it (issue #254).
+        """
+        from studio.ui.convert_page import ConvertPage
+        from studio.ui.queue_page import QueuePage
+
         first = self.make_window()
-        convert = first._pages["convert"]
-        queue = first._pages["queue"]
-        convert._adapter_rows["negpy"]["check"].set_active(False)
-        queue._adapter_checks["negpy"].set_active(False)
-        queue._adapter_checks["minilab"].set_active(True)
+        convert = self.show_pane(first, 3, ConvertPage)
+        harness.toggle(harness.find(convert, "checkbox", "stub negpy"), False)
+        queue = self.show_pane(first, 6, QueuePage)
+        harness.toggle(harness.find(queue, "checkbox", "stub negpy"), False)
+        harness.toggle(harness.find(queue, "checkbox", "stub minilab"), True)
 
         disk = self.on_disk()
         self.assertEqual(disk["adapters"]["negpy"], False)
@@ -340,29 +365,34 @@ class SettingsGuiWiringTests(unittest.TestCase):
         self.assertEqual(disk["queue_adapters"]["minilab"], True)
 
         second = self.make_window()
-        convert2 = second._pages["convert"]
-        queue2 = second._pages["queue"]
-        self.assertFalse(convert2._adapter_rows["negpy"]["check"].get_active())
-        self.assertTrue(convert2._adapter_rows["darktable"]["check"].get_active())
-        self.assertFalse(queue2._adapter_checks["negpy"].get_active())
-        self.assertTrue(queue2._adapter_checks["minilab"].get_active())
+        convert2 = self.show_pane(second, 3, ConvertPage)
+        self.assertFalse(harness.value(harness.find(convert2, "checkbox", "stub negpy")))
+        self.assertTrue(harness.value(harness.find(convert2, "checkbox", "stub darktable")))
+        queue2 = self.show_pane(second, 6, QueuePage)
+        self.assertFalse(harness.value(harness.find(queue2, "checkbox", "stub negpy")))
+        self.assertTrue(harness.value(harness.find(queue2, "checkbox", "stub minilab")))
 
     def test_export_options_survive_a_restart(self):
         """Contact-sheet toggle and JPEG quality persist."""
+        from studio.ui.export_page import ExportPage
+
         first = self.make_window()
-        export = first._pages["export"]
-        self.assertTrue(export._contact_sheet_check.get_active())
-        export._contact_sheet_check.set_active(False)
-        export._quality_spin.set_value(80)
+        export = self.show_pane(first, 5, ExportPage)
+        sheet = harness.find(export, "checkbox", "Generate contact sheet")
+        quality = harness.find(export, "spin-button", "JPEG quality for the contact sheet")
+        self.assertTrue(harness.value(sheet))
+        harness.toggle(sheet, False)
+        harness.set_value(quality, 80)
 
         disk = self.on_disk()
         self.assertEqual(disk["contact_sheet"], False)
         self.assertEqual(disk["jpeg_quality"], 80)
 
         second = self.make_window()
-        export2 = second._pages["export"]
-        self.assertFalse(export2._contact_sheet_check.get_active())
-        self.assertEqual(int(export2._quality_spin.get_value()), 80)
+        export2 = self.show_pane(second, 5, ExportPage)
+        self.assertFalse(harness.value(harness.find(export2, "checkbox", "Generate contact sheet")))
+        quality2 = harness.find(export2, "spin-button", "JPEG quality for the contact sheet")
+        self.assertEqual(int(harness.value(quality2)), 80)
 
     def test_input_chooser_survives_non_local_files(self):
         """A chooser result without a local path must not crash.
@@ -370,9 +400,15 @@ class SettingsGuiWiringTests(unittest.TestCase):
         get_path() returns None for non-local GIO files; the settings
         write must be skipped and the input cleared gracefully (found
         during the PR #19 self-review).
+
+        Not moved (#254): it calls the chooser's private response
+        handler with a fake dialog. #255 rewrites the choosers to
+        ``Gtk.FileDialog``, and this test moves with it.
         """
+        from studio.ui.convert_page import ConvertPage
+
         window = self.make_window()
-        convert = window._pages["convert"]
+        convert = self.page(window, ConvertPage)
         fake_file = SimpleNamespace(get_path=lambda: None)
         fake_dialog = SimpleNamespace(get_file=lambda: fake_file, destroy=lambda: None)
 
@@ -382,50 +418,70 @@ class SettingsGuiWiringTests(unittest.TestCase):
         self.assertFalse(self.path.exists(), "no settings write may happen")
 
     def test_export_directory_is_remembered(self):
-        """A previously chosen export destination is pre-applied."""
+        """A previously chosen export destination is pre-applied (and shown)."""
+        from studio.ui.export_page import ExportPage
+
         destination = self.tmp / "archives"
         destination.mkdir()
         Settings(path=self.path).set("last_output_dir", str(destination))
 
         window = self.make_window()
-        export = window._pages["export"]
-        self.assertEqual(getattr(export, "_output_dir", None), str(destination))
-        self.assertEqual(export._output_label.get_text(), str(destination))
+        export = self.show_pane(window, 5, ExportPage)
+        self.assertTrue(harness.shows_text(export, str(destination)))
+        self.assertFalse(harness.shows_text(export, "Not selected"))
 
     def test_adjustments_mode_survives_a_restart(self):
-        """Issue #87: the Edit pane's Beginner toggle is restored on restart."""
+        """Issue #87: the Edit pane's Beginner toggle is restored on restart.
+
+        With no file open the Edit pane hides its Adjustments panel, so
+        the mode buttons are found whether or not they are reachable.
+        """
+        from studio.ui.adjust_panel import AdjustmentPanel
+
         first = self.make_window()
-        panel = first._pages["edit"]._panel
+        panel = self.page(first, AdjustmentPanel)
         self.assertEqual(panel.get_mode(), "expert")
-        panel.mode_buttons["beginner"].set_active(True)
+        beginner = harness.find(
+            panel, "toggle-button", "Beginner adjustment controls", reachable=None
+        )
+        beginner.set_active(True)
         self.assertEqual(self.on_disk()["adjust_mode"], "beginner")
 
         second = self.make_window()  # fresh window, same settings file
-        panel2 = second._pages["edit"]._panel
+        panel2 = self.page(second, AdjustmentPanel)
         self.assertEqual(panel2.get_mode(), "beginner")
-        self.assertTrue(panel2.mode_buttons["beginner"].get_active())
+        beginner2 = harness.find(
+            panel2, "toggle-button", "Beginner adjustment controls", reachable=None
+        )
+        self.assertTrue(beginner2.get_active())
         self.assertFalse(panel2.tools["curves"].card.get_visible())
 
     def test_library_directory_is_remembered(self):
         """The Library page reopens at the last browsed directory."""
+        from studio.ui.library_page import LibraryPage
+
         browsed = self.tmp / "scans"
         browsed.mkdir()
         Settings(path=self.path).set("library_dir", str(browsed))
 
         window = self.make_window()
-        library = window._pages["library"]
-        self.assertEqual(library._current_dir, str(browsed))
+        library = self.show_pane(window, 2, LibraryPage)
+        self.assertIsNotNone(harness.find(library, "list-item", str(browsed)))
 
     def test_stale_directories_are_not_restored(self):
         """A deleted directory must not be pre-applied anywhere."""
-        Settings(path=self.path).update(
-            {"last_output_dir": str(self.tmp / "gone"), "library_dir": str(self.tmp / "gone")}
-        )
+        from studio.ui.export_page import ExportPage
+        from studio.ui.library_page import LibraryPage
+
+        gone = str(self.tmp / "gone")
+        Settings(path=self.path).update({"last_output_dir": gone, "library_dir": gone})
         window = self.make_window()
-        export = window._pages["export"]
-        library = window._pages["library"]
-        self.assertIsNone(getattr(export, "_output_dir", None))
-        self.assertNotEqual(library._current_dir, str(self.tmp / "gone"))
+        export = self.show_pane(window, 5, ExportPage)
+        self.assertTrue(harness.shows_text(export, "Not selected"))
+        self.assertFalse(harness.shows_text(export, gone))
+        library = self.show_pane(window, 2, LibraryPage)
+        self.assertEqual(harness.find_all(library, "list-item", gone), [])
+        self.assertFalse(harness.shows_text(library, gone))
 
 
 class BatchSettingsTests(unittest.TestCase):

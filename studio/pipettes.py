@@ -20,6 +20,7 @@ and ``fy`` are fractions of the width and height in 0..1; the pixel is
 ``min(width - 1, int(fx * width))``.
 
 Issue: https://github.com/NRC2021/densilume/issues/80
+Issue: https://github.com/NRC2021/densilume/issues/177
 """
 
 from PIL import Image, ImageStat
@@ -102,6 +103,21 @@ def sample_for(image, recipe, kind, fx, fy, radius=SAMPLE_RADIUS):
     if kind not in KINDS:
         raise ValueError(f"pipette kind must be one of {', '.join(KINDS)}, got {kind!r}")
     return sample_mean(op_input(image, recipe, TARGET_OP[kind]), fx, fy, radius)
+
+
+def convert_colour(rgb, recipe):
+    """``rgb`` after ``recipe``'s negative conversion, as an ``(r, g, b)`` tuple.
+
+    For a colour picked outside the picture the recipe applies to (issue
+    #177): there is no picture to render there, but white balance runs
+    after the conversion, so its gains must fit the converted colour.
+    ``rgb`` comes back as it is when the recipe has no conversion.
+    """
+    conversion = [op for op in recipe.ops if op["op"] == "invert"]
+    if not conversion:
+        return tuple(rgb)
+    pixel = Image.new("RGB", (1, 1), tuple(rgb))
+    return render(pixel, Recipe(ops=conversion))[0].convert("RGB").getpixel((0, 0))
 
 
 def neutral_point(fx, fy, rgb):
