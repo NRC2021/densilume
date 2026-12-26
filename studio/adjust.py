@@ -233,6 +233,18 @@ def _mask_boxes(mask):
     ]
 
 
+def channel_histogram(image) -> dict:
+    """Per-bucket channel counts: keys red, green, blue (issue #352).
+
+    The same red, green and blue lists :func:`histogram` returns,
+    without its per-pixel luma pass, for a caller that draws only the
+    three channels (the Curves editor). The input is untouched.
+    """
+    rgb = image if image.mode == "RGB" else image.convert("RGB")
+    hist = rgb.histogram()
+    return {"red": hist[0:256], "green": hist[256:512], "blue": hist[512:768]}
+
+
 def histogram(image) -> dict:
     """Per-bucket channel and luma counts: keys red, green, blue, luma.
 
@@ -240,17 +252,13 @@ def histogram(image) -> dict:
     approximation ``(77r + 150g + 29b) >> 8``. The input is untouched.
     """
     rgb = image if image.mode == "RGB" else image.convert("RGB")
-    hist = rgb.histogram()
+    counts = channel_histogram(rgb)
     luma = [0] * 256
     luma_r, luma_g, luma_b = _LUMA_R, _LUMA_G, _LUMA_B
     for r, g, b in rgb.getdata():
         luma[(luma_r * r + luma_g * g + luma_b * b) >> 8] += 1
-    return {
-        "red": hist[0:256],
-        "green": hist[256:512],
-        "blue": hist[512:768],
-        "luma": luma,
-    }
+    counts["luma"] = luma
+    return counts
 
 
 def levels(image, black=0, mid=1.0, white=255) -> Image:
@@ -338,6 +346,39 @@ def unsharp_mask(image, radius=2.0, amount=1.0, threshold=3) -> Image:
             threshold=threshold_i,
         )
     )
+
+
+def unsharp_mask_luminance(image, radius=2.0, amount=1.0, threshold=3) -> Image:
+    """Unsharp mask on brightness only, on a NEW image (issue #98).
+
+    The brightness (ITU-R 601 luma, PIL's ``"L"``) is sharpened with
+    :func:`unsharp_mask`'s filter, and the change at each pixel is added
+    equally to R, G and B. An equal shift moves luma by exactly that
+    amount and leaves the colour-difference channels where they were,
+    so sharpening adds no colour fringes; pixels the filter leaves alone
+    are returned unchanged. Only where the shift would push a channel
+    past 0 or 255 does the clip change that pixel's colour. A greyscale
+    work copy is sharpened as it is. Parameters and errors as
+    :func:`unsharp_mask`.
+    """
+    radius_v = _number(radius, "radius", 0.1, 100.0)
+    amount_v = _number(amount, "amount", 0.0, 10.0)
+    threshold_i = _integer(threshold, "threshold", 0, 255)
+    work = _work_copy(image)
+    usm = ImageFilter.UnsharpMask(
+        radius=radius_v, percent=int(round(amount_v * 100.0)), threshold=threshold_i
+    )
+    if work.mode == "L":
+        return work.filter(usm)
+    luma = work.convert("L")
+    sharpened = luma.filter(usm)
+    # (sharpened - luma) as two non-negative halves, so no offset clips.
+    gain = ImageChops.subtract(sharpened, luma)
+    loss = ImageChops.subtract(luma, sharpened)
+    channels = [
+        ImageChops.subtract(ImageChops.add(band, gain), loss) for band in work.split()
+    ]
+    return Image.merge(work.mode, channels)
 
 
 def reduce_grain(image, strength=3) -> Image:

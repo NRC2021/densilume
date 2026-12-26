@@ -410,15 +410,32 @@ def _channel_overrides(op):
     }
 
 
+def _sharpen_detail(op):
+    """The radius/threshold/mode a ``sharpen`` op sets (issue #98), else ``{}``.
+
+    Every detail key the op holds, a v1 default spelled out included,
+    so an exposure gives back exactly the op it was given.
+    """
+    if op["op"] != oplib.sharpen.ID:
+        return {}
+    return {key: op[key] for key in oplib.sharpen.DETAIL_KEYS if key in op}
+
+
 def exposure_extra_ops(source_recipe):
     """The part of ``source_recipe`` an exposure keeps in ``"extra_ops"`` (#158).
 
     An exposure's six legacy keys hold the :data:`LEGACY_EXPOSURE_OPS`
-    with one shared levels triple; this is everything else: every other
-    op (a curve, for example), plus, when the ``levels`` op sets R/G/B
-    overrides (issue #77), a ``levels`` op carrying only those
-    overrides. Its master values are the identity and are never read:
-    the exposure's ``levels`` key holds the master.
+    with one shared levels triple and the sharpen amount; this is
+    everything else: every other op (a curve, for example), plus, when
+    the ``levels`` op sets R/G/B overrides (issue #77), a ``levels`` op
+    carrying only those overrides. Its master values are the identity
+    and are never read: the exposure's ``levels`` key holds the master.
+    In the same way, when the ``sharpen`` op sets a radius, threshold or
+    mode (issue #98, River's option A, 2026-12-22), a ``sharpen`` op
+    carrying only those at amount 0: the exposure's ``sharpen`` key
+    holds the amount. An amount-only ``sharpen`` op adds nothing, so an
+    exposure that only sets the six keeps no extra ops and its scan
+    keeps today's bytes.
 
     Returns NEW deep-copied op dicts in canonical order (the recipe's
     own order). ValueError when ``source_recipe`` is not a Recipe.
@@ -437,6 +454,13 @@ def exposure_extra_ops(source_recipe):
                     {"op": oplib.levels.ID, "v": oplib.levels.VERSION, **overrides}
                 )
             )
+        detail = _sharpen_detail(op)
+        if detail:
+            extra.append(
+                oplib.validate_op(
+                    {"op": oplib.sharpen.ID, "v": oplib.sharpen.VERSION, **detail}
+                )
+            )
     return extra
 
 
@@ -447,11 +471,15 @@ def with_extra_ops(base, extra_ops):
     ``extra_ops`` is what :func:`exposure_extra_ops` keeps. A ``levels``
     extra op contributes only its R/G/B overrides: they go onto
     ``base``'s ``levels`` op, or onto a master-identity one when
-    ``base`` has none (an exposure omits identity levels). Every other
-    extra op is added. Source, output and app come from ``base``.
-    Neither input is mutated. ValueError on an invalid op, or on an
-    extra op from :data:`LEGACY_EXPOSURE_OPS` other than ``levels`` (the
-    exposure's own keys hold those).
+    ``base`` has none (an exposure omits identity levels). A ``sharpen``
+    extra op contributes only its radius/threshold/mode (issue #98):
+    they go onto ``base``'s ``sharpen`` op, and are dropped when
+    ``base`` has none (amount 0 sharpens nothing). Every other extra op
+    is added. Source, output and app come from ``base``. Neither input
+    is mutated. ValueError on an invalid op, on a ``sharpen`` extra op
+    with an amount or with no detail, or on an extra op from
+    :data:`LEGACY_EXPOSURE_OPS` other than ``levels`` and ``sharpen``
+    (the exposure's own keys hold those).
     """
     if not isinstance(base, Recipe):
         raise ValueError(f"with_extra_ops needs a Recipe, got {base!r}")
@@ -467,6 +495,20 @@ def with_extra_ops(base, extra_ops):
                 )
                 ops_list.append(target)
             target.update(_channel_overrides(op))
+        elif op["op"] == oplib.sharpen.ID:
+            detail = _sharpen_detail(op)
+            if op["amount"] != 0.0 or not detail:
+                raise ValueError(
+                    "a sharpen extra op holds only radius, threshold and mode: "
+                    "the exposure's own settings hold the amount"
+                )
+            target = next(
+                (item for item in ops_list if item["op"] == oplib.sharpen.ID), None
+            )
+            if target is not None:
+                for key in oplib.sharpen.DETAIL_KEYS:
+                    target.pop(key, None)
+                target.update(detail)
         elif op["op"] in LEGACY_EXPOSURE_OPS:
             raise ValueError(
                 f"extra ops cannot hold {op['op']!r}: the exposure's own "

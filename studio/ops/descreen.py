@@ -36,6 +36,7 @@ Issue: https://github.com/NRC2021/densilume/issues/99
 from PIL import ImageFilter
 
 from .. import adjust
+from ..depth import usable_dpi
 from ._schema import Param, check_params
 
 ID = "descreen"
@@ -91,14 +92,8 @@ def picture_dpi(image):
     Reads PIL's ``dpi`` info (a number or an ``(x, y)`` pair; the mean of a
     pair). A missing, zero, negative or unreadable value gives ``None``.
     """
-    raw = getattr(image, "info", {}).get("dpi")
-    if raw is None:
-        return None
-    try:
-        values = [float(v) for v in raw] if isinstance(raw, (tuple, list)) else [float(raw)]
-    except (TypeError, ValueError):
-        return None
-    if not values or not all(v > 0 and v == v and v != float("inf") for v in values):
+    values = usable_dpi(getattr(image, "info", {}).get("dpi"))
+    if values is None:
         return None
     return sum(values) / len(values)
 

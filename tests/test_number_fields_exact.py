@@ -436,6 +436,19 @@ class SingleRowToolFocusTests(_FocusBase):
         self.focus_out(tool.row, text="3")
         self.assertEqual(tool.get_op()["amount"], 3.0)
 
+    def test_sharpen_keeps_a_loaded_radius(self):
+        """Issue #98's radius box: 1.25 shows as one decimal and stays 1.25."""
+        tool = SharpenTool(lambda: self.changes.append(1))
+        tool.set_params({"amount": 1.0, "radius": 1.25, "threshold": 4})
+        self.assert_kept_on_focus_out(
+            tool.radius_row, lambda: tool.get_op()["radius"], 1.25
+        )
+        self.assert_kept_on_focus_out(
+            tool.threshold_row, lambda: tool.get_op()["threshold"], 4
+        )
+        self.focus_out(tool.radius_row, text="0.8")
+        self.assertEqual(tool.get_op()["radius"], 0.8)
+
     def test_noise_reduction_keeps_every_loaded_row(self):
         tool = NoiseReductionTool(lambda: self.changes.append(1))
         loaded = {"luminance": 12.4, "color": 7.4, "detail": 62.4}

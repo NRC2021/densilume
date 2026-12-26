@@ -15,6 +15,9 @@ Acceptance:
 Also: Beginner shows exactly the essential rows (River's decision),
 switching modes never emits "changed" nor alters ``get_recipe()``, and
 per-control / per-tool reset each emit once and restore the defaults.
+Sharpen's own ``Reset`` and the resets of its radius and threshold
+(issue #98's rows, which are not in the op's ``PARAMS``) are
+``SharpenResetTests``.
 
 A tool merged later is covered automatically when its params are
 ``int``/``number``/``number3`` (an automatic Expert row is built from the
@@ -61,6 +64,7 @@ if GTK_AVAILABLE:
 
     from studio import filmprofiles, ops
     from studio import recipe as recipe_module
+    from studio.ops import sharpen as sharpen_op
     from studio.settings import Settings
     from studio.ui import preview_window as preview_window_module
     from studio.ui.adjust_panel import AdjustmentPanel
@@ -68,6 +72,7 @@ if GTK_AVAILABLE:
     from studio.ui.tools.film_look_tool import FilmLookTool
     from studio.ui.tools.neutral_tool import NeutralTool
     from studio.ui.tools.saturation_panel import SaturationTool
+    from studio.ui.tools.sharpen_tool import NEW_EDIT_MODE, PRESET_NAMES
     from tests.test_number_fields_exact import _FocusBase
 else:  # keeps the class statements below importable without GTK
     _FocusBase = unittest.TestCase
@@ -109,7 +114,9 @@ INFORMATIONAL = {
 #: and custom-range centres change nothing until a range has a hue,
 #: saturation or lightness (issue #83); Adaptive contrast's ``Mask size``
 #: changes nothing while every strength is 0 (issue #85); Noise
-#: reduction's ``detail`` changes nothing while both strengths are 0.
+#: reduction's ``detail`` changes nothing while both strengths are 0;
+#: Sharpen's radius and threshold change nothing while the amount is 0
+#: (issue #98).
 #: An edit to them alone puts no op in the recipe, so the numeric-entry
 #: and reset tests start these ops from the params below instead of the
 #: schema defaults. Reviewed list (merge of main into #166).
@@ -117,6 +124,7 @@ ACTIVE_START = {
     "selective_color": {"red_hue": 10.0},
     "adaptive_contrast": {"shadow_lift": 0.5},
     "noise_reduction": {"luminance": 50.0},
+    "sharpen": {"amount": 1.0},
 }
 
 
@@ -903,6 +911,99 @@ class ResetTests(_DisplayTestCase):
         self.assertEqual(
             len(self.panel.get_recipe().ops), 1          # the master levels stay
         )
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class SharpenResetTests(_DisplayTestCase):
+    """Sharpen's resets with issue #98's radius, threshold and ``Brightness
+    only``: the tool's own ``Reset`` puts every setting back as a new edit
+    starts, and each number field's reset puts back only its own value.
+    """
+
+    def setUp(self):
+        self.panel = self.make_panel()
+        self.tool = self.panel.tools["sharpen"]
+        self.fields = {
+            "amount": self.tool.row,
+            "radius": self.tool.radius_row,
+            "threshold": self.tool.threshold_row,
+        }
+
+    def choose_print(self, *, wider_and_every_channel=False):
+        """The ``Print`` preset, optionally followed by a wider radius and
+        ``Brightness only`` off. Print's own radius is the default 2.0 and
+        it is brightness-only, so that variant moves every setting off its
+        default."""
+        self.tool.load_params(None)
+        self.tool.preset_row.set_selected(PRESET_NAMES.index("Print"))
+        self.assertEqual(
+            self.tool.get_op(),
+            {"op": "sharpen", "v": 1, "amount": 1.5, "threshold": 2, "mode": "luminance"},
+        )
+        if wider_and_every_channel:
+            self.tool.radius_row.set_value(5.0)
+            self.tool.luminance_switch.set_active(False)
+
+    def test_the_tool_has_its_own_reset_button(self):
+        button = self.tool.tool_reset_button
+        self.assertEqual(button.get_label(), "Reset")
+        self.assertEqual(
+            button.get_tooltip_text(), "Reset every sharpen setting to its default"
+        )
+        self.assertNotIn(button, self.tool.control_reset_buttons.values())
+        self.assertIs(button.get_ancestor(Adw.ComboRow), self.tool.preset_row)
+
+    def test_the_manual_quotes_the_reset_where_it_is(self):
+        manual = " ".join((REPO_ROOT / "docs" / "USER_MANUAL.md").read_text().split())
+        tooltip = self.tool.tool_reset_button.get_tooltip_text()
+        for quote in (
+            f"`{self.tool.preset_row.get_title()}` row (tooltip `{tooltip}`",
+            "`Grain reduction` has a single value",
+        ):
+            with self.subTest(quote=quote):
+                self.assertTrue(
+                    quote in manual, f"docs/USER_MANUAL.md does not quote {quote!r}"
+                )
+
+    def test_tool_reset_after_print_restores_every_setting(self):
+        for wider in (False, True):
+            with self.subTest(wider_and_every_channel=wider):
+                self.choose_print(wider_and_every_channel=wider)
+                self.changes.clear()
+                self.tool.tool_reset_button.emit("clicked")
+                self.assertEqual(len(self.changes), 1)
+                self.assertIsNone(self.tool.get_op())
+                self.assertEqual(self.tool.row.get_value(), 0.0)
+                self.assertEqual(
+                    self.tool.radius_row.get_value(), sharpen_op.DETAIL_DEFAULTS["radius"]
+                )
+                self.assertEqual(
+                    self.tool.threshold_row.get_value(),
+                    sharpen_op.DETAIL_DEFAULTS["threshold"],
+                )
+                # A new edit starts brightness-only (River, 2026-12-21).
+                self.assertEqual(NEW_EDIT_MODE, sharpen_op.MODE_LUMINANCE)
+                self.assertTrue(self.tool.luminance_switch.get_active())
+                # Turning it on again is exactly a new edit.
+                self.tool.row.set_value(1.0)
+                self.assertEqual(
+                    self.tool.get_op(),
+                    {"op": "sharpen", "v": 1, "amount": 1.0, "mode": "luminance"},
+                )
+
+    def test_each_field_reset_restores_only_its_own_value(self):
+        defaults = {"amount": 0.0, **sharpen_op.DETAIL_DEFAULTS}
+        for name, field in self.fields.items():
+            with self.subTest(field=name):
+                self.choose_print(wider_and_every_channel=True)
+                before = {key: row.get_value() for key, row in self.fields.items()}
+                self.assertNotEqual(before[name], defaults[name])
+                self.changes.clear()
+                self.tool.control_reset_buttons[field].emit("clicked")
+                self.assertEqual(len(self.changes), 1)
+                after = {key: row.get_value() for key, row in self.fields.items()}
+                self.assertEqual(after, {**before, name: defaults[name]})
+                self.assertFalse(self.tool.luminance_switch.get_active())
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

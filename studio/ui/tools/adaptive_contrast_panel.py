@@ -12,11 +12,15 @@ it, and ``Auto`` leaves a hand-set ``Mask size`` alone.
 The ``Local contrast`` note names the path that runs: CLAHE in the
 filmscan venv when it is available, otherwise the labelled in-process
 PIL fallback — the fallback is never silent (issue #85). Until the first
-live render it shows the venv probe's guess; from then on each live
+live render it shows what the startup check found: can the venv import
+OpenCV, which CLAHE needs (``venv_worker.opencv_check``, issue #180).
+Building the tool only reads that answer, never waits for it; while
+there is none, the note says so. From the first live render on, each
 result reports the engine that really ran (``set_live_engines``), so a
-venv without cv2, a crash or a timeout shows as the fallback.
+crash or a timeout shows as the fallback too.
 
 Issue: https://github.com/NRC2021/densilume/issues/85
+Issue: https://github.com/NRC2021/densilume/issues/180
 """
 
 import gi
@@ -35,18 +39,28 @@ from ._common import (  # noqa: E402
     spin_value,
 )
 
-#: Which local-contrast path runs: guessed from the venv probe until a
-#: live render reports the engine that really ran. The wording is the
+#: Which local-contrast path runs: from the startup check until a live
+#: render reports the engine that really ran. The wording is the
 #: op module's — the save message says the same words (issue #85) — and
 #: is documented verbatim in docs/USER_MANUAL.md.
 VENV_NOTE = adaptive_contrast.ENGINE_CLAHE_NOTE
 FALLBACK_NOTE = adaptive_contrast.ENGINE_FALLBACK_NOTE
+
+#: The note while the startup check has not answered (issue #180).
+CHECKING_NOTE = "Checking how local contrast will run…"
 
 #: The tool's first row: it names the tool and holds the Auto button.
 AUTO_ROW_TITLE = "Adaptive contrast — Auto suggestion"
 
 #: The Auto row before a source image has been measured.
 AUTO_IDLE_SUBTITLE = "From the preview's luma percentiles — writes explicit values"
+
+
+def _note_for_check(available):
+    """The note for the OpenCV check's answer (None: no answer yet)."""
+    if available is None:
+        return CHECKING_NOTE
+    return VENV_NOTE if available else FALLBACK_NOTE
 
 
 def _default_mask_size():
@@ -71,6 +85,10 @@ class AdaptiveContrastTool(Tool):
     def __init__(self, on_changed):
         super().__init__(on_changed)
         self._source = None
+        #: Set by the panel: starts measuring the picture this tool
+        #: receives when that is not the source image (a converted
+        #: negative, issue #177); False when it is.
+        self.on_measure_request = None
         self._auto_clip_pct = 0.0
 
         # The first row names the tool, as the Curves and Colour balance
@@ -149,8 +167,10 @@ class AdaptiveContrastTool(Tool):
         set_accessible_label(self.local_row, "Local contrast")
         self.local_row.connect("notify::value", self._on_local_changed)
 
+        #: True once a live render has named the engine that really ran.
+        self._is_engine_reported = False
         self.note_label = Gtk.Label(
-            label=VENV_NOTE if venv_worker.available() else FALLBACK_NOTE
+            label=_note_for_check(venv_worker.opencv_check.get_answer())
         )
         self.note_label.add_css_class("dim-label")
         self.note_label.set_wrap(True)
@@ -176,10 +196,29 @@ class AdaptiveContrastTool(Tool):
     def _on_auto(self, button):
         if self._source is None:
             return
+        if self.on_measure_request is not None and self.on_measure_request():
+            return  # the result comes back through apply_suggestion
         try:
             suggested = adaptive_contrast.suggest_params(self._source)
         except ValueError:
             return
+        self.apply_suggestion(suggested)
+
+    def start_measuring(self, text):
+        """``Auto`` is measuring: the button is off and the row says ``text``."""
+        self.auto_button.set_sensitive(False)
+        self.auto_row.set_subtitle(text)
+
+    def stop_measuring(self, text=None):
+        """Measuring ended; the row says ``text``, or its usual line."""
+        self.auto_button.set_sensitive(self._source is not None)
+        if text is None:
+            self._refresh_auto_subtitle()
+        else:
+            self.auto_row.set_subtitle(text)
+
+    def apply_suggestion(self, suggested):
+        """Write ``suggest_params``' values into the rows; emits ONE change."""
         self._loading = True
         try:
             load_spin(self.shadow_row, suggested["shadow_lift"])
@@ -205,6 +244,15 @@ class AdaptiveContrastTool(Tool):
         else:
             self.auto_row.set_subtitle(AUTO_IDLE_SUBTITLE)
 
+    def apply_local_contrast_check(self, available):
+        """Show the startup check's answer in the note; never emits (issue #180).
+
+        Ignored once a live render has reported its engine: what really
+        ran beats what the check expected.
+        """
+        if not self._is_engine_reported:
+            self.note_label.set_label(_note_for_check(bool(available)))
+
     def set_live_engines(self, engines):
         """Show the engine a live render used for local contrast; never emits.
 
@@ -212,6 +260,8 @@ class AdaptiveContrastTool(Tool):
         without local contrast records nothing for this op and leaves the
         note as it was.
         """
+        if (engines or {}).get(self.OP_ID):
+            self._is_engine_reported = True
         self._show_engine_note(
             engines,
             {
@@ -221,7 +271,8 @@ class AdaptiveContrastTool(Tool):
         )
 
     def _on_local_changed(self, row, param):
-        self.note_label.set_visible(float(row.get_value()) > 0.0)
+        # The shared helper keeps Beginner from hiding a stale note (#379).
+        self._set_row_visible(self.note_label, float(row.get_value()) > 0.0)
         self._on_value_edited(row, param)
 
     def _on_value_edited(self, row, _pspec):
@@ -252,7 +303,9 @@ class AdaptiveContrastTool(Tool):
             load_spin(self.local_row, float(values.get("local_contrast", 0.0)))
             self._auto_clip_pct = float(values.get("auto_clip_pct", 0.0))
             self._refresh_auto_subtitle()
-            self.note_label.set_visible(float(self.local_row.get_value()) > 0.0)
+            self._set_row_visible(
+                self.note_label, float(self.local_row.get_value()) > 0.0
+            )
         finally:
             self._loading = False
 
