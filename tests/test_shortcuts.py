@@ -46,6 +46,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import file_dialog_support  # noqa: E402
 from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
@@ -253,11 +254,13 @@ class ShortcutGuiWiringTests(unittest.TestCase):
     def test_open_file_action_feeds_the_convert_pane(self):
         """Ctrl+O — nav switches to Convert and opens its file chooser."""
         window = self.make_window()
-        with mock.patch("studio.ui.convert_page.Gtk.FileChooserNative") as chooser_cls:
+        # A stand-in Gtk.FileDialog (issue #255): no real chooser opens.
+        with file_dialog_support.fake_file_dialogs() as dialogs:
             window.activate_action("win.open-file", None)
-        chooser_cls.assert_called_once()
-        self.assertEqual(chooser_cls.call_args.kwargs["title"], "Choose a scan TIFF")
-        chooser_cls.return_value.show.assert_called_once_with()
+        self.assertEqual(len(dialogs), 1)
+        self.assertEqual(dialogs.last.title, "Choose a scan TIFF")
+        self.assertEqual(dialogs.last.method, "open")
+        self.assertIs(dialogs.last.parent, window)
         self.assertTrue(self.nav_row(window, "Convert").is_selected())
         self.assertTrue(harness.is_reachable(self.page(window, "convert")))
 
@@ -385,14 +388,17 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         self.assertEqual(redo.call_count, 0, "Ctrl+Shift+Z fired outside the Edit pane")
 
     def test_help_action_presents_the_shortcut_dialog(self):
-        """F1 — shows a modal MessageDialog with the help text."""
+        """F1 — shows a dialog with the help text, closed by Close (#255)."""
         window = self.make_window()
-        with mock.patch("studio.ui.window.Adw.MessageDialog") as dialog_cls:
-            window.activate_action("win.help", None)
-        dialog_cls.assert_called_once_with(
-            heading="Keyboard Shortcuts", body=self.SHORTCUT_HELP_TEXT
-        )
-        dialog_cls.return_value.present.assert_called_once()
+        self.assertIsNone(harness.visible_dialog(window))
+        window.activate_action("win.help", None)
+        dialog = harness.visible_dialog(window)
+        self.assertIsInstance(dialog, self.Adw.AlertDialog)
+        self.assertEqual(dialog.get_heading(), "Keyboard Shortcuts")
+        self.assertEqual(dialog.get_body(), self.SHORTCUT_HELP_TEXT)
+        self.assertFalse(dialog.get_body_use_markup())
+        harness.respond(dialog, "Close")
+        self.assertIsNone(harness.visible_dialog(window))
 
     def test_primary_controls_have_tooltips(self):
         """Acceptance: tooltips display on hover for interactive elements.

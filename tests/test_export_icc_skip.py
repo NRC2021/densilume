@@ -186,7 +186,7 @@ class ExportPageTests(_Scratch, unittest.TestCase):
         ), mock.patch.object(
             self.export_page.GLib, "idle_add", new=call_now
         ), mock.patch.object(
-            self.export_page, "_notify", side_effect=lambda _w, title: self.toasts.append(title)
+            self.page, "show_toast", self.toasts.append, create=True
         ):
             self.page._on_export(None)
         return self.page._status_label.get_text()

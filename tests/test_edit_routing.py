@@ -135,7 +135,7 @@ class EditRoutingTests(unittest.TestCase):
 
     def test_open_in_edit_skips_non_tiffs_with_a_toast(self):
         """A non-TIFF is skipped with the handle_opened_files toast."""
-        with mock.patch.object(self.window, "_show_toast") as toast:
+        with mock.patch.object(self.window, "show_toast") as toast:
             count = self.window.open_in_edit([str(self.png)])
         self.assertEqual(count, 0)
         toast.assert_called_once_with(
@@ -144,7 +144,7 @@ class EditRoutingTests(unittest.TestCase):
 
     def test_open_in_edit_mixed_list_toasts_the_skipped(self):
         """One TIFF is routed; the skipped non-TIFF is explained."""
-        with mock.patch.object(self.window, "_show_toast") as toast:
+        with mock.patch.object(self.window, "show_toast") as toast:
             count = self.window.open_in_edit([str(self.png), str(self.tiff)])
         self.assertEqual(count, 1)
         toast.assert_called_once_with(

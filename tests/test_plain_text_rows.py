@@ -32,6 +32,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness as harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 #: A folder name and a file name that are invalid as Pango markup.
@@ -132,21 +134,17 @@ class NamesWithMarkupCharactersShowInFullTests(unittest.TestCase):
         page = self.in_window(CalibrationPage())
         page.set_input_path(str(broken))
 
-        subtitle = page._input_row.get_subtitle()
-        self.assertTrue(subtitle.startswith("Error loading preview: "))
-        self.assertShown(page._input_row, subtitle)
+        [banner] = harness.banner_texts(page)
+        self.assertTrue(banner.startswith("Could not open Broken & <bad>.tif: "), banner)
+        self.assertShown(page._input_row, str(broken))
 
     def test_convert_input_and_result_rows_show_text_in_full(self):
         import studio.ui.convert_page as convert_module
         from studio.settings import Settings
 
-        for name, value in (
-            ("get_all_adapters", lambda: []),
-            ("_notify", mock.Mock()),
-        ):
-            patcher = mock.patch.object(convert_module, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(convert_module, "get_all_adapters", lambda: [])
+        patcher.start()
+        self.addCleanup(patcher.stop)
         page = self.in_window(
             convert_module.ConvertPage(
                 settings=Settings(path=self.tmp / "settings.json")
@@ -177,7 +175,7 @@ class NamesWithMarkupCharactersShowInFullTests(unittest.TestCase):
         from studio.ui.window import StudioWindow
 
         fake = mock.Mock()
-        StudioWindow._show_toast(fake, f"Opened {FILE_NAME}")
+        StudioWindow.show_toast(fake, f"Opened {FILE_NAME}")  # issue #255
 
         toast = fake._toast_overlay.add_toast.call_args.args[0]
         self.assertEqual(toast.get_title(), f"Opened {FILE_NAME}")

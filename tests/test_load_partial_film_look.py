@@ -16,8 +16,8 @@ Save Settings to Capture never writes a changed strength over the
 file's look unless the user changed the look.
 
 All tests drive the window the way GTK does: the Load button's
-``clicked`` signal opens a (stubbed) file chooser whose ``response``
-signal handler gets ``ACCEPT``, the Save button is clicked, and a look
+``clicked`` signal opens a (stubbed) ``Gtk.FileDialog`` that answers
+with the chosen file (issue #255), the Save button is clicked, and a look
 is picked through the dropdown's ``selected`` property. The scanner is
 stubbed (a hard project constraint).
 
@@ -40,6 +40,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from studio import filmprofiles  # noqa: E402
 from studio import recipe as recipe_module  # noqa: E402
+from tests import file_dialog_support  # noqa: E402
 from tests.test_scan_full_recipe import (  # noqa: E402
     CURVES_OP,
     GTK_AVAILABLE,
@@ -59,46 +60,6 @@ if GTK_AVAILABLE:
     import studio.ui.preview_window as preview_window_module
 
 
-class FakeChooser:
-    """Stands in for ``Gtk.FileChooserNative``: no real dialog opens.
-
-    The window connects its ``response`` handler; :meth:`choose` then
-    calls it the way GTK does when the user picks a file and presses Open.
-    """
-
-    last = None
-
-    def __init__(self, **_kwargs):
-        self._handlers = []
-        self._path = None
-        FakeChooser.last = self
-
-    def add_filter(self, _filter):
-        pass
-
-    def connect(self, signal, handler):
-        assert signal == "response", signal
-        self._handlers.append(handler)
-
-    def show(self):
-        pass
-
-    def destroy(self):
-        pass
-
-    def get_file(self):
-        from gi.repository import Gio
-
-        return Gio.File.new_for_path(self._path)
-
-    def choose(self, path):
-        from gi.repository import Gtk
-
-        self._path = str(path)
-        for handler in self._handlers:
-            handler(self, Gtk.ResponseType.ACCEPT)
-
-
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class LoadPartialFilmLookTests(_WindowCase):
     """Load Settings from Capture on a file with a look below full strength."""
@@ -107,7 +68,7 @@ class LoadPartialFilmLookTests(_WindowCase):
         super().setUp()
         self.window = self.make_window(boxes=((0, 0, 200, 150),))
         self.toasts = []
-        self.window._toast = self.toasts.append
+        self.window.show_toast = self.toasts.append
 
     def write_capture(self, name, *ops):
         """A capture TIFF with ``ops`` in its settings file; returns its path."""
@@ -118,13 +79,14 @@ class LoadPartialFilmLookTests(_WindowCase):
         return capture
 
     def click_load(self, capture):
-        """Load Settings from Capture…, then pick ``capture`` and press Open."""
-        from gi.repository import Gtk
+        """Load Settings from Capture…, then pick ``capture`` and press Open.
 
-        with mock.patch.object(Gtk, "FileChooserNative", FakeChooser), \
+        The file dialog is a stand-in ``Gtk.FileDialog`` (issue #255).
+        """
+        with file_dialog_support.fake_file_dialogs() as dialogs, \
                 mock.patch.object(self.window, "_request_live_preview"):
             self.window._load_recipe_button.emit("clicked")
-            FakeChooser.last.choose(capture)
+            dialogs.last.choose(capture)
 
     def click_save(self):
         self.window._save_recipe_button.emit("clicked")
