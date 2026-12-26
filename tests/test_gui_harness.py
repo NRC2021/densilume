@@ -3,6 +3,7 @@
 ``tests/gui_harness.py`` lets GUI tests reach controls the way a person
 and a screen reader do, without a page's private attributes. These tests
 check the harness itself on small widget trees: how it names controls,
+which words it says a control shows (``ShownTextTests``, issue #384),
 that an ambiguous or empty search raises, that it refuses a control a
 person could not use (hidden or insensitive), how it sets and reads
 values, and that its main-loop waits return. ``StartScanTests`` builds
@@ -14,6 +15,7 @@ Adapter discovery and the startup probes are stubbed, so no scanner and
 no installed converter is touched.
 
 Issue: https://github.com/NRC2021/densilume/issues/254
+Issue: https://github.com/NRC2021/densilume/issues/384
 
 Run from the repo root:
 
@@ -135,6 +137,94 @@ class AccessibleNameTests(_GtkCase):
         self.assertIsNone(harness.accessible_name(button))
         with self.assertRaises(LookupError):
             harness.find(self.box(button), "button", "Undo the last change")
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class ShownTextTests(_GtkCase):
+    """The words :func:`gui_harness.shown_text` says a control shows (issue #384)."""
+
+    def row_box(self, *children):
+        box = self.Gtk.Box(orientation=self.Gtk.Orientation.HORIZONTAL)
+        for child in children:
+            box.append(child)
+        return box
+
+    def icon(self, name):
+        return self.Gtk.Image.new_from_icon_name(name)
+
+    def test_a_controls_own_label_or_title(self):
+        shown = harness.shown_text
+        self.assertEqual(shown(self.Gtk.Button(label="Start Scan")), "Start Scan")
+        self.assertEqual(
+            shown(self.Gtk.Button(label="_Open Files…", use_underline=True)), "Open Files…"
+        )
+        self.assertEqual(shown(self.Gtk.ToggleButton(label="After")), "After")
+        self.assertEqual(shown(self.Gtk.CheckButton(label="Use master levels")), "Use master levels")
+        self.assertEqual(shown(self.Gtk.MenuButton(label="Sensitivity: 50")), "Sensitivity: 50")
+        self.assertEqual(shown(self.Gtk.Expander(label="Densitometer")), "Densitometer")
+        self.assertEqual(shown(self.Adw.ComboRow(title="Preview Quality")), "Preview Quality")
+        self.assertEqual(
+            shown(self.Adw.EntryRow(title="Batch name (optional)")), "Batch name (optional)"
+        )
+
+    def test_a_label_drawn_inside_the_control(self):
+        """A sidebar row holds an icon and a label; so can a button."""
+        row = self.Gtk.ListBoxRow()
+        row.set_child(self.row_box(self.icon("scanner-symbolic"), self.Gtk.Label(label="Scan")))
+        self.assertEqual(harness.shown_text(row), "Scan")
+
+        button = self.Gtk.Button()
+        button.set_child(self.row_box(self.icon("list-add-symbolic"), self.Gtk.Label(label="Add")))
+        self.assertEqual(harness.shown_text(button), "Add")
+
+        content = self.Gtk.Button()
+        content.set_child(self.Adw.ButtonContent(icon_name="list-add-symbolic", label="Add Files…"))
+        self.assertEqual(harness.shown_text(content), "Add Files…")
+
+        menu = self.Gtk.MenuButton()
+        menu.set_child(self.Adw.ButtonContent(icon_name="view-more-symbolic", label="Presets"))
+        self.assertEqual(harness.shown_text(menu), "Presets")
+
+    def test_a_hidden_label_or_a_nested_controls_label_is_not_the_controls(self):
+        hidden = self.Gtk.Label(label="Scanning…")
+        hidden.set_visible(False)
+        row = self.Gtk.ListBoxRow()
+        row.set_child(
+            self.row_box(hidden, self.Gtk.Button(label="Remove"), self.Gtk.Label(label="Job 1"))
+        )
+        self.assertEqual(harness.shown_text(row), "Job 1")
+
+        only_a_button = self.Gtk.ListBoxRow()
+        only_a_button.set_child(self.row_box(self.Gtk.Button(label="Remove")))
+        self.assertIsNone(harness.shown_text(only_a_button))
+
+    def test_a_popovers_words_are_not_the_menu_buttons(self):
+        popover = self.Gtk.Popover()
+        popover.set_child(self.Gtk.Button(label="About"))
+        menu = self.Gtk.MenuButton(icon_name="open-menu-symbolic")
+        menu.set_popover(popover)
+        self.assertIsNone(harness.shown_text(menu))
+
+    def test_what_shows_no_words_of_its_own(self):
+        shown = harness.shown_text
+        self.assertIsNone(shown(self.Gtk.Label(label="Not selected")))  # text, not a control
+        self.assertIsNone(shown(self.Gtk.Button(icon_name="edit-undo-symbolic")))
+        self.assertIsNone(
+            shown(self.Gtk.Scale.new_with_range(self.Gtk.Orientation.HORIZONTAL, 0, 1, 0.1))
+        )
+        self.assertIsNone(shown(self.Gtk.SpinButton.new_with_range(1, 100, 1)))
+        self.assertIsNone(shown(self.Gtk.DropDown.new_from_strings(["RGB", "Red"])))
+        self.assertIsNone(shown(self.Gtk.Switch()))
+        self.assertIsNone(shown(self.Gtk.Entry()))
+        self.assertIsNone(shown(self.Gtk.CheckButton()))
+        untitled = self.Adw.ActionRow()
+        untitled.add_suffix(self.Gtk.Label(label="/tmp/scan.tiff"))
+        self.assertIsNone(shown(untitled))
+
+    def test_a_label_beside_a_control_is_not_its_words(self):
+        dropdown = self.Gtk.DropDown.new_from_strings(["Master", "Red"])
+        self.row_box(self.Gtk.Label(label="Channel"), dropdown)
+        self.assertIsNone(harness.shown_text(dropdown))
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -420,7 +510,7 @@ class StartScanTests(_GtkCase):
     def test_finds_start_scan_by_role_and_name(self):
         from studio.ui.scan_page import ScanPage
 
-        button = harness.find(self.window, self.Gtk.AccessibleRole.BUTTON, "Start scan")
+        button = harness.find(self.window, self.Gtk.AccessibleRole.BUTTON, "Start Scan")
         self.assertEqual(button.get_label(), "Start Scan")
         self.assertIs(
             harness.owner(button, ScanPage), harness.find_instance(self.window, ScanPage)
@@ -434,8 +524,8 @@ class StartScanTests(_GtkCase):
         self.window.activate_action("win.page-3", None)  # the Convert pane
         harness.wait_idle()
         with self.assertRaises(LookupError):
-            harness.find(self.window, "button", "Start scan")
-        self.assertIsNotNone(harness.find(self.window, "button", "Start scan", reachable=False))
+            harness.find(self.window, "button", "Start Scan")
+        self.assertIsNotNone(harness.find(self.window, "button", "Start Scan", reachable=False))
 
 
 if __name__ == "__main__":
