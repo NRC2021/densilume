@@ -529,7 +529,7 @@ class ConvertPage(Gtk.Box):
         button.set_tooltip_text(
             "Convert every checked frame with the selected adapters"
         )
-        set_accessible_label(button, "Convert selected frames")
+        set_accessible_label(button, "Convert Selected Frames")
         button.connect("clicked", self._on_convert_frames)
         header.add_suffix(button)
         self._frames_convert_button = button

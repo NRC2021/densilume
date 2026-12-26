@@ -100,6 +100,9 @@ ZOOM_IN_TOOLTIP = "Zoom in"
 ZOOM_OUT_TOOLTIP = "Zoom out"
 VIEW_AFTER_TOOLTIP = "Show the file with its adjustments"
 VIEW_BEFORE_TOOLTIP = "Show the file without adjustments"
+# Accessible names begin with the words on the button (issue #384).
+VIEW_AFTER_NAME = f"{VIEW_AFTER} (with adjustments)"
+VIEW_BEFORE_NAME = f"{VIEW_BEFORE} (without adjustments)"
 OPEN_FAILED_TEXT = "Could not open {file}: {message}"
 #: The next step of the error banner after a file failed to open (#255).
 OPEN_FAILED_NEXT_STEP = (
@@ -356,13 +359,13 @@ class EditPage(Gtk.Box):
         toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         self._view_buttons = {}
         first = None
-        for mode, label, tooltip in (
-            ("after", VIEW_AFTER, VIEW_AFTER_TOOLTIP),
-            ("before", VIEW_BEFORE, VIEW_BEFORE_TOOLTIP),
+        for mode, label, tooltip, name in (
+            ("after", VIEW_AFTER, VIEW_AFTER_TOOLTIP, VIEW_AFTER_NAME),
+            ("before", VIEW_BEFORE, VIEW_BEFORE_TOOLTIP, VIEW_BEFORE_NAME),
         ):
             button = Gtk.ToggleButton(label=label)
             button.set_tooltip_text(tooltip)
-            set_accessible_label(button, tooltip)
+            set_accessible_label(button, name)
             button.connect("toggled", self._on_view_toggled, mode)
             if first is None:
                 first = button
@@ -640,6 +643,10 @@ class EditPage(Gtk.Box):
     def focus_tool(self, op_id) -> bool:
         """Focus the adjustment tool for ``op_id``; False when it has none."""
         return bool(self._panel.focus_tool(op_id))
+
+    def apply_local_contrast_check(self, available):
+        """Pass the startup check's answer to the panel (issue #180)."""
+        self._panel.apply_local_contrast_check(available)
 
     def add_canvas_tool(self, widget):
         """Append ``widget`` to the canvas toolbar, after the view toggles."""

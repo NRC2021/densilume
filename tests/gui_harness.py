@@ -27,6 +27,10 @@ filmscan venv); its GUI test classes skip as usual.
 4. otherwise None. A tooltip is never a name: GTK uses it as the
    description.
 
+**Shown text.** :func:`shown_text` returns the words a control shows on
+screen, so a test can check that its name begins with them (issue
+#384).
+
 **Roles.** Pass a ``Gtk.AccessibleRole`` or its nick (``"button"``,
 ``"checkbox"``, ``"toggle-button"``, ``"spin-button"``, ``"list-item"``,
 …). Under GTK 4.22 an ``Adw.*Row`` and a ``Gtk.ListBoxRow`` are
@@ -45,6 +49,7 @@ not use: unreachable or insensitive. ``Gtk.Widget.activate()`` alone is
 not trusted: it returns True on an insensitive button.
 
 Issue: https://github.com/NRC2021/densilume/issues/254
+Issue: https://github.com/NRC2021/densilume/issues/384
 
 Run the tests that use it from the repo root, e.g.:
 
@@ -150,6 +155,88 @@ def accessible_name(widget):
     if row is not None:
         return row.get_title() or None
     return None
+
+
+def _text_controls():
+    """The widget types that can show words of their own (issue #384)."""
+    adw, _glib, gtk = _gtk()
+    return (
+        gtk.Button,  # also toggle and link buttons
+        gtk.CheckButton,
+        gtk.MenuButton,
+        gtk.Expander,
+        gtk.ListBoxRow,  # also every Adw preferences row
+    ) + _types(adw, "SplitButton")
+
+
+def _value_controls():
+    """Controls that show a value, never a label of their own."""
+    _adw, _glib, gtk = _gtk()
+    return (gtk.DropDown, gtk.Range, gtk.SpinButton, gtk.Editable, gtk.Switch)
+
+
+def _first_shown_label(widget):
+    """The text of the first shown label inside ``widget``, or None.
+
+    Popovers and nested controls are skipped: their words belong to
+    them, not to ``widget``.
+    """
+    _adw, _glib, gtk = _gtk()
+    nested = (gtk.Popover,) + _text_controls() + _value_controls()
+    child = widget.get_first_child()
+    while child is not None:
+        if child.get_visible() and not isinstance(child, nested):
+            if isinstance(child, gtk.Label):
+                if child.get_text():
+                    return child.get_text()
+            else:
+                found = _first_shown_label(child)
+                if found:
+                    return found
+        child = child.get_next_sibling()
+    return None
+
+
+def shown_text(widget):
+    """The words a control shows on screen, or None (issue #384).
+
+    A control here is a button (plain, toggle or link), check box, menu
+    button, split button, expander, ``Adw`` preferences row or list-box
+    row. Its words are the first of:
+
+    1. its own label or row title, as :func:`accessible_name` reads it
+       (mnemonic underscores removed);
+    2. when its label is a child widget instead (an ``Adw.ButtonContent``,
+       or a box holding an icon and a ``Gtk.Label``, as in the sidebar),
+       the text of the first shown label inside it. Labels inside a
+       popover or a nested control don't count.
+
+    Everything else returns None: a ``Gtk.Label`` is text, not a
+    control; sliders, number fields, dropdowns, switches and entries show
+    a value; an icon-only button and an untitled row show no words. A
+    label that sits beside a control, in a widget of its own, is not
+    that control's text.
+    """
+    adw, _glib, gtk = _gtk()
+    if isinstance(widget, gtk.Label) or not isinstance(widget, _text_controls()):
+        return None
+    text = _own_text(widget)
+    if text:
+        return text
+    if isinstance(widget, gtk.Expander) or isinstance(widget, _types(adw, "SplitButton")):
+        text = widget.get_label()
+        if text and widget.get_use_underline():
+            text = _strip_mnemonic(text)
+        return text or None
+    if isinstance(widget, adw.PreferencesRow):
+        return None  # untitled: whatever it holds is other controls' text
+    if isinstance(widget, gtk.MenuButton):
+        # A menu button draws its words in the toggle button inside it.
+        child = widget.get_first_child()
+        while child is not None and not isinstance(child, gtk.Button):
+            child = child.get_next_sibling()
+        return _first_shown_label(child) if child is not None else None
+    return _first_shown_label(widget)
 
 
 def is_reachable(widget):

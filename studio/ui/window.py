@@ -27,7 +27,7 @@ from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
 from .edit_page import EditPage
-from .. import denoise, jobs, startup
+from .. import denoise, jobs, startup, venv_worker
 from ..settings import Settings
 
 
@@ -165,8 +165,8 @@ class StudioWindow(Adw.ApplicationWindow):
     def _start_startup_checks(self):
         """Show the loading overlay and start the startup checks.
 
-        The scanner, converter and 48/64-bit output probes each run on
-        their own worker thread (``studio.startup.StartupChecks``), so
+        The probes (:meth:`_build_startup_checks`) each run on their
+        own worker thread (``studio.startup.StartupChecks``), so
         the main loop stays free and the desktop never sees a hung
         window. Until every check has reported, the overlay darkens the
         panes, the panes are insensitive and the shortcut actions are
@@ -186,7 +186,7 @@ class StudioWindow(Adw.ApplicationWindow):
         self._startup_checks.start()
 
     def _build_startup_checks(self):
-        """The four startup checks, with their probes bound on the UI thread."""
+        """The five startup checks, with their probes bound on the UI thread."""
         adapters = self._pages["convert"].get_adapters() + self._pages["queue"].get_adapters()
 
         def probe_converters():
@@ -220,6 +220,13 @@ class StudioWindow(Adw.ApplicationWindow):
                 started_text=startup.NOISE_REDUCTION_STARTED_TEXT,
                 probe=denoise.check,
                 describe=startup.describe_noise_reduction_result,
+            ),
+            startup.StartupCheck(
+                check_id=startup.CHECK_LOCAL_CONTRAST,
+                label="Local contrast",
+                started_text=startup.LOCAL_CONTRAST_STARTED_TEXT,
+                probe=venv_worker.opencv_check.run,
+                describe=startup.describe_local_contrast_result,
             ),
         ]
 
@@ -264,6 +271,13 @@ class StudioWindow(Adw.ApplicationWindow):
         elif event.check_id == startup.CHECK_OUTPUT_DEPTHS:
             if finished:
                 self._pages["scan"].apply_output_depths(event.result)
+        elif event.check_id == startup.CHECK_LOCAL_CONTRAST:
+            # The Edit pane's panel was built before the answer was in.
+            # The Preview window opens later and reads it for itself. A
+            # failed check counts as no OpenCV: never promise CLAHE on it.
+            self._pages["edit"].apply_local_contrast_check(
+                finished and bool(event.result)
+            )
 
     def _finish_startup(self):
         """Remove the overlay and give the panes and shortcuts back."""
@@ -347,7 +361,8 @@ class StudioWindow(Adw.ApplicationWindow):
         row.set_child(box)
 
         row.set_tooltip_text(f"Switch to {title} (Ctrl+{position})")
-        set_accessible_label(row, f"Switch to {title}")
+        # The name begins with the words the row shows (issue #384).
+        set_accessible_label(row, f"{title} pane")
         return row
 
     def _build_page(self, page_id: str, title: str) -> Gtk.Widget:

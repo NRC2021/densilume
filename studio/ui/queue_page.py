@@ -185,7 +185,7 @@ class QueuePage(Gtk.Box):
         for mode in MODES:
             button = Gtk.ToggleButton(label=MODE_LABELS[mode])
             button.set_tooltip_text(f"Switch to {MODE_LABELS[mode]}")
-            set_accessible_label(button, f"Switch to {MODE_LABELS[mode]}")
+            set_accessible_label(button, f"{MODE_LABELS[mode]} mode")
             if self._mode_buttons:
                 button.set_group(self._mode_buttons[MODE_CONVERT])
             button.connect("toggled", self._on_mode_toggled, mode)
@@ -297,7 +297,7 @@ class QueuePage(Gtk.Box):
         self._run_button.add_css_class("pill")
         self._run_button.set_size_request(200, 48)
         self._run_button.set_tooltip_text("Run the queue through the selected adapters")
-        set_accessible_label(self._run_button, "Run queue")
+        set_accessible_label(self._run_button, "Run Queue")
         self._run_button.connect("clicked", self._on_run)
         self._run_button.set_sensitive(False)
         controls_box.append(self._run_button)
@@ -388,9 +388,7 @@ class QueuePage(Gtk.Box):
         self._preset_settings_button.set_tooltip_text(
             "Apply a whole recipe file to every TIFF in the list"
         )
-        set_accessible_label(
-            self._preset_settings_button, "Apply a settings file"
-        )
+        set_accessible_label(self._preset_settings_button, SETTINGS_FILE_LABEL)
         self._preset_settings_button.connect(
             "clicked", self._on_settings_file
         )
@@ -414,7 +412,7 @@ class QueuePage(Gtk.Box):
         self._preset_apply_button.set_tooltip_text(
             "Apply the selected preset to every TIFF in the list"
         )
-        set_accessible_label(self._preset_apply_button, "Apply preset")
+        set_accessible_label(self._preset_apply_button, "Apply Preset")
         self._preset_apply_button.connect("clicked", self._on_apply_preset)
         controls_box.append(self._preset_apply_button)
 

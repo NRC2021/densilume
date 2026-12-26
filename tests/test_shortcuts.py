@@ -202,8 +202,8 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         return harness.find_instance(window, self.page_classes[page_id])
 
     def nav_row(self, window, title):
-        """The sidebar row a screen reader calls "Switch to <title>"."""
-        return harness.find(window, "list-item", f"Switch to {title}")
+        """The sidebar row a screen reader calls "<title> pane" (issue #384)."""
+        return harness.find(window, "list-item", f"{title} pane")
 
     def show_pane(self, window, page_id):
         """Switch panes with the pane's Ctrl+<n> action, as a person would."""
@@ -268,7 +268,7 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         """Ctrl+S — starts a scan only while the Start Scan button is enabled."""
         window = self.make_window()
         scan = self.page(window, "scan")
-        button = harness.find(scan, "button", "Start scan")
+        button = harness.find(scan, "button", "Start Scan")
 
         # No scanner → button insensitive → Ctrl+S must not scan, and says why.
         self.assertFalse(button.get_sensitive())
@@ -321,7 +321,7 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         """Ctrl+E — exports only while the Export Archive button is enabled."""
         window = self.make_window()
         export = self.page(window, "export")
-        button = harness.find(export, "button", "Export archive", reachable=None)
+        button = harness.find(export, "button", "Export Archive", reachable=None)
         # Not moved (#254): with nothing converted, only the export
         # handler itself shows that Ctrl+E reached it, so it is patched.
         with mock.patch.object(export, "_on_export") as do_export:
@@ -417,7 +417,7 @@ class ShortcutGuiWiringTests(unittest.TestCase):
 
         expected = {
             "scan": [
-                ("button", "Start scan", "Ctrl+S"),
+                ("button", "Start Scan", "Ctrl+S"),
                 ("button", "Refresh", None),
                 ("list-item", "Resolution", None),
                 ("list-item", "Source", None),
@@ -429,14 +429,14 @@ class ShortcutGuiWiringTests(unittest.TestCase):
                 ("button", "Clear", None),
             ],
             "export": [
-                ("button", "Export archive", "Ctrl+E"),
+                ("button", "Export Archive", "Ctrl+E"),
                 ("list-item", "Choose destination…", None),
                 ("checkbox", "Generate contact sheet", None),
                 ("spin-button", "JPEG quality for the contact sheet", None),
-                ("list-item", "Embedded ICC profile", None),
+                ("list-item", "Embedded profile (ICC)", None),
                 ("list-item", "Custom profile file", None),
             ],
-            "queue": [("button", "Run queue", None)],
+            "queue": [("button", "Run Queue", None)],
         }
         for page_id, controls in expected.items():
             pane = self.show_pane(window, page_id)

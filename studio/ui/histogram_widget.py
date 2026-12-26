@@ -219,6 +219,13 @@ class HistogramWidget(Gtk.Widget):
             self._luma = histogram["luma"]
         self.queue_draw()
 
+    def get_counts(self):
+        """The counts shown, as ``adjust.histogram`` gives them, or None."""
+        if self._counts is None:
+            return None
+        red, green, blue = self._counts
+        return {"red": red, "green": green, "blue": blue, "luma": self._luma}
+
     def set_levels(self, black, mid, white):
         """Move the MASTER markers to the clamped levels (no hook fire).
 
