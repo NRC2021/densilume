@@ -10,6 +10,7 @@ Run from the repo root:
     python3 -m unittest tests.test_version_one_place -v
 """
 
+import functools
 import os
 import re
 import shutil
@@ -61,23 +62,42 @@ class VersionModuleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
+@functools.lru_cache(maxsize=None)
+def _started_app():
+    """A started ``StudioApp`` whose ``app.about`` action can be activated.
+
+    Without an application id it owns no bus name, so it can never hand the
+    action to a running copy of the app. ``register`` runs its startup, which
+    adds the actions. GTK exports every registered application at the same
+    object path and nothing unexports it, so the test process starts one
+    and shares it.
+    """
+    from studio import main
+
+    app = main.StudioApp()
+    app.set_application_id(None)
+    app.register(None)
+    return app
+
+
 @unittest.skipUnless(GTK_AVAILABLE, "needs GTK 4 and libadwaita")
 class AboutWindowVersionTests(unittest.TestCase):
     def test_about_window_shows_the_version_from_the_one_place(self):
         from studio import main
 
+        app = _started_app()
         with mock.patch.object(main.Adw, "AboutWindow") as about:
-            fake_app = mock.Mock()
-            main.StudioApp._on_about(fake_app, None, None)
+            app.activate_action("about", None)
         about.assert_called_once()
         self.assertEqual(about.call_args.kwargs["version"], _version())
 
     def test_about_window_shows_a_changed_version(self):
         from studio import main
 
+        app = _started_app()
         with mock.patch.object(main, "VERSION", "9.8.7"), \
                 mock.patch.object(main.Adw, "AboutWindow") as about:
-            main.StudioApp._on_about(mock.Mock(), None, None)
+            app.activate_action("about", None)
         self.assertEqual(about.call_args.kwargs["version"], "9.8.7")
 
 
