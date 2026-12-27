@@ -7,10 +7,16 @@ complete, with a non-zero exit and a plain message. Failures are
 simulated with a fake ``cp`` / ``mv`` first on ``PATH`` (the production
 script has no test hooks).
 
+Issue #419 (Luz, reviewing #417): an update that is killed can leave
+``.studio.new`` and ``.studio.old`` behind. ``uninstall.sh`` removes them,
+including a ``.studio.old`` that is a link whose target has gone, and does
+not call them the archive (``UninstallAfterAKilledUpdateTests``).
+
 Every test runs the real script with ``HOME`` and the XDG folders pointed
 at a temporary scratch home, so nothing under the real home is touched.
 
-Issue: https://github.com/NRC2021/densilume/issues/390
+Issues: https://github.com/NRC2021/densilume/issues/390 and
+https://github.com/NRC2021/densilume/issues/419
 
 Run from the repo root:
 
@@ -74,8 +80,9 @@ def _digest_tree(root):
     return out
 
 
-@unittest.skipUnless(INSTALLER_CAN_RUN, "install.sh needs bash, GTK 4 and libadwaita")
-class InstallSwapTests(unittest.TestCase):
+class ScratchHomeCase(unittest.TestCase):
+    """A scratch home with the fake tools ready, and helpers for its files."""
+
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="densilume-home-", dir=_scratch_parent()))
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
@@ -140,6 +147,9 @@ class InstallSwapTests(unittest.TestCase):
         self.assertTrue(self.launcher.is_file())
         self.assert_no_leftovers()
 
+
+@unittest.skipUnless(INSTALLER_CAN_RUN, "install.sh needs bash, GTK 4 and libadwaita")
+class InstallSwapTests(ScratchHomeCase):
     def installed_with_stale_file(self):
         self.install_ok()
         (self.studio / "stale_from_old_version.py").write_text("# old\n")
@@ -250,6 +260,115 @@ class InstallSwapTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.studio.exists())
         self.assert_no_leftovers()
+
+
+@unittest.skipUnless(INSTALLER_CAN_RUN, "install.sh needs bash, GTK 4 and libadwaita")
+class UninstallAfterAKilledUpdateTests(ScratchHomeCase):
+    """uninstall.sh removes what an update that did not finish left (#419).
+
+    Luz, reviewing #417: a killed update can leave ``.studio.new`` (the
+    half-made new copy) and ``.studio.old`` (the previous version, moved
+    aside). They are program files: the uninstaller removes them, says so,
+    and does not call them the archive.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.new = self.root / ".studio.new"
+        self.old = self.root / ".studio.old"
+
+    def uninstall(self):
+        return subprocess.run(
+            ["bash", str(REPO_ROOT / "uninstall.sh")],
+            env=self.env, cwd=str(self.home), capture_output=True, text=True, timeout=120,
+        )
+
+    def uninstall_ok(self):
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0, f"{result.stdout}\n{result.stderr}")
+        return result
+
+    def killed_between_the_renames(self):
+        """The state a kill between the swap's two renames leaves: the
+        previous version in .studio.old, the new one in .studio.new."""
+        self.install_ok()
+        shutil.copytree(self.studio, self.new)
+        self.studio.rename(self.old)
+
+    def test_both_leftovers_are_removed_and_not_called_the_archive(self):
+        self.killed_between_the_renames()
+
+        result = self.uninstall_ok()
+
+        self.assertFalse(os.path.lexists(self.new), result.stdout)
+        self.assertFalse(os.path.lexists(self.old), result.stdout)
+        self.assertIn(f"Removed:   {self.new}", result.stdout)
+        self.assertIn(f"Removed:   {self.old}", result.stdout)
+        self.assertFalse(self.root.exists(), "the folder held only program files")
+        self.assertNotIn("your archive", result.stdout)
+        self.assertFalse(self.launcher.exists())
+
+    def test_archive_and_settings_stay_byte_identical(self):
+        self.killed_between_the_renames()
+        self.put_user_data()
+        before = self.user_data()
+
+        result = self.uninstall_ok()
+
+        self.assertFalse(os.path.lexists(self.new), result.stdout)
+        self.assertFalse(os.path.lexists(self.old), result.stdout)
+        self.assertEqual(self.user_data(), before)
+        self.assertEqual(
+            sorted(p.name for p in self.root.iterdir()),
+            ["archive.db", "archive.db-shm", "archive.db-wal"],
+        )
+        self.assertIn("your archive", result.stdout)
+
+    def test_a_dangling_link_left_as_studio_old_is_removed_and_named(self):
+        """When the installed studio was a link whose target had gone,
+        install.sh moves that link to .studio.old and its -e test never
+        removes it. The uninstaller does, and names where it pointed."""
+        self.install_ok()
+        gone = self.home / "checkout-that-was-deleted" / "studio"
+        os.symlink(gone, self.old)
+
+        result = self.uninstall_ok()
+
+        self.assertFalse(os.path.lexists(self.old), result.stdout)
+        self.assertIn(f"Removed:   {self.old}", result.stdout)
+        self.assertIn(str(gone), result.stdout)
+        self.assertFalse(os.path.lexists(gone))
+        self.assertFalse(self.root.exists(), "the folder held only program files")
+        self.assertNotIn("your archive", result.stdout)
+
+    def test_a_leftover_link_goes_but_never_what_it_points_to(self):
+        self.install_ok()
+        target = self.home / "elsewhere" / "studio"
+        target.mkdir(parents=True)
+        (target / "keep.py").write_bytes(b"# not the app's to delete\n")
+        os.symlink(target, self.old)
+
+        result = self.uninstall_ok()
+
+        self.assertFalse(os.path.lexists(self.old), result.stdout)
+        self.assertEqual((target / "keep.py").read_bytes(), b"# not the app's to delete\n")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can delete from a read-only folder")
+    def test_a_leftover_that_cannot_be_removed_is_a_warning(self):
+        self.killed_between_the_renames()
+        locked = self.old / "locked"
+        locked.mkdir()
+        (locked / "file").write_text("x")
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+
+        result = self.uninstall_ok()
+
+        self.assertIn("WARNING", result.stderr)
+        self.assertIn(str(self.old), result.stderr)
+        self.assertFalse(os.path.lexists(self.new))
+        self.assertFalse(self.launcher.exists(), "the uninstall stopped early")
+        self.assertNotIn("your archive", result.stdout)
 
 
 if __name__ == "__main__":

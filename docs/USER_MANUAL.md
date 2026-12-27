@@ -122,12 +122,15 @@ shortcut to the old entry goes with it: pin Lumenosity again. The
 program, settings and archive folders keep their old names for now.
 `./uninstall.sh` removes the program files, the launcher, the menu
 entry and the icon, under the new name and the old one (again, only
-the old-name files an earlier install wrote). Both keep your settings
-(`~/.config/densilume`) and your
+the old-name files an earlier install wrote). It also removes the
+`.studio.new` and `.studio.old` folders that an update which did not
+finish can leave beside the program files, with a line for each. Both
+keep your settings (`~/.config/densilume`) and your
 archive of projects, rolls, ratings and tags (`archive.db` in
-`~/.local/share/densilume`); the uninstaller ends with "Note: your
-archive (projects, rolls, ratings and tags) was left in place at" and
-the folder. Delete those folders yourself for a full reset.
+`~/.local/share/densilume`); when your archive is in that folder, the
+uninstaller ends with "Note: your archive (projects, rolls, ratings
+and tags) was left in place at" and the folder. Delete those folders
+yourself for a full reset.
 
 ### Running from a repo checkout
 

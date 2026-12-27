@@ -4,6 +4,8 @@
 # Removes exactly what install.sh created — nothing else:
 #   - ~/.local/share/densilume/studio/    (installed application; the
 #     folder itself goes too once nothing else is left in it)
+#   - ~/.local/share/densilume/.studio.new and .studio.old, which an
+#     update that did not finish can leave beside studio/ (#390)
 #   - ~/.local/bin/lumenosity      (launcher)
 #   - ~/.local/share/applications/lumenosity.desktop
 #   - ~/.local/share/icons/hicolor/256x256/apps/lumenosity.png
@@ -58,6 +60,29 @@ if [ -e "$INSTALL_STUDIO" ] || [ -L "$INSTALL_STUDIO" ]; then
 else
     say "Not present (already clean): $INSTALL_STUDIO"
 fi
+# What an update that did not finish can leave beside studio/ (#390):
+# .studio.new, the new copy being made, and .studio.old, the previous
+# version moved aside. Both are program files, never the archive: they
+# go too, and are only mentioned when present. The test includes -L for
+# a link whose target has gone: when the installed studio was such a
+# link, install.sh moved it to .studio.old and, testing it with -e, never
+# removed it. rm removes a link, never what it points to (here nothing),
+# so it goes like any other leftover and the line says where it pointed.
+# A leftover that cannot be removed is a warning, not a failure.
+for leftover in "$INSTALL_ROOT/.studio.new" "$INSTALL_ROOT/.studio.old"; do
+    if [ -L "$leftover" ] && [ ! -e "$leftover" ]; then
+        what="a link to $(readlink "$leftover" || echo '?'), which does not exist; an earlier update left it"
+    elif [ -e "$leftover" ]; then
+        what="left by an earlier update that did not finish"
+    else
+        continue
+    fi
+    if rm -rf "$leftover"; then
+        say "Removed:   $leftover ($what)"
+    else
+        warn "could not remove $leftover ($what; delete it by hand)"
+    fi
+done
 # The folder goes too, but only when nothing else is left in it.
 if [ -d "$INSTALL_ROOT" ]; then
     rmdir "$INSTALL_ROOT" 2>/dev/null && say "Removed:   $INSTALL_ROOT" || true
@@ -132,7 +157,10 @@ if [ -d "$SETTINGS_DIR" ]; then
 else
     say "No user settings found at $SETTINGS_DIR — nothing to preserve."
 fi
-if [ -d "$INSTALL_ROOT" ]; then
+# What is left in the folder is the user's (the archive), except a
+# leftover that could not be removed: its warning above named it.
+if [ -d "$INSTALL_ROOT" ] && [ -n "$(find "$INSTALL_ROOT" -mindepth 1 -maxdepth 1 \
+        ! -name studio ! -name .studio.new ! -name .studio.old -print -quit 2>/dev/null)" ]; then
     say "Note: your archive (projects, rolls, ratings and tags) was left in place at"
     say "      $INSTALL_ROOT (delete that directory manually if you want a full reset)."
 fi
