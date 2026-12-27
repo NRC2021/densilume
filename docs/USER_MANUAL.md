@@ -2504,7 +2504,7 @@ densilume_<timestamp>/
 ├── <original scan>.tiff.densilume.json
 │                            # the capture's recipe sidecar, when it
 │                            # has one (issue #74)
-├── <original scan>.tiff.densilume.meta.json
+├── <original scan>.tiff.lumenosity.meta.json
 │                            # what is recorded about the picture and
 │                            # when it was scanned, when anything is
 │                            # (issue #116)
@@ -2550,7 +2550,7 @@ Densilume can record, for each picture: `title`, `description`,
 `date_taken` (when the photo was taken, not when it was scanned),
 `film_stock`, `camera`, `lens`, `roll_frame`, `photographer`,
 `copyright` and `notes`. They live in a small file beside the capture,
-`<capture>.densilume.meta.json`. Dates like 2026-12-01 or
+`<capture>.lumenosity.meta.json`. Dates like 2026-12-01 or
 2026-12-01 09:30 are accepted. There is no form for it in the window
 yet; the file can be written by other parts of the app.
 
@@ -2572,7 +2572,7 @@ manifest says so instead of guessing.
 When you export, the archive gets the metadata in three places, and the
 manifest's `metadata` block lists them:
 
-- **The record** (`<original>.densilume.meta.json`) and an **XMP
+- **The record** (`<original>.lumenosity.meta.json`) and an **XMP
   sidecar** next to each archived image (`<file>.xmp`), holding every
   field. The XMP is standard (`dc:title`, `dc:description`,
   `dc:creator`, `dc:rights`, `exif:DateTimeOriginal`,

@@ -3603,8 +3603,8 @@ class SplitScanSessionTests(_DisplayTestCase):
         self.assertTrue(splitsource.is_file())
         self.assertFalse(metadata_module.meta_path(splitsource).exists())
         self.assertEqual(
-            sorted(p.name for p in out.glob("*.densilume.meta.json")),
-            [f"roll_exposure0{nn}.tiff.densilume.meta.json" for nn in (1, 2, 3)],
+            sorted(p.name for p in out.glob("*.lumenosity.meta.json")),
+            [f"roll_exposure0{nn}.tiff.lumenosity.meta.json" for nn in (1, 2, 3)],
         )
 
     # -- issue #334: the crops keep the scan's dpi -----------------------

@@ -164,7 +164,7 @@ class ValuesTests(unittest.TestCase):
     def test_record_round_trips_through_its_file(self):
         tmp = make_scratch_dir()
         self.addCleanup(shutil.rmtree, tmp, True)
-        path = tmp / "r.densilume.meta.json"
+        path = tmp / "r.lumenosity.meta.json"
         metadata.save(metadata.Record(FIELDS, SCANNED_AT), path)
         loaded = metadata.load(path)
         self.assertEqual(loaded.filled(), FIELDS)
@@ -200,9 +200,9 @@ class ValuesTests(unittest.TestCase):
         self.assertEqual(
             names,
             [
-                "scan_exposure01_adjusted.tiff.densilume.meta.json",
-                "scan_exposure01.tiff.densilume.meta.json",
-                "scan_exposure01_capture8.tiff.densilume.meta.json",
+                "scan_exposure01_adjusted.tiff.lumenosity.meta.json",
+                "scan_exposure01.tiff.lumenosity.meta.json",
+                "scan_exposure01_capture8.tiff.lumenosity.meta.json",
             ],
         )
 
@@ -219,6 +219,16 @@ class ValuesTests(unittest.TestCase):
             names[:2],
             ["a_adjusted.tiff" + metadata.SIDECAR_SUFFIX, "a.tiff" + metadata.SIDECAR_SUFFIX],
         )
+
+    def test_the_record_carries_lumenosity_names_from_the_start(self):
+        # Luz on #293 (2026-12-27): no file carries the record yet, so it
+        # takes the new app name now and #420 has nothing to migrate here.
+        tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = metadata.meta_path(tmp / "scan.tiff")
+        self.assertEqual(path.name, "scan.tiff.lumenosity.meta.json")
+        metadata.save(metadata.Record(FIELDS, SCANNED_AT), path)
+        self.assertEqual(json.loads(path.read_text())["schema"], "lumenosity.metadata/1")
 
 
 class ReadBackTests(_Case):
@@ -305,8 +315,8 @@ class ReadBackTests(_Case):
         self.assertEqual(
             metadata.read_embedded(result["positive_path"])["scanned_at"], "2026-12-20T16:45:10"
         )
-        self.assertEqual(block["record"]["archived_as"], "scan.tiff.densilume.meta.json")
-        archived = metadata.load(self.out / "scan.tiff.densilume.meta.json")
+        self.assertEqual(block["record"]["archived_as"], "scan.tiff.lumenosity.meta.json")
+        archived = metadata.load(self.out / "scan.tiff.lumenosity.meta.json")
         self.assertEqual((archived.filled(), archived.captured_at), (FIELDS, SCANNED_AT))
 
     def test_a_record_beside_the_scan_is_used_without_arguments(self):
@@ -724,8 +734,8 @@ class MergedExposureScanTimeTests(unittest.TestCase):
         for name in pass_names:
             self.assertTrue((self.tmp / name).is_file(), name)  # the pass file is kept
             self.assertFalse(metadata.meta_path(self.tmp / name).exists(), name)
-        records = sorted(p.name for p in self.tmp.glob("*.densilume.meta.json"))
-        self.assertEqual(records, ["roll_exposure01.tiff.densilume.meta.json"])
+        records = sorted(p.name for p in self.tmp.glob("*.lumenosity.meta.json"))
+        self.assertEqual(records, ["roll_exposure01.tiff.lumenosity.meta.json"])
         exported = export_scan(original_path=str(capture), output_dir=str(self.tmp / "archive"))
         manifest = json.loads(Path(exported["manifest_path"]).read_text())
         self.assertEqual(manifest["metadata"]["captured_at"], "2026-12-21T08:00:00+00:00")

@@ -168,7 +168,7 @@ def scan_8bit(
     Returns:
         dict with keys: exit_code, bytes_read, duration, output_path, command,
         and (issue #116) captured_at — when the scan happened, UTC — plus
-        metadata_record, the small ``<output>.densilume.meta.json`` file that
+        metadata_record, the small ``<output>.lumenosity.meta.json`` file that
         records it (None if it could not be written).
 
     Raises:

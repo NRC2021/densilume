@@ -5,8 +5,8 @@ taken (not the scan date), the film stock, camera, lens, roll and frame,
 photographer, copyright and notes. This module keeps those in a small
 record beside the capture, and on export writes them into the archive:
 
-- a **metadata record**, ``<capture>.densilume.meta.json`` (schema
-  ``densilume.metadata/1``): the fields above plus ``captured_at``, the
+- a **metadata record**, ``<capture>.lumenosity.meta.json`` (schema
+  ``lumenosity.metadata/1``): the fields above plus ``captured_at``, the
   moment the SCAN happened, taken by the scanner code when the scan
   starts. A new scan written over a file starts a fresh record;
 - **EXIF** inside the archived positive (a file the archive owns), for the
@@ -52,10 +52,10 @@ from PIL import Image
 from . import icc
 from . import recipe as recipe_module
 
-SCHEMA = "densilume.metadata/1"
+SCHEMA = "lumenosity.metadata/1"
 
 #: ``<capture>`` + this is the metadata record beside a capture.
-SIDECAR_SUFFIX = ".densilume.meta.json"
+SIDECAR_SUFFIX = ".lumenosity.meta.json"
 
 #: The per-file fields, in the order the form and the XMP list them.
 FIELDS = (
@@ -235,7 +235,7 @@ class Record:
 # --- the record on disk ---------------------------------------------------
 
 def meta_path(image_path):
-    """``<image>.densilume.meta.json``: where ``image_path``'s record lives."""
+    """``<image>.lumenosity.meta.json``: where ``image_path``'s record lives."""
     sidecar = recipe_module.sidecar_path(image_path)  # the same ValueError for a bad path
     return sidecar.with_name(sidecar.name[: -len(recipe_module.SIDECAR_SUFFIX)] + SIDECAR_SUFFIX)
 
@@ -309,7 +309,7 @@ def record_capture_time(image_path, when=None):
 
     Called by the scanner code once a scan (or the merge or crop that
     makes an exposure's file) has written ``image_path``. It writes
-    ``<image>.densilume.meta.json`` with ``captured_at`` (``when``, ISO 8601
+    ``<image>.lumenosity.meta.json`` with ``captured_at`` (``when``, ISO 8601
     with a time zone, taken when the scan started; default: now, UTC).
 
     A new scan is a new picture, so the record always starts fresh: a
@@ -754,7 +754,7 @@ def archive_metadata(original_src, original_dest, positive_dest, out_dir, metada
 
     ``metadata`` is a dict of fields (or a :class:`Record`) given at export
     time; without it the record beside ``original_src`` is used. The
-    archive gets the record (``<original>.densilume.meta.json``), an XMP
+    archive gets the record (``<original>.lumenosity.meta.json``), an XMP
     sidecar beside each archived image, and the EXIF values inside the
     archived positive. ``original_dest`` is only ever the target of a NEW
     sidecar file, never opened for writing.

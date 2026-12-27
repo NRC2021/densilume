@@ -301,7 +301,7 @@ def export_scan(
         metadata: Optional dict of per-picture fields (title, date taken,
             film stock, …; :data:`studio.metadata.FIELDS`) given at export
             time. Without it, the metadata record beside the original
-            (``<scan>.densilume.meta.json``) is used. Issue #116: the
+            (``<scan>.lumenosity.meta.json``) is used. Issue #116: the
             archive gets the record, an XMP sidecar beside each archived
             image and EXIF in the archived positive when that changes no
             pixel; the original copy stays byte-identical. The manifest's
