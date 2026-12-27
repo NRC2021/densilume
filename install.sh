@@ -47,6 +47,10 @@ die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 [ -d "$SRC_STUDIO" ] || die "studio/ not found next to install.sh (run from the repository checkout)"
 
+# The one place the version is typed (issue #388).
+VERSION="$(sed -n 's/^VERSION = "\([^"]*\)"$/\1/p' "$REPO_DIR/studio/version.py")"
+[ -n "$VERSION" ] || die "could not read the version from studio/version.py"
+
 say "Densilume Studio — installation"
 say "  source:        $REPO_DIR"
 say "  install root:  $INSTALL_ROOT"
@@ -183,7 +187,7 @@ StartupWMClass=densilume
 Categories=Graphics;Photography;Scanner;
 Keywords=film;negative;scan;scanner;tiff;negpy;darktable;minilab;photography;analog;
 MimeType=image/tiff;
-X-Densilume-Version=1.1.2
+X-Densilume-Version=$VERSION
 DESKTOP_EOF
 say "  desktop entry installed"
 

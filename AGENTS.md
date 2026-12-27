@@ -456,7 +456,11 @@ the merge policy above.
 - **1.1.2** is the current release (2026-11-30)
 - The next release has no fixed number yet — it must not be cut until
   ALL open GitHub Issues are resolved
-- Every release gets a CHANGELOG.md entry and a git tag
+- Every release gets a CHANGELOG.md entry and a git tag, and is also published as a
+  GitHub release for that tag (so GitHub's "latest release" is the real one)
+- The version number is typed in one place, `studio/version.py`; the About dialog and
+  `install.sh` read it. The docs that state the current version (`AGENTS.md`,
+  `CLAUDE.md`) are still updated by hand
 
 ## GitHub Issues (for future agents)
 
