@@ -86,7 +86,11 @@ NS = {
     "exif": "http://ns.adobe.com/exif/1.0/",
     "tiff": "http://ns.adobe.com/tiff/1.0/",
     "aux": "http://ns.adobe.com/exif/1.0/aux/",
-    "densilume": "https://github.com/NRC2021/densilume/ns/1.0/",
+    # The app's own fields (film stock, roll and frame, notes), named
+    # after the app, Lumenosity (issue #172). The address is a fixed
+    # label that never has to open, and it cannot change once exported
+    # files carry it.
+    "lumenosity": "https://github.com/NRC2021/lumenosity/ns/1.0/",
 }
 for _prefix, _uri in NS.items():
     ET.register_namespace(_prefix, _uri)
@@ -627,7 +631,7 @@ def xmp_text(record):
     ``dc:rights``, ``exif:DateTimeOriginal`` (the date taken),
     ``exif:DateTimeDigitized`` (the scan time), ``tiff:Model`` (the
     camera) and ``aux:Lens`` are standard; the film stock, the roll and
-    frame and the notes use Densilume's own ``densilume:`` names.
+    frame and the notes use the app's own ``lumenosity:`` names.
     """
     fields = record.filled()
     root = ET.Element(_q("x", "xmpmeta"))
@@ -663,7 +667,7 @@ def xmp_text(record):
         simple("aux", "Lens", fields["lens"])
     for name, tag in (("film_stock", "FilmStock"), ("roll_frame", "RollFrame"), ("notes", "Notes")):
         if name in fields:
-            simple("densilume", tag, fields[name])
+            simple("lumenosity", tag, fields[name])
     ET.indent(root)
     body = ET.tostring(root, encoding="unicode")
     return (
@@ -725,9 +729,9 @@ def read_xmp(path):
         "date_taken": text("exif", "DateTimeOriginal"),
         "camera": text("tiff", "Model"),
         "lens": text("aux", "Lens"),
-        "film_stock": text("densilume", "FilmStock"),
-        "roll_frame": text("densilume", "RollFrame"),
-        "notes": text("densilume", "Notes"),
+        "film_stock": text("lumenosity", "FilmStock"),
+        "roll_frame": text("lumenosity", "RollFrame"),
+        "notes": text("lumenosity", "Notes"),
     }
     return Record(
         fields={k: v for k, v in fields.items() if v is not None},

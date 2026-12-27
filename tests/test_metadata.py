@@ -12,9 +12,11 @@ Also: the capture time is recorded at scan time (the scanner is STUBBED,
 never touched), a new scan starts a fresh record, multi-pass and
 multi-sample exposures carry it on the merged file (#293 review), pixels never change when metadata is embedded, text EXIF
 cannot hold stays in XMP, files that cannot be rewritten losslessly are
-left alone, and the ValueError contract.
+left alone, and the ValueError contract. The app's own XMP fields use
+the ``lumenosity:`` namespace, at the address agreed on #172.
 
 Issue: https://github.com/NRC2021/densilume/issues/116
+Issue: https://github.com/NRC2021/densilume/issues/172
 
 Run from the repo root:
 
@@ -28,6 +30,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -57,6 +60,9 @@ FIELDS = {
     "notes": "Slightly underexposed; scanned at 2400 dpi.",
 }
 SCANNED_AT = "2026-12-20T16:45:10+00:00"
+
+#: The namespace of the app's own XMP fields, ``lumenosity:`` (issue #172).
+LUMENOSITY_NS = "https://github.com/NRC2021/lumenosity/ns/1.0/"
 
 #: read_xmp refuses an XMP sidecar over 1 MiB (its documented limit).
 XMP_LIMIT_BYTES = 1 << 20
@@ -243,10 +249,32 @@ class ReadBackTests(_Case):
         for needle in (
             "<dc:title>", "<dc:description>", "<dc:creator>", "<dc:rights>",
             "<exif:DateTimeOriginal>2026-12-01T09:30:00<", f"<exif:DateTimeDigitized>{SCANNED_AT}<",
-            "<tiff:Model>Pentax K1000<", "<aux:Lens>", "<densilume:FilmStock>Kodak Portra 400<",
+            "<tiff:Model>Pentax K1000<", "<aux:Lens>", "<lumenosity:FilmStock>Kodak Portra 400<",
         ):
             self.assertIn(needle, text)
         self.assertTrue(text.startswith("<?xpacket begin="))
+
+    def test_the_exported_xmp_names_its_own_fields_under_lumenosity(self):
+        # Issue #172: the app's own XMP fields use its new name, at the
+        # address Luz proposed and River said yes to (2026-12-27). Files
+        # keep it for good, so the prefix and the address are pinned.
+        positive = self.make_positive()
+        result, _manifest = self.export(positive, FIELDS)
+        for archived in (result["original_path"], result["positive_path"]):
+            xmp = Path(archived + ".xmp")
+            with self.subTest(xmp.name):
+                text = xmp.read_text(encoding="utf-8")
+                self.assertIn(f'xmlns:lumenosity="{LUMENOSITY_NS}"', text)
+                root = ET.fromstring(xmp.read_bytes())
+                for tag, field in (
+                    ("FilmStock", "film_stock"), ("RollFrame", "roll_frame"), ("Notes", "notes"),
+                ):
+                    self.assertIn(f"<lumenosity:{tag}>{FIELDS[field]}</lumenosity:{tag}>", text)
+                    node = root.find(f".//{{{LUMENOSITY_NS}}}{tag}")
+                    self.assertIsNotNone(node, tag)
+                    self.assertEqual(node.text, FIELDS[field])
+                self.assertNotIn("densilume", text.lower())
+                self.assertEqual(metadata.read_xmp(xmp).filled(), FIELDS)
 
     def test_the_manifest_records_the_metadata_and_the_scan_time(self):
         positive = self.make_positive()

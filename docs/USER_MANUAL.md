@@ -2559,7 +2559,9 @@ manifest's `metadata` block lists them:
   field. The XMP is standard (`dc:title`, `dc:description`,
   `dc:creator`, `dc:rights`, `exif:DateTimeOriginal`,
   `exif:DateTimeDigitized`, `tiff:Model`, `aux:Lens`); the film stock,
-  roll and frame and notes use Densilume's own `densilume:` names.
+  roll and frame and notes use the app's own `lumenosity:` names
+  (namespace `https://github.com/NRC2021/lumenosity/ns/1.0/`, after the
+  app's new name, Lumenosity).
 - **EXIF inside the archived positive**: ImageDescription (the
   description, or the title when there is none), Artist (the
   photographer), Copyright, DateTimeOriginal (the date taken) and
