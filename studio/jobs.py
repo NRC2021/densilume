@@ -38,7 +38,7 @@ import os
 import re
 import string
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image
@@ -135,9 +135,7 @@ def _get_scan_recipe(exposure):
     kept = [
         op for op in full.ops if op["op"] not in extra_ids or not _changes_nothing(op)
     ]
-    scan_recipe = recipe.Recipe(
-        ops=kept, source=full.source, output=full.output, app=full.app
-    )
+    scan_recipe = replace(full, ops=kept)
     return scan_recipe, any(op["op"] in extra_ids for op in kept)
 
 
