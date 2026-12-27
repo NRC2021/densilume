@@ -138,8 +138,9 @@ class ScratchHomeCase(unittest.TestCase):
         )
 
     def assert_no_leftovers(self):
-        self.assertFalse((self.root / ".studio.new").exists())
-        self.assertFalse((self.root / ".studio.old").exists())
+        # lexists: a link whose target has gone counts as left behind too.
+        self.assertFalse(os.path.lexists(self.root / ".studio.new"))
+        self.assertFalse(os.path.lexists(self.root / ".studio.old"))
 
     def assert_previous_version_intact(self, before):
         self.assertEqual(_digest_tree(self.studio), before)
@@ -252,6 +253,17 @@ class InstallSwapTests(ScratchHomeCase):
         self.install_ok()
 
         self.assertEqual(_digest_tree(self.studio), good)
+        self.assert_no_leftovers()
+
+    def test_a_broken_studio_link_does_not_stay_behind_after_an_update(self):
+        """Luz, reviewing #417: the link went to .studio.old and stayed there (#419)."""
+        self.root.mkdir(parents=True)
+        os.symlink(self.home / "gone", self.studio)
+
+        self.install_ok()
+
+        self.assertTrue((self.studio / "__main__.py").is_file())
+        self.assertFalse(self.studio.is_symlink())
         self.assert_no_leftovers()
 
     def test_first_install_failing_leaves_no_half_installed_studio(self):

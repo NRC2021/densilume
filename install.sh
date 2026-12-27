@@ -176,7 +176,9 @@ if ! mv "$STAGE_STUDIO" "$INSTALL_STUDIO"; then
     rm -rf "$STAGE_STUDIO"
     die "could not put the new version in place."
 fi
-if [ -e "$OLD_STUDIO" ] && ! rm -rf "$OLD_STUDIO"; then
+# -L too: when the installed studio was a link whose target had gone, it
+# was moved here like any copy, and -e alone is false for such a link.
+if { [ -e "$OLD_STUDIO" ] || [ -L "$OLD_STUDIO" ]; } && ! rm -rf "$OLD_STUDIO"; then
     warn "  could not remove the previous version at $OLD_STUDIO (safe to delete by hand)"
 fi
 say "  installed $staged_files files"
