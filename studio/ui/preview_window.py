@@ -104,8 +104,11 @@ from .preview_canvas import (
     px_to_mm_v2,
 )
 from .tools.neutral_tool import format_gains
+from . import screen_fit
 
-#: Window geometry and title (issue #55).
+#: Window geometry and title (issue #55). The window opens at
+#: WINDOW_WIDTH x WINDOW_HEIGHT on a screen big enough for it, and no
+#: bigger than a smaller screen (issue #406, ``screen_fit``).
 WINDOW_TITLE = "Preview — Densilume Studio"
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 800
@@ -807,7 +810,7 @@ class PreviewWindow(Adw.Window):
     def __init__(self, settings=None, on_scan_completed=None, presets_dir=None, **kwargs):
         super().__init__(**kwargs)
         self.set_title(WINDOW_TITLE)
-        self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
+        self.set_default_size(*screen_fit.fit_to_screen(WINDOW_WIDTH, WINDOW_HEIGHT))
 
         self._settings = settings
         self._on_scan_completed = on_scan_completed

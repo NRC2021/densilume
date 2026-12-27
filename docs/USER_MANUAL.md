@@ -128,6 +128,14 @@ The window opens (about 1200 × 800) with the eight panes in the
 sidebar; Scan is selected. The header-bar menu (top right) has
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
 
+On a smaller screen, such as a 1366 × 768 laptop, the window and the
+Preview window open smaller, so they fit inside the screen. The window
+can be made as small as the pane you are looking at allows; a pane
+that isn't showing doesn't hold it open. Switching to a pane that needs
+more room makes the window grow to fit it. The Edit pane and the
+Preview window still need more width than a 1366-pixel-wide screen
+has.
+
 #### The loading screen
 
 While the app starts, a dark overlay covers the sidebar and the panes.
