@@ -29,8 +29,13 @@ settings files and the format ids), because nobody sees them and keeping them ne
 migration (https://github.com/NRC2021/densilume/issues/172#issuecomment-8113715386).
 River heard that and chose a **full sweep** the same day. Her reasons:
 - no permanent state with two names, and no problems later;
-- now is the cheapest moment, because no exported file carries the name yet and there
-  are few users and files.
+- now is the cheapest moment, because no exported file carries the metadata namespace
+  yet and there are few users and files.
+
+Some files already carry the old name as plain text. Merged multi-pass scans have said
+"(Densilume Studio)" in their TIFF description since 1.1.2, and edited copies say
+"Densilume Studio adjusted output". Nothing reads that text back, so those files need
+nothing: they keep it, and new files say Lumenosity.
 
 **Name check (#172, Assumption 3), 2026-12-27.** The checks ADR-0010 ran for Densilume
 were run again:
@@ -58,8 +63,12 @@ named. The docs therefore always spell the name in full.
    | Menu entry and icon | `densilume.desktop`, `densilume.png` | `lumenosity.desktop`, `lumenosity.png` (#419) |
    | App id | `org.densilume.Studio` | proposed `io.github.NRC2021.Lumenosity`; Luz picks it in #420 |
    | Settings, cache and data folders | `~/.config/densilume/`, `~/.cache/densilume/`, `~/.local/share/densilume/` | `~/.config/lumenosity/`, `~/.cache/lumenosity/`, `~/.local/share/lumenosity/` (#420) |
-   | Settings file beside a picture | `<file>.densilume.json` | `<file>.lumenosity.json` (#420) |
+   | Settings file beside a picture | `<file>.densilume.json`, and `<file>.densilume.unreadable-<n>.json` for one this build can't read | `<file>.lumenosity.json` and `<file>.lumenosity.unreadable-<n>.json` (#420) |
    | Format ids | `densilume.recipe/1`, `densilume.preset/1`, … | `lumenosity.recipe/1`, `lumenosity.preset/1`, … (#420) |
+   | Text the app writes into files it makes (the TIFF description) | `… Densilume Studio …` | `… Lumenosity …` (#419) |
+   | Names the app suggests for new files | `densilume_scan.tiff`, `densilume_<date and time>/` | `lumenosity_scan.tiff`, `lumenosity_<date and time>/` (#419) |
+   | Converter tools folder | `~/.local/opt/densilume/` | proposed `~/.local/opt/lumenosity/`, with an existing old folder still used; #420 settles it |
+   | Archive database marker | `DSLM` | read forever; Luz decides in #420 whether new archives keep it |
    | Metadata in exported files | none yet | prefix `lumenosity`, namespace `https://github.com/NRC2021/lumenosity/ns/1.0/` (#293) |
    | Python package | `studio` | `studio`, unchanged |
    | Repository | `NRC2021/densilume` | unchanged; renaming it is proposed to Luz once the rename has landed |
@@ -93,7 +102,8 @@ named. The docs therefore always spell the name in full.
    Everywhere else the name is Lumenosity.
 6. **Order.**
    - This record comes first.
-   - #419 follows it. #420 is built once Luz has said on #172 how she wants the migration
+   - #419 follows it, once #415 (#388) and #417 (#390) have landed, because all three
+     change the installer. #420 is built once Luz has said on #172 how she wants the migration
      designed.
    - Open pull requests that write today's names land first. Each rename then takes `main`
      in and renames whatever they added.
@@ -113,7 +123,7 @@ named. The docs therefore always spell the name in full.
 - the app carries code that reads the old names forever;
 - the sweep touches files that many open pull requests also touch, so the renames wait for
   them and then take `main` in;
-- the first start after #420 copies the settings, cache and data folders once, using some
+- the first start after #420 copies the old folders once (#420 settles which), using some
   disk space until the user deletes the old ones;
 - searches for the name may be "corrected" to Lumosity or luminosity.
 
