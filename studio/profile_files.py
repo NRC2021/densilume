@@ -47,6 +47,8 @@ _INVERSION_KEYS = ("film", "base_rgb", "density_min", "density_max", "gamma")
 _INVERSION_OPTIONAL_KEYS = ("curves",)
 _VALUE_KEYS = ("base_rgb", "density_min", "density_max", "gamma")
 _NOT_ID = re.compile(r"[^a-z0-9]+")
+#: The number :func:`_get_numbered_name` puts behind a name.
+_NUMBERED = re.compile(r" \(([1-9][0-9]{0,5})\)$")
 
 
 def default_profiles_dir() -> Path:
@@ -219,10 +221,11 @@ def _get_free_id(directory, name, entries) -> str:
         slug = slug[len(schema.USER_ID_PREFIX):]
     base = f"{schema.USER_ID_PREFIX}{slug or 'profile'}"
     taken = {profile["id"] for _path, profile in entries}
-    candidate, number = base, 1
+    candidate, number = base[: schema.ID_MAX].rstrip("-"), 1
     while candidate in taken or os.path.lexists(directory / f"{candidate}.json"):
         number += 1
-        candidate = f"{base}-{number}"
+        suffix = f"-{number}"
+        candidate = base[: schema.ID_MAX - len(suffix)].rstrip("-") + suffix
     return candidate
 
 
@@ -243,14 +246,33 @@ def _write_profile(path, profile):
 
 
 def _list_shipped_names() -> set:
-    return {profile["name"].casefold() for profile in load_shipped_profiles()}
+    return {schema.get_name_key(profile["name"]) for profile in load_shipped_profiles()}
+
+
+def _find_entry(entries, name):
+    """The ``(path, profile)`` called ``name``, or None; exact spelling first."""
+    key = schema.get_name_key(name)
+    alike = [entry for entry in entries if schema.get_name_key(entry[1]["name"]) == key]
+    exact = [entry for entry in alike if entry[1]["name"] == name]
+    return next(iter(exact + alike), None)
+
+
+def find_replaced_profile(directory, kind, name):
+    """The photographer's own profile that saving ``kind`` as ``name`` would replace.
+
+    None when it would replace nothing, also because the save would be
+    refused; :func:`save_profile` says why then.
+    """
+    entry = _find_entry(list_profiles(directory), " ".join(name.split()))
+    return entry[1] if entry is not None and entry[1]["kind"] == kind else None
 
 
 def save_profile(directory, recipe, kind, name, contributor="", note=DEFAULT_NOTE) -> dict:
     """Save what ``recipe`` sets for ``kind`` as the named profile; return it.
 
-    Saving again under the same name replaces that profile and raises its
-    version by one. Refused (``ValueError``): a name one of the app's own
+    Saving again under the same name (:func:`studio.profile_schema.get_name_key`)
+    replaces that profile and raises its version by one; the app asks
+    first (:func:`find_replaced_profile`). Refused (``ValueError``): a name one of the app's own
     profiles has, a name the other kind already uses, and a recipe with
     nothing of that kind.
     """
@@ -268,12 +290,10 @@ def save_profile(directory, recipe, kind, name, contributor="", note=DEFAULT_NOT
         }
     )
     display = draft["name"]
-    if display.casefold() in _list_shipped_names():
+    if schema.get_name_key(display) in _list_shipped_names():
         raise ValueError(f'"{display}" comes with Densilume — choose another name')
     entries = list_profiles(directory)
-    existing = next(
-        (entry for entry in entries if entry[1]["name"] == display), None
-    )
+    existing = _find_entry(entries, display)
     if existing is not None:
         path, old = existing
         if old["kind"] != kind:
@@ -291,17 +311,35 @@ def save_profile(directory, recipe, kind, name, contributor="", note=DEFAULT_NOT
     return draft
 
 
-def _without_id(profile) -> dict:
-    return {key: value for key, value in profile.items() if key != "id"}
+def _get_numbered_name(name, number) -> str:
+    """``name`` with ``number`` behind it, shortened when it gets too long."""
+    suffix = f" ({number})"
+    return name[: schema.NAME_MAX - len(suffix)].rstrip() + suffix
 
 
 def _get_free_name(name, taken) -> str:
     candidate, number = name, 1
-    while candidate.casefold() in taken:
+    while schema.get_name_key(candidate) in taken:
         number += 1
-        suffix = f" ({number})"
-        candidate = name[: schema.NAME_MAX - len(suffix)].rstrip() + suffix
+        candidate = _get_numbered_name(name, number)
     return candidate
+
+
+def _is_import_of(known, profile) -> bool:
+    """True when ``known`` is ``profile``, perhaps from an earlier import.
+
+    That import gave it an id of its own and, when the name was taken, a
+    number behind its name. Everything else must be the same.
+    """
+    own_keys = ("id", "name")
+    if any(known[key] != profile[key] for key in profile if key not in own_keys):
+        return False
+    if schema.get_name_key(known["name"]) == schema.get_name_key(profile["name"]):
+        return True
+    numbered = _NUMBERED.search(known["name"])
+    return numbered is not None and known["name"] == _get_numbered_name(
+        profile["name"], int(numbered[1])
+    )
 
 
 def import_profile(directory, source) -> tuple:
@@ -317,10 +355,12 @@ def import_profile(directory, source) -> tuple:
     entries = list_profiles(directory)
     shipped = load_shipped_profiles()
     for known in [entry[1] for entry in entries] + shipped:
-        if _without_id(known) == _without_id(profile):
+        if _is_import_of(known, profile):
             return known, False
-    taken = {known["name"].casefold() for _path, known in entries}
-    taken.update(known["name"].casefold() for known in shipped)
+    taken = {
+        schema.get_name_key(known["name"])
+        for known in [entry[1] for entry in entries] + shipped
+    }
     profile["name"] = _get_free_name(profile["name"], taken)
     profile["id"] = _get_free_id(directory, profile["name"], entries)
     directory.mkdir(parents=True, exist_ok=True)

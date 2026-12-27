@@ -305,6 +305,52 @@ class FolderTests(ProfileFolderCase):
                     profile_files.save_profile(self.folder, both, kind, name)
         self.assertEqual(self.read_folder(), before)
 
+    def test_capitals_do_not_make_another_name(self):
+        first = profile_files.save_profile(self.folder, Recipe(ops=[INVERT]), "inversion", "Moody")
+        second = profile_files.save_profile(self.folder, Recipe(ops=[INVERT]), "inversion", "moody")
+        self.assertEqual(
+            (second["id"], second["name"], second["version"]), (first["id"], "moody", 2)
+        )
+        self.assertEqual(self.list_own(), [second])
+
+    def test_only_an_own_profile_of_that_kind_would_be_replaced(self):
+        def find(kind, name):
+            return profile_files.find_replaced_profile(self.folder, kind, name)
+
+        self.assertIsNone(find("inversion", "Mine"))
+        saved = profile_files.save_profile(self.folder, Recipe(ops=[INVERT]), "inversion", "Mine")
+        for name in ("Mine", " MINE ", "Mi\u200bne"):
+            with self.subTest(name=name):
+                self.assertEqual(find("inversion", name), saved)
+        for kind, name in (("look", "Mine"), ("inversion", "Mine 2"), ("look", "Portra 400"),
+                           ("inversion", ""), ("inversion", "Mine (2)")):
+            with self.subTest(kind=kind, name=name):
+                self.assertIsNone(find(kind, name))
+
+    def test_a_name_with_something_invisible_in_it_is_not_another_name(self):
+        for name in ("Portra\u200b 400", "\ufeffPortra 400", "Ｐortra 400", "Portra\u3164 400"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "comes with"):
+                    profile_files.save_profile(self.folder, Recipe(ops=[PORTRA]), "look", name)
+                imported, _is_new = profile_files.import_profile(
+                    self.folder, self.write(changed(LOOK, name=name, version=len(name)))
+                )
+                self.assertRegex(imported["name"], r" \(\d\)$")
+        for name in ("\u200b", " \u200d\u2060 ", "\u3164"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "empty"):
+                profile_files.save_profile(self.folder, Recipe(ops=[PORTRA]), "look", name)
+        astronaut = "\U0001f469\u200d\U0001f680 roll"
+        saved = profile_files.save_profile(self.folder, Recipe(ops=[PORTRA]), "look", astronaut)
+        self.assertEqual(saved["name"], astronaut)
+
+    def test_a_name_that_makes_a_long_id_can_be_saved_twice_over(self):
+        recipe = Recipe(ops=[INVERT])
+        for name in ("Ⅷ" * 30, "Ⅷ" * 30 + "!", "Ⅷ" * 30 + "?"):
+            profile_files.save_profile(self.folder, recipe, "inversion", name)
+        ids = [profile["id"] for profile in self.list_own()]
+        self.assertEqual(len(set(ids)), 3)
+        self.assertEqual(max(map(len, ids)), profile_schema.ID_MAX)
+
     def test_nothing_to_save_is_refused(self):
         off = {**PORTRA, "strength": 0.0}
         self.assertEqual(profile_files.list_savable_kinds(Recipe(ops=[LEVELS])), ())
@@ -383,6 +429,37 @@ class SharingTests(ProfileFolderCase):
         shipped = next(profile_schema.shipped_profiles_dir().glob("*.json"))
         self.assertFalse(profile_files.import_profile(self.folder, shipped)[1])
         self.assertEqual(self.read_folder(), before)
+
+    def test_a_renamed_import_is_known_when_its_file_comes_again(self):
+        profile_files.import_profile(self.folder, self.write(LOOK))
+        long = changed(LOOK, name="x" * 63 + "y")
+        profile_files.import_profile(self.folder, self.write(long))
+        shipped = profile_files.load_shipped_profiles()[0]
+        for document, name in (
+            (changed(LOOK, version=9), "Evening (2)"),
+            (changed(LOOK, version=10), "Evening (3)"),
+            (changed(long, version=9), "x" * 60 + " (2)"),
+            (changed_settings(shipped, contrast=1.7), f"{shipped['name']} (2)"),
+        ):
+            with self.subTest(name=name):
+                path = self.write(document)
+                imported, is_new = profile_files.import_profile(self.folder, path)
+                self.assertEqual((imported["name"], is_new), (name, True))
+                before = self.read_folder()
+                for _again in range(2):
+                    self.assertEqual(
+                        profile_files.import_profile(self.folder, path), (imported, False)
+                    )
+                self.assertEqual(self.read_folder(), before)
+
+    def test_the_same_values_under_another_name_are_another_profile(self):
+        profile_files.import_profile(self.folder, self.write(LOOK))
+        for name in ("Dusk", "Evening light", "Evening (0)", "Evening 2"):
+            with self.subTest(name=name):
+                imported, is_new = profile_files.import_profile(
+                    self.folder, self.write(changed(LOOK, name=name))
+                )
+                self.assertEqual((imported["name"], is_new), (name, True))
 
     def test_an_import_never_replaces_a_profile_with_the_same_name(self):
         profile_files.import_profile(self.folder, self.write(LOOK))

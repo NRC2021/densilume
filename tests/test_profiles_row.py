@@ -253,6 +253,33 @@ class SaveAndUseTests(ProfilesCase):
         gui_harness.click(self.find_button(dialog, "Cancel"))
         self.assertFalse(self.folder.exists())
 
+    def test_replacing_a_profile_asks_first(self):
+        panel = self.make_panel(INVERT)
+        panel.profiles_row.save_profile("inversion", "Lab roll")
+        (path,) = self.folder.iterdir()
+        before = path.read_bytes()
+        panel.set_recipe(Recipe(ops=[{**INVERT, "gamma": 2.0}]))
+        for answer, version, gamma in (("Cancel", 1, 1.15), ("Replace", 2, 2.0)):
+            with self.subTest(answer=answer):
+                self.click_menu(panel, "Save as Profile…")
+                save_dialog = self.fill_in(panel, Profile_name="lab ROLL")
+                gui_harness.click(self.find_button(save_dialog, "Save"))
+                self.assertEqual(path.read_bytes(), before)
+                self.assertTrue(gui_harness.wait_until(
+                    lambda: self.list_dialogs(panel) not in ([], [save_dialog])
+                    and len(self.list_dialogs(panel)) == 1
+                ))
+                (question,) = self.list_dialogs(panel)
+                self.assertEqual(question.get_heading(), 'Replace profile "Lab roll"?')
+                self.assertIn("version 2", question.get_body())
+                self.assertEqual(question.get_default_response(), question.get_close_response())
+                button = self.find_button(question, answer)
+                gui_harness.wait_until(lambda: gui_harness.is_reachable(button))
+                gui_harness.click(button)
+                (saved,) = self.list_own()
+                self.assertEqual((saved["version"], saved["settings"]["gamma"]), (version, gamma))
+        self.assertEqual(self.says(panel), 'Saved "lab ROLL", version 2')
+
     def test_with_nothing_to_save_it_says_what_to_do(self):
         panel = self.make_panel(LEVELS)
         self.click_menu(panel, "Save as Profile…")

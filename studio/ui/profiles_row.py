@@ -53,12 +53,18 @@ SAVE_KIND_TITLE = "What to save"
 SAVE_NAME_TITLE = "Profile name"
 SAVE_CONTRIBUTOR_TITLE = "Made by (optional)"
 SAVE_NOTE_TITLE = "Where the values come from"
+REPLACE_HEADING = 'Replace profile "{name}"?'
+REPLACE_BODY = (
+    "You already have a {kind} with this name. The new one takes its place, "
+    "as version {version}. Pictures already edited with it keep their settings."
+)
 EXPORT_HEADING = "Export Profile"
 DELETE_HEADING = 'Delete profile "{name}"?'
 DELETE_BODY = "Pictures already edited with it keep their settings."
 CHOOSE_TITLE = "Profile"
 CANCEL_BUTTON = "Cancel"
 SAVE_BUTTON = "Save"
+REPLACE_BUTTON = "Replace"
 EXPORT_BUTTON = "Export…"
 DELETE_BUTTON = "Delete"
 FILTER_NAME = "Film profiles"
@@ -297,7 +303,7 @@ class ProfilesRow(Adw.ActionRow):
             group.add(row)
 
         def save():
-            self.save_profile(
+            self._save_or_ask(
                 kinds[kind_row.get_selected()],
                 name_row.get_text(),
                 contributor_row.get_text(),
@@ -305,6 +311,27 @@ class ProfilesRow(Adw.ActionRow):
             )
 
         self._ask(SAVE_HEADING, group, SAVE_BUTTON, save, body=SAVE_BODY)
+
+    def _save_or_ask(self, kind, name, contributor, note):
+        """Save; when that replaces a profile of the photographer's, ask first."""
+
+        def save():
+            self.save_profile(kind, name, contributor, note)
+
+        replaced = profile_files.find_replaced_profile(self._directory, kind, name)
+        if replaced is None:
+            save()
+            return
+        self._ask(
+            REPLACE_HEADING.format(name=replaced["name"]),
+            None,
+            REPLACE_BUTTON,
+            save,
+            body=REPLACE_BODY.format(
+                kind=KIND_LABELS[kind], version=replaced["version"] + 1
+            ),
+            is_destructive=True,
+        )
 
     def _on_import_clicked(self, _button):
         self._popover.popdown()
@@ -373,7 +400,7 @@ class ProfilesRow(Adw.ActionRow):
         return group, chooser
 
     def _ask(self, heading, child, button, on_accept, body="", is_destructive=False):
-        """An alert dialog with ``child``; ``on_accept()`` runs on its button."""
+        """An alert dialog, with ``child`` in it; ``on_accept()`` runs on its button."""
         dialog = Adw.AlertDialog(heading=heading, body=body)
         dialog.set_extra_child(child)
         dialog.add_response("cancel", CANCEL_BUTTON)

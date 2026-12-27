@@ -83,6 +83,12 @@ _LOOK_KEYS = ("film", "base_rgb", "contrast", "warmth")
 _LOOK_OPTIONAL_KEYS = ("strength",)
 _ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
+#: Characters that draw nothing although Unicode doesn't call them format
+#: characters: the Hangul fillers, the grapheme joiner, variation selectors.
+_BLANK = frozenset(
+    "\u034f\u115f\u1160\u3164\uffa0" + "".join(map(chr, range(0xFE00, 0xFE10)))
+)
+
 
 def shipped_profiles_dir() -> Path:
     """The folder of the profiles that come with the app."""
@@ -109,6 +115,26 @@ def check_keys(where, data, required, optional=()):
     return data
 
 
+def _drop_invisible(text) -> str:
+    return "".join(
+        character
+        for character in text
+        if character not in _BLANK and unicodedata.category(character) != "Cf"
+    )
+
+
+def get_name_key(name) -> str:
+    """What two profile names are compared by: equal when they look the same.
+
+    Capitals, spaces around and between words, wide or joined letter
+    forms and characters that draw nothing make no difference. Such
+    characters stay allowed in a name, because emoji and several scripts
+    need them; they only can't make a second "Portra 400".
+    """
+    visible = _drop_invisible(unicodedata.normalize("NFKC", _drop_invisible(name)))
+    return " ".join(visible.split()).casefold()
+
+
 def check_text(where, value, limit, required=True) -> str:
     """One line of text with its spaces tidied, at most ``limit`` characters."""
     if not isinstance(value, str):
@@ -116,7 +142,7 @@ def check_text(where, value, limit, required=True) -> str:
     text = " ".join(value.split())
     if any(unicodedata.category(character) in ("Cc", "Cs") for character in text):
         raise ValueError(f"{where} must not hold control characters")
-    if required and not text:
+    if required and not _drop_invisible(text).strip():
         raise ValueError(f"{where} must not be empty")
     if len(text) > limit:
         raise ValueError(
