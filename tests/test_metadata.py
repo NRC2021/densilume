@@ -206,6 +206,20 @@ class ValuesTests(unittest.TestCase):
             ],
         )
 
+    def test_the_record_name_follows_the_settings_file_suffix(self):
+        # The record's name is built from the settings file's, so it must
+        # strip whatever suffix that file has, not a fixed length: the
+        # rename to Lumenosity (#420) changes that suffix.
+        with mock.patch.object(metadata.recipe_module, "SIDECAR_SUFFIX", ".lumenosity.json"):
+            self.assertEqual(
+                metadata.meta_path("/x/a.tiff").name, "a.tiff" + metadata.SIDECAR_SUFFIX
+            )
+            names = [p.name for p in metadata.meta_candidates("/x/a_adjusted.tiff")]
+        self.assertEqual(
+            names[:2],
+            ["a_adjusted.tiff" + metadata.SIDECAR_SUFFIX, "a.tiff" + metadata.SIDECAR_SUFFIX],
+        )
+
 
 class ReadBackTests(_Case):
     """Values read back from the exported TIFF/JPEG and from the XMP sidecar."""

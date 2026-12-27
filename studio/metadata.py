@@ -237,7 +237,7 @@ class Record:
 def meta_path(image_path):
     """``<image>.densilume.meta.json``: where ``image_path``'s record lives."""
     sidecar = recipe_module.sidecar_path(image_path)  # the same ValueError for a bad path
-    return sidecar.with_name(sidecar.name[: -len(".densilume.json")] + SIDECAR_SUFFIX)
+    return sidecar.with_name(sidecar.name[: -len(recipe_module.SIDECAR_SUFFIX)] + SIDECAR_SUFFIX)
 
 
 def meta_candidates(image_path):
@@ -247,7 +247,7 @@ def meta_candidates(image_path):
     ``_adjusted`` file came from, then ``<base>_capture8``.
     """
     return [
-        c.with_name(c.name[: -len(".densilume.json")] + SIDECAR_SUFFIX)
+        c.with_name(c.name[: -len(recipe_module.SIDECAR_SUFFIX)] + SIDECAR_SUFFIX)
         for c in recipe_module.sidecar_candidates(image_path)
     ]
 
