@@ -1,14 +1,25 @@
 # GUI redesign plan: workspace map and label map
 
-- Issue: #252 (R0-1) · tracker #251
+- Issue: #252 (R0-1), amended by #405 · tracker #251
 - Decision record: [`docs/decisions/ADR-0012-gui-redesign.md`](../decisions/ADR-0012-gui-redesign.md)
-- Date: 2026-12-16 (label map re-run against `main` at `c358f68` on 2026-12-21)
-- Status: Proposed — awaiting River (product and look) and Luz (architecture)
+- Wireframes: [`docs/wireframes/`](../wireframes/README.md)
+- Date: 2026-12-16 (label map re-run against `main` at `c358f68` on 2026-12-21); amended
+  2026-12-27 (#405: River's layout decisions of 2026-12-21, ADR-0012 decisions 16–21)
+- Status: Accepted with ADR-0012 on 2026-12-22. The 2026-12-27 amendment waits for River's
+  and then Luz's signatures on ADR-0012
 
 This plan maps every control in today's eight panes and two windows (the main window
 and the Preview window) to its new home in the redesign, and keeps the user-facing
 labels stable unless the label map says otherwise. Source: `studio/ui/` as of `main` on
 2026-12-16, and `docs/USER_MANUAL.md` as of `main` at commit `c358f68` (2026-12-21).
+
+Since 2026-12-27 the map also carries River's layout decisions of 2026-12-21 (ADR-0012
+decisions 16–21): D-scale (a divider, a tools panel that scrolls and folds, toolbars that
+wrap), D-control (slider, typed value and reset on every adjustment, `Reset all`, Undo and
+Redo in Capture too, Before/After/Split and `Pick Color` with a live readout in both
+workspaces), D-later (a frame is its capture plus its settings; saving replaces its one
+finished file), D-flow (`Develop these frames`; the selection follows you to Export),
+D-roll (a whole-roll run in Jobs) and D-order (the looks come last).
 
 The new structure (D1):
 
@@ -28,11 +39,15 @@ The new structure (D1):
 | Sidebar rows: Scan, Library, Convert, Compare, Export, Queue, Calibration, Edit | Header workspace switcher: Capture, Library, Develop, Export; Jobs button | Capture is first and selected on plain launch (D-boot). Calibration row removed. |
 | Header bar with main menu (About, Quit) | Header with workspace switcher, Jobs button, main menu (Preferences, About, Quit), status bar | Preferences is new (Ctrl+,). |
 | Loading overlay while startup checks run | Loading overlay over panes only | The header stays usable. |
-| Shortcut handling (Ctrl+1…8 pane switching, Ctrl+O/S/P/E/Z, Ctrl+Shift+Z, F1, Esc, \ in Preview) | D10 shortcut map | Ctrl+1–4 workspaces; Ctrl+J Jobs; Ctrl+, Preferences; Ctrl+? shortcuts dialog; Ctrl+W closes the window; Ctrl+O/S/P/E/Z/Shift+Z/Esc/F1/`\` kept (see D10). |
+| Shortcut handling (Ctrl+1…8 pane switching, Ctrl+O/S/P/E/Z, Ctrl+Shift+Z, F1, Esc, \ in Preview) | D10 shortcut map | Ctrl+1–4 workspaces; Ctrl+J Jobs; Ctrl+, Preferences; Ctrl+? shortcuts dialog; Ctrl+W closes the window; Ctrl+O/S/P/E/Z/Shift+Z/Esc/F1/`\` kept (see D10). Since 2026-12-27 (D10 as amended): Ctrl+Z and Ctrl+Shift+Z work in Capture too, `\` works in Develop too, and Shift with the arrow keys moves a focused slider in fine steps. |
 | Keyboard shortcuts help text | Shortcuts dialog (F1 or Ctrl+?) | Lists every key, no duplicate binding. |
 | Toast overlay | Toast overlay | Unchanged; one shared feedback style (R1-2). |
 | Open With: one TIFF opens Convert; several go to Queue; non-TIFF shows a skip toast | One TIFF opens Develop; several go to Jobs; non-TIFF keeps the skip toast | D-openwith; routed by the shell in R2-1. |
 | Preferences (opened from the main menu; no separate window today) | Preferences, inside the main window (main menu or Ctrl+,) | No separate window (River, 2026-12-21); Appearance page (R2-3). |
+| Window size: opens at 1200×800, and can't get smaller than the widest and the tallest pane, even a hidden one | The window opens no taller and no wider than the screen; its minimum size comes from the workspace on screen | D-scale (#258). Today's layout gets the same fix as a bug, #406 (decision 3). |
+| No divider: fixed column widths in every pane | A draggable divider between the picture and the tools in every workspace | D-scale (#258); the app remembers where you left it (a new setting, D7). |
+| Panes without a page-level scroll (Scan, Convert, Export, Calibration) | The tools panel scrolls on its own, and its sections fold away | D-scale (#258). Today's four panes get scrolling as a bug fix, #407 (decision 3). |
+| Toolbars that never wrap | Toolbars wrap, or put their extra buttons in a menu | D-scale: no toolbar forces the window wider. The laptop wireframes show toolbars wrapping. |
 
 ### 2. Scan pane (today) → Capture workspace
 
@@ -63,8 +78,8 @@ The new structure (D1):
 | Today's control | New home | Notes |
 |---|---|---|
 | Separate window "Preview — Densilume Studio", title bar absent | Removed | No separate window; preview lives in Capture's canvas (D-boot). |
-| Tool: Draw / Pan / Pick Color | Capture › canvas toolbar | Unchanged labels. |
-| Pick Color readout "—" and RGB/mm position | Capture › canvas status line | Unchanged. |
+| Tool: Draw / Pan / Pick Color | Capture › canvas toolbar | Unchanged labels. The active tool is always highlighted (D-control). |
+| Pick Color readout "—" and RGB/mm position | Capture › canvas status line | Unchanged template, `RGB(r, g, b) at (x mm, y mm)`. It now follows the pointer live, as Develop's does (D-control). |
 | Use as white balance | Capture › canvas toolbar (Pick Color tool) | Unchanged. |
 | Zoom out, Zoom in, Fit, 100% | Capture › canvas toolbar | Unchanged. |
 | View: Before / After / Split | Capture › canvas toolbar | Unchanged labels; `\` flips Before/After (from Split to Before). Split shows left half without adjustments and right half with them. |
@@ -79,8 +94,9 @@ The new structure (D1):
 | Multi-pass capture (auto-align and merge) | Capture › Exposure Settings | Unchanged. |
 | Extra-pass brightness offset | Capture › Exposure Settings | Unchanged. |
 | Noise reduction by averaging | Capture › Exposure Settings | Unchanged. |
-| Copy/paste/presets toolbar: Copy Settings, Copy Selected Settings…, Paste Settings, Presets (Save as Preset…, Delete Preset…) | Capture › tools panel › Adjustments, at the top | Unchanged labels. The same toolbar as Develop's, acting on the selected exposure's settings. No undo in Capture, as today. |
-| Adjustments panel (every adjustment tool, for the selected exposure) | Capture › tools panel › Adjustments | Shown as accordion or tabs, like Develop's (R2-2); tool API unchanged. Since #245 every scan applies these tools, so they sit beside the exposure they apply to. Its status messages are unchanged. |
+| Copy/paste/presets toolbar: Copy Settings, Copy Selected Settings…, Paste Settings, Presets (Save as Preset…, Delete Preset…) | Capture › tools panel › Adjustments, at the top | Unchanged labels. The same toolbar as Develop's, acting on the selected exposure's settings. Pasting settings or applying a preset is one undo step (D-control, #409). |
+| Adjustments panel (every adjustment tool, for the selected exposure) | Capture › tools panel › Adjustments | Shown as accordion or tabs, like Develop's (R2-2); tool API unchanged. Since #245 every scan applies these tools, so they sit beside the exposure they apply to. Its status messages are unchanged. D-control: every adjustment has a slider, a typed value and its own reset, and `Reset all` sits in the panel's header, as in Develop. A setting that won't reach the scanned file says so on its own tool, not in a toast (#261). |
+| New: Undo (Ctrl+Z), Redo (Ctrl+Shift+Z) | Capture › canvas toolbar | The same buttons, tooltips and keys as Develop's, in the same place. Each exposure keeps its own history: its settings, and adding, removing, moving or resizing its box. Undo never undoes a scan or touches a file (D-control, #409). |
 | Saved settings row | Capture › Exposure Settings | Unchanged. |
 | Save Settings to Capture | Capture › Exposure Settings | Renamed `Save Settings to Scan File` (label map). |
 | Load Settings from Capture… | Capture › Exposure Settings | Renamed `Load Settings from Scan File…` (label map). |
@@ -91,6 +107,7 @@ The new structure (D1):
 | Convert with: | Capture › action bar | Moved into the action bar's conversion selector. |
 | Scan & Archive | Capture › action bar | Unchanged. |
 | Add to Scan Jobs | Capture › action bar | `Save to…` sits beside it; unchanged label. |
+| New: Develop these frames | Capture › action bar | After a strip is scanned, Capture stays on it, ready for the next strip; this opens the new frames in Develop, each with its own scan settings (River's decision 4 and D-flow; #261, #408). |
 | Status line and "0 exposures" count | Capture › status line | Unchanged. |
 | Preview window test-scan dialog (Test Scan — Densilume Studio) | Inside Capture's canvas/result area | No pop-up. |
 
@@ -140,23 +157,27 @@ The new structure (D1):
 | Open Files… button (and Ctrl+O) | Develop › filmstrip toolbar / action bar | Unchanged; Ctrl+O opens into Develop. |
 | File list | Develop › filmstrip | Filmstrip can be hidden; item switcher replaces it. |
 | Open a TIFF to edit it… empty state | Develop › canvas empty state | Unchanged. |
-| Canvas view toolbar: Fit, 1:1 (tooltip), Zoom in, Zoom out, Before/After toggles | Develop › canvas toolbar / header | Unchanged labels and tooltips. |
+| Canvas view toolbar: Fit, 1:1 (tooltip), Zoom in, Zoom out, Before/After toggles | Develop › canvas toolbar / header | Unchanged labels and tooltips. `Split` is added, and `\` flips Before/After as it does in Capture (D-control). |
+| New: Split | Develop › canvas toolbar | Same as Capture's: left half without adjustments, right half with them (D-control). |
+| New: live colour readout | Develop › canvas status line | The colour under the pointer, with the same template as Capture's, `RGB(r, g, b) at (x mm, y mm)` (D-control, #265). |
 | Canvas header slot (Retouch and Guide) | Develop › canvas header | Unchanged position in the canvas header. |
-| Adjustments group | Develop › tools panel | Shown as accordion or tabs (R2-2); tool API unchanged. |
+| Adjustments group | Develop › tools panel | Shown as accordion or tabs (R2-2); tool API unchanged. Every adjustment has a slider, a typed value and its own reset (D-control). The panel scrolls on its own and its sections fold away (D-scale). |
+| New: Reset all | Develop › tools panel › Adjustments header (the same in Capture) | Puts every adjustment back to its default in one undo step (D-control, #265). |
 | Levels tool: Channel:, Stacked, Show clipping, Use master levels, Levels — drag…, per-channel levels, In/Out | Develop › tools panel › Levels | Unchanged labels. |
 | Curves tool: Channel, Preset, curve editor, In, Out | Develop › tools panel › Curves | Unchanged. |
 | Film profile row + description | Develop › tools panel › Film profile | Unchanged. |
 | Sharpen row / amount | Develop › tools panel › Sharpen | Unchanged. |
 | Grain reduction row / strength | Develop › tools panel › Grain reduction | Unchanged. |
 | Smart Heal switch, Heal sensitivity, note | Develop › tools panel › Smart Heal | Unchanged. |
-| White balance row, Reset button, pick hint | Develop › tools panel › White balance | Unchanged. |
+| White balance row, Reset button, pick hint | Develop › tools panel › White balance | Unchanged. `Pick Color` sits in this panel (#265), and the colour under the pointer shows live in the canvas status line (D-control). |
 | Recipe toolbar: Copy Settings, Copy Selected Settings…, Paste Settings | Develop › recipe toolbar | Unchanged. |
 | Presets menu: Copy, Save as Preset…, Delete Preset… | Develop › recipe toolbar | Unchanged. |
 | Preset name entry, Save, Cancel, Delete | Develop › recipe toolbar dialog | Unchanged; uses Adw.AlertDialog. |
 | Retouch group: Off, Clone, Heal, Radius, Hardness | Develop › canvas header | Unchanged. |
 | Guide group: Guide, Back, Skip, Next, Don't show the guide again | Develop › canvas header | Unchanged. |
-| Undo (Ctrl+Z), Redo (Ctrl+Shift+Z) | Develop › action bar / canvas header | Unchanged. |
-| Save Edited Copy | Develop › action bar | Unchanged. |
+| Undo (Ctrl+Z), Redo (Ctrl+Shift+Z) | Develop › canvas toolbar, in the same place as Capture's | Unchanged labels and keys. They now work in Capture too (D-control). |
+| Save Edited Copy | Develop › action bar | Saving writes the picture's one finished file and its settings file, and each later save replaces that same finished file: no more `_edited-2`, `-3` (River's decision 1, D-later; #265, #408). The capture, or the TIFF you opened, is never touched. Whether the button keeps its name is an open label question (see Open label questions). |
+| New: scanned frames from `Develop these frames` | Develop › filmstrip | Each opens with exactly the settings it was scanned with, and every change re-renders from its capture, never from a new scan (D-later, #408). |
 | Apply Preset to All Files… | Develop › action bar | Unchanged. |
 | Stop | Develop › action bar | Unchanged. |
 | Status line and saved/error messages | Develop › status line / toast | Unchanged wording (R1-2 style). |
@@ -190,18 +211,21 @@ The new structure (D1):
 | Apply Preset mode: Preset Files group, Add Files…, Clear Queue, Batch files list, Preset combo, `Settings File…`, Apply Preset, Stop | Jobs › Apply Preset | Unchanged labels; `Settings File…` opens a settings/recipe file. |
 | Scan Jobs mode: No scan jobs queued, Remove job, Run Scan Jobs, Run the queued scan jobs, Stop | Jobs › Scan Jobs | Unchanged labels and accessible names. |
 | New: Jobs button badge and status-bar progress | Header and status bar | Badge counts active jobs; progress shows while drawer is closed. |
+| New: the whole-roll run: Whole Roll, Run Whole Roll, Auto on every frame, Stop | Jobs › Whole Roll | One run for the strip in Capture: it detects or lays out every frame, scans them all, converts them in-house with the roll's film-base lock (#89), optionally runs Auto on each frame, and exports every finished picture. Progress by frame and step, in the drawer and the status bar; Stop takes effect between frames (D-roll, #412). The three new labels are proposals that #412 settles. |
 
 ### 10. Export pane (today) → Export workspace
 
 | Today's control | New home | Notes |
 |---|---|---|
 | Pane heading "Export" | Export workspace header | Unchanged. |
-| Ready for Export group | Export › summary slot | Unchanged. |
+| Ready for Export group | Export › summary slot | Unchanged heading. It names both files before you export: the picture being exported and the original scan archived beside it (#268). |
+| New: Develop results | Export › summary slot | The frames selected in Develop are there when you switch to Export. Each finished picture is archived with its capture, byte for byte, as the original, and the export record names the settings the picture was made with (D-flow, #410). Results from the outside converters still come through Library › Compare (D9). |
+| New: roll export: Selected frames, Whole roll | Export › summary slot | Every finished picture on one roll in one go, each with its capture as the original, and one contact sheet for the roll. Progress counts frames; `Stop` takes effect between frames; frames without a finished picture are listed as skipped (#411). The two new labels are proposals that #411 settles. |
 | Output Directory row / Choose destination… / Not selected | Export › destination slot | Unchanged. |
 | Color Profile group / Embedded profile / Custom profile file | Export › colour profile slot | Unchanged. |
 | Options group / Raw archive / Generate contact sheet | Export › options slot | Unchanged. |
 | Contact Sheet group / JPEG Quality | Export › contact sheet slot | Unchanged. |
-| Export Archive button | Export › action bar | Unchanged (Ctrl+E from any workspace). |
+| Export Archive button | Export › action bar | Unchanged (Ctrl+E from any workspace). `Stop` sits beside it for a roll export (#411). |
 | Empty states: Nothing to export yet; Ready to export; No positive selected | Export › summary / disabled action reason | Unchanged; disabled Export names what's missing. |
 | File sizes | Export › summary | One shared formatter: 300 KiB, 1.5 MiB, 2.0 GiB (never "0 MiB"). |
 
@@ -245,8 +269,8 @@ Two rules from D11 cover what this list can't name:
 | Load Settings from Capture… | Load Settings from Scan File… | Capture › Exposure Settings. Same choice |
 | Ctrl+8 — Switch to the Edit pane | Removed (Ctrl+3 switches to Develop) | Shortcut help text (D10) |
 | Ctrl+8 | Removed (Ctrl+1–4 select the workspaces) | Shortcut key (D10) |
-| Ctrl+Z — Undo the last settings change in the Edit pane | Ctrl+Z — Undo the last settings change in Develop | Shortcut help text (D10) |
-| Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane | Ctrl+Shift+Z — Redo the settings change you undid in Develop | Shortcut help text (D10) |
+| Ctrl+Z — Undo the last settings change in the Edit pane | Ctrl+Z — Undo the last settings change in Capture and Develop | Shortcut help text (D10, amended 2026-12-27: undo works in Capture too, #409) |
+| Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane | Ctrl+Shift+Z — Redo the settings change you undid in Capture and Develop | Shortcut help text (D10, amended 2026-12-27) |
 | Ctrl+W | Kept key, new meaning: closes the window instead of quitting | Shortcut key (D10) |
 | F1 | Kept: shows the shortcuts dialog; Ctrl+? is added | Shortcut key (D10) |
 
@@ -259,6 +283,8 @@ Two rules from D11 cover what this list can't name:
 | Develop | Workspace switcher |
 | Export | Workspace switcher |
 | Jobs | Header button and drawer |
+| Menu | Header button that opens the main menu (Preferences, About, Quit) |
+| No jobs running | Status bar, middle, while no job runs |
 | Preferences | Main menu and the Preferences page title |
 | Appearance | Preferences page |
 | Preview again | Capture action bar |
@@ -282,6 +308,37 @@ Two rules from D11 cover what this list can't name:
 | Fair Weather | Built-in theme (name kept after the 2026-12-19 search) |
 | Wet Floor | Built-in theme (name kept after the 2026-12-19 search) |
 | Dial-Up | Built-in theme (name kept after the 2026-12-19 search) |
+| Develop these frames | Capture action bar (River's decision 4, 2026-12-21; #261) |
+| Reset all | Adjustments header in Capture and Develop (D-control, 2026-12-21; #265) |
+| Whole Roll | Jobs drawer mode for the whole-roll run (proposal; #412 settles it) |
+| Run Whole Roll | Jobs › Whole Roll start button (proposal; #412 settles it) |
+| Auto on every frame | Jobs › Whole Roll switch, off unless switched on (proposal; #412 settles it) |
+| Frame {n} of {total}: {step} | Whole-roll progress in the drawer and the status bar, for example `Frame 3 of 36: converting` (proposal; #412 settles it, following the shared wording from #255) |
+| Selected frames | Export › summary: export the frames selected in Develop (proposal; #410 and #411 settle it) |
+| Whole roll | Export › summary: export every finished picture on one roll (proposal; #411 settles it) |
+
+The labels marked "proposal" are drawn in the wireframes so every control has a place.
+The issue that builds the control settles the final text and updates this map.
+
+### Open label questions
+
+- **`Save Edited Copy`.** Since River's decision 1 (2026-12-21), saving no longer writes a
+  new copy: it writes the picture's one finished file, and later saves replace it. Whether
+  the button keeps the name `Save Edited Copy`, and what it is called if not, is decided in
+  the review of #405's pull request (#405, Assumption 8). This map records the outcome
+  here. Until then the wireframes show today's label.
+
+### Unchanged labels shown in the wireframes but not quoted in the manual
+
+These keep their exact text. They are today's group titles and tooltips in `studio/ui/`
+(checked at `main` commit `892c66d`), which the user manual doesn't quote:
+
+- Group titles: `Scanner Status`, `Scan Settings`, `Exposures`, `Ready for Export`,
+  `Output Directory`, `Options`, `Contact Sheet`, `Custom profile file`, `Input Scan`,
+  `Converter Adapters`, `Frames`, `Recovery`, `Results`, `Scan Files`, `Batch files`,
+  `Adapters`
+- Buttons, rows and tooltips: `Zoom out`, `Zoom in`, `Not selected`, `Clear`,
+  `Detect frames`, `Convert this frame`, `Frames selected for conversion`
 
 ### Unchanged labels quoted in the user manual
 
@@ -525,7 +582,7 @@ and in D10.
 - `Save`
 - `Save as Preset…`
 - `Save darktable XMP preset`
-- `Save Edited Copy`
+- `Save Edited Copy` (its name is an open question; see Open label questions)
 - `Save failed: ...`
 - `Save to…`
 - `Saved settings`

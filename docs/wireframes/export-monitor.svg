@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1440" viewBox="0 0 2560 1440" role="img" aria-labelledby="title desc">
+<title id="title">Export — a picture finished in Develop (monitor, 2560×1440)</title>
+<desc id="desc">Wireframe of the Export workspace at monitor size, 2560×1440: the summary with the frames selected in Develop, each finished picture with its scan as the original, Selected frames or Whole roll, the draggable divider, the tools panel with destination, colour profile, options and contact sheet, and the action bar with Export Archive and Stop.</desc>
+<rect width="2560" height="1440" fill="#e5e7eb"/>
+<rect x="0" y="0" width="2560" height="1440" fill="#f8fafc"/>
+<rect x="0" y="0" width="2560" height="56" rx="0" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="18" y="34" font-family="sans-serif" font-size="17" font-weight="bold" fill="#1f2937" text-anchor="start">Densilume Studio</text>
+<rect x="196" y="9" width="108" height="38" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="250" y="33" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Capture</text>
+<rect x="312" y="9" width="108" height="38" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="366" y="33" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Library</text>
+<rect x="428" y="9" width="108" height="38" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="482" y="33" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Develop</text>
+<rect x="544" y="9" width="108" height="38" rx="8" fill="#2563eb" stroke="#2563eb" stroke-width="1.2"/>
+<text x="598" y="33" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#ffffff" text-anchor="middle">Export</text>
+<rect x="2454" y="10" width="90" height="36" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2499" y="32.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Menu</text>
+<rect x="2340" y="10" width="104" height="36" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2392" y="32.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Jobs</text>
+<rect x="0" y="1402" width="2560" height="38" rx="0" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<circle cx="20" cy="1421" r="10" fill="#15803d" opacity="0.25"/>
+<circle cx="20" cy="1421" r="5" fill="#15803d"/>
+<text x="36" y="1425" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Scanner: Epson Perfection V550 — Ready</text>
+<text x="1024" y="1425" font-family="sans-serif" font-size="12.5" font-weight="normal" fill="#1f2937" text-anchor="start">No jobs running</text>
+<text x="2544" y="1425" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">Export</text>
+<rect x="1968" y="68" width="10" height="1324" rx="4" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+<circle cx="1973" cy="718" r="1.7" fill="#334155"/>
+<circle cx="1973" cy="724" r="1.7" fill="#334155"/>
+<circle cx="1973" cy="730" r="1.7" fill="#334155"/>
+<circle cx="1973" cy="736" r="1.7" fill="#334155"/>
+<circle cx="1973" cy="742" r="1.7" fill="#334155"/>
+<text x="1976.2" y="213.5" font-family="sans-serif" font-size="9" font-weight="normal" fill="#334155" text-anchor="middle" font-style="italic" transform="rotate(-90 1976.2 213.5)">divider: drag it; the app remembers where you left it (D-scale)</text>
+<rect x="16" y="68" width="1946" height="1242" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="32" y="94" font-family="sans-serif" font-size="14" font-weight="bold" fill="#1f2937" text-anchor="start">Ready for Export</text>
+<text x="164" y="94" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">the frames selected in Develop are here when you switch (D-flow, #410)</text>
+<rect x="32" y="108" width="120" height="28" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>
+<text x="92" y="126.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#2563eb" text-anchor="middle">Selected frames</text>
+<rect x="156" y="108" width="81" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="196.5" y="126.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Whole roll</text>
+<text x="249" y="126" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">3 frames selected</text>
+<rect x="32" y="152" width="619.3" height="619" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+<rect x="44" y="164" width="595.3" height="369" rx="3" fill="#cbd5e1" stroke="#334155" stroke-width="1.2"/>
+<rect x="115.4" y="330.1" width="452.5" height="147.6" rx="2" fill="#94a3b8" stroke="none" stroke-width="0"/>
+<circle cx="472.6" cy="267.3" r="36.9" fill="#f8fafc"/>
+<text x="44" y="551" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">finished picture (from Develop)</text>
+<rect x="44" y="565" width="150" height="100" rx="3" fill="#c2742f" stroke="#334155" stroke-width="1.2"/>
+<rect x="62" y="610" width="114" height="40" rx="2" fill="#8a4a1c" stroke="none" stroke-width="0"/>
+<text x="210" y="615" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">← made from</text>
+<text x="210" y="635" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">scan: the original, never touched</text>
+<text x="44" y="693" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="start">Selected: roll_exposure01_adjusted.tiff (1.5 MiB) from roll_exposure01.tiff</text>
+<text x="44" y="713" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">archived with it: roll_exposure01.tiff, byte for byte, as the original (300 KiB)</text>
+<text x="44" y="731" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">the export record names its settings: roll_exposure01.tiff.densilume.json</text>
+<rect x="679.3" y="152" width="619.3" height="619" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+<rect x="691.3" y="164" width="595.3" height="369" rx="3" fill="#cbd5e1" stroke="#334155" stroke-width="1.2"/>
+<rect x="762.8" y="330.1" width="452.5" height="147.6" rx="2" fill="#94a3b8" stroke="none" stroke-width="0"/>
+<circle cx="1120" cy="267.3" r="36.9" fill="#f8fafc"/>
+<text x="691.3" y="551" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">finished picture (from Develop)</text>
+<rect x="691.3" y="565" width="150" height="100" rx="3" fill="#c2742f" stroke="#334155" stroke-width="1.2"/>
+<rect x="709.3" y="610" width="114" height="40" rx="2" fill="#8a4a1c" stroke="none" stroke-width="0"/>
+<text x="857.3" y="615" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">← made from</text>
+<text x="857.3" y="635" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">scan: the original, never touched</text>
+<text x="691.3" y="693" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="start">Selected: roll_exposure02_adjusted.tiff (1.5 MiB) from roll_exposure02.tiff</text>
+<text x="691.3" y="713" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">archived with it: roll_exposure02.tiff, byte for byte, as the original (300 KiB)</text>
+<text x="691.3" y="731" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">the export record names its settings: roll_exposure02.tiff.densilume.json</text>
+<rect x="1326.7" y="152" width="619.3" height="619" rx="8" fill="#ffffff" stroke="#94a3b8" stroke-width="1"/>
+<rect x="1338.7" y="164" width="595.3" height="369" rx="3" fill="#cbd5e1" stroke="#2563eb" stroke-width="2"/>
+<rect x="1410.1" y="330.1" width="452.5" height="147.6" rx="2" fill="#94a3b8" stroke="none" stroke-width="0"/>
+<circle cx="1767.3" cy="267.3" r="36.9" fill="#f8fafc"/>
+<text x="1338.7" y="551" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">finished picture (from Develop)</text>
+<rect x="1338.7" y="565" width="150" height="100" rx="3" fill="#c2742f" stroke="#334155" stroke-width="1.2"/>
+<rect x="1356.7" y="610" width="114" height="40" rx="2" fill="#8a4a1c" stroke="none" stroke-width="0"/>
+<text x="1504.7" y="615" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">← made from</text>
+<text x="1504.7" y="635" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">scan: the original, never touched</text>
+<text x="1338.7" y="693" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="start">Selected: roll_exposure03_adjusted.tiff (1.5 MiB) from roll_exposure03.tiff</text>
+<text x="1338.7" y="713" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">archived with it: roll_exposure03.tiff, byte for byte, as the original (300 KiB)</text>
+<text x="1338.7" y="731" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">the export record names its settings: roll_exposure03.tiff.densilume.json</text>
+<text x="32" y="805" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Whole roll: every finished picture on one roll in one go, each with its scan as the original, and one contact sheet. Frames without a finished picture are listed as</text>
+<text x="32" y="822" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">skipped. Progress counts frames, and Stop takes effect between frames (#411).</text>
+<text x="32" y="843" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Pictures from the outside converters still come through Library › Compare (D9).</text>
+<rect x="16" y="1318" width="1946" height="74" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="28" y="1334" font-family="sans-serif" font-size="11" font-weight="bold" fill="#64748b" text-anchor="start" font-style="italic">Action bar</text>
+<text x="28" y="1358" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Ready to export</text>
+<text x="146" y="1358" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">3 frames from Develop · Ctrl+E works from any workspace</text>
+<rect x="1831" y="1344" width="119" height="30" rx="7" fill="#2563eb" stroke="#2563eb" stroke-width="1.2"/>
+<text x="1890.5" y="1363.7" font-family="sans-serif" font-size="13" font-weight="bold" fill="#ffffff" text-anchor="middle">Export Archive</text>
+<rect x="1773" y="1344" width="50" height="30" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1798" y="1363.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="middle">Stop</text>
+<text x="1765" y="1357" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">Stop: for a roll export,</text>
+<text x="1765" y="1371" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">takes effect between frames</text>
+<rect x="1984" y="68" width="560" height="1324" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1994" y="88" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#64748b" text-anchor="start" font-style="italic">Tools panel: no scrolling needed at this size; every section still folds (D-scale)</text>
+<rect x="1994" y="98" width="540" height="28" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2004" y="116.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▾</text>
+<text x="2020" y="116.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Output Directory</text>
+<text x="2006" y="146" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="start">~/Pictures/Densilume Exports</text>
+<rect x="2006" y="154" width="137" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2074.5" y="171.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Choose destination…</text>
+<text x="2006" y="198" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">archive folder: …/Densilume Exports/densilume_20261227_0930</text>
+<rect x="1994" y="212" width="540" height="28" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2004" y="230.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▾</text>
+<text x="2020" y="230.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Color Profile</text>
+<text x="2006" y="266" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Embedded profile</text>
+<rect x="2366" y="251" width="160" height="22" rx="5" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2374" y="266.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">sRGB ▾</text>
+<text x="2006" y="292" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Custom profile file</text>
+<text x="2526" y="292" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="end">Not selected</text>
+<rect x="1994" y="304" width="540" height="28" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2004" y="322.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▾</text>
+<text x="2020" y="322.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Options</text>
+<rect x="2006" y="347" width="14" height="14" rx="3" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2013" y="358.5" font-family="sans-serif" font-size="11" font-weight="bold" fill="#2563eb" text-anchor="middle">✓</text>
+<text x="2026" y="358" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Generate contact sheet</text>
+<rect x="2006" y="371" width="14" height="14" rx="3" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2026" y="382" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Raw archive</text>
+<text x="2026" y="400" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="start">Untouched capture and its settings — no rendered positive</text>
+<rect x="1994" y="412" width="540" height="28" rx="6" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2004" y="430.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▾</text>
+<text x="2020" y="430.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Contact Sheet</text>
+<text x="2006" y="464" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">JPEG Quality</text>
+<rect x="2123" y="458" width="308" height="4" rx="2" fill="#cbd5e1" stroke="#cbd5e1" stroke-width="0.5"/>
+<rect x="2123" y="458" width="271" height="4" rx="2" fill="#2563eb" stroke="none" stroke-width="0"/>
+<circle cx="2394" cy="460" r="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<rect x="2446" y="449" width="52" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2492" y="464" font-family="monospace" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="end">88</text>
+<rect x="2504" y="449" width="24" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2516" y="464.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#1f2937" text-anchor="middle">↺</text>
+<text x="1998" y="502" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Room is left here for #111 (export formats) and #113 (printing).</text>
+</svg>

@@ -5,15 +5,21 @@
   recorded on #253
   (https://github.com/NRC2021/densilume/issues/253#issuecomment-7935386398) —
   and by Luz (architecture) on 2026-12-22, in the review of PR #278.
-  Implementation is authorized.
+  **Amended on 2026-12-27 (#405)** with River's layout decisions of 2026-12-21
+  (decisions 16–21 and the section after them). The amended record needs both
+  signatures again (see Approvals). Building the workspaces waits until River and
+  then Luz have signed it and River releases the work.
 - Date: 2026-12-16; revised 2026-12-18 after review (theme name, shortcuts, safety rules);
   revised 2026-12-19 (theme names chosen after a recorded name search, label map completed);
-  revised 2026-12-21 (Preferences inside the main window; D11 rules); accepted 2026-12-22
+  revised 2026-12-21 (Preferences inside the main window; D11 rules); accepted 2026-12-22;
+  amended 2026-12-27 (#405: D-scale, D-control, D-later, D-flow, D-roll and D-order, River's
+  four decisions of 2026-12-21, and changes to D7 and D10)
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0009 decision 1 (the separate Preview window) and the single stylesheet
   from #56. It keeps ADR-0009's honesty rules.
 - Related: tracker #251; the redesign plan
-  [`docs/plans/gui-redesign.md`](../plans/gui-redesign.md); issues #252–#277
+  [`docs/plans/gui-redesign.md`](../plans/gui-redesign.md); the wireframes
+  [`docs/wireframes/`](../wireframes/README.md); issues #252–#277 and #405–#412
 
 ## Context
 
@@ -66,6 +72,14 @@ The code inventory of `studio/ui/` backs this up:
 7. **D7 — Settings defaults.** New defaults: `theme_id`, `layout_follow_theme`,
    `layout_overrides`, `capture_output_dir`, and `engines`, which replaces `adapters`
    and `queue_adapters` with a migration.
+   - **Amended 2026-12-27 (#405):** D-scale (decision 16) adds one more saved setting:
+     the position of each workspace's divider between the picture and the tools, so the
+     app remembers where you left it. #258 names the key and adds it to
+     `settings.DEFAULTS`.
+   - Any other setting that decisions 16–21 turn out to need is added to
+     `settings.DEFAULTS` by the issue that builds it, and listed here in that issue's
+     pull request. A frame's own settings are not app settings: they live in the frame's
+     settings file beside its capture (D-later).
 8. **D8 — Scan destination.** Scans save to a folder, not a file. The default is
    `<Pictures>/Densilume Scans`, and `Save to…` sits beside `Add to Scan Jobs`.
 9. **D9 — Conversion flow.** Convert's results go to Library › Compare, and Develop and
@@ -77,11 +91,20 @@ The code inventory of `studio/ui/` backs this up:
       Develop (was Convert); Ctrl+4 switches to Export (was Compare); Ctrl+1–2 keep
       their keys with the new names Capture (was Scan) and Library; Ctrl+5–8 are freed
       (they used to switch to Export, Queue, Calibration and Edit); Ctrl+W closes the
-      window instead of quitting; Ctrl+Z and Ctrl+Shift+Z say "in Develop" (was "in the
-      Edit pane").
+      window instead of quitting; Ctrl+Z and Ctrl+Shift+Z say "in Capture and Develop"
+      (was "in the Edit pane").
     - Kept: Ctrl+Q, Ctrl+S, Ctrl+P, Ctrl+E, Esc, F1 (it already opened the shortcuts
-      dialog; it stays), Ctrl+click (clone source) and the `\` key in Capture's canvas
-      (flips Before/After; from Split it goes to Before).
+      dialog; it stays), Ctrl+click (clone source) and the `\` key (flips Before/After;
+      from Split it goes to Before).
+    - **Amended 2026-12-27 (#405), from D-control (decision 17):**
+      - Ctrl+Z and Ctrl+Shift+Z work in Capture too, not only in Develop. They undo and
+        redo the selected exposure's settings and boxes (#409).
+      - The `\` key works in Develop too, not only in Capture's canvas.
+      - Shift with the arrow keys moves a focused slider in fine steps.
+      - When the `Film base` box has focus, the arrow keys keep their own meaning: they
+        move the box, and Shift with them resizes it, as the workspace map says. The two
+        uses never clash, because each needs its own control to have focus.
+      - No key is bound twice; the shortcuts dialog lists every key once.
 11. **D11 — Labels and assets.**
     - Labels stay the same unless the label map in the redesign plan says otherwise.
       The map is a snapshot of the user manual at `main` commit `c358f68`
@@ -114,6 +137,96 @@ The code inventory of `studio/ui/` backs this up:
     preview area shows a clear message — "Plug in a scanner to start scanning" — and
     the status-bar scanner light carries the detail. Every other workspace stays fully
     usable.
+
+Decisions 16–21 are River's layout decisions of 2026-12-21, which she released for the
+record on 2026-12-26 and #405 wrote in on 2026-12-27. They add to the structure decisions
+above and change none of the theme rules below. They rest on River's four decisions of
+2026-12-21, recorded in the next section.
+
+16. **D-scale — One layout for a laptop and a large monitor** (River, 2026-12-21).
+    - Every workspace has a draggable divider between the picture and the tools, and the
+      app remembers where you left it (a new setting, see D7).
+    - The tools panel scrolls on its own, and its sections fold away.
+    - Toolbars wrap, or put their extra buttons in a menu, so no toolbar forces the window
+      wider.
+    - A hidden workspace never sets the window's minimum size.
+    - The window never opens taller than the screen.
+    - Below about 900 px wide, the tools become a sheet (as the layout options already
+      say).
+    - The layout is checked at 1366×768 (a laptop), 1920×1080 and 2560×1440 (a large
+      monitor), where the picture grows to use the extra room (#258). The wireframes are
+      drawn at 1366×768 and 2560×1440.
+17. **D-control — You are in control of every adjustment** (River, 2026-12-21).
+    - Every adjustment has a slider, a typed value and its own reset, and there is a
+      `Reset all`.
+    - Shift with the arrow keys gives fine steps (see D10).
+    - Undo and redo work in Capture as well as Develop (#409).
+    - Before/After/Split and the `\` key work in both workspaces.
+    - Both workspaces have a live colour readout under the pointer, and both have
+      `Pick Color`.
+    - The active tool is always highlighted.
+    - Anything that won't reach the output says so on the tool itself, not in a toast.
+18. **D-later — Changing a frame after the scan** (River, 2026-12-21).
+    - A scanned frame is its capture plus its settings, kept on disk.
+    - It opens in Develop with exactly the settings it was scanned with.
+    - A tweak re-renders from the capture, never from a new scan.
+    - Saving replaces the frame's one finished file (decision 1 below).
+    - Settings survive a restart, and Capture can reopen a scanned frame.
+    - Undo and the settings history let you go back. #408 reads "the settings history"
+      as: each save keeps the settings it replaced, so they can be restored after a
+      restart, not only with Undo during a session. River confirms that reading, or
+      narrows it, when she signs this record.
+    - Built in #408.
+19. **D-flow — Frames move from scanning to export** (River, 2026-12-21).
+    - A `Develop these frames` button in Capture (decision 4 below).
+    - The selection follows you from Capture to Develop to Export.
+    - Export takes Develop's results, with the capture as the archive's original (#410).
+      Results from the outside converters still reach Export through Library › Compare
+      (D9).
+20. **D-roll — A whole roll in one run** (River, 2026-12-21). One whole-roll run in Jobs,
+    with progress, and a Stop that takes effect between frames. It does five things in
+    order:
+    1. detects or lays out every frame;
+    2. scans them all;
+    3. converts them in-house with the roll's film-base lock (#89);
+    4. optionally runs Auto on each frame;
+    5. exports every finished picture (roll export, #411).
+
+    Built in #412, once Jobs (#267), roll export (#411) and the film-base lock (#89) are in.
+21. **D-order — Looks come last** (River, 2026-12-21; decision 2 below). The workspaces are
+    built with Native and Film Gate only. The other looks and theme sharing follow once
+    Capture, Develop, Jobs and Export work.
+
+### River's decisions of 2026-12-21
+
+On 2026-12-21 River asked for the app to be easier to work in. Her reasons: she can't
+always find the tools; the steps don't flow; the window doesn't suit both her laptop and her
+large monitor; small changes after a scan are a pain; and she doesn't feel in control. She
+decided four things, and decisions 16–21 come from them:
+
+1. **Saving a tweak replaces the frame's one finished file** (River, 2026-12-21). The
+   capture itself is never touched, and Undo plus the settings history let her go back.
+   No more `_edited-2`, `-3` and so on.
+2. **Layout first, looks later** (River, 2026-12-21). The workspaces are built with the
+   plain look (Native) and the signature look (Film Gate) only. The other looks
+   (#269–#272), the theme gallery (#259), and theme import and editing (#273, #274) come
+   after Capture, Develop, Jobs and Export work.
+3. **Only the real bugs in today's layout are fixed now** (River, 2026-12-21). Everything
+   else waits for the redesign. The two such bugs are #406 (the window fits a laptop
+   screen) and #407 (Scan, Convert, Export and Calibration scroll).
+4. **After scanning a strip, she stays in Capture** (River, 2026-12-21), ready for the
+   next strip. A `Develop these frames` button opens the new frames in Develop with their
+   settings.
+
+### The capture is the original
+
+The capture, the file the scanner wrote, is the frame's original. Nothing in the redesign
+ever writes to it, and Export archives it byte for byte as the original. The finished file is made from the capture and its settings. Replacing the
+finished file when you save a tweak (decision 1) therefore keeps the rule that originals
+are never modified: the original is the capture, and it is never touched. A file that
+isn't a scanned frame (any TIFF opened in Develop) is its own original in the same way:
+saving writes one finished file beside it and later saves replace that file, never the
+TIFF you opened.
 
 ### Theme file format
 
@@ -279,29 +392,38 @@ added as follow-up issues without changing the shell or the theme format.
 - one consistent set of controls, feedback and shortcuts;
 - themes users can share, with safe import and live switching;
 - layout options that stay reachable at every size;
+- one layout that works on a 1366×768 laptop and on a 2560×1440 monitor (D-scale);
+- one finished file per frame, re-rendered from its untouched capture whenever you change
+  it (D-later), and a whole roll in one run (D-roll);
 - self-contained panel slots leave the door open for multi-monitor panels later.
 
 **Negative:**
 
 - the separate Preview window and the eight-page sidebar are removed;
-- the redesign is large (tracker #251 and its 26 child issues) and blocks the next release;
+- the redesign is large (tracker #251 and its child issues: 26 at first, 32 since the
+  2026-12-27 amendment added #405 and #408–#412) and blocks the next release;
 - the theme system adds validation, fallback and contrast rules to maintain.
 
 **Unchanged:**
 
 - every hard constraint in `AGENTS.md`;
-- originals are never modified; labels stay honest; no trademarked names;
+- originals are never modified (the capture is the original; see "The capture is the
+  original"); labels stay honest; no trademarked names;
 - the honesty rules of ADR-0006 and ADR-0009;
 - the adapter manifest requirement of ADR-0005.
 
 ## Approvals
 
-This record is proposed. It is accepted when both approvals are recorded here, as issue
-#252 requires:
+The first version of this record was accepted on 2026-12-22, as the Status line says,
+and #252 closed when PR #278 merged. On 2026-12-27 #405 amended it with River's layout
+decisions of 2026-12-21 (decisions 16–21, River's four decisions and the changes to D7 and
+D10). The amended record needs both signatures again. River signs first, for product and
+look, and then Luz, for architecture, each with the date:
 
 - **River (product and look):** ____________________  Date: __________
 - **Luz (architecture):** ____________________  Date: __________
 
-The next-release guide (PR #182, not yet merged) lists this redesign as **Step 5**, and
-the features that wait for a workspace as **Step 5b**. Issue #252 stays open until both sign-off lines above
-are filled by the co-owners.
+Building the workspaces waits until both lines are filled and River releases the work.
+Filling them is #405's by-hand check. The next-release guide
+([`docs/plans/next-release.md`](../plans/next-release.md)) lists this redesign as
+**Step 5**, and the features that wait for a workspace as **Step 5b**.

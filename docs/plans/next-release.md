@@ -6,7 +6,8 @@ issues added in Step 1b. Updated 2026-12-16: #246, #248 and #250 added; the 27
 GUI-redesign issues added in Step 5; #183 closed; shared-file notes corrected after Luz's
 review. Updated 2026-12-19: River's order decision for the redesign. Updated 2026-12-21:
 22 merges, the three review runs, 22 new issues, screen work moved after the workspaces,
-Gate G grown to 35, after Luz's second review)
+Gate G grown to 35, after Luz's second review. Updated 2026-12-27: the eight issues filed
+from River's layout decisions of 2026-12-21, #405–#412)
 **Issue:** [#181](https://github.com/NRC2021/densilume/issues/181)
 **Rule:** the release after 1.1.2 has no number yet. It is cut only when **every open
 GitHub issue is closed** (`CLAUDE.md`).
@@ -66,15 +67,31 @@ Since 2026-12-16:
 - On 2026-12-21 River grew Gate G from 26 to 35 issues, and decided that a new tool that
   only adds a section to the Adjustments panel counts as work with no screen (Step 5).
 
-That makes **121 issues** in this release. **94 are still open.**
+That made **121 issues**. **94 were still open** on 2026-12-21.
 
-This page puts all 121 in the order to work them. A bug found along the way becomes one
+Since 2026-12-21:
+
+- On 2026-12-21 River made four decisions about how the app should work, and six layout
+  decisions that follow from them (ADR-0012, decisions 16–21). On 2026-12-27 they were
+  filed as **8 issues**:
+  - #405 writes them into the redesign's decision record and wireframes (Step 5, R0);
+  - #408–#412 are the workspace work they add (Step 5, R3);
+  - #406 and #407 are the two real bugs in today's layout. By River's decision 3 they are
+    fixed now, not in the redesign (Step 2).
+- **The looks come last** (River's decision 2). The workspaces are built with the Native
+  and Film Gate looks only; the other looks and theme sharing follow once Capture,
+  Develop, Jobs and Export work (Step 5).
+
+That makes **129 issues** in this release. The eight new issues are all open; the open
+count of 94 above is from the 2026-12-21 snapshot and is not recounted here.
+
+This page puts all 129 in the order to work them. A bug found along the way becomes one
 more open issue the release needs. Add it to the right step when it is filed.
 
 #181, this page's own issue, is not counted. It closes when this page merges.
 
-The statuses below are a snapshot of 2026-12-21. The issues and pull requests are the source
-of truth.
+The statuses below are a snapshot of 2026-12-21; the eight issues filed on 2026-12-27 are
+shown as filed. The issues and pull requests are the source of truth.
 
 ## How to use this page
 
@@ -120,13 +137,13 @@ of truth.
 | 0 | Decisions, no code | 2 (#172, #250), plus #110's licence audit (PR #301, approved) |
 | 1 | Land the work already in flight, in three runs | 16 (6 done: #165, #173, #176, #183, #246 and #248), plus the 3 housekeeping issues, one per run |
 | 1b | Land the 2026-12-10 bug-hunt fixes | 26 bugs (19 done), plus 2 task-board issues (both closed) |
-| 2 | Follow-up bugs | 22 (4 from before, 18 from the reviews) |
+| 2 | Follow-up bugs | 24 (4 from before, 18 from the reviews, 2 in today's layout) |
 | 3 | In-house negative conversion: the parts with no screen | 4 |
 | 4 | The remaining tools and engine work with no screen | 7 (6 features and the #314 follow-up) |
-| 5 | GUI redesign: four workspaces, a Jobs drawer and shareable themes | 27 |
+| 5 | GUI redesign: four workspaces, a Jobs drawer and shareable themes | 33 (27 filed 2026-12-16, 6 filed 2026-12-27) |
 | 5b | Features built straight into their workspace | 11 |
 | 6 | Release wrap-up | 1 (#70), plus the release itself |
-| | **Total** | **121** |
+| | **Total** | **129** |
 
 ---
 
@@ -269,7 +286,7 @@ The housekeeping issues in Step 1 add them back, one batch at a time.
 **The task board.** PR #186 merged on 2026-12-19 and closed #185. #189 was closed on
 2026-12-15 as its duplicate.
 
-## Step 2: follow-up bugs (22 issues)
+## Step 2: follow-up bugs (24 issues)
 
 These are the bugs the Step 1 work and the reviews turned up. Two people can work them at
 once. The split follows the one agreed on #154: Luz takes shared infrastructure, threading
@@ -320,6 +337,18 @@ owner yet except the five with a pull request; the lane rule above decides who t
 | #313 | bug | Stop lets a multi-pass exposure finish all its passes | #216 | After Run 3 | Not started |
 
 #284, #286, #287 and #288 touch `studio/ui/`, so they are in Gate G (Step 5).
+
+**Today's layout (2 issues, filed 2026-12-27).** River's decision 3 (2026-12-21): only the
+real bugs in today's layout are fixed now, and everything else waits for the redesign.
+These are the two. Neither has an owner yet; the lane rule above decides who takes which.
+
+| Issue | Type | What it fixes | Blocked by | Can start | State on 2026-12-27 |
+|---|---|---|---|---|---|
+| #406 | bug | The window fits a laptop screen, and a hidden pane no longer sets its size | Nothing | Now | Not started |
+| #407 | bug | Scan, Convert, Export and Calibration scroll, so their bottom controls stay reachable on a laptop screen | Nothing | Now | Not started |
+
+Both will touch `studio/ui/`. Neither has a pull request yet, so Gate G doesn't list them;
+Step 5 says how a pull request that starts touching `studio/ui/` joins the gate.
 
 ## Step 3: in-house negative conversion, the parts with no screen (4 issues)
 
@@ -383,7 +412,7 @@ panel. Say so on the issue before starting.
 Lane B (canvas, geometry and output size) has no work without a screen: #95, #100 and #101
 are all in Step 5b.
 
-## Step 5: GUI redesign (27 issues)
+## Step 5: GUI redesign (33 issues)
 
 On 2026-12-16 River approved a total GUI/UI redesign: everything, including the workflow,
 is in scope. The app opens straight onto the scanner preview in one main window (never a
@@ -393,7 +422,9 @@ Preferences, with shareable themes and live layout options. River put the redesi
 for it.
 
 The 27 issues were filed on 2026-12-16 with the label `gui-redesign`, one `type:` label
-each and milestones R0–R5. **#251** is the tracker; the 26 children are #252–#277.
+each and milestones R0–R5. **#251** is the tracker; the 26 children are #252–#277. On
+2026-12-27 six more children were filed from River's layout decisions of 2026-12-21: #405
+(R0) and #408–#412 (R3). That makes 33 issues and 32 children.
 
 **It starts only once Gate G has merged.** Gate G is the open issues whose pull requests
 touch `studio/ui/`. On 2026-12-16 it was 26 issues: #80, #81, #82, #83, #84, #85, #87, #88,
@@ -414,6 +445,12 @@ list it. Step 1 merges #87 after it, and #87 is in the gate. Keep to that order,
 redesign could start before it lands. Add any other pull request that starts touching
 `studio/ui/` before the redesign begins to the gate the same way.
 
+**Decided 2026-12-21 (River): the looks come last** (River's decision 2; ADR-0012,
+decision 21). The workspaces are built with the Native and Film Gate looks only. The other
+looks (#269–#272), the theme gallery (#259), and theme import and editing (#273, #274) are
+built after Capture, Develop, Jobs and Export work. Their rows stay where they are below:
+#259 keeps its R2 row, but it is built after the R3 workspaces.
+
 **Decided 2026-12-19 (River): how this step fits with Steps 3 and 4.** The redesign shell
 comes first, and each remaining feature is then built straight into the workspace that will
 hold it, so it is built once. Only work with no screen starts before the redesign gate.
@@ -427,6 +464,7 @@ here.
 |---|---|---|---|
 | #252 | Redesign decision record: workspaces, theme files and layout options | none | PR #278, changes requested on 2026-12-21 (the label map) |
 | #253 | Wireframes of the four workspaces and the signature look | none | PR #279. It lands after #278, and only with River's approval of the look recorded on #253 |
+| #405 | The redesign record and wireframes carry River's six layout decisions | none | Filed 2026-12-27. Building the workspaces waits until River and then Luz sign the amended record and River releases the work |
 
 **R1: Redesign foundation**
 
@@ -457,6 +495,14 @@ here.
 | #266 | Convert with the outside converters from a Develop panel | #265, #267 |
 | #267 | Jobs drawer: batches, preset runs and scan jobs from any workspace | #257 |
 | #268 | Export workspace with real file sizes and one clear Export button | #258 |
+| #408 | A scanned frame opens in Develop with its scan settings, and saving a tweak updates its one finished picture | #261, #265 |
+| #409 | Undo and redo work in Capture | #261 |
+| #410 | Export takes a picture finished in Develop, with its scan as the original | #265, #268 |
+| #411 | Export a whole roll's finished pictures in one go | #268, #410 |
+| #412 | Scan a whole roll to finished pictures in one run, with optional Auto on every frame | #261, #267, #89, #411 (so it comes after #89 in Step 5b) |
+
+#408–#412 were filed on 2026-12-27 from River's layout decisions of 2026-12-21 (ADR-0012,
+decisions 17–20).
 
 **R4: Theme library and sharing**
 
@@ -477,7 +523,7 @@ here.
 | #276 | Every workspace works by keyboard and screen reader in every built-in look | #261–#268, #269–#272 |
 | #277 | User manual rewritten for the four workspaces and themes | every other child (#252–#276 except #277) |
 
-**Tracker:** #251 (milestone: none; blocked by: none; closes when all 26 children close).
+**Tracker:** #251 (milestone: none; blocked by: none; closes when all 32 children close).
 
 ## Step 5b: features built straight into their workspace (11 issues)
 
@@ -506,7 +552,7 @@ bottom; the groups can run at the same time once their workspace has landed.
 1. **The rename**, if #172 chose a new name. It is filed as its own issue, and it must also
    close before the release.
 2. **River's QA pass on the real V550:**
-   - the `needs-scanner` items (#176, #183, #101, #261);
+   - the `needs-scanner` items (#176, #183, #101, #261, #408, #412);
    - a Preview-window scan that matches its preview (#158);
    - the start-up, "Open With" and converter-recovery smoke checks in `AGENTS.md`.
    - The pending LIVE-V550-01 and LIVE-V550-02 checks on `TASK_BOARD.md` can go in the
@@ -525,7 +571,7 @@ bottom; the groups can run at the same time once their workspace has landed.
 
 Only open issues are shown. A solid arrow is a `Blocked by` line. A dashed arrow is a pull
 request stacked on another pull request's branch, which fixes the merge order without
-being a blocker. The 27 GUI-redesign issues are not drawn here, and neither are the
+being a blocker. The 33 GUI-redesign issues are not drawn here, and neither are the
 workspace links of the Step 5b features or the follow-up bugs' blockers; those are in the
 tables of Steps 2, 5 and 5b.
 
@@ -552,11 +598,11 @@ flowchart LR
 ```
 
 These aren't drawn, because no open issue outside Step 5 blocks them and they block nothing
-in the graph: #80, #81, #87, #97, #98, #99, #116, #158, #159, #172, #250 and the bug-hunt
-bugs still open in Step 1b. #95, #100, #101, #111, #113 and #117 are blocked only by Step 5
+in the graph: #80, #81, #87, #97, #98, #99, #116, #158, #159, #172, #250, #406, #407 and
+the bug-hunt bugs still open in Step 1b. #95, #100, #101, #111, #113 and #117 are blocked only by Step 5
 workspaces (Step 5b). #70 isn't drawn either: it closes once its child issues have closed.
 
-## Index: all 121 issues (40 open on 2026-12-08, plus #183, the 28 filed by 2026-12-14, #246, #248, #250, the 27 GUI-redesign issues filed 2026-12-16 and the 22 filed 2026-12-17 to 2026-12-21)
+## Index: all 129 issues (40 open on 2026-12-08, plus #183, the 28 filed by 2026-12-14, #246, #248, #250, the 27 GUI-redesign issues filed 2026-12-16, the 22 filed 2026-12-17 to 2026-12-21 and the 8 filed 2026-12-27)
 
 | Issue | Title | Milestone | Type | Status | Step |
 |---|---|---|---|---|---|
@@ -681,3 +727,11 @@ workspaces (Step 5b). #70 isn't drawn either: it closes once its child issues ha
 | #313 | Stop lets a multi-pass exposure finish all its passes | — | bug | Not started | 2 |
 | #314 | The archive index shows the scan time of real scans | — | bug | Not started | 4, lane D 3 |
 | #315 | Adaptive contrast at full size uses far less memory | — | performance | Not started | 2 |
+| #405 | The redesign record and wireframes carry River's six layout decisions | Redesign decisions | docs | Branch `rc405-dsl` | 5 |
+| #406 | The window fits a laptop screen, and a hidden pane no longer sets its size | — | bug | Not started | 2, today's layout |
+| #407 | Scan, Convert, Export and Calibration scroll, so their bottom controls stay reachable on a laptop screen | — | bug | Not started | 2, today's layout |
+| #408 | A scanned frame opens in Develop with its scan settings, and saving a tweak updates its one finished picture | Workspaces | feature | Not started | 5 |
+| #409 | Undo and redo work in Capture | Workspaces | feature | Not started | 5 |
+| #410 | Export takes a picture finished in Develop, with its scan as the original | Workspaces | feature | Not started | 5 |
+| #411 | Export a whole roll's finished pictures in one go | Workspaces | feature | Not started | 5 |
+| #412 | Scan a whole roll to finished pictures in one run, with optional Auto on every frame | Workspaces | feature | Not started | 5 |
