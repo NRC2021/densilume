@@ -216,7 +216,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         self.assertTrue(window.is_starting_up())
         self.assertIs(overlay.get_parent(), window._content_overlay)
         self.assertIn("loading-scrim", overlay.get_css_classes())
-        self.assertEqual(overlay.get_heading(), "Starting Densilume Studio…")
+        self.assertEqual(overlay.get_heading(), "Starting Lumenosity…")
 
         window.present()
         self.assertTrue(wait_until(lambda: len(self.messages(window)) == 5))

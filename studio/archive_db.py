@@ -16,7 +16,7 @@ to read an image's header for its capture details.
 Schema
 ------
 The schema version is SQLite's ``PRAGMA user_version``; ``PRAGMA
-application_id`` marks the file as a Densilume archive, so a database
+application_id`` marks the file as a Lumenosity archive, so a database
 some other program wrote is never touched. :func:`open_archive` runs every
 missing migration, each in ONE transaction that also sets the new version,
 so a migration either completes or leaves the file exactly as it was.
@@ -70,7 +70,7 @@ rating and tags stay.
 
 Every public method raises ``ValueError`` on bad parameters.
 :class:`ArchiveVersionError` (a ``ValueError``) means the database was
-written by a newer Densilume; it is opened for nothing and left as it is.
+written by a newer Lumenosity; it is opened for nothing and left as it is.
 :class:`ArchiveDatabaseError` (a ``ValueError`` too) means SQLite itself
 failed: a damaged, read-only or locked archive, or a full disk. A write
 that fails is rolled back completely.
@@ -128,7 +128,7 @@ from PIL import Image
 
 from .depth import usable_dpi
 
-#: ``PRAGMA application_id`` of a Densilume archive ("DSLM").
+#: ``PRAGMA application_id`` of a Lumenosity archive ("DSLM").
 APPLICATION_ID = 0x44534C4D
 
 #: Image files a folder ingest indexes (the Library's own list).
@@ -144,7 +144,7 @@ _HASH_CHUNK = 1 << 20
 
 
 class ArchiveVersionError(ValueError):
-    """The database was written by a newer Densilume (its schema version is
+    """The database was written by a newer Lumenosity (its schema version is
     above :data:`SCHEMA_VERSION`). It is left untouched."""
 
 
@@ -272,13 +272,13 @@ def _schema_version(conn):
 
 
 def _check_ours(conn, path):
-    """Raise ValueError unless ``conn`` is empty or a Densilume archive."""
+    """Raise ValueError unless ``conn`` is empty or a Lumenosity archive."""
     app_id = conn.execute("PRAGMA application_id").fetchone()[0]
     version = _schema_version(conn)
     if app_id == APPLICATION_ID:
         if version > SCHEMA_VERSION:
             raise ArchiveVersionError(
-                f"{path} was written by a newer version of Densilume "
+                f"{path} was written by a newer version of Lumenosity "
                 f"(archive version {version}; this version reads up to "
                 f"{SCHEMA_VERSION})"
             )
@@ -287,7 +287,7 @@ def _check_ours(conn, path):
         "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
     ).fetchone()[0]
     if app_id != 0 or version != 0 or tables:
-        raise ValueError(f"{path} is not a Densilume archive database")
+        raise ValueError(f"{path} is not a Lumenosity archive database")
 
 
 def migrate(conn, migrations=None):
@@ -326,8 +326,8 @@ def open_archive(path=None, migrations=None):
     """Open (creating if needed) the archive at ``path`` and migrate it.
 
     ``path`` defaults to :func:`default_path`. Raises
-    :class:`ArchiveVersionError` for an archive from a newer Densilume
-    and ``ValueError`` for a file that is not a Densilume archive; neither
+    :class:`ArchiveVersionError` for an archive from a newer Lumenosity
+    and ``ValueError`` for a file that is not a Lumenosity archive; neither
     is written to. :class:`ArchiveDatabaseError` means SQLite failed (a
     failed migration is rolled back first).
     """
@@ -344,7 +344,7 @@ def open_archive(path=None, migrations=None):
         try:
             _check_ours(conn, target)
         except sqlite3.DatabaseError as exc:
-            raise ValueError(f"{target} is not a Densilume archive database ({exc})") from None
+            raise ValueError(f"{target} is not a Lumenosity archive database ({exc})") from None
         conn.execute("PRAGMA foreign_keys = ON")
         migrate(conn, migrations)
     except sqlite3.Error as exc:

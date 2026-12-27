@@ -527,7 +527,7 @@ class PreviewWindowTests(_DisplayTestCase):
         from gi.repository import Gtk
 
         window = self.make_window()
-        self.assertEqual(window.get_title(), "Preview — Densilume Studio")
+        self.assertEqual(window.get_title(), "Preview — Lumenosity")
         self.assertEqual(window.get_default_size(), (1280, 800))
 
         # The canvas lives inside a ScrolledWindow — the preview can

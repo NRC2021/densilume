@@ -279,7 +279,7 @@ class ExportPageRawArchiveTests(_GuiMixin, unittest.TestCase):
         original_path, archive_dir = calls[0]
         self.assertEqual(original_path, str(self.scan))
         self.assertEqual(os.path.dirname(archive_dir), str(self.tmp / "out"))
-        self.assertTrue(os.path.basename(archive_dir).startswith("densilume_"))
+        self.assertTrue(os.path.basename(archive_dir).startswith("lumenosity_"))
         self.assertEqual(len(scheduled), 1)
         done, args = scheduled[0]
         done(*args)

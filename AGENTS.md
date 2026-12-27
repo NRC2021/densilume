@@ -1,11 +1,18 @@
-# AGENTS.md — Densilume
+# AGENTS.md — Lumenosity
 
 **For all AI agents working on this project.** Read this file first.
 
 ## Project identity
 
-- **Canonical name:** Densilume
-- **Product:** Densilume Studio (GTK4/libadwaita film scanning application)
+- **Canonical name:** Lumenosity (River, 2026-12-24, #172; decision record ADR-0013, #418).
+  It was called Densilume before (ADR-0004)
+- **Product:** Lumenosity (GTK4/libadwaita film scanning application); the command is
+  `lumenosity`
+- **Internal names keep `densilume` until #420:** the app id `org.densilume.Studio`, the
+  `~/.config/densilume/`, `~/.cache/densilume/` and `~/.local/share/densilume/` folders,
+  the `.densilume.json` settings files and the `densilume.…/1` format ids. Don't rename
+  them in other work. The repository is still `NRC2021/densilume`, and the Python package
+  stays `studio`
 - **License:** GPL-3.0 (conservative; see `docs/LEGAL_COMPLIANCE.md`)
 - **Repository:** `/home/river/Workspace/OrganizationStation/densilume/`
 - **Current release:** 1.1.2 (2026-11-30)
@@ -204,7 +211,7 @@ timeout 5 python3 -m studio
 Test file-manager "Open With" (right-click regression, must stay up
 until the timeout kills it — exit 124 — with no GLib-GIO-CRITICAL):
 ```bash
-timeout 8 ~/.local/bin/densilume ~/Downloads/Test.tiff
+timeout 8 ~/.local/bin/lumenosity ~/Downloads/Test.tiff
 ```
 
 Test the non-TIFF "Open With" path (issue #14 — window must stay up,

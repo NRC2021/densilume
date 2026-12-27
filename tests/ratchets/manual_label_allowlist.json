@@ -106,7 +106,7 @@
       "reason": "composed"
     },
     {
-      "label": "— the settings file saved by a newer version of Densilume was kept as <file>",
+      "label": "— the settings file saved by a newer version of Lumenosity was kept as <file>",
       "reason": "composed"
     },
     {
@@ -130,23 +130,23 @@
       "reason": "composed"
     },
     {
-      "label": "Saved settings for <name> were saved by a newer version of Densilume — using defaults",
+      "label": "Saved settings for <name> were saved by a newer version of Lumenosity — using defaults",
       "reason": "composed"
     },
     {
-      "label": "were saved by a newer version of Densilume",
+      "label": "were saved by a newer version of Lumenosity",
       "reason": "composed"
     },
     {
-      "label": "Saved settings for <file> were saved by a newer version of Densilume — starting from defaults",
+      "label": "Saved settings for <file> were saved by a newer version of Lumenosity — starting from defaults",
       "reason": "composed"
     },
     {
-      "label": "Saved settings for <file> were saved by a newer version of Densilume — using defaults",
+      "label": "Saved settings for <file> were saved by a newer version of Lumenosity — using defaults",
       "reason": "composed"
     },
     {
-      "label": "the settings file saved by a newer version of Densilume was kept as <file>",
+      "label": "the settings file saved by a newer version of Lumenosity was kept as <file>",
       "reason": "composed"
     },
     {
@@ -178,7 +178,7 @@
       "reason": "markup"
     },
     {
-      "label": "Saved settings for {file} were saved by a newer version of Densilume — starting from defaults",
+      "label": "Saved settings for {file} were saved by a newer version of Lumenosity — starting from defaults",
       "reason": "composed"
     },
     {
@@ -198,7 +198,7 @@
       "reason": "composed"
     },
     {
-      "label": "Saved preset \"{name}\" — the preset saved by a newer version of Densilume was kept as <file>",
+      "label": "Saved preset \"{name}\" — the preset saved by a newer version of Lumenosity was kept as <file>",
       "reason": "composed"
     },
     {
@@ -206,7 +206,7 @@
       "reason": "composed"
     },
     {
-      "label": "Saved settings for {folder} were saved by a newer version of Densilume — starting from defaults",
+      "label": "Saved settings for {folder} were saved by a newer version of Lumenosity — starting from defaults",
       "reason": "composed"
     }
   ]
