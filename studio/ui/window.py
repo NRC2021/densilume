@@ -44,6 +44,13 @@ PAGES = [
 ]
 
 
+#: The panes that are one long column. Each scrolls up and down as a
+#: whole, heading included, when the window is shorter than it (issue
+#: #407), so its bottom controls stay reachable on a laptop screen.
+#: Library, Compare and Edit scroll their own lists instead.
+SCROLLING_PAGES = ("scan", "convert", "export", "queue", "calibration")
+
+
 # Keyboard shortcuts (issue #8). SHORTCUT_ACCELS maps each window
 # action to its key binding and is consumed by
 # StudioWindow._install_accels; SHORTCUT_HELP_TEXT is shown verbatim
@@ -147,6 +154,8 @@ class StudioWindow(Adw.ApplicationWindow):
 
         for page_id, title, icon in PAGES:
             page = self._build_page(page_id, title)
+            if page_id in SCROLLING_PAGES:
+                page = self._build_scroller(page)
             self._stack.add_named(page, page_id)
 
         self._list_box.connect("row-selected", self._on_nav_selected)
@@ -394,6 +403,21 @@ class StudioWindow(Adw.ApplicationWindow):
 
         self._pages[page_id] = page
         return page
+
+    def _build_scroller(self, page: Gtk.Widget) -> Gtk.ScrolledWindow:
+        """``page`` in a scroller that moves it up and down (issue #407).
+
+        Only vertically: the pane keeps the width it needs. A control
+        that takes keyboard focus below the visible part is scrolled
+        into view.
+        """
+        viewport = Gtk.Viewport()
+        viewport.set_scroll_to_focus(True)
+        viewport.set_child(page)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_child(viewport)
+        return scroller
 
     def _build_placeholder_page(self, title: str, page_id: str) -> Gtk.Box:
         """Build a placeholder for pages not yet implemented."""
