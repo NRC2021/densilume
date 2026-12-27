@@ -1056,12 +1056,15 @@ unaffected.
     it, after the tools that run before it such as `White balance`,
     `Film profile` and `Levels`, so on a finished picture it can differ
     from the colour you see. It is an average over 5 × 5 pixels of the
-    live preview, so a single grain does not decide it. A grey spot has
+    reduced picture the live preview works on, also while you look at
+    the full-size view, so a single grain does not decide it. A grey spot has
     no hue: the range keeps the one it has, and the status line says
     `That spot is grey, so it has no hue to pick. Custom 1 stays at
     N°.` The pick is one undo step in the Edit pane, even while the
-    range changes no colour yet. Choosing another range or switching to
-    Beginner ends a pick that is still waiting.
+    range changes no colour yet. A range with a hue but its sliders at 0
+    is no adjustment: a scan writes no adjusted file for it. Choosing
+    another range, switching to Beginner or opening a file with one grey
+    channel ends a pick that is still waiting.
 
   `Range width` (`Degrees each range reaches from its centre`), 10–180,
   default 60, is shared by every range: a range's effect fades out

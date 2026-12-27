@@ -15,7 +15,7 @@ click instead. These tests prove:
 - a pick is one undo step even before the range changes any colour, and
   the original file keeps its bytes;
 - such a range, which changes nothing yet, does not cost a 16-bit save
-  its depth;
+  its depth, and a scan writes no adjusted file and no other pixel for it;
 - the pick belongs to the range that was selected at the click, and a
   waiting pick ends when its button goes away.
 
@@ -45,7 +45,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from PIL import Image  # noqa: E402
 
-from studio import pipettes, render  # noqa: E402
+from studio import jobs, pipettes, recipe, render  # noqa: E402
 from studio.ops import selective_color  # noqa: E402
 from studio.recipe import Recipe  # noqa: E402
 from tests import gui_harness  # noqa: E402
@@ -55,6 +55,9 @@ _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 HEAL = {"op": "defect_repair", "v": 1, "sensitivity": 50}
 WHITE_BALANCE = {"op": "neutral", "v": 1, "gains": [0.6, 1.0, 1.5]}
+LEVELS = {"op": "levels", "v": 1, "g": [0, 1.0, 180]}
+CURVES = {"op": "curves", "v": 1, "g": [[0, 0], [128, 170], [255, 255]]}
+COLOUR_BALANCE = {"op": "color_balance", "v": 1, "midtones": [0, 60, 0]}
 GREY_MIX = {"op": "to_grey", "v": 1}
 
 #: Patches side by side, each PATCH pixels square.
@@ -154,6 +157,16 @@ class SampleTests(unittest.TestCase):
         self.assertEqual(self.sample(image), [float(v) for v in ORANGE])
         self.assertEqual(self.sample(image, WHITE_BALANCE), [float(v) for v in balanced])
 
+    def test_every_tool_before_it_that_shifts_the_hue_counts(self):
+        image = patches_image()
+        for op in (LEVELS, CURVES, COLOUR_BALANCE):
+            with self.subTest(op=op["op"]):
+                changed = render.render(image, Recipe(ops=[op]))[0].getpixel(
+                    tuple(int(v) for v in spot_on(ORANGE))
+                )
+                self.assertGreater(hue_gap(hue_of(changed), hue_of(ORANGE)), 5)
+                self.assertEqual(self.sample(image, op), [float(v) for v in changed])
+
     def test_its_own_change_and_later_steps_have_no_say(self):
         own = {"op": "selective_color", "v": 1, "custom1_hue": 30.0, "custom1_saturation": -1.0}
         image = patches_image()
@@ -188,6 +201,64 @@ class SampleTests(unittest.TestCase):
                 found.append(hue_gap(selective_color.rgb_hue(*rgb), hue_of(muted)))
         self.assertLess(max(errors[None]), 6)
         self.assertLess(max(errors[None]), max(errors[pipettes.SAMPLE_RADIUS]))
+
+
+class ScanTests(unittest.TestCase):
+    """River's review of PR #404: an unused hue is no adjustment."""
+
+    SETTINGS = {"levels": (12, 1.2, 240), "wb_gains": (1.1, 1.0, 0.9)}
+    HUE = {"op": "selective_color", "v": 1, "custom1_center": 40.0}
+    IDLE = (
+        HUE,
+        {"op": "curves", "v": 1},
+        {"op": "color_balance", "v": 1},
+        {"op": "saturation", "v": 1},
+        {"op": "sharpen", "v": 1, "radius": 3.0},
+    )
+
+    def scan(self, *extra, **settings):
+        exposure = {**settings, "extra_ops": [dict(op) for op in extra]}
+        image, steps = jobs.apply_exposure_adjustments(
+            grainy(ORANGE, (120, 80), 30), exposure
+        )
+        self.assertEqual(jobs.adjustment_steps(exposure), steps)
+        return image.tobytes(), steps
+
+    def test_a_tool_that_changes_nothing_leaves_the_scan_as_it_was(self):
+        for op in self.IDLE:
+            with self.subTest(op=op["op"]):
+                self.assertEqual(self.scan(op, **self.SETTINGS), self.scan(**self.SETTINGS))
+                self.assertEqual(self.scan(op), self.scan())
+                self.assertEqual(self.scan(op)[1], [])
+
+    def test_a_tool_in_use_still_counts_beside_one_that_is_not(self):
+        used = {**self.HUE, "custom1_saturation": -1.0}
+        plain = self.scan(**self.SETTINGS)
+        changed = self.scan(used, {"op": "saturation", "v": 1}, **self.SETTINGS)
+        self.assertNotEqual(changed[0], plain[0])
+        self.assertEqual(changed[1], [*plain[1], "selective colour"])
+
+    def test_a_sharpen_radius_counts_with_the_amount_the_exposure_holds(self):
+        radius = {"op": "sharpen", "v": 1, "radius": 3.0}
+        with_radius = self.scan(radius, sharpen=1.5)
+        self.assertEqual(with_radius[1], ["sharpen"])
+        self.assertNotEqual(with_radius[0], self.scan(sharpen=1.5)[0])
+
+    def test_a_scan_with_only_a_hue_writes_no_file_and_keeps_the_hue(self):
+        folder = Path(tempfile.mkdtemp(prefix="pn-hue-scan-", dir=_SCRATCH_BASE))
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        capture = folder / "scan.tiff"
+        patches_image().save(capture)
+        exposure = {"extra_ops": [dict(self.HUE)]}
+        with Image.open(capture) as opened:
+            image, steps = jobs.apply_exposure_adjustments(opened, exposure)
+            written = jobs.write_adjusted_outputs(
+                exposure, capture, image, folder / "scan_adjusted.tiff", steps
+            )
+        self.assertEqual(written, (None, None))
+        self.assertEqual([path.name for path in folder.iterdir()], ["scan.tiff"])
+        (kept,) = recipe.exposure_full_recipe(exposure).ops
+        self.assertEqual(kept["custom1_center"], 40.0)
 
 
 class DeepSaveTests(unittest.TestCase):
