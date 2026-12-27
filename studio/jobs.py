@@ -38,7 +38,7 @@ import os
 import re
 import string
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image
@@ -108,12 +108,44 @@ def single_frame_output_pattern(directory, base):
     return os.path.join(escaped(directory), "{index!s:.0s}" + escaped(base) + ".tiff")
 
 
+def _changes_nothing(op):
+    """True for a recipe op that leaves every pixel as it is."""
+    return ops.is_measurement_only(op["op"]) or ops.get(op["op"]).is_identity(
+        {key: value for key, value in op.items() if key not in ("op", "v")}
+    )
+
+
+def _get_scan_recipe(exposure):
+    """``(recipe, is_whole)``: what a scan of ``exposure`` renders, and how.
+
+    The exposure's whole recipe without the ``extra_ops`` that change
+    nothing: measuring points (issue #299) and a tool that only holds a
+    value so far, like a custom hue with its sliders at 0 (issue #179).
+    They stay with the exposure and in its sidecar, but they are no
+    adjustment. Each op is judged in the merged recipe, because an extra
+    op can hold only half of a tool: a ``sharpen`` one has the radius
+    while the exposure's own key has the amount. The six settings are
+    never left out here; ``recipe.exposure_to_recipe`` decides on those.
+
+    ``is_whole`` is True when an extra op does change pixels, so the
+    recipe is rendered at once. ValueError on invalid settings.
+    """
+    full = recipe.exposure_full_recipe(exposure)
+    extra_ids = {op["op"] for op in exposure.get("extra_ops") or ()}
+    kept = [
+        op for op in full.ops if op["op"] not in extra_ids or not _changes_nothing(op)
+    ]
+    scan_recipe = replace(full, ops=kept)
+    return scan_recipe, any(op["op"] in extra_ids for op in kept)
+
+
 def adjustment_steps(exposure):
     """Names of the software adjustments ``exposure`` sets, in order.
 
     Derived from the exposure's whole edit recipe
     (``recipe.exposure_full_recipe``: its six settings, issue #71, plus
-    its ``extra_ops``, issue #158), so it always matches
+    its ``extra_ops``, issue #158, without the extra ones that change
+    nothing, issue #179), so it always matches
     :func:`apply_exposure_adjustments`. The order is
     ``ops.CANONICAL_ORDER``: smart heal -> white balance -> film
     profile -> levels -> curves -> grain reduction -> sharpen, and so
@@ -122,7 +154,8 @@ def adjustment_steps(exposure):
     sets NO adjustments and NO ``_adjusted`` file is produced for it.
     Raises ValueError on invalid settings.
     """
-    return ops.step_labels(recipe.exposure_full_recipe(exposure).ops)
+    scan_recipe, _is_whole = _get_scan_recipe(exposure)
+    return ops.step_labels(scan_recipe.ops)
 
 
 def apply_exposure_adjustments(image, exposure):
@@ -137,10 +170,10 @@ def apply_exposure_adjustments(image, exposure):
       settings below) renders one op at a time, so this legacy scan
       path keeps its historical rounding between 8-bit steps and stays
       byte-identical to the pre-recipe code
-      (``tests/test_exposure_golden.py``). Measuring-only ops (the
-      densitometer's points, issue #81) change no pixels, so they never
-      pick the other path (issue #299); they still ride in the recipe
-      and its sidecar.
+      (``tests/test_exposure_golden.py``). Extra ops that change no
+      pixels (the densitometer's points, issue #299; a tool whose
+      sliders are all at 0, issue #179) never pick the other path and
+      are no step; they still ride in the recipe and its sidecar.
     - An exposure with a pixel-changing extra op (a curve, per-channel
       levels, …, issue #158) renders its whole recipe at once, exactly
       as ``render.render_file`` and the Edit pane do, so the scan
@@ -169,14 +202,8 @@ def apply_exposure_adjustments(image, exposure):
     ``info[ops.ENGINES_INFO_KEY]``, as in the live preview, so
     :func:`write_adjusted_outputs` can name it in the file.
     """
-    # exposure_full_recipe validates every extra op first, so an invalid
-    # or unknown one raises here, before is_measurement_only (which
-    # raises for such an id) is asked about it.
-    exposure_recipe = recipe.exposure_full_recipe(exposure)
-    if any(
-        not ops.is_measurement_only(op["op"])
-        for op in exposure.get("extra_ops") or ()
-    ):
+    exposure_recipe, is_whole = _get_scan_recipe(exposure)
+    if is_whole:
         rendered, steps, engines = render.render_recording(image, exposure_recipe)
         if engines:
             if rendered is image:  # never tag the caller's own image

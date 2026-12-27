@@ -343,7 +343,7 @@ class Tool:
         self._pipettes = {}
         self._showing_armed = False
 
-    # --- pipettes (issue #80; shared by White balance and Levels) -----------
+    # --- pipettes (issue #80; White balance, Levels and Selective colour) ---
 
     def _make_pipette(self, kind, label, tooltip, accessible):
         """A pipette ToggleButton: active while the canvas waits for a click.
@@ -374,6 +374,18 @@ class Tool:
                 button.set_active(name == kind)
         finally:
             self._showing_armed = False
+
+    def _cancel_pipette(self):
+        """Ask the page to stop waiting if one of this tool's pipettes is on.
+
+        For a tool that is about to hide or lock the pipette's button
+        (issue #179): the canvas must not go on waiting for a click that
+        nothing on screen announces.
+        """
+        if any(button.get_active() for button in self._pipettes.values()) and callable(
+            self.on_pick_request
+        ):
+            self.on_pick_request(None)
 
     # --- the op contract ------------------------------------------------------
 
