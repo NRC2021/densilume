@@ -70,6 +70,7 @@ named. The docs therefore always spell the name in full.
    | Converter tools folder | `~/.local/opt/densilume/` | proposed `~/.local/opt/lumenosity/`, with an existing old folder still used; #420 settles it |
    | Archive database marker | `DSLM` | read forever; Luz decides in #420 whether new archives keep it |
    | Metadata in exported files | none yet | prefix `lumenosity`, namespace `https://github.com/NRC2021/lumenosity/ns/1.0/` (#293) |
+   | Metadata record beside a scan | none yet | `<scan>.lumenosity.meta.json`, schema `lumenosity.metadata/1`, from the start (#293; Luz, 2026-12-27) |
    | Python package | `studio` | `studio`, unchanged |
    | Repository | `NRC2021/densilume` | unchanged; renaming it is proposed to Luz once the rename has landed |
 
