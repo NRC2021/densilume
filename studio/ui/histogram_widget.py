@@ -202,14 +202,29 @@ class HistogramWidget(Gtk.Widget):
 
     def set_source(self, image):
         """Show the R/G/B and luma histograms of ``image`` (PIL or None)."""
-        if image is None:
+        self.set_counts(adjust.histogram(image) if image is not None else None)
+
+    def set_counts(self, histogram):
+        """Show counts already made: ``adjust.histogram``'s dict, or None.
+
+        The Edit pane counts its full-size file on a worker thread and
+        hands the counts here, so the GTK thread never walks the pixels
+        (issue #352).
+        """
+        if histogram is None:
             self._counts = None
             self._luma = None
         else:
-            hist = adjust.histogram(image)
-            self._counts = (hist["red"], hist["green"], hist["blue"])
-            self._luma = hist["luma"]
+            self._counts = (histogram["red"], histogram["green"], histogram["blue"])
+            self._luma = histogram["luma"]
         self.queue_draw()
+
+    def get_counts(self):
+        """The counts shown, as ``adjust.histogram`` gives them, or None."""
+        if self._counts is None:
+            return None
+        red, green, blue = self._counts
+        return {"red": red, "green": green, "blue": blue, "luma": self._luma}
 
     def set_levels(self, black, mid, white):
         """Move the MASTER markers to the clamped levels (no hook fire).

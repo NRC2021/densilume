@@ -34,6 +34,7 @@ import math
 from PIL import Image, ImageChops
 
 from .. import adjust
+from ._schema import UnknownSettingError
 
 ID = "retouch"
 VERSION = 1
@@ -144,7 +145,9 @@ def validate(params):
         raise ValueError(f"{ID} params must be a dict, got {params!r}")
     unknown = sorted(str(key) for key in params if key != "strokes")
     if unknown:
-        raise ValueError(f"{ID} has unknown parameter(s): {', '.join(unknown)}")
+        raise UnknownSettingError(
+            f"{ID} has unknown parameter(s): {', '.join(unknown)}", unknown
+        )
     strokes = params.get("strokes", [])
     if not isinstance(strokes, (list, tuple)):
         raise ValueError(f"{ID}.strokes must be a list, got {strokes!r}")

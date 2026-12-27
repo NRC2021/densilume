@@ -4,7 +4,8 @@ The acceptance list of #114, one class each:
 
 - ``MigrationTests``: a version-1 archive (built here from a FROZEN copy of
   the version-1 schema, so a later edit to the module cannot hide a
-  broken migration) opens as version 2 with every row and value intact; a
+  broken migration) opens at the current version with every row and
+  value intact (version 3's own check is in ``test_archive_fold``); a
   failed migration leaves the file as it was; an archive from a newer
   Densilume, or a file that is not an archive, is refused and untouched.
 - ``IngestTwiceTests``: ingesting the same folder twice changes nothing.
@@ -162,17 +163,17 @@ class _ArchiveCase(unittest.TestCase):
 
 
 class MigrationTests(_ArchiveCase):
-    """Migration from a version-1 sample to version 2; no row is ever lost."""
+    """Migration from a version-1 sample to the current version; no row is
+    ever lost."""
 
-    def test_a_v1_archive_opens_as_v2_with_every_row_and_value(self):
+    def test_a_v1_archive_opens_at_the_current_version_with_every_row_and_value(self):
         make_v1_archive(self.db_path)
         before = dump(self.db_path)
         self.assertEqual(before["user_version"], 1)
 
         db = self.open()
 
-        self.assertEqual(db.schema_version, 2)
-        self.assertEqual(archive_db.SCHEMA_VERSION, 2)
+        self.assertEqual(db.schema_version, archive_db.SCHEMA_VERSION)
         after = dump(self.db_path)
         self.assertEqual(after["projects"], before["projects"])
         self.assertEqual(after["rolls"], before["rolls"])
@@ -198,7 +199,7 @@ class MigrationTests(_ArchiveCase):
 
     def test_a_new_archive_runs_every_migration(self):
         db = self.open()
-        self.assertEqual(db.schema_version, 2)
+        self.assertEqual(db.schema_version, archive_db.SCHEMA_VERSION)
         conn = sqlite3.connect(str(self.db_path))
         self.addCleanup(conn.close)
         self.assertEqual(
@@ -225,13 +226,13 @@ class MigrationTests(_ArchiveCase):
 
         self.assertEqual(dump(self.db_path), before)  # still v1, nothing added
         db = self.open()  # and the real migration still works afterwards
-        self.assertEqual(db.schema_version, 2)
+        self.assertEqual(db.schema_version, archive_db.SCHEMA_VERSION)
         self.assertEqual(len(db.frames()), 3)
 
     def test_an_archive_from_a_newer_version_is_refused_and_untouched(self):
         self.open().close()
         conn = sqlite3.connect(str(self.db_path))
-        conn.execute("PRAGMA user_version = 3")
+        conn.execute(f"PRAGMA user_version = {archive_db.SCHEMA_VERSION + 1}")
         conn.close()
         data = self.db_path.read_bytes()
 

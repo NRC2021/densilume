@@ -1177,7 +1177,7 @@ class SingleBandLockTests(_DisplayTestCase):
             ]
         )
         requests = []
-        page._live.request = lambda image, sent: requests.append((image, sent))
+        page._live.request = lambda image, sent, view=None: requests.append((image, sent))
         self.assertTrue(page.commit_recipe(recipe))
         self.assertEqual(len(requests), 1)
         image, sent = requests[0]
@@ -1201,7 +1201,7 @@ class SingleBandLockTests(_DisplayTestCase):
         scene_rgb().save(colour)
         page = self._loaded_page(colour)
         requests = []
-        page._live.request = lambda image, sent: requests.append(image)
+        page._live.request = lambda image, sent, view=None: requests.append(image)
         page._request_render()
         self.assertEqual([image.mode for image in requests], ["RGB"])
         self.assertIs(requests[0], page._docs[str(colour)]["base"])
@@ -1267,11 +1267,12 @@ class PreviewWindowColourTests(_SidecarWindowCase):
         )
         window = self.make_window()
         toasts = self.apply(window, capture)
+        # Since #158 (PR #245) the window holds and applies every tool it
+        # shows, so the toast no longer names tools as not applied.
         self.assertEqual(
             toasts,
             [
-                "Settings loaded from colour.tiff — not applied in this window: "
-                "colour balance, saturation"
+                "Settings loaded from colour.tiff"
             ],
         )
         self.assertEqual(capture.read_bytes(), before)

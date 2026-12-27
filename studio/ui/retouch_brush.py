@@ -42,6 +42,8 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from .. import ops as oplib  # noqa: E402
 from ..ops import retouch  # noqa: E402
 from ..recipe import Recipe  # noqa: E402
+from .a11y import set_accessible_label  # noqa: E402
+from .tools._common import claim_canvas, release_canvas  # noqa: E402
 
 # --- fixed UI strings (issue #96 — quote these into the manual verbatim) ---
 
@@ -66,14 +68,6 @@ HARDNESS_DEFAULT = 0.5
 _RADIUS_STEP = 0.005
 _HARDNESS_STEP = 0.05
 _SLIDER_WIDTH = 96
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _notify(widget, title):
@@ -103,7 +97,7 @@ def _scale_row(label, lo, hi, step, value, digits, handler):
     scale.set_digits(digits)
     scale.set_draw_value(True)
     scale.set_tooltip_text(label)
-    _set_accessible_label(scale, label)
+    set_accessible_label(scale, label)
     scale.set_value(value)
     scale.connect("value-changed", handler)
     box.append(scale)
@@ -164,7 +158,7 @@ class _RetouchBrush:
         ):
             button = Gtk.ToggleButton(label=label)
             button.set_tooltip_text(label)
-            _set_accessible_label(button, label)
+            set_accessible_label(button, label)
             button.connect("toggled", self._on_mode_toggled, mode)
             if first is None:
                 first = button
@@ -193,14 +187,22 @@ class _RetouchBrush:
         self._points = []
         canvas = self._page.canvas
         if mode == "off":
+            release_canvas(canvas, self)
             canvas.set_custom_handler(None)
             canvas.set_tool("pan")
             self._pointer = None
             canvas.clear_marks()
             return
+        # One canvas tool at a time (issue #81): another tool's toggle
+        # (e.g. the densitometer's Pick) turns off before this one runs.
+        claim_canvas(canvas, self)
         canvas.set_tool("custom")
         canvas.set_custom_handler(self)
         self._sync_marks()
+
+    def release_canvas(self):
+        """Another canvas tool took the canvas (issue #81): go to ``Off``."""
+        self._buttons["off"].set_active(True)
 
     def _on_radius_changed(self, scale):
         self._radius = float(scale.get_value())

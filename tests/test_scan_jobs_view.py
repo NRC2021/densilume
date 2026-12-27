@@ -15,11 +15,12 @@ Layers:
    ``studio.jobs``. Originals stay byte-identical (byte-compare).
    ``HonestSummaryTests`` (issue #216) — a job whose batch folder
    cannot be created fails alone and the summary counts it; the
-   summary says "stopped" only when exposures were skipped (a Stop
-   during a multi-pass exposure lands between its passes, so it says
-   "stopped"), it always counts the failures and names the first one
-   with its job and exposure number, and the progress line counts
-   exposures "processed", failed ones included.
+   summary says "stopped" only when exposures were skipped, it always
+   counts the failures and names the first one with its job and
+   exposure number, and the progress line counts exposures
+   "processed", failed ones included. Issue #313 — a Stop during any
+   pass of a multi-pass exposure lets all its passes scan and merge,
+   then lands before the next exposure.
 
 2. ``WorkerThreadTests`` — the threading rule: ``jobs.run_jobs`` runs
    on a daemon thread and EVERY widget update goes through
@@ -465,24 +466,19 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertIn(str(blocker), summary)
         self.assertEqual(blocker.read_bytes(), b"not a folder")
 
-    def test_stop_during_a_multi_pass_last_exposure_reports_stopped(self):
-        """Issue #216: with multi-pass, Stop lands between the passes.
-
-        Stop pressed during the first pass of the LAST exposure: the
-        second pass never runs, that exposure is not finished, so the
-        summary honestly says "stopped" (the manual's caveat).
-        """
+    def run_multi_pass_view(self, count, stop_after_call):
+        """Run ``count`` two-pass exposures, pressing Stop on one scan call."""
         self.queue = jobs.JobQueue()
         view = self.view = ScanJobsView(settings=None, job_queue=self.queue)
         self.queue.add(
             jobs.ScanJob(
                 name="roll",
-                exposures=[make_exposure(multipass=40) for _ in range(2)],
+                exposures=[make_exposure(multipass=40) for _ in range(count)],
                 output={"dir": str(self.tmp)},
             )
         )
         view.refresh()
-        self.stop_after_call = 3  # first pass of exposure 2
+        self.stop_after_call = stop_after_call
         with mock.patch.object(
             jobs.hdr,
             "merge_passes",
@@ -492,17 +488,49 @@ class HonestSummaryTests(_ScanJobsTestCase):
         ):
             view._run_button.emit("clicked")
             self.assertTrue(wait_until(lambda: not view._running))
+        return view
 
-        self.assertEqual(len(self.scan_calls), 3)
+    def assert_merged(self, stem):
+        """Both passes and the merged exposure are on disk."""
+        for suffix in ("_p1.tiff", "_p2.tiff", ".tiff"):
+            self.assertTrue((self.tmp / f"{stem}{suffix}").is_file(), suffix)
+
+    def test_stop_during_pass_one_of_the_last_exposure_lets_it_finish(self):
+        """Issue #313: a multi-pass exposure in progress finishes.
+
+        Stop pressed during the first pass of the LAST exposure: its
+        second pass still scans and the passes merge, so nothing was
+        left unscanned and the summary says "finished" (#216's rule).
+        """
+        view = self.run_multi_pass_view(count=2, stop_after_call=3)
+        self.assertEqual(len(self.scan_calls), 4)
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Scan jobs finished — 2 of 2 exposures scanned",
+        )
+        self.assert_merged("roll_exposure02")
+
+    def test_stop_during_pass_one_finishes_the_exposure_then_stops(self):
+        """Issue #313: pass 2 and the merge run, then the run stops."""
+        view = self.run_multi_pass_view(count=2, stop_after_call=1)
+        self.assertEqual(len(self.scan_calls), 2)
         self.assertEqual(
             view._summary_label.get_text(),
             "Scan jobs stopped — 1 of 2 exposures scanned",
         )
-        # The pass already scanned stays on disk; no second pass and
-        # no merged exposure for the stopped one.
-        self.assertTrue((self.tmp / "roll_exposure02_p1.tiff").is_file())
-        self.assertFalse((self.tmp / "roll_exposure02_p2.tiff").exists())
-        self.assertFalse((self.tmp / "roll_exposure02.tiff").exists())
+        self.assert_merged("roll_exposure01")
+        self.assertEqual(list(self.tmp.glob("roll_exposure02*")), [])
+
+    def test_stop_during_the_last_pass_stops_before_the_next_exposure(self):
+        """Issue #313: Stop during pass 2 lands before exposure 2."""
+        view = self.run_multi_pass_view(count=2, stop_after_call=2)
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Scan jobs stopped — 1 of 2 exposures scanned",
+        )
+        self.assert_merged("roll_exposure01")
+        self.assertEqual(list(self.tmp.glob("roll_exposure02*")), [])
 
     def test_the_progress_line_counts_exposures_processed(self):
         """Issue #216: a failed exposure is processed, not scanned."""

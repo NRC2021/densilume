@@ -25,19 +25,28 @@ from ..icc import (
     available_choices,
     get_profile,
 )
+from .a11y import set_accessible_label
 from .plain_text import plain_row
 
 
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
+# --- the ICC profile wording (issues #4, #205, #284) ---------------------
 
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
+#: The Color Profile group's description: a profile is embedded only when
+#: that leaves the positive unchanged (issue #205).
+PROFILE_GROUP_DESCRIPTION = (
+    "The ICC profile to embed in the archived positive. Only an 8-bit TIFF "
+    "can take one without changing; a JPEG, a 16-bit file or a profile that "
+    "does not match the picture is archived without it, and the export says so."
+)
+PROFILE_ROW_TOOLTIP = (
+    "ICC profile to embed in the exported positive, when it can be added "
+    "without changing the file"
+)
+#: The completion status line when the profile was left out; ``reason``
+#: is the plain-language reason from ``studio.icc`` (issue #284).
+PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
+EXPORT_COMPLETE_TOAST = "Export complete"
+EXPORT_COMPLETE_NO_PROFILE_TOAST = "Export complete — no ICC profile embedded"
 
 
 def _notify(widget, title):
@@ -69,6 +78,8 @@ class ExportPage(Gtk.Box):
         self._exporting = False
         self._custom_path = None
         self._profile_note = None
+        #: The label of the profile the last export tried to embed.
+        self._profile_label = None
 
         self._build_ui()
         self._apply_settings()
@@ -130,7 +141,7 @@ class ExportPage(Gtk.Box):
         # --- Color profile (issue #4) ---
         profile_frame = Adw.PreferencesGroup(
             title="Color Profile",
-            description="The ICC profile embedded into the archived positive.",
+            description=PROFILE_GROUP_DESCRIPTION,
         )
         self.append(profile_frame)
 
@@ -150,7 +161,7 @@ class ExportPage(Gtk.Box):
                 else CUSTOM_LABEL
             )
         self._profile_row.set_model(labels)
-        self._profile_row.set_tooltip_text("ICC profile embedded into the exported positive")
+        self._profile_row.set_tooltip_text(PROFILE_ROW_TOOLTIP)
         saved_profile = (
             self._settings.get("export_profile", "srgb") if self._settings else "srgb"
         )
@@ -160,7 +171,7 @@ class ExportPage(Gtk.Box):
             else 0
         )
         self._profile_row.set_selected(initial)
-        _set_accessible_label(self._profile_row, "Embedded ICC profile")
+        set_accessible_label(self._profile_row, "Embedded profile (ICC)")
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
@@ -220,7 +231,7 @@ class ExportPage(Gtk.Box):
         )
         self._quality_spin.set_valign(Gtk.Align.CENTER)
         self._quality_spin.set_tooltip_text("JPEG quality for the contact sheet (1–100)")
-        _set_accessible_label(self._quality_spin, "JPEG quality for the contact sheet")
+        set_accessible_label(self._quality_spin, "JPEG quality for the contact sheet")
         quality_row = Adw.ActionRow(
             title="JPEG Quality",
             subtitle="Compression quality for the contact sheet (1–100)",
@@ -241,7 +252,7 @@ class ExportPage(Gtk.Box):
         self._export_button.add_css_class("pill")
         self._export_button.set_size_request(200, 48)
         self._export_button.set_tooltip_text("Export the archive (Ctrl+E)")
-        _set_accessible_label(self._export_button, "Export archive")
+        set_accessible_label(self._export_button, "Export Archive")
         self._export_button.connect("clicked", self._on_export)
         self._export_button.set_sensitive(False)
         button_box.append(self._export_button)
@@ -468,6 +479,7 @@ class ExportPage(Gtk.Box):
             None if profile["available"] and profile["bytes"]
             else f"ICC profile not assigned: {profile['error']}"
         )
+        self._profile_label = profile["label"]
         options = {"jpeg_quality": jpeg_quality, "icc_profile": icc_entry}
 
         def do_export():
@@ -536,12 +548,20 @@ class ExportPage(Gtk.Box):
             if capture:
                 status += f"Archived capture: {os.path.basename(capture)}\n"
             status += f"Manifest: {manifest}"
+            skipped = None if raw_archive else result.get("icc_skip_reason")
             if self._profile_note:
                 status += f"\n{self._profile_note}"
             elif result.get("errors"):
                 status += f"\n{'; '.join(result['errors'])}"
+            if skipped:
+                status += "\n" + PROFILE_SKIPPED_TEXT.format(
+                    label=self._profile_label or "The profile", reason=skipped
+                )
             self._status_label.set_text(status)
-            _notify(self, "Export complete")
+            _notify(
+                self,
+                EXPORT_COMPLETE_NO_PROFILE_TOAST if skipped else EXPORT_COMPLETE_TOAST,
+            )
         else:
             errors = result.get("errors", ["unknown error"])
             self._status_label.set_text(

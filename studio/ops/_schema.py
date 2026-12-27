@@ -30,6 +30,21 @@ from collections import namedtuple
 
 from .. import adjust
 
+class UnknownSettingError(ValueError):
+    """An op carries a top-level setting this build does not declare.
+
+    A plain ``ValueError`` to every caller that does not care, with the
+    message unchanged since before issue #358. ``names`` lists the unknown
+    settings, so a caller that treats a file from a newer build as "newer"
+    (:func:`studio.ops.validate_ops` with ``unknown_settings_newer``) can
+    take them out and check that nothing else is wrong.
+    """
+
+    def __init__(self, message, names):
+        super().__init__(message)
+        self.names = list(names)
+
+
 #: One declared op parameter. ``lo``/``hi`` are unused for "choice";
 #: ``choices`` is used only by "choice".
 Param = namedtuple("Param", "name kind lo hi default choices", defaults=(None,))
@@ -39,7 +54,7 @@ def check_params(op_id, params, schema):
     """Validate ``params`` (a dict) against ``schema``; return a new dict.
 
     Missing keys take their declared default; unknown keys raise
-    ValueError. The result holds every schema key, in schema order,
+    :class:`UnknownSettingError` (a ValueError). The result holds every schema key, in schema order,
     with normalised values. The input dict is never mutated.
     """
     if not isinstance(params, dict):
@@ -47,7 +62,9 @@ def check_params(op_id, params, schema):
     known = {param.name for param in schema}
     unknown = sorted(str(key) for key in params if key not in known)
     if unknown:
-        raise ValueError(f"{op_id} has unknown parameter(s): {', '.join(unknown)}")
+        raise UnknownSettingError(
+            f"{op_id} has unknown parameter(s): {', '.join(unknown)}", unknown
+        )
     result = {}
     for param in schema:
         value = params.get(param.name, param.default)

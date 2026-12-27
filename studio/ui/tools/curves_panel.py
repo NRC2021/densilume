@@ -35,7 +35,12 @@ from gi.repository import Gdk, Graphene, Gtk  # noqa: E402
 
 from ... import adjust  # noqa: E402
 from ...ops.curves import CHANNELS, DEFAULT_POINTS, sample_curve  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+)
 
 #: Widget size request (the plot fills whatever it is given).
 CURVES_WIDTH = 256
@@ -216,13 +221,27 @@ class CurvesWidget(Gtk.Widget):
         return list(self._points[self._channel][index])
 
     def set_source(self, image):
-        """Show the histogram of ``image`` (a PIL image or None)."""
-        if image is None:
+        """Show the histogram of ``image`` (a PIL image or None).
+
+        Only red, green and blue are drawn, so only they are counted
+        (``adjust.channel_histogram``, no luma pass; issue #352).
+        """
+        self.set_counts(adjust.channel_histogram(image) if image is not None else None)
+
+    def set_counts(self, histogram):
+        """Show counts already made: red, green and blue lists, or None.
+
+        ``adjust.histogram``'s dict fits (its luma is not drawn). The Edit
+        pane counts its full-size file on a worker thread and hands the
+        counts here, so the GTK thread never walks the pixels (issue #352).
+        """
+        if histogram is None:
             self._counts = None
         else:
-            hist = adjust.histogram(image)
             self._counts = {
-                "red": hist["red"], "green": hist["green"], "blue": hist["blue"]
+                "red": histogram["red"],
+                "green": histogram["green"],
+                "blue": histogram["blue"],
             }
         self.queue_draw()
 
@@ -461,6 +480,11 @@ class CurvesTool(Tool):
     """The AdjustmentPanel card: channel selector, plot, in/out, presets."""
 
     OP_ID = "curves"
+    #: Every curve's points are typed through the In / Out fields of the
+    #: selected point, after picking the curve in Channel (issue #87).
+    NUMERIC_CONTROLS = {name: ("in_spin", "out_spin") for name in CHANNELS}
+    #: The tool's Reset button sits on the Channel / Preset row.
+    RESET_ANCHOR = "controls"
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -478,6 +502,7 @@ class CurvesTool(Tool):
         self.card.append(header)
 
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.controls = controls
         controls.set_halign(Gtk.Align.START)
         channel_label = Gtk.Label(label="Channel")
         controls.append(channel_label)
@@ -540,6 +565,10 @@ class CurvesTool(Tool):
     def set_source_image(self, image):
         """Feed the curve's histogram (a PIL image or None); never emits."""
         self.widget.set_source(image)
+
+    def set_source_histogram(self, histogram):
+        """Feed counts made elsewhere (issue #352; see set_counts); never emits."""
+        self.widget.set_counts(histogram)
 
     def set_single_band(self, single_band):
         """Lock the Channel dropdown to Master on a grey file; never emits."""
@@ -620,7 +649,7 @@ class CurvesTool(Tool):
         self._emit()
 
     def _on_in_changed(self, spin):
-        if self._loading:
+        if self._loading or not spin_edited(spin):
             return
         index = self.widget.get_selected()
         if index is None:
@@ -628,11 +657,11 @@ class CurvesTool(Tool):
         _x, y = self.widget.get_selected_point()
         if self.widget.move_point(index, round(spin.get_value()), y):
             self.widget.queue_draw()
-            self._sync_spins()   # reflect any clamping
+            self._sync_spins(sender=spin)   # reflect any clamping
             self._emit()
 
     def _on_out_changed(self, spin):
-        if self._loading:
+        if self._loading or not spin_edited(spin):
             return
         index = self.widget.get_selected()
         if index is None:
@@ -640,23 +669,28 @@ class CurvesTool(Tool):
         x, _y = self.widget.get_selected_point()
         if self.widget.move_point(index, x, round(spin.get_value())):
             self.widget.queue_draw()
-            self._sync_spins()
+            self._sync_spins(sender=spin)
             self._emit()
 
-    def _sync_spins(self):
-        """Point the in/out entry at the selected point (no emit)."""
+    def _sync_spins(self, sender=None):
+        """Point the in/out entry at the selected point (no emit).
+
+        ``sender`` is the box whose own handler is running: it is not
+        written back when it already shows the point's value
+        (:func:`load_spin`).
+        """
         self._loading = True
         try:
             point = self.widget.get_selected_point()
             if point is None:
                 self.in_spin.set_sensitive(False)
                 self.out_spin.set_sensitive(False)
-                self.in_spin.set_value(0)
-                self.out_spin.set_value(0)
+                load_spin(self.in_spin, 0)
+                load_spin(self.out_spin, 0)
             else:
                 self.in_spin.set_sensitive(True)
                 self.out_spin.set_sensitive(True)
-                self.in_spin.set_value(point[0])
-                self.out_spin.set_value(point[1])
+                load_spin(self.in_spin, point[0], sender)
+                load_spin(self.out_spin, point[1], sender)
         finally:
             self._loading = False

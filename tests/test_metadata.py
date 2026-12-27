@@ -21,6 +21,7 @@ Run from the repo root:
     python3 -m unittest tests.test_metadata -v
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -56,6 +57,14 @@ FIELDS = {
     "notes": "Slightly underexposed; scanned at 2400 dpi.",
 }
 SCANNED_AT = "2026-12-20T16:45:10+00:00"
+
+#: read_xmp refuses an XMP sidecar over 1 MiB (its documented limit).
+XMP_LIMIT_BYTES = 1 << 20
+
+
+def sha256_of(path):
+    """The SHA-256 of the file at ``path``, as the manifest records it."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def make_scratch_dir():
@@ -308,7 +317,7 @@ class EmbeddingKeepsThePictureTests(_Case):
         self.assertTrue(manifest["selected_positive"]["icc_profile"]["embedded"])
         self.assertEqual(metadata.read_embedded(archived)["photographer"], FIELDS["photographer"])
         self.assertEqual(self.pixels(archived), self.pixels(positive))
-        self.assertEqual(manifest["selected_positive"]["sha256"], metadata._sha256(archived))
+        self.assertEqual(manifest["selected_positive"]["sha256"], sha256_of(archived))
 
     def test_a_compressed_tiff_takes_the_text_tags_and_keeps_the_dates_in_xmp(self):
         for compression in ("tiff_lzw", "tiff_adobe_deflate", "packbits"):
@@ -404,13 +413,13 @@ class EmbeddingKeepsThePictureTests(_Case):
                 self.assertTrue(embedded["skip_reason"])
                 # The values are not lost: the XMP sidecar has them all.
                 self.assertEqual(metadata.read_xmp(str(archived) + ".xmp").filled(), FIELDS)
-                self.assertEqual(manifest["selected_positive"]["sha256"], metadata._sha256(archived))
+                self.assertEqual(manifest["selected_positive"]["sha256"], sha256_of(archived))
 
     def test_the_manifest_checksum_is_of_the_final_embedded_file(self):
         positive = self.make_positive()
         result, manifest = self.export(positive, FIELDS)
-        self.assertEqual(manifest["selected_positive"]["sha256"], metadata._sha256(result["positive_path"]))
-        self.assertEqual(manifest["metadata"]["embedded"]["sha256"], metadata._sha256(result["positive_path"]))
+        self.assertEqual(manifest["selected_positive"]["sha256"], sha256_of(result["positive_path"]))
+        self.assertEqual(manifest["metadata"]["embedded"]["sha256"], sha256_of(result["positive_path"]))
 
     def test_embedding_leaves_no_temporary_file(self):
         positive = self.make_positive()
@@ -748,7 +757,7 @@ class XmpReaderTests(unittest.TestCase):
         path = self.tmp / "x.xmp"
         for name, data in (
             ("a DOCTYPE", b'<?xml version="1.0"?><!DOCTYPE a [<!ENTITY b "c">]><a/>'),
-            ("huge", b"<a>" + b"x" * (metadata._XMP_MAX_BYTES + 1) + b"</a>"),
+            ("huge", b"<a>" + b"x" * (XMP_LIMIT_BYTES + 1) + b"</a>"),
             ("not xml", b"hello"),
             ("no description", b"<a/>"),
         ):

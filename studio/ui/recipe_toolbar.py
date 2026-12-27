@@ -31,7 +31,15 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import ops as oplib  # noqa: E402
 from .. import presets  # noqa: E402
-from ..recipe_edit import CLIPBOARD, merge_transferable_ops, pick_ops  # noqa: E402
+from .. import recipe as recipes  # noqa: E402
+from ..recipe_edit import (
+    CLIPBOARD,
+    NON_TRANSFERABLE_OPS,
+    merge_transferable_ops,
+    pick_ops,
+)  # noqa: E402
+
+from .a11y import set_accessible_label  # noqa: E402
 
 #: Toolbar button labels (plan §3, used verbatim).
 COPY_ALL_LABEL = "Copy Settings"
@@ -51,14 +59,6 @@ DELETE_LABEL = "Delete"
 
 #: Notifications (plan §3 where given; the rest are minimal honest ones).
 EMPTY_PASTE_TEXT = "Nothing to paste — copy settings first"
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 class RecipeToolbar(Gtk.Box):
@@ -89,6 +89,8 @@ class RecipeToolbar(Gtk.Box):
         )
         self._copy_checks = []
         self._preset_buttons = []
+        self._preset_labels = []
+        self._preset_files = []
         self._build_buttons()
         self.refresh_presets()
 
@@ -97,21 +99,21 @@ class RecipeToolbar(Gtk.Box):
     def _build_buttons(self):
         self.copy_button = Gtk.Button(label=COPY_ALL_LABEL)
         self.copy_button.connect("clicked", self._on_copy_all_clicked)
-        _set_accessible_label(self.copy_button, COPY_ALL_LABEL)
+        set_accessible_label(self.copy_button, COPY_ALL_LABEL)
         self.append(self.copy_button)
 
         self.copy_selected_button = Gtk.Button(label=COPY_SELECTED_LABEL)
         self.copy_selected_button.connect("clicked", self._on_copy_selected_open)
-        _set_accessible_label(self.copy_selected_button, COPY_SELECTED_LABEL)
+        set_accessible_label(self.copy_selected_button, COPY_SELECTED_LABEL)
         self.append(self.copy_selected_button)
 
         self.paste_button = Gtk.Button(label=PASTE_LABEL)
         self.paste_button.connect("clicked", self._on_paste_clicked)
-        _set_accessible_label(self.paste_button, PASTE_LABEL)
+        set_accessible_label(self.paste_button, PASTE_LABEL)
         self.append(self.paste_button)
 
         self.presets_button = Gtk.MenuButton(label=PRESETS_LABEL)
-        _set_accessible_label(self.presets_button, PRESETS_LABEL)
+        set_accessible_label(self.presets_button, PRESETS_LABEL)
         self.append(self.presets_button)
 
         # "Copy Selected Settings…" popover: one checkbox per op + Copy.
@@ -190,14 +192,16 @@ class RecipeToolbar(Gtk.Box):
         self._notify(f"Pasted {len(self._clipboard.op_ids())} setting(s)")
         return True
 
-    def apply_preset(self, name) -> bool:
+    def apply_preset(self, name, file=None) -> bool:
         """Merge the named preset into the current recipe; toast the result.
 
-        Retouch strokes in a hand-written preset are never applied, and
-        the current recipe keeps its own (decision D4, issue #165).
+        ``file`` is the menu entry's own preset file (issue #304), so a
+        click always loads the file it lists. Retouch strokes in a
+        hand-written preset are never applied, and the current recipe keeps
+        its own (decision D4, issue #165).
         """
         try:
-            loaded = presets.load_preset(self._presets_dir, name)
+            loaded = presets.load_preset(self._presets_dir, name, file=file)
             merged = merge_transferable_ops(self._get_recipe(), loaded["ops"])
             self._set_recipe(merged)
         except (ValueError, OSError) as exc:
@@ -210,18 +214,23 @@ class RecipeToolbar(Gtk.Box):
         """Save the chosen ops (default: all) as the named preset."""
         try:
             ops = pick_ops(self._get_recipe(), op_ids)
-            path = presets.save_preset(self._presets_dir, name, ops)
+            path, backup = presets.save_preset_keeping(self._presets_dir, name, ops)
         except (ValueError, OSError) as exc:
             self._notify(str(exc))
             return None
         self.refresh_presets()
-        self._notify(f'Saved preset "{str(name).strip()}"')
+        message = f'Saved preset "{str(name).strip()}"'
+        if backup is not None:
+            message += (
+                f" — the preset {recipes.NEWER_VERSION} was kept as {backup.name}"
+            )
+        self._notify(message)
         return path
 
-    def delete_preset(self, name) -> bool:
-        """Delete the named preset; toast whether it was removed."""
+    def delete_preset(self, name, file=None) -> bool:
+        """Delete the named preset (``file``: that entry's own file, #304)."""
         try:
-            removed = presets.delete_preset(self._presets_dir, name)
+            removed = presets.delete_preset(self._presets_dir, name, file=file)
         except (ValueError, OSError) as exc:
             self._notify(str(exc))
             return False
@@ -235,16 +244,20 @@ class RecipeToolbar(Gtk.Box):
     def refresh_presets(self) -> list:
         """Rebuild the Presets menu from disk; return the display names."""
         try:
-            names = presets.list_presets(self._presets_dir)
+            entries = presets.list_preset_entries(self._presets_dir)
         except (ValueError, OSError):
-            names = []
+            entries = []
+        names = [entry["name"] for entry in entries]
+        self._preset_labels = [presets.preset_label(entry) for entry in entries]
+        # Each entry acts on its own file, even when two share a name (#304).
+        self._preset_files = [entry["file"] for entry in entries]
         for button in self._preset_buttons:
             self._preset_box.remove(button)
         self._preset_buttons = []
-        for name in names:
-            button = Gtk.Button(label=name)
+        for name, label, file in zip(names, self._preset_labels, self._preset_files):
+            button = Gtk.Button(label=label)
             button.set_halign(Gtk.Align.FILL)
-            button.connect("clicked", self._on_preset_clicked, name)
+            button.connect("clicked", self._on_preset_clicked, name, file)
             self._preset_box.append(button)
             self._preset_buttons.append(button)
         return names
@@ -263,7 +276,12 @@ class RecipeToolbar(Gtk.Box):
         self._copy_popover.popup()
 
     def _rebuild_copy_checks(self):
-        """(Re)build one checked box per op of the current recipe.
+        """(Re)build one checked box per copyable op of the current recipe.
+
+        Steps in :data:`NON_TRANSFERABLE_OPS` (retouch strokes,
+        densitometer points) are left out: they stay with their own file,
+        so a box for them would copy nothing (issue #319). A recipe of
+        only those steps gives an empty list, and Copy then copies 0.
 
         Split from the popup so tests can drive the checkboxes without
         putting the popover on screen (a popup needs a toplevel window).
@@ -277,6 +295,8 @@ class RecipeToolbar(Gtk.Box):
         try:
             recipe = self._get_recipe()
             for op in recipe.ops:
+                if op["op"] in NON_TRANSFERABLE_OPS:
+                    continue
                 check = Gtk.CheckButton(label=oplib.get(op["op"]).LABEL)
                 check.set_active(True)
                 self._copy_check_box.append(check)
@@ -290,15 +310,15 @@ class RecipeToolbar(Gtk.Box):
         self.copy_selected(op_ids)
         self._copy_popover.popdown()
 
-    def _on_preset_clicked(self, _button, name):
-        self.apply_preset(name)
+    def _on_preset_clicked(self, _button, name, file=None):
+        self.apply_preset(name, file=file)
         self._presets_popover.popdown()
 
     def _on_save_preset_clicked(self, _button):
         dialog = Adw.AlertDialog(heading=SAVE_DIALOG_TITLE)
         entry = Gtk.Entry()
         entry.set_placeholder_text(SAVE_ENTRY_PLACEHOLDER)
-        _set_accessible_label(entry, SAVE_ENTRY_PLACEHOLDER)
+        set_accessible_label(entry, SAVE_ENTRY_PLACEHOLDER)
         dialog.set_extra_child(entry)
         dialog.add_response("cancel", CANCEL_LABEL)
         dialog.add_response("save", SAVE_LABEL)
@@ -323,7 +343,7 @@ class RecipeToolbar(Gtk.Box):
             self._notify("There are no presets to delete")
             return
         dialog = Adw.AlertDialog(heading=f'Delete preset "{names[0]}"?')
-        dropdown = Gtk.DropDown.new_from_strings(list(names))
+        dropdown = Gtk.DropDown.new_from_strings(list(self._preset_labels))
         dialog.set_extra_child(dropdown)
         dialog.add_response("cancel", CANCEL_LABEL)
         dialog.add_response("delete", DELETE_LABEL)
@@ -333,7 +353,10 @@ class RecipeToolbar(Gtk.Box):
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
         dropdown.connect("notify::selected", self._on_delete_dropdown_selected, dialog, names)
-        dialog.connect("response", self._on_delete_preset_response, dropdown, names)
+        dialog.connect(
+            "response", self._on_delete_preset_response, dropdown, names,
+            list(self._preset_files),
+        )
         self._present(dialog)
 
     def _on_delete_dropdown_selected(self, dropdown, _pspec, dialog, names):
@@ -342,12 +365,13 @@ class RecipeToolbar(Gtk.Box):
         if 0 <= index < len(names):
             dialog.set_heading(f'Delete preset "{names[index]}"?')
 
-    def _on_delete_preset_response(self, dialog, response, dropdown, names):
+    def _on_delete_preset_response(self, dialog, response, dropdown, names, files=None):
         try:
             if response == "delete":
                 index = dropdown.get_selected()
                 if 0 <= index < len(names):
-                    self.delete_preset(names[index])
+                    file = files[index] if files is not None else None
+                    self.delete_preset(names[index], file=file)
         finally:
             self._close_dialog(dialog)
 

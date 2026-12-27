@@ -379,8 +379,12 @@ class AdjustmentSeamTests(_DisplayTestCase):
 
         # No new key: the op the six keys cannot express is kept in the
         # exposure's extra_ops (issue #158), and the panel still holds it.
+        # The new sharpening starts brightness-only, and that mode is
+        # kept there too (#98, River's option A).
         self.assertEqual(set(exposure), keys_before)
-        self.assertEqual([op["op"] for op in exposure["extra_ops"]], ["retouch"])
+        self.assertEqual(
+            [op["op"] for op in exposure["extra_ops"]], ["retouch", "sharpen"]
+        )
         self.assertIn("retouch", [op["op"] for op in window._adjust_panel.get_recipe().ops])
 
     def test_pasted_partial_film_look_lands_at_full_strength(self):
@@ -428,7 +432,11 @@ class AdjustmentSeamTests(_DisplayTestCase):
 
         self.assertEqual(exposure["sharpen"], 2.5)
         self.assertEqual(set(exposure), keys_before)
-        self.assertEqual([op["op"] for op in exposure["extra_ops"]], ["curves"])
+        # The brightness-only start of the new sharpening travels too
+        # (#98, River's option A).
+        self.assertEqual(
+            [op["op"] for op in exposure["extra_ops"]], ["curves", "sharpen"]
+        )
         panel_ops = [op["op"] for op in window._adjust_panel.get_recipe().ops]
         self.assertIn("curves", panel_ops)
         self.assertIn("sharpen", panel_ops)
@@ -654,8 +662,13 @@ class SidecarSeamTests(_SidecarWindowCase):
         self.assertEqual(window._canvas.exposures[0]["sharpen"], 0.0)
         self.assertIn("could not be read — using defaults", toasts[0])
 
-    def test_film_look_at_partial_strength_still_falls_back(self):
-        """The tolerance is narrow: only ops outside the six are dropped."""
+    def test_film_look_at_partial_strength_loads_at_full_strength(self):
+        """Issue #300: a look below full strength no longer drops the file.
+
+        An exposure holds a look at full strength only, so it loads at
+        full strength and the toast says so (River, 2026-12-21).
+        ``tests/test_load_partial_film_look.py`` covers the rest.
+        """
         capture = write_capture(self.tmp / "saved.tiff")
         recipe_module.save_sidecar(
             recipe_module.Recipe(
@@ -674,8 +687,17 @@ class SidecarSeamTests(_SidecarWindowCase):
 
         toasts = self.apply(window, capture)
 
-        self.assertIsNone(window._canvas.exposures[0]["profile"])
-        self.assertIn("could not be read — using defaults", toasts[0])
+        self.assertEqual(
+            window._canvas.exposures[0]["profile"], filmprofiles.PROFILES[0]["id"]
+        )
+        self.assertEqual(
+            toasts,
+            [
+                "Settings loaded from saved.tiff — film profile "
+                f"{filmprofiles.PROFILES[0]['name']} loaded at full strength "
+                "(saved at 50%)"
+            ],
+        )
 
     def test_legacy_only_sidecar_loads_as_before(self):
         capture = write_capture(self.tmp / "saved.tiff")

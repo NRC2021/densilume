@@ -44,6 +44,7 @@ from pathlib import Path
 from .. import edit_io, presets, recipe
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
+from .a11y import set_accessible_label
 from .recovery_options import make_recovery_group
 from .plain_text import plain_row
 from .scan_jobs_view import ScanJobsView
@@ -74,18 +75,6 @@ SETTINGS_FILE_LABEL = "Settings File…"
 
 #: Extensions the preset apply accepts; everything else is skipped.
 _TIFF_SUFFIXES = (".tif", ".tiff")
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def _notify(widget, title):
@@ -127,6 +116,7 @@ class QueuePage(Gtk.Box):
         # Apply Preset mode (issue #103).
         self._preset_queue = []  # list of {"path", "tiff", "row"}
         self._preset_names = []
+        self._preset_files = []  # each dropdown entry's own file (#304)
         self._scan_jobs_view = None
         self._job_queue = job_queue
 
@@ -173,7 +163,7 @@ class QueuePage(Gtk.Box):
         for mode in MODES:
             button = Gtk.ToggleButton(label=MODE_LABELS[mode])
             button.set_tooltip_text(f"Switch to {MODE_LABELS[mode]}")
-            _set_accessible_label(button, f"Switch to {MODE_LABELS[mode]}")
+            set_accessible_label(button, f"{MODE_LABELS[mode]} mode")
             if self._mode_buttons:
                 button.set_group(self._mode_buttons[MODE_CONVERT])
             button.connect("toggled", self._on_mode_toggled, mode)
@@ -285,7 +275,7 @@ class QueuePage(Gtk.Box):
         self._run_button.add_css_class("pill")
         self._run_button.set_size_request(200, 48)
         self._run_button.set_tooltip_text("Run the queue through the selected adapters")
-        _set_accessible_label(self._run_button, "Run queue")
+        set_accessible_label(self._run_button, "Run Queue")
         self._run_button.connect("clicked", self._on_run)
         self._run_button.set_sensitive(False)
         controls_box.append(self._run_button)
@@ -377,9 +367,7 @@ class QueuePage(Gtk.Box):
         self._preset_settings_button.set_tooltip_text(
             "Apply a whole recipe file to every TIFF in the list"
         )
-        _set_accessible_label(
-            self._preset_settings_button, "Apply a settings file"
-        )
+        set_accessible_label(self._preset_settings_button, SETTINGS_FILE_LABEL)
         self._preset_settings_button.connect(
             "clicked", self._on_settings_file
         )
@@ -403,7 +391,7 @@ class QueuePage(Gtk.Box):
         self._preset_apply_button.set_tooltip_text(
             "Apply the selected preset to every TIFF in the list"
         )
-        _set_accessible_label(self._preset_apply_button, "Apply preset")
+        set_accessible_label(self._preset_apply_button, "Apply Preset")
         self._preset_apply_button.connect("clicked", self._on_apply_preset)
         controls_box.append(self._preset_apply_button)
 
@@ -411,7 +399,7 @@ class QueuePage(Gtk.Box):
         self._preset_stop_button.set_tooltip_text(
             "Stop after the file in progress (it finishes honestly)"
         )
-        _set_accessible_label(self._preset_stop_button, "Stop applying")
+        set_accessible_label(self._preset_stop_button, "Stop applying")
         self._preset_stop_button.connect("clicked", self._on_preset_stop)
         controls_box.append(self._preset_stop_button)
 
@@ -540,12 +528,14 @@ class QueuePage(Gtk.Box):
     def _refresh_preset_choices(self):
         """Rebuild the preset dropdown from ``presets.list_presets``."""
         try:
-            names = presets.list_presets(self._preset_directory())
+            entries = presets.list_preset_entries(self._preset_directory())
         except (ValueError, OSError):
-            names = []
-        self._preset_names = list(names)
+            entries = []
+        self._preset_names = [entry["name"] for entry in entries]
+        self._preset_files = [entry["file"] for entry in entries]
+        # A preset saved by a newer version is listed with its mark (#304).
         self._preset_dropdown.set_model(
-            Gtk.StringList.new(self._preset_names)
+            Gtk.StringList.new([presets.preset_label(entry) for entry in entries])
         )
         self._update_preset_controls()
 
@@ -582,7 +572,9 @@ class QueuePage(Gtk.Box):
         """``Apply Preset``: merge the selected preset (decision D7)."""
         index = self._preset_dropdown.get_selected()
         if 0 <= index < len(self._preset_names):
-            self.apply_preset(self._preset_names[index])
+            self.apply_preset(
+                self._preset_names[index], file=self._preset_files[index]
+            )
 
     def _on_preset_stop(self, button):
         self.request_stop()
@@ -599,7 +591,7 @@ class QueuePage(Gtk.Box):
 
     # --- Apply Preset: running ------------------------------------------
 
-    def apply_preset(self, name, run_sync=False) -> list:
+    def apply_preset(self, name, run_sync=False, file=None) -> list:
         """Merge preset ``name`` into every TIFF's saved settings and save.
 
         The preset's ops are MERGED into each file's saved settings
@@ -607,9 +599,12 @@ class QueuePage(Gtk.Box):
         keeps ``replace_all`` off here). With ``run_sync=True`` everything
         runs inline and the result list is returned (tests use this);
         otherwise it runs on a worker thread and ``[]`` is returned.
+        ``file`` is the chosen dropdown entry's own preset file (issue #304).
         """
         try:
-            ops = presets.load_preset(self._preset_directory(), name)["ops"]
+            ops = presets.load_preset(
+                self._preset_directory(), name, file=file
+            )["ops"]
         except (ValueError, OSError) as exc:
             self._set_preset_summary(str(exc))
             return []
@@ -628,6 +623,10 @@ class QueuePage(Gtk.Box):
         """
         try:
             loaded = recipe.load(path)
+        except recipe.NewerRecipeError:
+            # Saved by a newer version: say so, like the Edit pane (#304).
+            self._set_preset_summary(recipe.newer_file_note(Path(path).name))
+            return []
         except (ValueError, OSError) as exc:
             self._set_preset_summary(str(exc))
             return []
@@ -730,6 +729,9 @@ class QueuePage(Gtk.Box):
             check.set_active(False)
             check.set_sensitive(False)
             check.set_tooltip_text(adapter.description or name)
+            # Screen readers announce the converter, as the row's title
+            # shows it (issue #254).
+            set_accessible_label(check, adapter.description or name)
 
             row = Adw.ActionRow(
                 title=adapter.description or name,

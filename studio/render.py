@@ -10,7 +10,9 @@ implementation unchanged.
 8-bit TIFF with the recipe's canonical-JSON SHA-256 in ImageDescription. Its
 result dictionary follows :func:`studio.depth.convert_depth`: failures are
 reported, never raised, and overwriting the source is refused. Deeper render
-outputs belong to PAR-06 and fail honestly in this build.
+outputs belong to PAR-06 and fail honestly in this build. Every output records
+the dpi its source file records, and none when the source records none
+(issue #353, read as #283 does).
 
 The scan path (``studio.jobs.apply_exposure_adjustments``) is a
 compatibility exception for an exposure that holds only its six original
@@ -22,6 +24,7 @@ consumer, gets the fused path by calling ``render`` with the whole recipe.
 Issue: https://github.com/NRC2021/densilume/issues/72
 """
 
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -29,7 +32,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import ops as oplib
-from .depth import narrow_to_8bit
+from .depth import narrow_to_8bit, recorded_dpi
 from .recipe import SCHEMA, Recipe, recipe_hash
 
 #: Single-band conversion used by the existing white-balance operation.
@@ -44,7 +47,8 @@ def render(image, recipe, upto=None):
     """Render a recipe in canonical order; return ``(image, step_labels)``.
 
     ``upto=0`` applies no ops (the before image), while ``upto=N`` applies
-    exactly the first N ops. Every op is validated before anything runs. The
+    exactly the first N ops. Measurement-only ops (the densitometer,
+    issue #81) count towards ``upto`` but never run or report a step. Every op is validated before anything runs. The
     input is never mutated or closed; when no op runs it is returned itself,
     matching ``studio.ops.apply_ops``. Invalid images, recipes, op parameters,
     or ``upto`` values raise ValueError.
@@ -80,9 +84,13 @@ def render(image, recipe, upto=None):
 
     for op in checked[:count]:
         module = oplib.get(op["op"])
+        if oplib.is_measurement_only(module.ID):
+            # Measurement-only ops (the densitometer, issue #81) never
+            # render: no step, no pixels, and no break in a LUT run.
+            continue
         params = {key: value for key, value in op.items() if key not in ("op", "v")}
         steps.append(module.LABEL)
-        if callable(getattr(module, "lut", None)):
+        if _has_lut(module, params):
             lut_run.append((module, params))
         else:
             flush_lut_run()
@@ -91,11 +99,41 @@ def render(image, recipe, upto=None):
     return current, steps
 
 
-def render_proxy(image, recipe, max_edge=1200):
+#: The long edge of a live-preview proxy (issue #73). The Edit pane renders
+#: the full file instead when it is shown at pixel size (issue #98).
+PROXY_MAX_EDGE = 1200
+
+
+def _has_lut(module, params):
+    """True when ``module`` renders ``params`` as per-channel float LUTs.
+
+    An op whose settings are only sometimes 1-D says so with an optional
+    ``has_lut(params)``: the black-and-white negative conversion mixes
+    the channels to grey first (issue #92), so it runs on its own,
+    outside a fused LUT run.
+    """
+    if not callable(getattr(module, "lut", None)):
+        return False
+    check = getattr(module, "has_lut", None)
+    return bool(check(params)) if callable(check) else True
+
+
+def render_proxy(image, recipe, max_edge=PROXY_MAX_EDGE):
     """Render a live-preview image bounded to ``max_edge`` pixels.
 
     The image is only reduced, never enlarged. Reduction happens on a new
     image before the recipe runs, so the source remains untouched.
+    """
+    return render(proxy_image(image, max_edge), recipe)[0]
+
+
+def proxy_image(image, max_edge=1200):
+    """The unrendered preview-size image :func:`render_proxy` starts from.
+
+    ``image`` itself when it already fits, otherwise a NEW copy reduced
+    to ``max_edge`` pixels on its long edge (never enlarged). The
+    densitometer (issue #81) reads its "before" values from this, so
+    they sit on the same pixel grid as the live render.
     """
     if not isinstance(image, Image.Image):
         raise ValueError(f"render_proxy needs a PIL image, got {image!r}")
@@ -105,17 +143,50 @@ def render_proxy(image, recipe, max_edge=1200):
     if max(image.size) > max_edge:
         preview = image.copy()
         preview.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
-    return render(preview, recipe)[0]
+        _scale_dpi(preview, image)
+    return preview
 
 
-def _fused_luts(recipe):
+def _scale_dpi(reduced, original):
+    """Give ``reduced`` the resolution it has as a copy of ``original``.
+
+    A thumbnail keeps the original's ``dpi`` tag, but a 4800 px scan at
+    1200 dpi reduced to 1200 px is 300 dpi. An op that works in physical
+    units (``descreen``) reads the tag, so the preview must carry the
+    scaled value to match the saved file (#99). No tag, no change. A
+    resolution that is not a positive, finite number counts as none, so
+    ``reduced`` gets no ``dpi``: a 0/0 or 1/0 tag from another program,
+    which Pillow reads as NaN or cannot divide, never fails the preview
+    (#371).
+    """
+    dpi = original.info.get("dpi")
+    if not dpi or not original.size[0] or not original.size[1]:
+        return
+    sx = reduced.size[0] / original.size[0]
+    sy = reduced.size[1] / original.size[1]
+    try:
+        if isinstance(dpi, (tuple, list)) and len(dpi) == 2:
+            scaled = (float(dpi[0]) * sx, float(dpi[1]) * sy)
+        else:
+            scaled = (float(dpi) * sx, float(dpi) * sy)
+    except (TypeError, ValueError, ZeroDivisionError):
+        scaled = None
+    if scaled is not None and all(math.isfinite(v) and v > 0 for v in scaled):
+        reduced.info["dpi"] = scaled
+    else:
+        reduced.info.pop("dpi", None)
+
+
+def _fused_luts(recipe, grey_source=False):
     """Compose every op in ``recipe`` into three unrounded 256-entry float LUTs.
 
     Only per-channel 1-D ops can be carried this way; a spatial or
     cross-channel op is named in the ValueError rather than silently dropped,
     because a high-bit render must never quietly lose part of the recipe.
+    ``grey_source`` (a one-channel source staged as RGB) skips the ops that
+    leave a grey image unchanged, as :func:`_lut_ops` explains.
     """
-    luts = [module.lut(params) for module, params in _lut_ops(recipe)]
+    luts = [module.lut(params) for module, params in _lut_ops(recipe, grey_source)]
     if not luts:
         return [[float(value) for value in range(256)] for _ in range(3)]
     return _compose_luts(luts)
@@ -131,18 +202,30 @@ def _fused_single_band_lut(recipe):
     """
     single = [
         _single_band_luts(module, params, module.lut(params))
-        for module, params in _lut_ops(recipe)
+        for module, params in _lut_ops(recipe, grey_source=True)
     ]
     if not single:
         return [float(value) for value in range(256)]
     return _compose_channel(single)
 
 
-def _lut_ops(recipe):
-    """``(module, params)`` for every op, refusing any op without a LUT."""
+def _lut_ops(recipe, grey_source=False):
+    """``(module, params)`` for every op, refusing any op without a LUT.
+
+    With ``grey_source`` (the source is one grey channel), an op that
+    declares ``LEAVES_GREY_UNCHANGED`` is skipped instead: the 8-bit engine
+    returns an ``L`` image from it unchanged, so leaving it out renders the
+    same picture, and it must not force the 8-bit fallback (issue #290).
+    Every other op without a LUT is still refused. The recipe is not
+    changed.
+    """
     pairs = []
     for op in oplib.validate_ops(recipe.ops):
         module = oplib.get(op["op"])
+        if oplib.is_measurement_only(module.ID):
+            continue  # never renders (issue #81), so nothing to carry
+        if grey_source and getattr(module, "LEAVES_GREY_UNCHANGED", False) is True:
+            continue
         if not callable(getattr(module, "lut", None)):
             raise ValueError(
                 f"op {op['op']!r} is not a per-channel 1-D op and cannot be "
@@ -153,7 +236,7 @@ def _lut_ops(recipe):
     return pairs
 
 
-def _render_high_bit(source, target, recipe, depth, description):
+def _render_high_bit(source, target, recipe, depth, description, dpi=None):
     """Write a 16/48-bit TIFF through the filmscan venv; return a result dict.
 
     Raises :class:`studio.venv_worker.VenvWorkerError` when the venv is
@@ -170,18 +253,32 @@ def _render_high_bit(source, target, recipe, depth, description):
     them (``grey_output``). Converting first and sending one table would drop
     every per-channel difference in the recipe (issue #156). An ``L`` source
     renders single-band, as the 8-bit engine does.
+
+    ``dpi`` is the source's resolution (issue #353). The staged copy is
+    saved with it, and the worker copies the staged copy's resolution into
+    the deep file; None stages and writes none, as before.
     """
     from . import venv_worker
 
     with Image.open(source) as opened:
         # A 16-bit grey source is scaled to 8-bit, never clipped (#196).
         image = narrow_to_8bit(opened)
-        grey_source = depth == "16" and image.mode == "L"
+        one_channel = image.mode == "L"
+        grey_source = depth == "16" and one_channel
         if grey_source:
             payload_luts = [_fused_single_band_lut(recipe)]
             mode = "L"
         else:
-            payload_luts = _fused_luts(recipe)
+            # A one-channel source at depth 48 is staged as RGB, but it is
+            # still grey: it gets the single-band table in all three
+            # channels, as the 8-bit engine and the 16-bit grey save render
+            # it, so white balance can't tint it (PR #364 review). Ops that
+            # leave grey unchanged are skipped there too (#290).
+            payload_luts = (
+                [_fused_single_band_lut(recipe)] * 3
+                if one_channel
+                else _fused_luts(recipe)
+            )
             mode = "RGB"
         handle, staging_name = tempfile.mkstemp(
             suffix=".tif", prefix="densilume-render-"
@@ -190,7 +287,7 @@ def _render_high_bit(source, target, recipe, depth, description):
         staging = Path(staging_name)
         try:
             prepared = image if image.mode == mode else image.convert(mode)
-            prepared.save(str(staging), format="TIFF")
+            prepared.save(str(staging), format="TIFF", **_dpi_kwargs(dpi))
         except BaseException:
             _unlink_quietly(staging)
             raise
@@ -207,6 +304,11 @@ def _render_high_bit(source, target, recipe, depth, description):
         )
     finally:
         _unlink_quietly(staging)
+
+
+def _dpi_kwargs(dpi):
+    """``save`` keywords for ``dpi`` (issue #353); empty for None."""
+    return {"dpi": dpi} if dpi else {}
 
 
 def _unlink_quietly(path):
@@ -238,6 +340,17 @@ def render_file(src, recipe, out, depth="8"):
 
     Deeper files are honest upconversions: capture is 8-bit (ADR-0006), and
     their ImageDescription says so next to the recipe hash.
+
+    Every output, 8-bit, deep or fallback, records the dpi ``src`` records
+    (:func:`studio.depth.recorded_dpi`, issue #353), and none when ``src``
+    records none. Only the resolution tags depend on it: the pixels and the
+    description are the same either way.
+
+    ``engines`` is ``{op_id: engine}`` for every op that picked an engine at
+    render time (``adaptive_contrast``'s local contrast: ``cv2-clahe`` or
+    ``pil-usm``), and ``{}`` when none did. A non-empty one is also written
+    into the ImageDescription, so the file itself says which engine made it
+    (issue #85 review, option 3).
     """
     before = _snapshot(src)
     try:
@@ -254,6 +367,7 @@ def render_file(src, recipe, out, depth="8"):
         "input_unchanged": True,
         "steps": [],
         "recipe_hash": None,
+        "engines": {},
     }
     try:
         # A recipe's output.depth uses studio.depth.OUTPUT_DEPTHS ids; the
@@ -281,18 +395,25 @@ def render_file(src, recipe, out, depth="8"):
 
         digest = recipe_hash(recipe)
         result["recipe_hash"] = digest
+        # The source's own resolution, or None when it records none (#353).
+        dpi = recorded_dpi(source)
         parent = os.path.dirname(os.path.abspath(str(target)))
         if parent:
             os.makedirs(parent, exist_ok=True)
 
         if depth == "8":
-            description = (
-                f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}"
-            )
             with Image.open(source) as image:
-                rendered, steps = render(narrow_to_8bit(image), recipe)
+                rendered, steps, engines = render_recording(narrow_to_8bit(image), recipe)
                 result["steps"] = steps
-                rendered.save(str(target), format="TIFF", description=description)
+                result["engines"] = engines
+                description = _with_engines(
+                    f"Densilume Studio adjusted output; recipe {SCHEMA} "
+                    f"sha256:{digest}",
+                    engines,
+                )
+                rendered.save(
+                    str(target), format="TIFF", description=description, **_dpi_kwargs(dpi)
+                )
             result["success"] = True
             result["backend"] = "pil"
             result["bits_per_sample"] = 8
@@ -303,7 +424,7 @@ def render_file(src, recipe, out, depth="8"):
             "Capture is 8-bit; this deeper file is an upconversion."
         )
         try:
-            remote = _render_high_bit(source, target, recipe, depth, description)
+            remote = _render_high_bit(source, target, recipe, depth, description, dpi)
         except Exception as exc:
             # An honest fallback, never a silent downgrade: the caller is told
             # exactly why the deeper file was not written.
@@ -311,8 +432,9 @@ def render_file(src, recipe, out, depth="8"):
                 f"deep render unavailable ({exc}); writing the 8-bit path instead"
             )
             with Image.open(source) as image:
-                rendered, steps = render(narrow_to_8bit(image), recipe)
+                rendered, steps, engines = render_recording(narrow_to_8bit(image), recipe)
                 result["steps"] = steps
+                result["engines"] = engines
                 if depth == "16" and rendered.mode != "L":
                     # Depth 16 is grey: the fallback keeps that meaning,
                     # converting after the render, never before it.
@@ -320,10 +442,12 @@ def render_file(src, recipe, out, depth="8"):
                 rendered.save(
                     str(target),
                     format="TIFF",
-                    description=(
+                    description=_with_engines(
                         f"Densilume Studio adjusted output; recipe {SCHEMA} "
-                        f"sha256:{digest}"
+                        f"sha256:{digest}",
+                        engines,
                     ),
+                    **_dpi_kwargs(dpi),
                 )
             result["success"] = True
             result["backend"] = "pil"
@@ -341,6 +465,24 @@ def render_file(src, recipe, out, depth="8"):
         return result
     finally:
         result["input_unchanged"] = _snapshot(src) == before
+
+
+def render_recording(image, recipe):
+    """:func:`render` that also reports engines: ``(image, steps, engines)``.
+
+    ``engines`` is ``{op_id: engine}`` for the ops that picked an engine at
+    render time (see ``studio.ops.record_engine``); ``{}`` when none did.
+    """
+    with oplib.recording_engines() as engines:
+        rendered, steps = render(image, recipe)
+    return rendered, steps, dict(engines)
+
+
+def _with_engines(description, engines):
+    """``description`` naming ``engines`` when any op recorded one."""
+    if not engines:
+        return description
+    return f"{description}; engines {oplib.describe_engines(engines)}"
 
 
 # --- LUT composition -----------------------------------------------------

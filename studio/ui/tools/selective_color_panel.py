@@ -25,7 +25,11 @@ The ``Selective colour`` rows of the reusable AdjustmentPanel:
 
 The mask is computed on the image the op actually receives: the live
 crop rendered through the recipe's ops that run BEFORE
-``selective_color`` (cached until that crop or those ops change).
+``selective_color`` (cached until that crop or those ops change). That
+render can take most of a second (Smart Heal), so it runs on the
+live-preview worker, never on the GTK thread: ``affected_area_view``
+snapshots the settings on the GTK thread and returns the drawing for the
+worker (issue #295).
 
 Issue: https://github.com/NRC2021/densilume/issues/83
 """
@@ -41,7 +45,14 @@ from gi.repository import Adw, Gtk  # noqa: E402
 from ... import ops, render  # noqa: E402
 from ...ops import selective_color as sc  # noqa: E402
 from ...recipe import Recipe  # noqa: E402
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_row,
+    spin_value,
+)
 
 #: The group heading row's title.
 TITLE = "Selective colour"
@@ -73,21 +84,56 @@ MASK_TOOLTIP = (
 CUSTOM_RANGES = tuple(name for name, _ in sc.CUSTOM_DEFAULTS)
 
 
-def _spin_row(title, subtitle, value, lower, upper, step, page):
-    row = Adw.SpinRow(title=title)
-    row.set_subtitle(subtitle)
-    row.set_adjustment(
-        Gtk.Adjustment(
-            value=value, lower=lower, upper=upper,
-            step_increment=step, page_increment=page, page_size=0,
-        )
-    )
-    row.set_digits(0)
-    return row
+class _UpstreamCache:
+    """One crop's render through the ops before ``selective_color`` (issue #295).
+
+    Live-preview workers read and fill it. The ``(key, image)`` pair is
+    replaced as one tuple, so a reader never pairs one key with another
+    key's image; two workers that both miss just render twice. Cached
+    until those ops change; ``set_source_image`` starts a new cache.
+    """
+
+    def __init__(self):
+        self.entry = None
+
+    def render(self, source, upstream):
+        """``source`` rendered through the ``upstream`` ops (proxy size)."""
+        key = json.dumps(upstream, sort_keys=True)
+        entry = self.entry
+        if entry is not None and entry[0] == key:
+            return entry[1]
+        image = render.render_proxy(source, Recipe(ops=upstream))
+        self.entry = (key, image)
+        return image
+
+
+def _numeric_controls():
+    """Every range's params map to the shared rows (issue #87).
+
+    The rows edit the range ``Colour range`` selects, so Expert mode
+    builds no per-range rows: :meth:`SelectiveColorTool.show_param`
+    selects the range a param belongs to.
+    """
+    controls = {}
+    for name in sc.RANGES:
+        controls[f"{name}_hue"] = ("hue_row",)
+        controls[f"{name}_saturation"] = ("saturation_row",)
+        controls[f"{name}_lightness"] = ("lightness_row",)
+    for name in CUSTOM_RANGES:
+        controls[f"{name}_center"] = ("center_row",)
+    controls["width"] = ("width_row",)
+    return controls
 
 
 class SelectiveColorTool(Tool):
     OP_ID = sc.ID
+    NUMERIC_CONTROLS = _numeric_controls()
+    #: Saturation and Lightness show percent (the op stores -1..1).
+    CONTROL_SCALES = {
+        f"{name}_{key}": 100
+        for name in sc.RANGES
+        for key in ("saturation", "lightness")
+    }
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -95,8 +141,10 @@ class SelectiveColorTool(Tool):
         self._values = sc.validate({})
         #: The live crop the panel was fed and the cached pre-op render.
         self._source = None
-        self._cache_key = None
-        self._cache_image = None
+        self._upstream_cache = _UpstreamCache()
+        #: ``Show affected area`` was on when Beginner hid it (issue #87):
+        #: Expert turns it back on.
+        self._mask_suspended = False
 
         self.range_row = Adw.ComboRow(title=TITLE)
         self.range_row.set_subtitle("Colour range")
@@ -107,32 +155,32 @@ class SelectiveColorTool(Tool):
 
         # Bounds are ±hue_shift_cap(width), set by _sync_rows.
         cap = sc.hue_shift_cap(sc.DEFAULT_WIDTH)
-        self.hue_row = _spin_row(
+        self.hue_row = spin_row(
             "Hue shift", "Degrees; positive turns red toward yellow",
             0, -cap, cap, 1, 10,
         )
         self.hue_row.set_tooltip_text(
             "Rotate the selected range's hue; the wider the range, the further it can turn"
         )
-        set_accessible_label(self.hue_row, "Selective colour hue shift")
-        self.saturation_row = _spin_row(
+        set_accessible_label(self.hue_row, "Hue shift (selective colour)")
+        self.saturation_row = spin_row(
             "Saturation", "Percent; -100 turns the range grey", 0, -100, 100, 1, 10
         )
         self.saturation_row.set_tooltip_text(
             "Change the selected range's saturation, -100 to 100 percent"
         )
-        set_accessible_label(self.saturation_row, "Selective colour saturation")
-        self.lightness_row = _spin_row(
+        set_accessible_label(self.saturation_row, "Saturation (selective colour)")
+        self.lightness_row = spin_row(
             "Lightness", "Percent; toward white or black", 0, -100, 100, 1, 10
         )
         self.lightness_row.set_tooltip_text(
             "Lighten or darken the selected range, -100 to 100 percent"
         )
-        set_accessible_label(self.lightness_row, "Selective colour lightness")
+        set_accessible_label(self.lightness_row, "Lightness (selective colour)")
         for key, row in self._adjust_rows():
             row.connect("notify::value", self._make_adjust_handler(key))
 
-        self.center_row = _spin_row(
+        self.center_row = spin_row(
             "Custom hue", "Centre of the custom range, in degrees",
             0, 0, 359, 1, 10,
         )
@@ -140,23 +188,23 @@ class SelectiveColorTool(Tool):
             "The hue this custom range is centred on: 0 red, 60 yellow, "
             "120 green, 180 cyan, 240 blue, 300 magenta"
         )
-        set_accessible_label(self.center_row, "Selective colour custom hue")
+        set_accessible_label(self.center_row, "Custom hue (selective colour)")
         self.center_row.connect("notify::value", self._on_center_changed)
 
-        self.width_row = _spin_row(
+        self.width_row = spin_row(
             "Range width", "Degrees each range reaches from its centre",
             sc.DEFAULT_WIDTH, 10, 180, 5, 15,
         )
         self.width_row.set_tooltip_text(
             "How far around the colour wheel every range reaches, 10 to 180 degrees"
         )
-        set_accessible_label(self.width_row, "Selective colour range width")
+        set_accessible_label(self.width_row, "Range width (selective colour)")
         self.width_row.connect("notify::value", self._on_width_changed)
 
         self.mask_row = Adw.SwitchRow(title=MASK_LABEL)
         self.mask_row.set_subtitle(MASK_SUBTITLE)
         self.mask_row.set_tooltip_text(MASK_TOOLTIP)
-        set_accessible_label(self.mask_row, "Show the selected colour range's affected area")
+        set_accessible_label(self.mask_row, f"{MASK_LABEL} (selective colour)")
         self.mask_row.connect("notify::active", self._on_mask_toggled)
 
         self.rows = [
@@ -186,8 +234,13 @@ class SelectiveColorTool(Tool):
             index = 0
         return sc.RANGES[index]
 
-    def _sync_rows(self):
-        """Show the selected range's values in the rows (never emits)."""
+    def _sync_rows(self, sender=None):
+        """Show the selected range's values in the rows (never emits).
+
+        ``sender`` is the row whose own handler is running: it is not
+        written back when it already shows its stored value
+        (:func:`load_spin`).
+        """
         was_loading = self._loading
         self._loading = True
         try:
@@ -197,16 +250,35 @@ class SelectiveColorTool(Tool):
             # stays stored as it is: loading never rewrites a recipe.
             cap = sc.hue_shift_cap(self._values["width"])
             self.hue_row.set_range(-cap, cap)
-            self.hue_row.set_value(max(-cap, min(cap, self._values[f"{name}_hue"])))
-            self.saturation_row.set_value(self._values[f"{name}_saturation"] * 100.0)
-            self.lightness_row.set_value(self._values[f"{name}_lightness"] * 100.0)
+            load_spin(self.hue_row, max(-cap, min(cap, self._values[f"{name}_hue"])))
+            load_spin(self.saturation_row, self._values[f"{name}_saturation"] * 100.0)
+            load_spin(self.lightness_row, self._values[f"{name}_lightness"] * 100.0)
             custom = name in CUSTOM_RANGES
             self.center_row.set_visible(custom)
             if custom:
-                self.center_row.set_value(self._values[f"{name}_center"] % 360.0)
-            self.width_row.set_value(self._values["width"])
+                load_spin(self.center_row, self._values[f"{name}_center"] % 360.0)
+            load_spin(self.width_row, self._values["width"], sender)
         finally:
             self._loading = was_loading
+
+    # --- Expert mode (issue #87) -------------------------------------------
+
+    def show_param(self, name):
+        """Select the range ``name`` belongs to (view only; never emits)."""
+        range_name = name.rsplit("_", 1)[0]
+        if range_name in sc.RANGES:
+            self.range_row.set_selected(sc.RANGES.index(range_name))
+
+    def _add_control_reset(self, row, action=None):
+        """``Custom hue`` resets to the selected custom range's own centre."""
+        if row is self.center_row:
+            action = self._reset_center
+        super()._add_control_reset(row, action)
+
+    def _reset_center(self, _button):
+        default = dict(sc.CUSTOM_DEFAULTS).get(self.selected_range())
+        if default is not None:
+            self._reset_control(self.center_row, default)
 
     # --- state I/O --------------------------------------------------------
 
@@ -237,55 +309,78 @@ class SelectiveColorTool(Tool):
         try:
             if single_band:
                 self.mask_row.set_active(False)
-            for row in self.rows:
-                row.set_sensitive(not single_band)
+                # A grey file has no colour range to show: Expert must not
+                # bring back a mask Beginner suspended on a colour file.
+                self._mask_suspended = False
+            self._set_rows_locked(single_band)
             self.range_row.set_tooltip_text(
                 SINGLE_BAND_TOOLTIP if single_band else RANGE_TOOLTIP
             )
         finally:
             self._loading = False
 
+    def set_expert(self, expert):
+        """Beginner hides this tool, ``Show affected area`` included (issue #87).
+
+        It must not leave the mask on with no way to turn it off: suspend
+        it and bring it back in Expert, as Levels does for ``Show
+        clipping`` (Luz, PR #166 review). View only: never emits a recipe
+        change; the toggle's handler sends ``view-changed``.
+        """
+        was_expert = self.is_expert()
+        super().set_expert(expert)
+        if was_expert and not self.is_expert():
+            self._mask_suspended = self.mask_row.get_active()
+            self.mask_row.set_active(False)
+        elif not was_expert and self.is_expert() and self._mask_suspended:
+            self._mask_suspended = False
+            self.mask_row.set_active(True)
+
     # --- the affected-area mask (view only) -------------------------------
 
     def set_source_image(self, image):
         """The live crop (a PIL image or None); never emits."""
         self._source = image
-        self._cache_key = None
-        self._cache_image = None
+        # A new cache: a worker still drawing the old crop fills only the old one.
+        self._upstream_cache = _UpstreamCache()
 
     def show_affected_area(self):
         """True while ``Show affected area`` is on (view only)."""
         return bool(self.mask_row.get_active())
 
-    def _upstream_image(self, image, recipe):
-        """The live crop rendered through the ops before ``selective_color``.
+    def affected_area_view(self, recipe):
+        """The mask drawing for a live result, safe to run on a worker thread.
 
-        Falls back to ``image`` (the live result) when the panel has no
-        crop. Cached until the crop or those ops change.
+        Called on the GTK thread: it snapshots the crop, the op's values,
+        the selected range and the ops before ``selective_color`` in
+        ``recipe`` (the panel's recipe), and returns ``draw(image)``, which
+        gives a NEW RGB image: the selected range's weight mask at
+        ``image``'s size, ``image`` being the live result. ``draw`` reads
+        no widget and no later edit, so the live-preview worker runs it
+        (issue #295). With no crop, ``image`` itself is weighed. Display
+        only — the recipe and every saved file are unaffected.
         """
-        if self._source is None:
-            return image
+        source = self._source
+        cache = self._upstream_cache
+        values = dict(self._values)
+        ranges = (self.selected_range(),)
         position = ops.CANONICAL_ORDER.index(self.OP_ID)
         upstream = [
             op for op in recipe.ops if ops.CANONICAL_ORDER.index(op["op"]) < position
         ]
-        key = json.dumps(upstream, sort_keys=True)
-        if key != self._cache_key or self._cache_image is None:
-            self._cache_image = render.render_proxy(self._source, Recipe(ops=upstream))
-            self._cache_key = key
-        return self._cache_image
+
+        def draw(image):
+            base = image if source is None else cache.render(source, upstream)
+            shown = sc.mask_preview(base, values, ranges=ranges)
+            if shown.size != image.size:
+                shown = shown.resize(image.size)
+            return shown
+
+        return draw
 
     def affected_area_preview(self, image, recipe):
-        """A NEW RGB image: the selected range's weight mask at ``image``'s size.
-
-        ``image`` is the live result; ``recipe`` the panel's recipe.
-        Display only — the recipe and every saved file are unaffected.
-        """
-        base = self._upstream_image(image, recipe)
-        shown = sc.mask_preview(base, self._values, ranges=(self.selected_range(),))
-        if shown.size != image.size:
-            shown = shown.resize(image.size)
-        return shown
+        """:meth:`affected_area_view` drawn at once, on the calling thread."""
+        return self.affected_area_view(recipe)(image)
 
     # --- handlers ---------------------------------------------------------
 
@@ -301,27 +396,27 @@ class SelectiveColorTool(Tool):
         scale = 1.0 if key == "hue" else 100.0
 
         def handler(row, _pspec):
-            if self._loading:
+            if self._loading or not spin_edited(row):
                 return
             name = self.selected_range()
-            self._values[f"{name}_{key}"] = float(row.get_value()) / scale
+            self._values[f"{name}_{key}"] = spin_value(row) / scale
             self._emit()
 
         return handler
 
     def _on_center_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
         name = self.selected_range()
         if name not in CUSTOM_RANGES:
             return
-        self._values[f"{name}_center"] = float(row.get_value())
+        self._values[f"{name}_center"] = spin_value(row)
         self._emit()
 
     def _on_width_changed(self, row, _pspec):
-        if self._loading:
+        if self._loading or not spin_edited(row):
             return
-        width = float(row.get_value())
+        width = spin_value(row)
         self._values["width"] = width
         # A narrower width lowers every range's hue cap: clamp the stored
         # shifts with it, so this stays ONE change (_sync_rows moves the
@@ -330,7 +425,7 @@ class SelectiveColorTool(Tool):
         for name in sc.RANGES:
             key = f"{name}_hue"
             self._values[key] = max(-cap, min(cap, self._values[key]))
-        self._sync_rows()
+        self._sync_rows(sender=row)
         self._emit()
 
     def _on_mask_toggled(self, _row, _pspec):

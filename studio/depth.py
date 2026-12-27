@@ -46,6 +46,7 @@ Run from the repo root:
 """
 
 import array
+import math
 import os
 import shutil
 import subprocess
@@ -294,6 +295,30 @@ _X_RESOLUTION = 282
 _Y_RESOLUTION = 283
 
 
+def usable_dpi(raw):
+    """A resolution as a tuple of floats, or None when it is not usable.
+
+    Issue #385: the one rule for "a usable dpi" (PR #366 review). ``raw``
+    is what PIL keeps in ``info["dpi"]``: a number or a pair, where a
+    0/0 or 1/0 tag is NaN or cannot be turned into a float at all
+    (``ZeroDivisionError``, depending on the Pillow). Every value must be
+    positive and finite, else the whole value counts as missing. Never
+    raises: a bad tag in a file is data, not a bad parameter.
+    """
+    if raw is None:
+        return None
+    try:
+        if isinstance(raw, (tuple, list)):
+            values = tuple(float(v) for v in raw)
+        else:
+            values = (float(raw),)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if values and all(math.isfinite(v) and v > 0 for v in values):
+        return values
+    return None
+
+
 def recorded_dpi(path):
     """The dpi a TIFF at ``path`` records, or None when it records none.
 
@@ -301,7 +326,9 @@ def recorded_dpi(path):
     ``info["dpi"]`` alone cannot tell "1 dpi" from "no resolution".
     This checks the X/Y resolution tags first, and returns PIL's dpi
     (centimetres converted to inches) only when they are there. Never
-    raises: an unreadable file is None too.
+    raises: an unreadable file is None too, and so is a resolution that is
+    not a positive, finite number (a 0/0 or 1/0 tag, which Pillow reads as
+    NaN or cannot divide; PR #366 review).
     """
     try:
         with Image.open(str(path)) as im:
@@ -311,7 +338,7 @@ def recorded_dpi(path):
             dpi = im.info.get("dpi")
     except (OSError, ValueError):
         return None
-    return tuple(float(v) for v in dpi) if dpi else None
+    return usable_dpi(dpi)
 
 
 def _copy_passthrough(source: Path, target: Path) -> None:

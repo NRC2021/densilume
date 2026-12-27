@@ -318,6 +318,8 @@ class LibraryPage(Gtk.Box):
             loaded = recipe.load_sidecar(path)
             if loaded["status"] == "loaded":
                 saved = f"saved settings: {recipe.describe(loaded['recipe'])}"
+            elif loaded["status"] == "newer":
+                saved = "saved settings are from a newer version — defaults"
             elif loaded["status"] == "corrupt":
                 saved = "saved settings unreadable — defaults"
             else:

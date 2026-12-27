@@ -37,7 +37,16 @@ here; no test in this file may ever touch a real scanner):
    works when the folder or base name holds ``{`` or ``}``; the real
    ``acquire.scan_frames`` runs over the stubbed ``scan_frame``.
 
+6. ``HonestMultiPassStopTests`` — issue #313: a Stop pressed during
+   any pass of a multi-pass exposure lets every pass scan and the
+   merge run, then lands before the next exposure (``run_exposure``,
+   ``run_jobs`` and the preview window's ``_exposure_worker``); a Stop
+   before the first pass still scans nothing, a failed pass still
+   fails only its exposure, and noise reduction (multi-sampling) still
+   finishes all its passes.
+
 Issue: https://github.com/NRC2021/densilume/issues/103
+Issue: https://github.com/NRC2021/densilume/issues/313
 
 Run from the repo root:
 
@@ -975,6 +984,158 @@ class WorkerSessionLockTests(_JobsTestCase):
         )
         self.assertEqual(info["captures"], [])
         self.assertFalse(info["stopped"])
+
+
+class HonestMultiPassStopTests(_JobsTestCase):
+    """Issue #313: Stop lets a multi-pass exposure finish all its passes.
+
+    "Honest stop": the exposure already running always finishes. A Stop
+    pressed during any pass of a multi-pass exposure lets every pass
+    scan and the merge run; the Stop lands before the NEXT exposure.
+    ``stop_on_call`` presses Stop while that scan call is in progress.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.stop_on_call = None
+        self.stop_pressed = False
+        self.on_stop = None
+
+    def fake_scan_frame(self, output_path, area_mm, *args, **kwargs):
+        if (
+            self.stop_on_call is not None
+            and len(self.scan_calls) + 1 == self.stop_on_call
+        ):
+            self.stop_pressed = True  # the user pressed Stop mid-scan
+            if self.on_stop is not None:
+                self.on_stop()
+        return super().fake_scan_frame(output_path, area_mm, *args, **kwargs)
+
+    def stop_check(self):
+        return self.stop_pressed
+
+    def multipass_job(self, count=2):
+        return jobs.ScanJob(
+            name="roll",
+            exposures=[
+                make_exposure(brightness=n, multipass=40) for n in range(count)
+            ],
+            output={"dir": str(self.tmp)},
+        )
+
+    def assert_merged(self, stem):
+        stem = self.tmp / stem
+        self.assertIn(
+            ([f"{stem}_p1.tiff", f"{stem}_p2.tiff"], f"{stem}.tiff"),
+            self.merge_calls,
+        )
+        self.assertTrue(Path(f"{stem}_p2.tiff").is_file())
+        self.assertTrue(Path(f"{stem}.tiff").is_file())
+
+    def test_a_stop_during_pass_one_still_scans_pass_two_and_merges(self):
+        self.stop_on_call = 1
+        result = jobs.run_exposure(
+            make_exposure(brightness=5, multipass=-40),
+            str(self.tmp),
+            "cap",
+            {"depth": "8"},
+            stop_check=self.stop_check,
+        )
+        self.assertTrue(result["ok"], result["error"])
+        self.assertFalse(result["stopped"])
+        self.assertTrue(result["multipass"])
+        self.assertEqual([call["brightness"] for call in self.scan_calls], [5, -35])
+        self.assertEqual(result["files"], [str(self.tmp / "cap.tiff")])
+        self.assert_merged("cap")
+
+    def test_a_stop_during_pass_one_ends_the_run_before_the_next_exposure(self):
+        self.stop_on_call = 1
+        results = jobs.run_jobs([self.multipass_job(2)], stop_check=self.stop_check)
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["ok"], results[0]["error"])
+        self.assertFalse(results[0]["stopped"])
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assert_merged("roll_exposure01")
+        self.assertEqual(list(self.tmp.glob("roll_exposure02*")), [])
+
+    def test_a_stop_during_the_last_pass_ends_the_run_before_the_next_exposure(self):
+        self.stop_on_call = 2
+        results = jobs.run_jobs([self.multipass_job(2)], stop_check=self.stop_check)
+        self.assertEqual(len(results), 1)
+        self.assertTrue(results[0]["ok"], results[0]["error"])
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assert_merged("roll_exposure01")
+        self.assertEqual(list(self.tmp.glob("roll_exposure02*")), [])
+
+    def test_a_stop_before_the_first_pass_scans_nothing(self):
+        self.stop_pressed = True
+        result = jobs.run_exposure(
+            make_exposure(multipass=40),
+            str(self.tmp),
+            "cap",
+            {"depth": "8"},
+            stop_check=self.stop_check,
+        )
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["stopped"])
+        self.assertIsNone(result["error"])
+        self.assertEqual(self.scan_calls, [])
+        self.assertEqual(self.merge_calls, [])
+
+    def test_a_failed_pass_fails_only_that_exposure(self):
+        self.fail_on_call = 1  # pass 1 of exposure 1
+        results = jobs.run_jobs([self.multipass_job(2)], stop_check=self.stop_check)
+        self.assertEqual([result["ok"] for result in results], [False, True])
+        self.assertIn("scan exploded (stubbed)", results[0]["error"])
+        self.assertFalse((self.tmp / "roll_exposure01.tiff").exists())
+        self.assert_merged("roll_exposure02")
+
+    def test_noise_reduction_finishes_all_its_passes_after_a_stop(self):
+        """Multi-sampling (issue #106) already finished honestly; pinned."""
+        self.stop_on_call = 1
+        with mock.patch.object(acquire_module, "scan_frames", REAL_SCAN_FRAMES):
+            result = jobs.run_exposure(
+                make_exposure(multisample=3),
+                str(self.tmp),
+                "cap",
+                {"depth": "8"},
+                stop_check=self.stop_check,
+            )
+        self.assertTrue(result["ok"], result["error"])
+        self.assertFalse(result["stopped"])
+        self.assertEqual(
+            [Path(call["path"]).name for call in self.scan_calls],
+            ["cap_p1.tiff", "cap_p2.tiff", "cap_p3.tiff"],
+        )
+        self.assertTrue((self.tmp / "cap.tiff").is_file())
+
+    @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+    def test_scan_selected_exposures_lets_a_multi_pass_exposure_finish(self):
+        """The preview window's session shares the per-exposure body."""
+        window = FakeWorker()
+        self.on_stop = lambda: setattr(window, "_stop_requested", True)
+        self.stop_on_call = 1  # pass 1 of exposure 1
+        selected = [(n, make_exposure(brightness=n, multipass=40)) for n in range(2)]
+        thread = threading.Thread(
+            target=PreviewWindow._exposure_worker,
+            args=(
+                window, selected, str(self.tmp), "roll", "8", 400,
+                "Flatbed", None, (200.0, 300.0), "",
+            ),
+            daemon=True,
+        )
+        thread.start()
+        thread.join(10.0)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(pump_until(lambda: window.sessions, timeout=5.0))
+        outputs, errors, info = window.sessions[0]
+        self.assertEqual(errors, [])
+        self.assertTrue(info["stopped"])  # it stopped before exposure 2
+        self.assertTrue(info["multipass_used"])
+        self.assertEqual(outputs, [str(self.tmp / "roll_exposure01.tiff")])
+        self.assertEqual(len(self.scan_calls), 2)
+        self.assert_merged("roll_exposure01")
+        self.assertEqual(list(self.tmp.glob("roll_exposure02*")), [])
 
 
 if __name__ == "__main__":
