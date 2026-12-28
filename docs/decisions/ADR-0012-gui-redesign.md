@@ -450,7 +450,7 @@ D-later (decision 18) now carry them. The amended record needs both signatures a
 River signs first, for product and look, and then Luz, for architecture, each with the
 date:
 
-- **River (product and look):** ____________________  Date: __________
+- **River (product and look):** River (NRC2021)  Date: 2026-12-28
 - **Luz (architecture):** ____________________  Date: __________
 
 Building the redesign waits until both lines are filled and River releases the work.
