@@ -35,7 +35,8 @@ SilverFast-style preview window.
   about product behaviour, scope, priorities and workflow. Luz (`LRobles917`) is the
   **CSE (Chief Software Engineer)**: the code lead. Ask Luz about architecture,
   implementation, tests and tooling. Either may decide anything; this only tells you who
-  to ask first. See `AGENTS.md` → The co-owners.
+  to ask first. See `AGENTS.md` → The co-owners. When you give River options to choose
+  from, say what each one does and list its pros and cons (same section).
 - `TASK_BOARD.md`, `CHANGELOG.md` (Keep a Changelog; new work goes under `[Unreleased]`).
 - `docs/decisions/ADR-*.md` (numbered; scope changes need one) and `docs/plans/` (one plan
   per round).
