@@ -83,8 +83,9 @@ removed, so each screen has exactly one current drawing per size.
 - Every adjustment has a slider, a typed value and its own `↺` reset; the Adjustments
   header has `Reset all` (one undo step) in Capture and Develop.
 - `Undo (Ctrl+Z)` and `Redo (Ctrl+Shift+Z)` sit in the canvas toolbar, in the same place
-  in Capture and Develop. In Capture they undo the selected exposure's settings and
-  boxes (#409).
+  in Capture and Develop. In Capture they go back through one history for the whole
+  preview, every exposure's settings and boxes in the order they changed, and Undo
+  selects the exposure it changed (#409; ADR-0012 D10).
 - Before, After and Split are in both canvas toolbars, and `\` flips Before/After in both
   workspaces.
 - Both workspaces show the live colour readout under the pointer,
@@ -99,8 +100,8 @@ removed, so each screen has exactly one current drawing per size.
   and Capture stays on the strip (River's decision 4, #261, #408). Develop's filmstrip
   shows them.
 - **Saving in Develop** replaces the frame's one finished file (River's decision 1). The
-  drawings still show today's label `Save Edited Copy`; its name is an open label
-  question settled in the review of #405's pull request.
+  button is `Save Picture`, the name River chose on 2026-12-27 in the review of #405's
+  pull request (it was `Save Edited Copy`; see the label map).
 - **Export** shows Develop's results with the capture each was made from, archived byte
   for byte as the original (#410). `Selected frames` and `Whole roll` choose between the
   frames selected in Develop and every finished picture on the roll (#411).

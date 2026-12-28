@@ -4,7 +4,9 @@
 - Decision record: [`docs/decisions/ADR-0012-gui-redesign.md`](../decisions/ADR-0012-gui-redesign.md)
 - Wireframes: [`docs/wireframes/`](../wireframes/README.md)
 - Date: 2026-12-16 (label map re-run against `main` at `c358f68` on 2026-12-21); amended
-  2026-12-27 (#405: River's layout decisions of 2026-12-21, ADR-0012 decisions 16–21)
+  2026-12-27 (#405: River's layout decisions of 2026-12-21, ADR-0012 decisions 16–21);
+  revised 2026-12-27 after Luz's review of #413 (one undo history in Capture, and the save
+  button's name)
 - Status: Accepted with ADR-0012 on 2026-12-22. The 2026-12-27 amendment waits for River's
   and then Luz's signatures on ADR-0012
 
@@ -96,7 +98,7 @@ The new structure (D1):
 | Noise reduction by averaging | Capture › Exposure Settings | Unchanged. |
 | Copy/paste/presets toolbar: Copy Settings, Copy Selected Settings…, Paste Settings, Presets (Save as Preset…, Delete Preset…) | Capture › tools panel › Adjustments, at the top | Unchanged labels. The same toolbar as Develop's, acting on the selected exposure's settings. Pasting settings or applying a preset is one undo step (D-control, #409). |
 | Adjustments panel (every adjustment tool, for the selected exposure) | Capture › tools panel › Adjustments | Shown as accordion or tabs, like Develop's (R2-2); tool API unchanged. Since #245 every scan applies these tools, so they sit beside the exposure they apply to. Its status messages are unchanged. D-control: every adjustment has a slider, a typed value and its own reset, and `Reset all` sits in the panel's header, as in Develop. A setting that won't reach the scanned file says so on its own tool, not in a toast (#261). |
-| New: Undo (Ctrl+Z), Redo (Ctrl+Shift+Z) | Capture › canvas toolbar | The same buttons, tooltips and keys as Develop's, in the same place. Each exposure keeps its own history: its settings, and adding, removing, moving or resizing its box. Undo never undoes a scan or touches a file (D-control, #409). |
+| New: Undo (Ctrl+Z), Redo (Ctrl+Shift+Z) | Capture › canvas toolbar | The same buttons, tooltips and keys as Develop's, in the same place. Capture keeps one history for the whole preview, in the order the changes were made: every exposure's settings, and adding, removing, moving or resizing its box. Undo selects the exposure it changed, so a deleted box comes back (ADR-0012 D10; Luz's review of #413, River, 2026-12-27). Undo never undoes a scan or touches a file (D-control, #409). |
 | Saved settings row | Capture › Exposure Settings | Unchanged. |
 | Save Settings to Capture | Capture › Exposure Settings | Renamed `Save Settings to Scan File` (label map). |
 | Load Settings from Capture… | Capture › Exposure Settings | Renamed `Load Settings from Scan File…` (label map). |
@@ -176,7 +178,7 @@ The new structure (D1):
 | Retouch group: Off, Clone, Heal, Radius, Hardness | Develop › canvas header | Unchanged. |
 | Guide group: Guide, Back, Skip, Next, Don't show the guide again | Develop › canvas header | Unchanged. |
 | Undo (Ctrl+Z), Redo (Ctrl+Shift+Z) | Develop › canvas toolbar, in the same place as Capture's | Unchanged labels and keys. They now work in Capture too (D-control). |
-| Save Edited Copy | Develop › action bar | Saving writes the picture's one finished file and its settings file, and each later save replaces that same finished file: no more `_edited-2`, `-3` (River's decision 1, D-later; #265, #408). The capture, or the TIFF you opened, is never touched. Whether the button keeps its name is an open label question (see Open label questions). |
+| Save Edited Copy | Develop › action bar | Renamed `Save Picture` (River, 2026-12-27; label map). Saving writes the picture's one finished file and its settings file, and each later save replaces that same finished file: no more `_edited-2`, `-3` (River's decision 1, D-later; #265, #408). A finished file changed outside the app is never replaced: the save uses a new name and says so (D-later). The capture, or the TIFF you opened, is never touched. |
 | New: scanned frames from `Develop these frames` | Develop › filmstrip | Each opens with exactly the settings it was scanned with, and every change re-renders from its capture, never from a new scan (D-later, #408). |
 | Apply Preset to All Files… | Develop › action bar | Unchanged. |
 | Stop | Develop › action bar | Unchanged. |
@@ -267,6 +269,7 @@ Two rules from D11 cover what this list can't name:
 | Preview — Densilume Studio | Removed | The Preview window's title; the window is removed (D-boot) |
 | Save Settings to Capture | Save Settings to Scan File | Capture › Exposure Settings. River's choice, 2026-12-21: "Capture" now names only the workspace |
 | Load Settings from Capture… | Load Settings from Scan File… | Capture › Exposure Settings. Same choice |
+| Save Edited Copy | Save Picture | Develop › action bar. River's choice, 2026-12-27, from Luz's review of #413: saving now replaces the picture's one finished file (D-later), so "copy" is no longer true |
 | Ctrl+8 — Switch to the Edit pane | Removed (Ctrl+3 switches to Develop) | Shortcut help text (D10) |
 | Ctrl+8 | Removed (Ctrl+1–4 select the workspaces) | Shortcut key (D10) |
 | Ctrl+Z — Undo the last settings change in the Edit pane | Ctrl+Z — Undo the last settings change in Capture and Develop | Shortcut help text (D10, amended 2026-12-27: undo works in Capture too, #409) |
@@ -322,11 +325,11 @@ The issue that builds the control settles the final text and updates this map.
 
 ### Open label questions
 
-- **`Save Edited Copy`.** Since River's decision 1 (2026-12-21), saving no longer writes a
-  new copy: it writes the picture's one finished file, and later saves replace it. Whether
-  the button keeps the name `Save Edited Copy`, and what it is called if not, is decided in
-  the review of #405's pull request (#405, Assumption 8). This map records the outcome
-  here. Until then the wireframes show today's label.
+- **`Save Edited Copy` → `Save Picture`** (River, 2026-12-27; settled). Since River's
+  decision 1 (2026-12-21), saving no longer writes a new copy: it writes the picture's one
+  finished file, and later saves replace it. In the review of #405's pull request (#413),
+  Luz pointed out that "copy" is no longer true and suggested `Save Picture`, and River
+  chose it. The Changed labels table lists it, and the Develop wireframes show it.
 
 ### Unchanged labels shown in the wireframes but not quoted in the manual
 
@@ -344,7 +347,8 @@ These keep their exact text. They are today's group titles and tooltips in `stud
 
 Each label keeps its exact current text (old label = new label). Dynamic messages
 are listed with their template text. Shortcut keys and help lines are covered above
-and in D10.
+and in D10. `Save Edited Copy` left this list on 2026-12-27, when River renamed it
+`Save Picture` (see Changed labels).
 
 - `(built-in)`
 - `(unavailable)`
@@ -582,7 +586,6 @@ and in D10.
 - `Save`
 - `Save as Preset…`
 - `Save darktable XMP preset`
-- `Save Edited Copy` (its name is an open question; see Open label questions)
 - `Save failed: ...`
 - `Save to…`
 - `Saved settings`

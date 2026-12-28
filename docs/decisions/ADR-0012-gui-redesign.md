@@ -7,13 +7,17 @@
   and by Luz (architecture) on 2026-12-22, in the review of PR #278.
   **Amended on 2026-12-27 (#405)** with River's layout decisions of 2026-12-21
   (decisions 16–21 and the section after them). The amended record needs both
-  signatures again (see Approvals). Building the workspaces waits until River and
-  then Luz have signed it and River releases the work.
+  signatures again (see Approvals). Building the redesign, the theme engine and the
+  new main window (#256–#260) included, waits until River and then Luz have signed it
+  and River releases the work.
 - Date: 2026-12-16; revised 2026-12-18 after review (theme name, shortcuts, safety rules);
   revised 2026-12-19 (theme names chosen after a recorded name search, label map completed);
   revised 2026-12-21 (Preferences inside the main window; D11 rules); accepted 2026-12-22;
   amended 2026-12-27 (#405: D-scale, D-control, D-later, D-flow, D-roll and D-order, River's
-  four decisions of 2026-12-21, and changes to D7 and D10)
+  four decisions of 2026-12-21, and changes to D7 and D10); revised 2026-12-27 after Luz's
+  review of #413 (which finished file a save may replace, scans rendering like Develop,
+  where the settings history is kept, one undo history in Capture, and #256–#260 waiting
+  for the signatures)
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0009 decision 1 (the separate Preview window) and the single stylesheet
   from #56. It keeps ADR-0009's honesty rules.
@@ -97,8 +101,10 @@ The code inventory of `studio/ui/` backs this up:
       dialog; it stays), Ctrl+click (clone source) and the `\` key (flips Before/After;
       from Split it goes to Before).
     - **Amended 2026-12-27 (#405), from D-control (decision 17):**
-      - Ctrl+Z and Ctrl+Shift+Z work in Capture too, not only in Develop. They undo and
-        redo the selected exposure's settings and boxes (#409).
+      - Ctrl+Z and Ctrl+Shift+Z work in Capture too, not only in Develop. Capture keeps
+        one history for the whole preview, in the order the changes were made, covering
+        every exposure's settings and boxes. Undo also selects the exposure it changed,
+        so deleting a box can be undone (#409; Luz's review of #413, River, 2026-12-27).
       - The `\` key works in Develop too, not only in Capture's canvas.
       - Shift with the arrow keys moves a focused slider in fine steps.
       - When the `Film base` box has focus, the arrow keys keep their own meaning: they
@@ -160,7 +166,9 @@ above and change none of the theme rules below. They rest on River's four decisi
     - Every adjustment has a slider, a typed value and its own reset, and there is a
       `Reset all`.
     - Shift with the arrow keys gives fine steps (see D10).
-    - Undo and redo work in Capture as well as Develop (#409).
+    - Undo and redo work in Capture as well as Develop (#409). Capture keeps one history
+      for the whole preview, in order, and Undo selects the exposure it changed (see D10;
+      Luz's review of #413, River, 2026-12-27).
     - Before/After/Split and the `\` key work in both workspaces.
     - Both workspaces have a live colour readout under the pointer, and both have
       `Pick Color`.
@@ -171,11 +179,30 @@ above and change none of the theme rules below. They rest on River's four decisi
     - It opens in Develop with exactly the settings it was scanned with.
     - A tweak re-renders from the capture, never from a new scan.
     - Saving replaces the frame's one finished file (decision 1 below).
+    - **Which finished file a save may replace** (Luz's review of #413; River,
+      2026-12-27):
+      - The app replaces a finished file only when the app wrote it and nothing has
+        changed it since. A hash of the file, kept with the frame's settings, tells.
+      - A finished file changed anywhere else, retouched in another program for example,
+        is never replaced. The save uses a new name and says so.
+      - The new file is written in full before the old one goes, so a failed save never
+        costs a picture.
+    - **Scans render the way Develop does** (Luz's review of #413; River, 2026-12-27):
+      - Today a scan that uses only its original settings rounds after each tool, while
+        Develop rounds once at the end. With white balance and levels, about half the
+        pixels then differ by one level.
+      - #408 moves scans to Develop's way of rendering, as a deliberate change with its
+        own test. A frame opened and saved unchanged then gives the picture the scan
+        wrote.
     - Settings survive a restart, and Capture can reopen a scanned frame.
-    - Undo and the settings history let you go back. #408 reads "the settings history"
-      as: each save keeps the settings it replaced, so they can be restored after a
-      restart, not only with Undo during a session. River confirms that reading, or
-      narrows it, when she signs this record.
+    - Undo and the settings history let you go back.
+    - **Where the settings history is kept** (Luz's review of #413; River, 2026-12-27):
+      - Each save keeps the settings it replaced, so they can be restored after a
+        restart, not only with Undo during a session. River's acceptance of this
+        proposal settles that reading of "the settings history".
+      - The history is kept in its own file beside the frame's settings file, not inside
+        it, so an older version of the app still reads the settings file.
+      - Only a limited number of saves is kept. #408 sets the number.
     - Built in #408.
 19. **D-flow — Frames move from scanning to export** (River, 2026-12-21).
     - A `Develop these frames` button in Capture (decision 4 below).
@@ -417,13 +444,19 @@ added as follow-up issues without changing the shell or the theme format.
 The first version of this record was accepted on 2026-12-22, as the Status line says,
 and #252 closed when PR #278 merged. On 2026-12-27 #405 amended it with River's layout
 decisions of 2026-12-21 (decisions 16–21, River's four decisions and the changes to D7 and
-D10). The amended record needs both signatures again. River signs first, for product and
-look, and then Luz, for architecture, each with the date:
+D10). Luz's review of #413 raised four points about saving and undo before signing.
+River accepted Luz's proposals on 2026-12-27, and D10, D-control (decision 17) and
+D-later (decision 18) now carry them. The amended record needs both signatures again.
+River signs first, for product and look, and then Luz, for architecture, each with the
+date:
 
 - **River (product and look):** ____________________  Date: __________
 - **Luz (architecture):** ____________________  Date: __________
 
-Building the workspaces waits until both lines are filled and River releases the work.
-Filling them is #405's by-hand check. The next-release guide
+Building the redesign waits until both lines are filled and River releases the work.
+That includes the theme engine and the new main window (#256–#260), because the amended
+decisions change them: D-scale shapes #257 and #258, and D-order moves #259's theme
+gallery later (Luz's review of #413; River, 2026-12-27). Filling the lines is #405's
+by-hand check. The next-release guide
 ([`docs/plans/next-release.md`](../plans/next-release.md)) lists this redesign as
 **Step 5**, and the features that wait for a workspace as **Step 5b**.

@@ -438,7 +438,9 @@ workspace. That makes **35**; 14 have already closed, so 21 are still open.
 The two root issues (#254, #256) carry the gate as 35 individual blocked-by links, and
 every later issue inherits it through its own blockers. The two decision issues (#252,
 #253) can start right away. #256 has a draft pull request, #280, opened before the gate. It
-only adds new files (the theme model and its tests), and the rest waits for the gate.
+only adds new files (the theme model and its tests), and the rest waits for the gate. Since
+2026-12-27 the theme engine and the new main window (#256–#260) also wait for River's and
+then Luz's signatures on the amended ADR-0012 (River, on Luz's review of #413).
 
 #86 also edits the Adjustments panel, but it has no pull request yet, so the gate doesn't
 list it. Step 1 merges #87 after it, and #87 is in the gate. Keep to that order, or the
@@ -464,7 +466,7 @@ here.
 |---|---|---|---|
 | #252 | Redesign decision record: workspaces, theme files and layout options | none | PR #278, changes requested on 2026-12-21 (the label map) |
 | #253 | Wireframes of the four workspaces and the signature look | none | PR #279. It lands after #278, and only with River's approval of the look recorded on #253 |
-| #405 | The redesign record and wireframes carry River's six layout decisions | none | Filed 2026-12-27. Building the workspaces waits until River and then Luz sign the amended record and River releases the work |
+| #405 | The redesign record and wireframes carry River's six layout decisions | none | Filed 2026-12-27. Building the redesign, #256–#260 included, waits until River and then Luz sign the amended record and River releases the work |
 
 **R1: Redesign foundation**
 
