@@ -8,7 +8,8 @@
 - Supersedes: ADR-0010 (the name Densilume Studio), including its rule that the old name
   must appear nowhere
 - Related: #172 (the decision); #418 (this record); #419 (the names people see and type);
-  #420 (the internal names and the migration); #116 and PR #293 (metadata in exported files)
+  #420 (the internal names and the migration); #116 and PR #293 (metadata in exported files);
+  #256 and #273 (the theme files ADR-0012 plans)
 
 ## Context
 
@@ -71,12 +72,19 @@ named. The docs therefore always spell the name in full.
    | Archive database marker | `DSLM` | read forever; Luz decides in #420 whether new archives keep it |
    | Metadata in exported files | none yet | prefix `lumenosity`, namespace `https://github.com/NRC2021/lumenosity/ns/1.0/` (#293) |
    | Metadata record beside a scan | none yet | `<scan>.lumenosity.meta.json`, schema `lumenosity.metadata/1`, from the start (#293; Luz, 2026-12-27) |
+   | Theme files, planned in ADR-0012 and not built yet | `.densilume-theme`, format `densilume.theme/1`, user themes in `~/.config/densilume/themes/<id>/` | `.lumenosity-theme`, `lumenosity.theme/1`, `~/.config/lumenosity/themes/<id>/`, from the start (#256, #273) |
+   | Colour tokens and style classes that theme CSS uses | `@ds_*` tokens (ADR-0012) and `ds-` classes (PR #280) | a prefix taken from the new name, which Luz picks in #256 before any theme file is shared: theme authors type these names, so changing them later would break their themes |
    | Python package | `studio` | `studio`, unchanged |
    | Repository | `NRC2021/densilume` | unchanged; renaming it is proposed to Luz once the rename has landed |
 
    The proposed app id follows the style Flathub asks for when an app is hosted on GitHub.
    It names the account, not the repository, so it never has to change again, even if the
    repository is renamed or the app is published on Flathub.
+
+   ADR-0012 still gives the theme names above in their old form; open PR #413 (#405)
+   edits it, so it is not changed here. The theme rows replace those names. PR #280
+   (#256, on hold) writes the old ones today and takes the new ones before it lands.
+   No theme file has been made yet, so nothing needs to carry over.
 3. **Migration rules.**
    - Old files and folders are **copied**, never moved or deleted.
    - The app **reads the old names forever**. Raw archives are never rewritten, so their
