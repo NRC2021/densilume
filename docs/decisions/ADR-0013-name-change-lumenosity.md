@@ -147,7 +147,7 @@ named. The docs therefore always spell the name in full.
 
 River signs for product and Luz for architecture, each with the date:
 
-- **River (product):** ____________________  Date: __________
+- **River (product):** River (NRC2021)  Date: 2026-12-28
 - **Luz (architecture):** ____________________  Date: __________
 
 Filling them is #418's by-hand check.
