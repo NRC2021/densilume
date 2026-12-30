@@ -3,6 +3,10 @@
 Headless and scanner-free: no GTK import, no display needed.
 
 Issue: https://github.com/NRC2021/densilume/issues/256
+
+Run from the repo root:
+
+    python3 -m unittest tests.test_theme -v
 """
 
 import sys
