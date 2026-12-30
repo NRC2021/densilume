@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2560" height="1440" viewBox="0 0 2560 1440" role="img" aria-labelledby="title desc">
+<title id="title">Jobs drawer — whole-roll run (monitor, 2560×1440)</title>
+<desc id="desc">Wireframe of the Jobs drawer over a workspace at monitor size, 2560×1440: the four modes Convert, Apply Preset, Scan Jobs and Whole Roll, the whole-roll run with its five steps, progress by frame and an honest Stop, the other modes, the Jobs badge and the status-bar progress.</desc>
+<rect width="2560" height="1440" fill="#e5e7eb"/>
+<rect x="0" y="0" width="2560" height="1440" fill="#f8fafc"/>
+<rect x="0" y="0" width="2560" height="56" rx="0" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="18" y="34" font-family="sans-serif" font-size="17" font-weight="bold" fill="#1f2937" text-anchor="start">Densilume Studio</text>
+<rect x="196" y="9" width="108" height="38" rx="8" fill="#2563eb" stroke="#2563eb" stroke-width="1.2"/>
+<text x="250" y="33" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#ffffff" text-anchor="middle">Capture</text>
+<rect x="312" y="9" width="108" height="38" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="366" y="33" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Library</text>
+<rect x="428" y="9" width="108" height="38" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="482" y="33" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Develop</text>
+<rect x="544" y="9" width="108" height="38" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="598" y="33" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Export</text>
+<rect x="2454" y="10" width="90" height="36" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2499" y="32.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Menu</text>
+<rect x="2340" y="10" width="104" height="36" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2392" y="32.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Jobs (1)</text>
+<rect x="0" y="1402" width="2560" height="38" rx="0" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<circle cx="20" cy="1421" r="10" fill="#b45309" opacity="0.25"/>
+<circle cx="20" cy="1421" r="5" fill="#b45309"/>
+<text x="36" y="1425" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Scanner: Scanning…</text>
+<text x="1024" y="1425" font-family="sans-serif" font-size="12.5" font-weight="normal" fill="#1f2937" text-anchor="start">Frame 3 of 36: converting</text>
+<text x="2544" y="1425" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">Jobs drawer (over any workspace, Ctrl+J)</text>
+<rect x="16" y="68" width="1716" height="1324" rx="8" fill="#e5e7eb" stroke="#64748b" stroke-width="1.2" stroke-dasharray="6 4"/>
+<text x="40" y="102" font-family="sans-serif" font-size="13" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Workspace underneath (any workspace; here Capture, where the run was started from the strip)</text>
+<text x="40" y="124" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">It stays usable while the run goes on; one scanner user at a time, so no other scan can start</text>
+<rect x="1744" y="68" width="800" height="1324" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1760" y="96" font-family="sans-serif" font-size="16" font-weight="bold" fill="#1f2937" text-anchor="start">Jobs</text>
+<text x="1810" y="96" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">drawer: opens from every workspace with Ctrl+J or the Jobs button</text>
+<rect x="1760" y="110" width="68" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1794" y="128.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Convert</text>
+<rect x="1834" y="110" width="94" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1881" y="128.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Apply Preset</text>
+<rect x="1934" y="110" width="77" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1972.5" y="128.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Scan Jobs</text>
+<rect x="2017" y="110" width="87" height="28" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>
+<text x="2060.5" y="128.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#2563eb" text-anchor="middle">Whole Roll</text>
+<rect x="1760" y="150" width="768" height="380" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1774" y="172" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">One run for the strip in Capture: 36 frames from Detect Frames or a saved layout (D-roll, #412)</text>
+<text x="1774" y="198" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="start">Auto on every frame</text>
+<rect x="1914" y="185" width="34" height="18" rx="9" fill="#cbd5e1" stroke="#64748b" stroke-width="1.2"/>
+<circle cx="1923" cy="194" r="6.5" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1960" y="198" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">off unless switched on; Auto with its default preset (#79)</text>
+<text x="1774" y="222" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Film base: locked for this roll (#89). With no locked base the run doesn't start and says why.</text>
+<rect x="1774" y="240" width="740" height="122" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<circle cx="1790" cy="256" r="8" fill="#2563eb"/>
+<text x="1790" y="260" font-family="sans-serif" font-size="10" font-weight="bold" fill="#ffffff" text-anchor="middle">1</text>
+<text x="1806" y="260" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start" font-style="italic">Detect or lay out every frame</text>
+<text x="2504" y="260" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">done: 36 frames</text>
+<circle cx="1790" cy="278" r="8" fill="#2563eb"/>
+<text x="1790" y="282" font-family="sans-serif" font-size="10" font-weight="bold" fill="#ffffff" text-anchor="middle">2</text>
+<text x="1806" y="282" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start" font-style="italic">Scan them all</text>
+<text x="2504" y="282" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">frame 3 of 36 scanned</text>
+<circle cx="1790" cy="300" r="8" fill="#2563eb"/>
+<text x="1790" y="304" font-family="sans-serif" font-size="10" font-weight="bold" fill="#ffffff" text-anchor="middle">3</text>
+<text x="1806" y="304" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start" font-style="italic">Convert in-house with the roll's film-base lock (#89)</text>
+<text x="2504" y="304" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">converting frame 3</text>
+<circle cx="1790" cy="322" r="8" fill="#94a3b8"/>
+<text x="1790" y="326" font-family="sans-serif" font-size="10" font-weight="bold" fill="#ffffff" text-anchor="middle">4</text>
+<text x="1806" y="326" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start" font-style="italic">Run Auto on each frame (optional)</text>
+<text x="2504" y="326" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">off</text>
+<circle cx="1790" cy="344" r="8" fill="#94a3b8"/>
+<text x="1790" y="348" font-family="sans-serif" font-size="10" font-weight="bold" fill="#ffffff" text-anchor="middle">5</text>
+<text x="1806" y="348" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start" font-style="italic">Export every finished picture (roll export, #411)</text>
+<text x="2504" y="348" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">after the last frame</text>
+<text x="1774" y="384" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Frame 3 of 36: converting</text>
+<text x="2514" y="384" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">progress by frame and step, here and in the status bar</text>
+<rect x="1774" y="394" width="740" height="10" rx="5" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+<rect x="1774" y="394" width="51.4" height="10" rx="5" fill="#2563eb" stroke="#2563eb" stroke-width="1"/>
+<text x="1774" y="422" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start">Frame 1 — finished · Frame 2 — finished · Frame 3 — converting · Frames 4–36 — waiting</text>
+<rect x="1774" y="436" width="109" height="30" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1828.5" y="455.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="middle">Run Whole Roll</text>
+<rect x="1891" y="436" width="50" height="30" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1916" y="455.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Stop</text>
+<text x="1953" y="449" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Stop takes effect between frames: the frame already running</text>
+<text x="1953" y="463" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">finishes, then the summary says how many frames finished</text>
+<text x="1760" y="554" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#64748b" text-anchor="start" font-style="italic">The other modes (their own tabs; unchanged labels, #267)</text>
+<rect x="1760" y="564" width="768" height="74" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1774" y="586" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Convert</text>
+<text x="1890" y="586" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start">Scan Files · Batch files · Adapters (shared with Develop)</text>
+<rect x="1774" y="598" width="81" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1814.5" y="616.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Add Files…</text>
+<rect x="1861" y="598" width="91" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1906.5" y="616.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Clear Queue</text>
+<rect x="1958" y="598" width="85" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2000.5" y="616.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Run Queue</text>
+<rect x="2049" y="598" width="48" height="28" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="2073" y="616.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Stop</text>
+<rect x="1760" y="646" width="768" height="74" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1774" y="668" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Apply Preset</text>
+<text x="1890" y="668" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start">Preset Files · Batch files · Preset: None</text>
+<rect x="1774" y="680" width="81" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1814.5" y="698.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Add Files…</text>
+<rect x="1861" y="680" width="91" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1906.5" y="698.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Clear Queue</text>
+<rect x="1958" y="680" width="98" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2007" y="698.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Settings File…</text>
+<rect x="2062" y="680" width="91" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="2107.5" y="698.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Apply Preset</text>
+<rect x="2159" y="680" width="48" height="28" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="2183" y="698.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Stop</text>
+<rect x="1760" y="728" width="768" height="74" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1774" y="750" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#1f2937" text-anchor="start">Scan Jobs</text>
+<text x="1890" y="750" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="start">No scan jobs queued</text>
+<rect x="1774" y="762" width="87" height="28" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1817.5" y="780.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Remove job</text>
+<rect x="1867" y="762" width="99" height="28" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1916.5" y="780.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Run Scan Jobs</text>
+<rect x="1972" y="762" width="48" height="28" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="1996" y="780.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Stop</text>
+<text x="1760" y="1352" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">The chosen mode is remembered. The Jobs badge counts active jobs, and progress shows in the</text>
+<text x="1760" y="1370" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">status bar while the drawer is closed. Escape stops a job from anywhere.</text>
+</svg>
