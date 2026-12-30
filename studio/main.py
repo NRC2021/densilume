@@ -12,6 +12,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .ui.window import StudioWindow
+from .version import VERSION
 
 APP_ID = "org.densilume.Studio"
 
@@ -106,7 +107,7 @@ class StudioApp(Adw.Application):
             transient_for=self._window,
             application_name="Densilume Studio",
             application_icon="camera-photo",
-            version="1.1.2",
+            version=VERSION,
             comments="Film scanning, conversion, and archival workflow.\n"
                       "Built on NegPy, darktable, Negative Vibes, minilab,\n"
                       "and FilmScanKit.",

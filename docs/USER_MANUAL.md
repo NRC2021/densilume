@@ -483,8 +483,8 @@ pinpoint frames — a full Transparency Unit area takes ~60–120 s.
   converted colour, inside the box or outside it. A click reads the
   spot where the button went down; a press that moves the pointer more
   than 4 screen pixels before you let go is a drag and reads nothing.
-  The same holds for the `Add Point`, `Pick Black Point` and `Pick
-  White Point` pipettes.
+  The same holds for the `Add Point`, `Pick Black Point`, `Pick White
+  Point` and `Pick Hue` pipettes.
 
 The scroll wheel always zooms at the cursor. The zoom controls are
 zoom out / zoom in (the magnifier icons), `Fit` (the whole preview in
@@ -1104,7 +1104,24 @@ unaffected.
     shows only for `Custom 1` and `Custom 2`: the hue the custom range
     is centred on (0 red, 60 yellow, 120 green, 180 cyan, 240 blue,
     300 magenta). They start at 30 (orange, for skin tones) and 210
-    (sky blue).
+    (sky blue). Instead of typing degrees you can take the hue from the
+    picture: turn on `Pick Hue` on that row (`Click a colour in the
+    image to centre this custom range on it`) and click the colour once.
+    The status line says `Click a colour in the image to centre Custom 1
+    on it.` while it waits and `Custom 1 is now centred on hue N°.`
+    afterwards. The hue is the colour's as `Selective colour` receives
+    it, after the tools that run before it such as `White balance`,
+    `Film profile` and `Levels`, so on a finished picture it can differ
+    from the colour you see. It is an average over 5 × 5 pixels of the
+    reduced picture the live preview works on, also while you look at
+    the full-size view, so a single grain does not decide it. A grey spot has
+    no hue: the range keeps the one it has, and the status line says
+    `That spot is grey, so it has no hue to pick. Custom 1 stays at
+    N°.` The pick is one undo step in the Edit pane, even while the
+    range changes no colour yet. A range with a hue but its sliders at 0
+    is no adjustment: a scan writes no adjusted file for it. Choosing
+    another range, switching to Beginner or opening a file with one grey
+    channel ends a pick that is still waiting.
 
   `Range width` (`Degrees each range reaches from its centre`), 10–180,
   default 60, is shared by every range: a range's effect fades out
@@ -1406,8 +1423,8 @@ unaffected.
   A pick (or a marker drag, or `Use as white balance`) is read in the
   background whenever a step that runs before the picked one is on,
   such as Smart Heal, retouching or `Negative conversion`, or the white
-  balance for a black or white point. The picture (in the `Edit` pane
-  the full-size file) is first worked out up to the
+  balance for a black or white point or for `Pick Hue`. The picture (in
+  the `Edit` pane the full-size file) is first worked out up to the
   picked step, and the window keeps responding while that runs: the
   status line says `Reading the picked spot…` until the result is
   applied. The next pick for the same step, while the steps before it
@@ -2248,8 +2265,9 @@ with the same settings reuses that render. If it cannot be made, the
 status line says `Full-resolution view failed: …` and the reduced copy
 stays on screen.
 
-The `White balance` card's `Add Point` and the `Levels` card's `Pick
-Black Point` / `Pick White Point` pipettes work on this canvas too.
+The `White balance` card's `Add Point`, the `Levels` card's `Pick
+Black Point` / `Pick White Point` and the `Selective colour` card's
+`Pick Hue` pipettes work on this canvas too.
 After one click in the image the canvas goes back to the tool it was
 using, including the `Retouch` brush. Neutral-point markers can be
 dragged in any tool except an active `Retouch` brush. Every pick, move
@@ -2615,6 +2633,14 @@ densilume_<timestamp>/
 ├── <original scan>.tiff.densilume.json
 │                            # the capture's recipe sidecar, when it
 │                            # has one (issue #74)
+├── <original scan>.tiff.lumenosity.meta.json
+│                            # what is recorded about the picture and
+│                            # when it was scanned, when anything is
+│                            # (issue #116)
+├── <original scan>.tiff.xmp # the same, as XMP, beside the original
+│                            # copy and beside the positive
+│                            # (<positive>.xmp), when anything is
+│                            # recorded
 ├── <positive>              # chosen conversion, ICC profile embedded
 │                            # when lossless, else byte-identical
 │                            # (named <stem>_positive<ext> on a name clash)
@@ -2641,10 +2667,74 @@ version wrote it, or `The settings sidecar could not be read (<reason>);
 it was not archived.` otherwise), `schema`, `sha256` (the canonical recipe hash), `steps`,
 `archived_as`, `file_sha256`; `null` when the capture has no sidecar,
 and an unreadable sidecar is noted but not archived); the
-**environment** (scanner
+**metadata** (issue #116 — see below; `null` when nothing is
+recorded); the **environment** (scanner
 model and the 8-bit limitation note — the archive is honest about how
 the scan was made); and the **options** in effect (contact-sheet JPEG
 quality).
+
+### Metadata: what the picture shows and when it was scanned
+
+Densilume can record, for each picture: `title`, `description`,
+`date_taken` (when the photo was taken, not when it was scanned),
+`film_stock`, `camera`, `lens`, `roll_frame`, `photographer`,
+`copyright` and `notes`. They live in a small file beside the capture,
+`<capture>.lumenosity.meta.json`. Dates like 2026-12-01 or
+2026-12-01 09:30 are accepted. There is no form for it in the window
+yet; the file can be written by other parts of the app.
+
+**The scan time is recorded when the scan happens.** Each scan from
+`Start Scan` or the Preview window writes `captured_at` (UTC) into that
+file; the time is taken when the scan starts. A multi-pass or
+multi-sample exposure gets it on the merged file, and each exposure of
+`Scan once, split into exposures` gets it on its own crop; the pass
+files and the kept single capture get no record of their own. It is a
+new small file beside the scan; the scan itself is exactly what the
+scanner wrote, and a scan that worked never fails because this file
+could not be written. A new scan saved over an earlier file is a new
+picture: its record starts fresh, with the new scan time and none of
+the earlier fields. The manifest's `captured_at_note` reads `recorded
+when the scan started`, or `not recorded for this file` for a file
+with no scan time (such as a scan made before this existed): the
+manifest says so instead of guessing.
+
+When you export, the archive gets the metadata in three places, and the
+manifest's `metadata` block lists them:
+
+- **The record** (`<original>.lumenosity.meta.json`) and an **XMP
+  sidecar** next to each archived image (`<file>.xmp`), holding every
+  field. The XMP is standard (`dc:title`, `dc:description`,
+  `dc:creator`, `dc:rights`, `exif:DateTimeOriginal`,
+  `exif:DateTimeDigitized`, `tiff:Model`, `aux:Lens`); the film stock,
+  roll and frame and notes use the app's own `lumenosity:` names
+  (namespace `https://github.com/NRC2021/lumenosity/ns/1.0/`, after the
+  app's new name, Lumenosity).
+- **EXIF inside the archived positive**: ImageDescription (the
+  description, or the title when there is none), Artist (the
+  photographer), Copyright, DateTimeOriginal (the date taken) and
+  DateTimeDigitized (the scan time, in UTC, with OffsetTimeDigitized
+  `+00:00` saying so). A date with no time reads as
+  midnight in EXIF; the XMP keeps the date as written.
+- **Your original scan copy is never rewritten.** Only the positive in
+  the archive, which the archive owns, can receive EXIF, and only when
+  that changes no pixel: a JPEG keeps its compressed image byte for byte,
+  an 8-bit TIFF is rewritten with the same pixels, resolution,
+  compression and colour profile. A compressed TIFF takes the text tags
+  but not the dates (`a compressed TIFF cannot take EXIF dates; kept in
+  the XMP sidecar`). A TIFF that cannot be rewritten without
+  changing a pixel, such as a 16-bit one, is left untouched (`The
+  positive was not rewritten: <reason>.`); a PNG or any other
+  file is left untouched too (`The positive is a PNG file: metadata is
+  only embedded in a TIFF or a JPEG.`). Text
+  with characters EXIF cannot hold, such as an accented name, is not
+  written to EXIF (`has characters EXIF text cannot hold; kept in the XMP
+  sidecar`): the XMP has it exactly.
+
+The manifest's `metadata.embedded` says whether EXIF was written
+(`embedded`), which tags (`tags`), why not or what was left out
+(`skip_reason`, `left_out`), and the final checksum. A metadata file that
+cannot be read is noted (`The metadata record could not be read (…); it
+was not archived.`) and left alone.
 
 ### Raw archive mode
 
