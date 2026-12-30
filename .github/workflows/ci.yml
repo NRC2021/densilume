@@ -44,6 +44,8 @@ jobs:
           python3 -c "import PIL; print('Pillow', PIL.__version__)"
           python3 -c "import gi; gi.require_version('Gtk', '4.0'); from gi.repository import Gtk; print('GTK', Gtk.get_major_version())"
           python3 -c "import gi; gi.require_version('Adw', '1'); from gi.repository import Adw; print('libadwaita OK')"
+          # ADR-0012's platform floor (#256): GTK 4.22+ and libadwaita 1.9+.
+          python3 -c "import sys, gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); from gi.repository import Gtk, Adw; g = (Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()); a = (Adw.get_major_version(), Adw.get_minor_version(), Adw.get_micro_version()); print('GTK %d.%d.%d, libadwaita %d.%d.%d' % (g + a)); sys.exit(0 if g >= (4, 22) and a >= (1, 9) else 'Below the ADR-0012 floor: GTK 4.22+ and libadwaita 1.9+ are needed')"
           python3 -c "import studio.adapters, studio.settings, studio.icc, studio.export, studio.acquire; print('studio imports OK')"
 
       - name: "Lint — ruff syntax, unused imports and undefined names"
