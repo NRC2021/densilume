@@ -3,7 +3,7 @@
 - Status: **PROPOSED**. River decided the name on 2026-12-24 and the full sweep on
   2026-12-27, on #172. The record takes effect when River and Luz have both signed it
   (see Approvals).
-- Date: 2026-12-27
+- Date: 2026-12-27; amended 2026-12-30 with Luz's answers on #420 and #421
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0010 (the name Densilume Studio), including its rule that the old name
   must appear nowhere
@@ -61,25 +61,31 @@ named. The docs therefore always spell the name in full.
    |---|---|---|
    | Name shown | Densilume Studio | Lumenosity |
    | Command | `densilume` | `lumenosity` only, with no alias (#419) |
-   | Menu entry and icon | `densilume.desktop`, `densilume.png` | `lumenosity.desktop`, `lumenosity.png` (#419) |
-   | App id | `org.densilume.Studio` | proposed `io.github.NRC2021.Lumenosity`; Luz picks it in #420 |
+   | Menu entry and icon | `densilume.desktop`, `densilume.png` | `io.github.nrc2021.Lumenosity.desktop`, named after the app id because Flatpak requires it, and `lumenosity.png` (#419). Its `StartupWMClass` is the app's current id: `org.densilume.Studio` in #419, the new one in #420 (Luz, 2026-12-30) |
+   | App id | `org.densilume.Studio` | `io.github.nrc2021.Lumenosity` (Luz, 2026-12-30; see below) |
    | Settings, cache and data folders | `~/.config/densilume/`, `~/.cache/densilume/`, `~/.local/share/densilume/` | `~/.config/lumenosity/`, `~/.cache/lumenosity/`, `~/.local/share/lumenosity/` (#420) |
    | Settings file beside a picture | `<file>.densilume.json`, and `<file>.densilume.unreadable-<n>.json` for one this build can't read | `<file>.lumenosity.json` and `<file>.lumenosity.unreadable-<n>.json` (#420) |
    | Format ids | `densilume.recipe/1`, `densilume.preset/1`, … | `lumenosity.recipe/1`, `lumenosity.preset/1`, … (#420) |
+   | Settings hash that finished pictures and manifests record | worked out with `densilume.recipe/1` | unchanged: still worked out with `densilume.recipe/1`, which a test pins, so a recorded hash can always be checked against the settings that made the picture (Luz, 2026-12-30) |
    | Text the app writes into files it makes (the TIFF description) | `… Densilume Studio …` | `… Lumenosity …` (#419) |
    | Names the app suggests for new files | `densilume_scan.tiff`, `densilume_<date and time>/` | `lumenosity_scan.tiff`, `lumenosity_<date and time>/` (#419) |
-   | Converter tools folder | `~/.local/opt/densilume/` | proposed `~/.local/opt/lumenosity/`, with an existing old folder still used; #420 settles it |
-   | Archive database marker | `DSLM` | read forever; Luz decides in #420 whether new archives keep it |
+   | Converter tools folder | `~/.local/opt/densilume/` | an existing folder stays where it is and is never copied or moved. Tools are read from `~/.local/opt/lumenosity/` first, then from the old folder, and new files go to the new one (River, 2026-12-27; Luz, 2026-12-30) |
+   | Archive database marker | `DSLM` | `DSLM`, kept for new archives too (Luz, 2026-12-30) |
    | Metadata in exported files | none yet | prefix `lumenosity`, namespace `https://github.com/NRC2021/lumenosity/ns/1.0/` (#293) |
    | Metadata record beside a scan | none yet | `<scan>.lumenosity.meta.json`, schema `lumenosity.metadata/1`, from the start (#293; Luz, 2026-12-27) |
    | Theme files, planned in ADR-0012 and not built yet | `.densilume-theme`, format `densilume.theme/1`, user themes in `~/.config/densilume/themes/<id>/` | `.lumenosity-theme`, `lumenosity.theme/1`, `~/.config/lumenosity/themes/<id>/`, from the start (#256, #273) |
    | Colour tokens and style classes that theme CSS uses | `@ds_*` tokens (ADR-0012) and `ds-` classes (PR #280) | a prefix taken from the new name, which Luz picks in #256 before any theme file is shared: theme authors type these names, so changing them later would break their themes |
    | Python package | `studio` | `studio`, unchanged |
-   | Repository | `NRC2021/densilume` | unchanged; renaming it is proposed to Luz once the rename has landed |
+   | Repository | `NRC2021/densilume` | `NRC2021/lumenosity`, before the app goes to Flathub (see below). The rename itself doesn't wait for it |
 
-   The proposed app id follows the style Flathub asks for when an app is hosted on GitHub.
-   It names the account, not the repository, so it never has to change again, even if the
-   repository is renamed or the app is published on Flathub.
+   The app id follows [Flathub's rules](https://docs.flathub.org/docs/for-app-authors/requirements)
+   for an app hosted on GitHub (Luz, 2026-12-30):
+   - Everything before the last part is lowercase.
+   - Flathub reads the last part as the repository's name: `io.github.nrc2021.Lumenosity`
+     points to `github.com/NRC2021/Lumenosity`, and that address has to open when the app is
+     submitted. Exceptions are possible, but only after a manual check. So the repository
+     has to be called `lumenosity` before the app goes to Flathub. It doesn't have to happen
+     now.
 
    ADR-0012 still gives the theme names above in their old form; open PR #413 (#405)
    edits it, so it is not changed here. The theme rows replace those names. PR #280
@@ -93,10 +99,15 @@ named. The docs therefore always spell the name in full.
      one is used.
    - The first start after the change copies the old folders once, and records that it
      has. It never copies again, and it leaves the old folders for the user to delete.
+   - The copy step never writes to the old folders. If a copy fails, the app uses the old
+     folder normally for that session, changes included, and the next start copies it with
+     those changes. The settings and the archive are copied separately, so one can succeed
+     while the other is tried again (River, 2026-12-27; Luz, 2026-12-30).
 
    #420 designs the details. Luz decides that design, because it reverses her proposal
-   and is architecture. This record is updated with what she settles, including the app
-   id.
+   and is architecture. She settled it on 2026-12-30
+   (https://github.com/NRC2021/densilume/issues/420#issuecomment-8228342779), and the
+   table above carries her answers.
 4. **The namespace address never changes.**
    `https://github.com/NRC2021/lumenosity/ns/1.0/` was proposed by Luz, and River said yes
    on 2026-12-27. It is only a fixed label: it never has to open as a web page. Once
@@ -112,8 +123,7 @@ named. The docs therefore always spell the name in full.
 6. **Order.**
    - This record comes first.
    - #419 follows it, once #415 (#388) and #417 (#390) have landed, because all three
-     change the installer. #420 is built once Luz has said on #172 how she wants the migration
-     designed.
+     change the installer. #420 follows the design Luz settled on 2026-12-30.
    - Open pull requests that write today's names land first. Each rename then takes `main`
      in and renames whatever they added.
    - #172 closes when #418, #419 and #420 have merged.
@@ -134,7 +144,8 @@ named. The docs therefore always spell the name in full.
   them and then take `main` in;
 - the first start after #420 copies the old folders once (#420 settles which), using some
   disk space until the user deletes the old ones;
-- searches for the name may be "corrected" to Lumosity or luminosity.
+- searches for the name may be "corrected" to Lumosity or luminosity;
+- the repository has to be renamed `lumenosity` before the app goes to Flathub.
 
 **Unchanged:**
 
@@ -147,7 +158,7 @@ named. The docs therefore always spell the name in full.
 
 River signs for product and Luz for architecture, each with the date:
 
-- **River (product):** River (NRC2021)  Date: 2026-12-28
+- **River (product):** ____________________  Date: __________
 - **Luz (architecture):** ____________________  Date: __________
 
 Filling them is #418's by-hand check.
