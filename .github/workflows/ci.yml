@@ -11,7 +11,9 @@ concurrency:
 jobs:
   test:
     name: Lint, imports and unit tests
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest (#256): ADR-0012's platform floor is Ubuntu
+    # 26.04 (GTK 4.22, libadwaita 1.9), and "latest" would move silently.
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
 
     steps:
