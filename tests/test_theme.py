@@ -23,7 +23,7 @@ def film_gate_data():
         "id": "film-gate",
         "name": "Film Gate",
         "version": "1.0.0",
-        "author": "Densilume",
+        "author": "Lumenosity",
         "description": "Signature retro-scanner look.",
         "licence": "GPL-3.0-or-later",
         "scheme": "dark",
@@ -134,9 +134,18 @@ class ThemeModelTests(unittest.TestCase):
 
     def test_wrong_format_is_refused(self):
         data = film_gate_data()
-        data["format"] = "densilume.theme/2"
+        data["format"] = "lumenosity.theme/2"
         with self.assertRaises(ValueError):
             theme.validate_theme(data)
+
+    def test_old_name_format_is_refused(self):
+        # ADR-0013: theme files carry the new name from the start. No theme
+        # file was ever written under the old name, so none is read.
+        data = film_gate_data()
+        data["format"] = "densilume.theme/1"
+        with self.assertRaises(ValueError) as ctx:
+            theme.validate_theme(data)
+        self.assertIn("lumenosity.theme/1", str(ctx.exception))
 
     def test_bad_id_is_refused(self):
         for bad in ("A", "UPPER", "has space", "x"):

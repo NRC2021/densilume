@@ -1,7 +1,7 @@
 """GTK-free theme model, validator and CSS generator (issue #256, R1-3).
 
 This module holds the part of the theme engine that runs without GTK:
-the ``densilume.theme/1`` data model, the token vocabulary, the validator
+the ``lumenosity.theme/1`` data model, the token vocabulary, the validator
 (which raises ``ValueError`` with the reason), and the generator that maps
 a theme's tokens onto libadwaita's colour variables.
 
@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 #: The format marker stored in every ``theme.json``.
-THEME_FORMAT = "densilume.theme/1"
+THEME_FORMAT = "lumenosity.theme/1"
 
 #: Colour schemes a theme may declare.
 SCHEMES = ("light", "dark", "follow-system")
@@ -595,7 +595,7 @@ def native_theme() -> Theme:
         "id": "native",
         "name": "Native",
         "version": "1.0.0",
-        "author": "Densilume",
+        "author": "Lumenosity",
         "description": "Follows the system light/dark scheme and adds no CSS.",
         "licence": "GPL-3.0-or-later",
         "scheme": "follow-system",
