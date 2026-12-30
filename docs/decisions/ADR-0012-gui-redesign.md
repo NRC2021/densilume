@@ -451,7 +451,7 @@ River signs first, for product and look, and then Luz, for architecture, each wi
 date:
 
 - **River (product and look):** River (NRC2021)  Date: 2026-12-28
-- **Luz (architecture):** ____________________  Date: __________
+- **Luz (architecture):** Luz (LRobles917)  Date: 2026-12-30
 
 Building the redesign waits until both lines are filled and River releases the work.
 That includes the theme engine and the new main window (#256–#260), because the amended
