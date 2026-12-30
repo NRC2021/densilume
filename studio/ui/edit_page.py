@@ -44,6 +44,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
+from gi.repository import Pango  # noqa: E402
 
 from .. import adjust, edit_io, presets  # noqa: E402
 from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
@@ -553,6 +554,12 @@ class EditPage(Gtk.Box):
     def _add_file_row(self, name, key):
         row = Gtk.ListBoxRow()
         label = Gtk.Label(label=name, halign=Gtk.Align.START)
+        # A long name goes on to more lines, between words or letters,
+        # instead of widening the file column (issue #406). The row's
+        # tooltip still shows the whole path.
+        label.set_wrap(True)
+        label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_xalign(0.0)
         label.set_margin_top(4)
         label.set_margin_bottom(4)
         label.set_margin_start(6)

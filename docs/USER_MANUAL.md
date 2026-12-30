@@ -135,9 +135,10 @@ that isn't showing doesn't hold it open. Switching to a pane that needs
 more room makes the window grow to fit it. The Edit pane, with a
 picture open, and the Preview window fit the width of a 1366-pixel-wide
 screen too: when the window is too narrow for a row of buttons, the
-row goes on to a second line, and no button is hidden. The settings
-column beside the picture is never wider than 520 pixels; the picture
-gets the rest of the width.
+row goes on to a second line, and no button is hidden. A long file
+name in the Edit pane's file list goes on to more lines as well. The
+settings column beside the picture is never wider than 520 pixels; the
+picture gets the rest of the width.
 
 #### The loading screen
 

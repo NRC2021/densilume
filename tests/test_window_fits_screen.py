@@ -14,9 +14,10 @@ screen, because their toolbars never went on to a second line.
   (stubbed) the main window and the Preview window open no wider and no
   taller than the screen; on a 2560×1440 screen (stubbed) they open at
   today's 1200×800 and 1280×800.
-- ``WidthOnALaptopTests`` — acceptance box 3: with a picture open, the
-  Edit pane (in the main window) and the Preview window need no more
-  than 1366 px of width (both failed before the fix); the settings column
+- ``WidthOnALaptopTests`` — acceptance box 3: with a picture open (its
+  name long, as the app's own file names are), the Edit pane (in the
+  main window) and the Preview window need no more than 1366 px of
+  width (both failed before the fix); the settings column
   beside the picture is at most 520 px wide and the picture gets the
   rest; laid out 1366 px wide, every control on their toolbars shows,
   inside the window, and none covers another.
@@ -87,6 +88,11 @@ APP_FONT = "Ubuntu Sans 11"
 
 #: Two controls may overlap by this much: linked buttons share a border.
 SHARED_BORDER = 1.0
+
+#: The picture the width tests open: a long name of the kind the app
+#: gives a file (a batch's first scan, adjusted, then saved from the Edit
+#: pane). The file list must not grow wider to show it.
+PICTURE_NAME = "Kodachrome_box_3_Christmas_1962_001_adjusted_edited.tiff"
 
 
 def _gtk_available() -> bool:
@@ -526,7 +532,10 @@ class WidthOnALaptopTests(_WindowCase):
         super().tearDownClass()
 
     def edit_with_a_picture(self):
-        """``(main window, Edit pane)``: Edit showing, a small TIFF open in it."""
+        """``(main window, Edit pane)``: Edit showing, a small TIFF open in it.
+
+        The TIFF is made in the scratch folder, under :data:`PICTURE_NAME`.
+        """
         from PIL import Image
 
         from studio.ui.edit_page import EditPage
@@ -535,7 +544,7 @@ class WidthOnALaptopTests(_WindowCase):
         window = self.build_main_window()
         self.show_pane(window, 8)  # Ctrl+8: Edit
         edit = harness.find_instance(window, EditPage)
-        picture = self.tmp / "picture.tif"
+        picture = self.tmp / PICTURE_NAME
         Image.new("RGB", (64, 48), (120, 90, 60)).save(picture)
         self.assertEqual(edit.open_files([str(picture)]), 1)
         self.assertTrue(
