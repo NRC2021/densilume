@@ -54,6 +54,7 @@ from .live_preview import LivePreviewController  # noqa: E402
 from .pipette_controller import PipetteController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
+from .tools._common import ToolbarRow, settings_column  # noqa: E402
 
 # --- fixed UI strings (plan §3 — copy these into the manual verbatim) ---
 
@@ -337,7 +338,8 @@ class EditPage(Gtk.Box):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         column.set_hexpand(True)
 
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        # Goes on to a second line when the window is narrow (#406).
+        toolbar = ToolbarRow()
         for icon, tooltip, handler in (
             ("zoom-fit-best-symbolic", ZOOM_FIT_TOOLTIP, self._on_zoom_fit),
             ("zoom-original-symbolic", ZOOM_100_TOOLTIP, self._on_zoom_100),
@@ -405,7 +407,7 @@ class EditPage(Gtk.Box):
         self._status_label.add_css_class("dim-label")
         column.append(self._status_label)
 
-        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        buttons = ToolbarRow()  # a second line when the column is narrow
 
         self._undo_button = Gtk.Button(icon_name="edit-undo-symbolic")
         self._undo_button.set_tooltip_text(UNDO_TOOLTIP)
@@ -438,7 +440,8 @@ class EditPage(Gtk.Box):
         buttons.append(self._stop_button)
 
         column.append(buttons)
-        return column
+        # At most 520 px wide; the picture gets the rest (issue #406).
+        return settings_column(column)
 
     # --- documents -------------------------------------------------------
 
