@@ -1,0 +1,248 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1366" height="768" viewBox="0 0 1366 768" role="img" aria-labelledby="title desc">
+<title id="title">Develop — Adjustments (laptop, 1366×768)</title>
+<desc id="desc">Wireframe of the Develop workspace (Adjustments) at laptop size, 1366×768: filmstrip, canvas header with Retouch and Guide, canvas toolbar with Before, After, Split, Undo and Redo, the live colour readout, the draggable divider, the tools panel with folding sections, and the action bar.</desc>
+<defs><clipPath id="devclip"><rect x="936" y="236" width="416" height="442"/></clipPath></defs>
+<rect width="1366" height="768" fill="#e5e7eb"/>
+<rect x="0" y="0" width="1366" height="768" fill="#f8fafc"/>
+<rect x="0" y="0" width="1366" height="52" rx="0" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="18" y="32" font-family="sans-serif" font-size="16" font-weight="bold" fill="#1f2937" text-anchor="start">Densilume Studio</text>
+<rect x="184" y="9" width="100" height="34" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="234" y="31" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Capture</text>
+<rect x="292" y="9" width="100" height="34" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="342" y="31" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Library</text>
+<rect x="400" y="9" width="100" height="34" rx="8" fill="#2563eb" stroke="#2563eb" stroke-width="1.2"/>
+<text x="450" y="31" font-family="sans-serif" font-size="13.5" font-weight="bold" fill="#ffffff" text-anchor="middle">Develop</text>
+<rect x="508" y="9" width="100" height="34" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="558" y="31" font-family="sans-serif" font-size="13.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Export</text>
+<rect x="1260" y="10" width="90" height="32" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1305" y="30.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Menu</text>
+<rect x="1146" y="10" width="104" height="32" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1198" y="30.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Jobs (2)</text>
+<rect x="0" y="736" width="1366" height="32" rx="0" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<circle cx="20" cy="752" r="10" fill="#15803d" opacity="0.25"/>
+<circle cx="20" cy="752" r="5" fill="#15803d"/>
+<text x="36" y="756" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Scanner: Epson Perfection V550 — Ready</text>
+<text x="546.4" y="756" font-family="sans-serif" font-size="12.5" font-weight="normal" fill="#1f2937" text-anchor="start">2 of 4 exposures scanned</text>
+<text x="1350" y="756" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">Develop — Adjustments</text>
+<rect x="12" y="60" width="128" height="668" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="22" y="78" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#64748b" text-anchor="start" font-style="italic">Filmstrip</text>
+<rect x="22" y="90" width="108" height="71" rx="3" fill="#cbd5e1" stroke="#334155" stroke-width="1.2"/>
+<rect x="35" y="122" width="82.1" height="28.4" rx="2" fill="#94a3b8" stroke="none" stroke-width="0"/>
+<circle cx="99.8" cy="109.9" r="7.1" fill="#f8fafc"/>
+<text x="22" y="174" font-family="sans-serif" font-size="10" font-weight="normal" fill="#1f2937" text-anchor="start">roll_exposure01.tiff</text>
+<rect x="22" y="187" width="108" height="71" rx="3" fill="#cbd5e1" stroke="#334155" stroke-width="1.2"/>
+<rect x="35" y="218.9" width="82.1" height="28.4" rx="2" fill="#94a3b8" stroke="none" stroke-width="0"/>
+<circle cx="99.8" cy="206.9" r="7.1" fill="#f8fafc"/>
+<text x="22" y="271" font-family="sans-serif" font-size="10" font-weight="normal" fill="#1f2937" text-anchor="start">roll_exposure02.tiff</text>
+<rect x="22" y="284" width="108" height="71" rx="3" fill="#cbd5e1" stroke="#2563eb" stroke-width="2"/>
+<rect x="35" y="315.9" width="82.1" height="28.4" rx="2" fill="#94a3b8" stroke="none" stroke-width="0"/>
+<circle cx="99.8" cy="303.9" r="7.1" fill="#f8fafc"/>
+<text x="22" y="368" font-family="sans-serif" font-size="10" font-weight="normal" fill="#1f2937" text-anchor="start">roll_exposure03.tiff</text>
+<rect x="22" y="381" width="108" height="71" rx="3" fill="#cbd5e1" stroke="#334155" stroke-width="1.2"/>
+<rect x="35" y="412.9" width="82.1" height="28.4" rx="2" fill="#94a3b8" stroke="none" stroke-width="0"/>
+<circle cx="99.8" cy="400.9" r="7.1" fill="#f8fafc"/>
+<text x="22" y="465" font-family="sans-serif" font-size="10" font-weight="normal" fill="#1f2937" text-anchor="start">roll_exposure04.tiff</text>
+<text x="22" y="482" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">new frames from</text>
+<text x="22" y="496" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Develop these frames</text>
+<rect x="920" y="60" width="10" height="668" rx="4" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1"/>
+<circle cx="925" cy="382" r="1.7" fill="#334155"/>
+<circle cx="925" cy="388" r="1.7" fill="#334155"/>
+<circle cx="925" cy="394" r="1.7" fill="#334155"/>
+<circle cx="925" cy="400" r="1.7" fill="#334155"/>
+<circle cx="925" cy="406" r="1.7" fill="#334155"/>
+<text x="928.2" y="205.5" font-family="sans-serif" font-size="9" font-weight="normal" fill="#334155" text-anchor="middle" font-style="italic" transform="rotate(-90 928.2 205.5)">divider: drag it; the app remembers where you left it (D-scale)</text>
+<rect x="148" y="60" width="768" height="590" rx="8" fill="#6b7280" stroke="#334155" stroke-width="1.2"/>
+<text x="160" y="87" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#f8fafc" text-anchor="start">Retouch</text>
+<rect x="222" y="70" width="42" height="26" rx="13" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>
+<text x="243" y="87.1" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#2563eb" text-anchor="middle">Off</text>
+<rect x="270" y="70" width="55" height="26" rx="13" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/>
+<text x="297.5" y="87.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Clone</text>
+<rect x="331" y="70" width="48" height="26" rx="13" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/>
+<text x="355" y="87.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Heal</text>
+<text x="393" y="87" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#f8fafc" text-anchor="start">Radius</text>
+<rect x="449" y="81" width="64" height="4" rx="2" fill="#cbd5e1" stroke="#cbd5e1" stroke-width="0.5"/>
+<rect x="449" y="81" width="25.6" height="4" rx="2" fill="#2563eb" stroke="none" stroke-width="0"/>
+<circle cx="474.6" cy="83" r="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="529" y="87" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#f8fafc" text-anchor="start">Hardness</text>
+<rect x="597" y="81" width="64" height="4" rx="2" fill="#cbd5e1" stroke="#cbd5e1" stroke-width="0.5"/>
+<rect x="597" y="81" width="38.4" height="4" rx="2" fill="#2563eb" stroke="none" stroke-width="0"/>
+<circle cx="635.4" cy="83" r="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<rect x="160" y="102" width="75" height="26" rx="13" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/>
+<text x="197.5" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Film base</text>
+<rect x="245" y="102" width="76" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="283" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Zoom out</text>
+<rect x="327" y="102" width="68" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="361" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Zoom in</text>
+<rect x="401" y="102" width="37" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="419.5" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Fit</text>
+<rect x="444" y="102" width="53" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="470.5" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">100%</text>
+<text x="509" y="119" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#f8fafc" text-anchor="start">View:</text>
+<rect x="549" y="102" width="60" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="579" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Before</text>
+<rect x="615" y="102" width="53" height="26" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>
+<text x="641.5" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#2563eb" text-anchor="middle">After</text>
+<rect x="674" y="102" width="47" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="697.5" y="119.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Split</text>
+<rect x="160" y="134" width="96" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="208" y="151.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Undo (Ctrl+Z)</text>
+<rect x="262" y="134" width="125" height="26" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="324.5" y="151.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Redo (Ctrl+Shift+Z)</text>
+<rect x="403" y="134" width="56" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="431" y="151.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Guide</text>
+<rect x="465" y="134" width="50" height="26" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="490" y="151.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Back</text>
+<rect x="521" y="134" width="46" height="26" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="544" y="151.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Skip</text>
+<rect x="573" y="134" width="49" height="26" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="597.5" y="151.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Next</text>
+<rect x="634" y="140" width="14" height="14" rx="3" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="654" y="151" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#cbd5e1" text-anchor="start">Don't show the guide again</text>
+<text x="904" y="87" font-family="sans-serif" font-size="11" font-weight="normal" fill="#cbd5e1" text-anchor="end" font-style="italic">header and toolbar wrap at this width (D-scale)</text>
+<rect x="166" y="168" width="732" height="392" rx="4" fill="#2f3540" stroke="#93c5fd" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="532" y="358" font-family="sans-serif" font-size="19" font-weight="bold" fill="#f8fafc" text-anchor="middle">Live preview</text>
+<text x="532" y="382" font-family="sans-serif" font-size="12" font-weight="normal" fill="#e2e8f0" text-anchor="middle" font-style="italic">roll_exposure03.tiff, opened with its scan settings and re-rendered from its scan (D-later, #408)</text>
+<rect x="166" y="568" width="732" height="40" rx="5" fill="#2f3540" stroke="#93c5fd" stroke-width="1.2"/>
+<text x="178" y="592.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#f8fafc" text-anchor="start">Film base</text>
+<text x="254" y="592" font-family="monospace" font-size="11" font-weight="normal" fill="#e2e8f0" text-anchor="start">Mean RGB 184, 164, 148 · Dmin 0.42 · 24,512 px</text>
+<rect x="714" y="575" width="174" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="801" y="592.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Save darktable XMP preset</text>
+<rect x="627" y="575" width="79" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="666.5" y="592.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Edit box…</text>
+<text x="160" y="638" font-family="monospace" font-size="11.5" font-weight="normal" fill="#f8fafc" text-anchor="start">RGB(r, g, b) at (x mm, y mm)</text>
+<text x="410" y="638" font-family="sans-serif" font-size="11" font-weight="normal" fill="#cbd5e1" text-anchor="start" font-style="italic">live colour readout, as in Capture (D-control)</text>
+<text x="904" y="638" font-family="sans-serif" font-size="11" font-weight="normal" fill="#cbd5e1" text-anchor="end" font-style="italic">\ flips Before/After, as in Capture</text>
+<rect x="148" y="658" width="768" height="70" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="160" y="674" font-family="sans-serif" font-size="11" font-weight="bold" fill="#64748b" text-anchor="start" font-style="italic">Action bar</text>
+<rect x="160" y="682" width="90" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="205" y="700.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Open Files…</text>
+<rect x="256" y="682" width="158" height="28" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="335" y="700.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Apply Preset to All Files…</text>
+<rect x="420" y="682" width="48" height="28" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3"/>
+<text x="444" y="700.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#64748b" text-anchor="middle">Stop</text>
+<rect x="803" y="682" width="101" height="28" rx="7" fill="#2563eb" stroke="#2563eb" stroke-width="1.2"/>
+<text x="853.5" y="700.5" font-family="sans-serif" font-size="12.5" font-weight="bold" fill="#ffffff" text-anchor="middle">Save Picture</text>
+<text x="795" y="694" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">replaces the frame's one finished file (decision 1);</text>
+<text x="795" y="708" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">River named it on 2026-12-27 (label map)</text>
+<rect x="934" y="60" width="420" height="668" rx="8" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="944" y="80" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#64748b" text-anchor="start" font-style="italic">Tools panel: scrolls on its own; every section folds (D-scale)</text>
+<rect x="944" y="90" width="101" height="26" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>
+<text x="994.5" y="107.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#2563eb" text-anchor="middle">Adjustments</text>
+<rect x="1051" y="90" width="68" height="26" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1085" y="107.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Convert</text>
+<rect x="944" y="124" width="73" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="980.5" y="140.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Beginner</text>
+<rect x="1021" y="124" width="61" height="24" rx="7" fill="#dbeafe" stroke="#2563eb" stroke-width="1.6"/>
+<text x="1051.5" y="140.1" font-family="sans-serif" font-size="11.5" font-weight="bold" fill="#2563eb" text-anchor="middle">Expert</text>
+<rect x="1255" y="124" width="75" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1292.5" y="140.3" font-family="sans-serif" font-size="12" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset all</text>
+<text x="944" y="166" font-family="sans-serif" font-size="10.5" font-weight="bold" fill="#64748b" text-anchor="start" font-style="italic">Recipe toolbar</text>
+<text x="1330" y="166" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="end" font-style="italic">Reset all: every adjustment back to its default, one undo step</text>
+<rect x="944" y="172" width="98" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="993" y="188.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Copy Settings</text>
+<rect x="1048" y="172" width="155" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1125.5" y="188.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Copy Selected Settings…</text>
+<rect x="1209" y="172" width="100" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1259" y="188.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Paste Settings</text>
+<rect x="944" y="202" width="64" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="976" y="218.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Presets</text>
+<g clip-path="url(#devclip)">
+<rect x="944" y="236" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="253.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="253.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Negative conversion</text>
+<rect x="1282" y="239" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="253" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<text x="1274" y="253" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end">Colour negative</text>
+<rect x="944" y="266" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="283.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▾</text>
+<text x="970" y="283.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">White balance</text>
+<rect x="1282" y="269" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="283" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<rect x="956" y="298" width="77" height="24" rx="13" fill="#f1f5f9" stroke="#334155" stroke-width="1.2"/>
+<text x="994.5" y="314.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Pick Color</text>
+<rect x="1039" y="298" width="77" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1077.5" y="314.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Add Point</text>
+<rect x="1122" y="298" width="137" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1190.5" y="314.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Use as white balance</text>
+<text x="956" y="336" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">the colour under the pointer shows live in the canvas status line</text>
+<rect x="944" y="346" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="363.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="363.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Auto tone</text>
+<rect x="1282" y="349" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="363" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<rect x="944" y="376" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="393.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▾</text>
+<text x="970" y="393.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Levels</text>
+<rect x="1282" y="379" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="393" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<text x="956" y="424" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Channel:</text>
+<rect x="1018" y="410" width="76" height="22" rx="5" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1026" y="425.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">RGB ▾</text>
+<rect x="1102" y="409" width="66" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1135" y="425.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Stacked</text>
+<rect x="1174" y="409" width="99" height="24" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1223.5" y="425.1" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="middle">Show clipping</text>
+<text x="956" y="456" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Black point</text>
+<rect x="1067" y="450" width="164" height="4" rx="2" fill="#cbd5e1" stroke="#cbd5e1" stroke-width="0.5"/>
+<rect x="1067" y="450" width="1" height="4" rx="2" fill="#2563eb" stroke="none" stroke-width="0"/>
+<circle cx="1067" cy="452" r="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<rect x="1246" y="441" width="52" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1292" y="456" font-family="monospace" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="end">0</text>
+<rect x="1304" y="441" width="24" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1316" y="456.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#1f2937" text-anchor="middle">↺</text>
+<text x="956" y="482" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">Mid gamma</text>
+<rect x="1067" y="476" width="164" height="4" rx="2" fill="#cbd5e1" stroke="#cbd5e1" stroke-width="0.5"/>
+<rect x="1067" y="476" width="82" height="4" rx="2" fill="#2563eb" stroke="none" stroke-width="0"/>
+<circle cx="1149" cy="478" r="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<rect x="1246" y="467" width="52" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1292" y="482" font-family="monospace" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="end">1.00</text>
+<rect x="1304" y="467" width="24" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1316" y="482.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#1f2937" text-anchor="middle">↺</text>
+<text x="956" y="508" font-family="sans-serif" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="start">White point</text>
+<rect x="1067" y="502" width="164" height="4" rx="2" fill="#cbd5e1" stroke="#cbd5e1" stroke-width="0.5"/>
+<rect x="1067" y="502" width="164" height="4" rx="2" fill="#2563eb" stroke="none" stroke-width="0"/>
+<circle cx="1231" cy="504" r="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<rect x="1246" y="493" width="52" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1292" y="508" font-family="monospace" font-size="11.5" font-weight="normal" fill="#1f2937" text-anchor="end">255</text>
+<rect x="1304" y="493" width="24" height="22" rx="4" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1316" y="508.5" font-family="sans-serif" font-size="13" font-weight="normal" fill="#1f2937" text-anchor="middle">↺</text>
+<rect x="944" y="524" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="541.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="541.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Restore faded colour</text>
+<rect x="1282" y="527" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="541" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<rect x="944" y="554" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="571.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="571.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Curves</text>
+<rect x="1282" y="557" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="571" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<text x="1274" y="571" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end">Linear</text>
+<rect x="944" y="584" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="601.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="601.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Selective colour</text>
+<rect x="1282" y="587" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="601" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<rect x="944" y="614" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="631.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="631.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Convert to black and white</text>
+<rect x="1282" y="617" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="631" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<rect x="944" y="644" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="661.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="661.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Film profile</text>
+<rect x="1282" y="647" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="661" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+<text x="1274" y="661" font-family="sans-serif" font-size="11" font-weight="normal" fill="#64748b" text-anchor="end">None</text>
+<rect x="944" y="674" width="390" height="26" rx="6" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="954" y="691.5" font-family="sans-serif" font-size="12" font-weight="normal" fill="#64748b" text-anchor="start">▸</text>
+<text x="970" y="691.3" font-family="sans-serif" font-size="12" font-weight="bold" fill="#1f2937" text-anchor="start">Colour balance</text>
+<rect x="1282" y="677" width="44" height="20" rx="7" fill="#ffffff" stroke="#334155" stroke-width="1.2"/>
+<text x="1304" y="691" font-family="sans-serif" font-size="11" font-weight="normal" fill="#1f2937" text-anchor="middle">Reset</text>
+</g>
+<rect x="936" y="678" width="416" height="48" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+<text x="948" y="696" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">▾ scroll for more: Colour balance · Saturation · Adaptive contrast ·</text>
+<text x="948" y="712" font-family="sans-serif" font-size="10.5" font-weight="normal" fill="#64748b" text-anchor="start" font-style="italic">Sharpen · Grain reduction · Noise reduction · Smart Heal (each: slider, value, ↺)</text>
+<rect x="1340" y="240" width="6" height="434" rx="3" fill="#e2e8f0" stroke="none" stroke-width="0"/>
+<rect x="1340" y="240" width="6" height="238.7" rx="3" fill="#94a3b8" stroke="none" stroke-width="0"/>
+</svg>

@@ -1,6 +1,14 @@
 """Edit op ``grain``: median-filter grain reduction (issue #71).
 
-Wraps :func:`studio.adjust.reduce_grain` unchanged.
+Wraps :func:`studio.adjust.reduce_grain` unchanged. Strength 0 is
+the op's "off" setting.
+
+Version 1 was corrected in place (issue #209) to match its declared
+"0 = off": strength 0 used to return an RGBA input as RGBA while every
+other strength returns RGB. Saved recipes at strength 0 now render as
+off, in the same mode as any other strength. The registry accepts one
+version per op, so a v2 would have made every saved recipe with this
+op fail to load.
 
 Issue: https://github.com/NRC2021/densilume/issues/71
 """

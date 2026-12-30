@@ -13,13 +13,18 @@ skip pattern). Covered here:
 3. Convert mode is unchanged: today's widgets and the run/stop
    summaries are pinned;
 4. the Escape seam of ``window._on_action_cancel`` — ``_running`` and
-   ``request_stop()`` — keeps its meaning in every mode.
+   ``request_stop()`` — keeps its meaning in every mode;
+5. Convert's run bookkeeping (issue #213): a read-only folder is one
+   file's error and the queue carries on, each summary counts its own
+   run, a file where nothing passed gets the error icon, and the run
+   always ends with Run Queue clickable again.
 
 Adapters and saves are stubbed, the scanner is never touched, and
 every test byte-compares its sources afterwards (originals are
 sacred).
 
-Issue: https://github.com/NRC2021/densilume/issues/103
+Issues: https://github.com/NRC2021/densilume/issues/103 and
+https://github.com/NRC2021/densilume/issues/213
 
 Run from the repo root:
 
@@ -590,6 +595,199 @@ class ConvertModeTests(_QueuePageTestCase):
         )
         self.assertEqual(self.page._queue[0]["status"], "done")
         self.assertEqual(self.page._queue[1]["status"], "pending")
+
+
+class ConvertBookkeepingTests(_QueuePageTestCase):
+    """Issue #213: the Convert run's bookkeeping is honest.
+
+    A read-only folder is one file's error, not a hung pane; each run's
+    summary counts that run only; a file where nothing passed gets the
+    error icon; the run always ends with Run Queue clickable again.
+    """
+
+    def run_queue(self, fake_run):
+        """Click Run Queue with stub conversions; wait for the end."""
+        with mock.patch.object(
+            self.queue_module, "run_with_recovery", fake_run
+        ):
+            self.page._run_button.emit("clicked")
+            self.assertTrue(
+                wait_until(lambda: not self.page._running),
+                "the pane stayed running",
+            )
+
+    def icon_of(self, entry):
+        return entry["icon"].get_icon_name()
+
+    @unittest.skipIf(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        "root writes into read-only folders",
+    )
+    def test_a_read_only_folder_is_that_files_error_and_the_queue_carries_on(self):
+        """#213: file 2's folder is read-only — files 1 and 3 still run."""
+        from PIL import Image
+
+        locked = self.tmp / "locked"
+        locked.mkdir()
+        src_locked = locked / "b.tiff"
+        Image.new("RGB", (16, 16), (7, 8, 9)).save(src_locked)
+        self.bytes_before[src_locked] = src_locked.read_bytes()
+        # Cleanups run last-in first-out: unlock, then remove.
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.addCleanup(os.chmod, locked, 0o755)
+        os.chmod(locked, 0o555)
+        if os.access(locked, os.W_OK):
+            self.skipTest("this filesystem ignores folder permissions")
+
+        calls = []
+
+        def fake_run(adapter, input_path, out_dir, options):
+            calls.append((adapter.name, input_path))
+            return SimpleNamespace(exit_code=0, outputs=[], warnings=[])
+
+        self.page._adapter_checks["darktable"].set_active(False)
+        for path in (self.src, src_locked, self.src3):
+            self.page._add_to_queue(str(path))
+        self.run_queue(fake_run)
+
+        self.assertEqual(
+            calls, [("negpy", str(self.src)), ("negpy", str(self.src3))]
+        )
+        self.assertEqual(
+            self.page._progress_label.get_text(),
+            "Queue complete: 2/3 conversions succeeded",
+        )
+        first, locked_entry, third = self.page._queue
+        self.assertEqual(locked_entry["status"], "error")
+        info = locked_entry["result"]["negpy"]
+        self.assertEqual(info["status"], "error")
+        self.assertIn("Permission denied", info["warnings"][0])
+        self.assertEqual(self.icon_of(locked_entry), "dialog-error-symbolic")
+        self.assertEqual(
+            locked_entry["row"].get_subtitle(),
+            f"{src_locked} — failed: negpy",
+        )
+        for entry in (first, third):
+            self.assertEqual(entry["status"], "done")
+            self.assertEqual(self.icon_of(entry), "emblem-ok-symbolic")
+        self.assertTrue(self.page._run_button.get_sensitive())
+
+    def test_a_second_run_counts_only_that_run(self):
+        """#213: a rerun with another converter is not "3/2"."""
+        def first_run(adapter, input_path, out_dir, options):
+            failed = input_path == str(self.src2)
+            return SimpleNamespace(
+                exit_code=1 if failed else 0, outputs=[], warnings=[]
+            )
+
+        def second_run(adapter, input_path, out_dir, options):
+            return SimpleNamespace(exit_code=0, outputs=[], warnings=[])
+
+        self.page._adapter_checks["darktable"].set_active(False)
+        self.page._add_to_queue(str(self.src))
+        self.page._add_to_queue(str(self.src2))
+        self.run_queue(first_run)
+        self.assertEqual(
+            self.page._progress_label.get_text(),
+            "Queue complete: 1/2 conversions succeeded",
+        )
+
+        self.page._adapter_checks["negpy"].set_active(False)
+        self.page._adapter_checks["minilab"].set_active(True)
+        self.run_queue(second_run)
+
+        self.assertEqual(
+            self.page._progress_label.get_text(),
+            "Queue complete: 2/2 conversions succeeded",
+        )
+        for entry in self.page._queue:
+            self.assertEqual(sorted(entry["result"]), ["minilab"])
+            self.assertEqual(entry["status"], "done")
+            self.assertEqual(self.icon_of(entry), "emblem-ok-symbolic")
+            # The earlier run's failure no longer shows in the detail.
+            self.assertEqual(entry["row"].get_subtitle(), entry["path"])
+
+    def test_failed_files_get_the_error_icon_and_partial_ones_name_the_failure(self):
+        """#213: nothing passed → error icon; a partial pass keeps the check."""
+        def fake_run(adapter, input_path, out_dir, options):
+            passed = input_path == str(self.src2) and adapter.name == "negpy"
+            return SimpleNamespace(
+                exit_code=0 if passed else 1, outputs=[], warnings=[]
+            )
+
+        self.page._add_to_queue(str(self.src))
+        self.page._add_to_queue(str(self.src2))
+        self.run_queue(fake_run)
+
+        self.assertEqual(
+            self.page._progress_label.get_text(),
+            "Queue complete: 1/4 conversions succeeded",
+        )
+        all_failed, partial = self.page._queue
+        self.assertEqual(all_failed["status"], "error")
+        self.assertEqual(self.icon_of(all_failed), "dialog-error-symbolic")
+        self.assertEqual(
+            all_failed["row"].get_subtitle(),
+            f"{self.src} — failed: negpy, darktable",
+        )
+        self.assertEqual(partial["status"], "done")
+        self.assertEqual(self.icon_of(partial), "emblem-ok-symbolic")
+        self.assertEqual(
+            partial["row"].get_subtitle(), f"{self.src2} — failed: darktable"
+        )
+
+    def test_a_failure_detail_shows_a_path_with_markup_characters_verbatim(self):
+        """#213: the failure detail is plain text, so ``&`` and ``<`` show.
+
+        As Pango markup, "Rolls & Scans/<3>.tiff" fails to parse and the
+        row goes blank (#219); the detail switches markup off instead of
+        escaping, so it stays right once #219's plain rows are in.
+        """
+        from PIL import Image
+
+        folder = self.tmp / "Rolls & Scans"
+        folder.mkdir()
+        odd = folder / "<3>.tiff"
+        Image.new("RGB", (16, 16), (7, 8, 9)).save(odd)
+        self.bytes_before[odd] = odd.read_bytes()
+
+        def fake_run(adapter, input_path, out_dir, options):
+            return SimpleNamespace(exit_code=1, outputs=[], warnings=[])
+
+        self.page._adapter_checks["darktable"].set_active(False)
+        self.page._add_to_queue(str(odd))
+        self.run_queue(fake_run)
+
+        (entry,) = self.page._queue
+        self.assertEqual(entry["status"], "error")
+        self.assertFalse(entry["row"].get_use_markup())
+        self.assertEqual(entry["row"].get_subtitle(), f"{odd} — failed: negpy")
+
+    def test_an_unexpected_worker_error_never_leaves_the_pane_running(self):
+        """#213: the run always ends — honestly — and Run Queue comes back."""
+        calls = []
+
+        def fake_run(adapter, input_path, out_dir, options):
+            calls.append(input_path)
+            return SimpleNamespace(exit_code=0, outputs=[], warnings=[])
+
+        self.page._adapter_checks["darktable"].set_active(False)
+        self.page._add_to_queue(str(self.src))
+        self.page._add_to_queue(str(self.src2))
+        # A seam for "something outside one conversion broke": the
+        # worker looks the converter up before its per-file try.
+        del self.page._adapters["negpy"]
+        self.run_queue(fake_run)
+
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            self.page._progress_label.get_text(),
+            "Queue failed — KeyError: 'negpy'",
+        )
+        for entry in self.page._queue:
+            self.assertEqual(entry["status"], "pending")
+            self.assertEqual(self.icon_of(entry), "content-loading-symbolic")
+        self.assertTrue(self.page._run_button.get_sensitive())
 
 
 class EscapeContractTests(_QueuePageTestCase):

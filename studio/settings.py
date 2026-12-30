@@ -48,7 +48,38 @@ DEFAULTS = {
     # Edit/Queue page seams (issue #75).
     "guide_dismissed": False,  # the one-time guide was dismissed for good
     "queue_mode": "convert",   # queue pane mode: convert | preset | scan
+    # Adjustments panel mode (issue #87): "beginner" shows the essential
+    # controls only, "expert" every control with numeric entry. Expert by
+    # default, so an existing panel keeps every control it showed before.
+    "adjust_mode": "expert",
 }
+
+
+def _coerce(default, value):
+    """``(ok, value)``: whether a loaded ``value`` fits ``default``'s type.
+
+    ``None`` defaults hold an optional path or name: ``None`` or a
+    string. Booleans must be booleans; whole numbers accept an int or a
+    float with no fraction (``95.0`` -> ``95``), never a bool; strings
+    and dicts must be exactly that (issue #207).
+    """
+    if default is None:
+        return (value is None or isinstance(value, str)), value
+    if isinstance(default, bool):
+        return isinstance(value, bool), value
+    if isinstance(default, int):
+        if isinstance(value, bool):
+            return False, value
+        if isinstance(value, int):
+            return True, value
+        if isinstance(value, float) and value.is_integer():
+            return True, int(value)
+        return False, value
+    if isinstance(default, float):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return True, float(value)
+        return False, value
+    return isinstance(value, type(default)), value
 
 
 class Settings:
@@ -63,12 +94,19 @@ class Settings:
     def __init__(self, path=None):
         self.path = Path(path) if path else SETTINGS_PATH
         self._data = {}
+        self._listeners = []
         self.load()
 
     # -- persistence ---------------------------------------------------------
 
     def load(self):
-        """(Re)load from disk. Missing/corrupt files yield the defaults."""
+        """(Re)load from disk. Missing/corrupt files yield the defaults.
+
+        A known key whose stored value has the wrong type for its
+        default (``"jpeg_quality": "high"``) is dropped and the default
+        used, so a hand-edited or foreign file can never keep the app
+        from starting (issue #207). Unknown keys are kept as they are.
+        """
         data = {
             key: (dict(value) if isinstance(value, dict) else value)
             for key, value in DEFAULTS.items()
@@ -76,7 +114,13 @@ class Settings:
         try:
             parsed = json.loads(self.path.read_text())
             if isinstance(parsed, dict):
-                data.update(parsed)
+                for key, value in parsed.items():
+                    if key not in DEFAULTS:
+                        data[key] = value
+                        continue
+                    ok, value = _coerce(DEFAULTS[key], value)
+                    if ok:
+                        data[key] = value
         except (OSError, ValueError):
             pass
         self._data = data
@@ -102,12 +146,49 @@ class Settings:
         self._data[key] = value
         if save:
             self.save()
+        self._notify((key,))
         return value
 
     def update(self, mapping):
         """Store several settings at once with a single disk write."""
         self._data.update(mapping)
         self.save()
+        self._notify(tuple(mapping))
+
+    # -- change notification --------------------------------------------------
+
+    def listen(self, callback):
+        """Register ``callback(key, value)`` for every later change.
+
+        The callback runs after the value is stored and saved, once per
+        changed key (``set``) or once per key of an ``update``). It is how
+        two views of one setting — the Preview window's and the Edit
+        pane's Beginner/Expert mode (issue #87) — stay in step: the mode
+        is ONE setting, so whichever panel writes it, the other hears it
+        here. :meth:`load` never notifies.
+
+        Returns ``callback``, so registering can be written inline.
+        Listener errors are swallowed: a view must never be able to keep
+        a setting from being saved.
+        """
+        if callback not in self._listeners:
+            self._listeners.append(callback)
+        return callback
+
+    def unlisten(self, callback):
+        """Drop a listener :meth:`listen` registered (no error when absent)."""
+        try:
+            self._listeners.remove(callback)
+        except ValueError:
+            pass
+
+    def _notify(self, keys):
+        for callback in list(self._listeners):
+            for key in keys:
+                try:
+                    callback(key, self._data.get(key))
+                except Exception:
+                    pass
 
     def reserve_batch_index(self, name) -> int:
         """Reserve the next output index for the named batch (issue #105).

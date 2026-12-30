@@ -121,6 +121,23 @@ class ApplyProfileTests(unittest.TestCase):
             self.assertEqual(out.tobytes(), before, profile_id)
         self.assertEqual(img.tobytes(), before)
 
+    def test_strength_zero_returns_rgba_as_rgb_like_strength_one(self):
+        """Issue #209: strength 0 returns the same mode as strength 1.
+
+        An RGBA input used to come back RGBA at 0 and RGB at every
+        other strength. At 0 the pixels are the input's, alpha dropped.
+        """
+        img = make_test_image().convert("RGBA")
+        img.putpixel((3, 3), (10, 20, 30, 40))
+        before = img.tobytes()
+        out = filmprofiles.apply_profile(img, "portra-400", 0.0)
+        self.assertIsNot(out, img)
+        self.assertEqual(out.mode, filmprofiles.apply_profile(img, "portra-400", 1.0).mode)
+        self.assertEqual(out.mode, "RGB")
+        self.assertEqual(out.tobytes(), img.convert("RGB").tobytes())
+        self.assertEqual(img.mode, "RGBA")
+        self.assertEqual(img.tobytes(), before)
+
     def test_strength_one_changes_pixels_for_every_profile(self):
         img = make_test_image()
         before = img.tobytes()

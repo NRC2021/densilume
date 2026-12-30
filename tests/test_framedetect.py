@@ -1,6 +1,7 @@
-"""Issues #5 and #53 — multi-frame strip auto-detection.
+"""Issues #5, #53 and #214 — multi-frame strip auto-detection.
 
-Two layers (mirrors tests/test_shortcuts.py):
+Two layers (mirrors tests/test_shortcuts.py), plus the frame naming
+of issue #214:
 
 1. ``FrameDetectTests`` — headless checks of
    ``studio.framedetect``. The acceptance criterion is automated
@@ -23,12 +24,19 @@ Two layers (mirrors tests/test_shortcuts.py):
    the idle-queued scanner probe. No real converter tool and no
    scanner is ever touched by any test here.
 
+Issue #214: ``ClaimFramePathTests`` checks ``claim_frame_path``
+headlessly (each frame's file carries its own number and never
+overwrites an earlier one), and ``FramesGuiWiringTests`` converts
+frames 1–3, then frame 3 alone, and converts with frame 1 unticked.
+
 Issues: https://github.com/NRC2021/densilume/issues/5
         https://github.com/NRC2021/densilume/issues/53
+        https://github.com/NRC2021/densilume/issues/214
 
 Run from the repo root:
 
-    python3 -m unittest discover -s tests -v
+    python3 -m unittest tests.test_framedetect -v      # this module
+    python3 -m unittest discover -s tests -v           # the full suite
 
 or with the pre-existing venv's pytest:
 
@@ -694,6 +702,134 @@ class FrameDetectTests(unittest.TestCase):
         self.assertIsNone(result["axis"])
 
 
+class ClaimFramePathTests(unittest.TestCase):
+    """Issue #214: ``claim_frame_path`` names a frame by its own number.
+
+    Headless — no GTK, no scanner, no tools. A name is taken when its
+    ``.tif`` or its ``<stem>_converted`` folder exists (a dangling
+    symlink included); the free name is claimed with an exclusive
+    create, so an existing file's bytes are never touched.
+    """
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+
+    def tearDown(self):
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_first_free_name_is_the_frame_number(self):
+        """#214: an empty folder gives frame_03.tif for Frame 3, claimed empty."""
+        from studio.framedetect import claim_frame_path
+
+        path = claim_frame_path(str(self.tmp), 3)
+        self.assertEqual(path, str(self.tmp / "frame_03.tif"))
+        self.assertTrue(os.path.isfile(path))
+        self.assertEqual(os.path.getsize(path), 0)
+        # Two digits minimum, the number itself past 99; a Path works too.
+        self.assertEqual(
+            claim_frame_path(self.tmp, 12), str(self.tmp / "frame_12.tif")
+        )
+        self.assertEqual(
+            claim_frame_path(self.tmp, 120), str(self.tmp / "frame_120.tif")
+        )
+
+    def test_existing_crop_gets_the_next_copy_and_keeps_its_bytes(self):
+        """#214: frame_03.tif exists, so frame_03-2.tif, then frame_03-3.tif."""
+        from studio.framedetect import claim_frame_path
+
+        earlier = self.tmp / "frame_03.tif"
+        earlier.write_bytes(b"frame three, first run")
+
+        self.assertEqual(
+            claim_frame_path(self.tmp, 3), str(self.tmp / "frame_03-2.tif")
+        )
+        self.assertEqual(
+            claim_frame_path(self.tmp, 3), str(self.tmp / "frame_03-3.tif")
+        )
+        self.assertEqual(earlier.read_bytes(), b"frame three, first run")
+        # Another frame's number is not affected by frame 3's copies.
+        self.assertEqual(
+            claim_frame_path(self.tmp, 1), str(self.tmp / "frame_01.tif")
+        )
+
+    def test_results_folder_alone_takes_the_name(self):
+        """#214: frame_03_converted/ without its crop still takes frame_03."""
+        from studio.framedetect import claim_frame_path
+
+        (self.tmp / "frame_03_converted" / "negpy").mkdir(parents=True)
+
+        self.assertEqual(
+            claim_frame_path(self.tmp, 3), str(self.tmp / "frame_03-2.tif")
+        )
+        self.assertFalse((self.tmp / "frame_03.tif").exists())
+
+        # The same rule for a copy: frame_03-3's results take frame_03-3.
+        (self.tmp / "frame_03-3_converted").mkdir()
+        self.assertEqual(
+            claim_frame_path(self.tmp, 3), str(self.tmp / "frame_03-4.tif")
+        )
+
+    def test_dangling_symlink_counts_as_taken(self):
+        """#214: a broken link at a frame name is taken, and left as it is."""
+        from studio.framedetect import claim_frame_path
+
+        link = self.tmp / "frame_03.tif"
+        os.symlink(self.tmp / "missing-target.tif", link)
+        dangling_results = self.tmp / "frame_03-2_converted"
+        os.symlink(self.tmp / "missing-folder", dangling_results)
+
+        self.assertEqual(
+            claim_frame_path(self.tmp, 3), str(self.tmp / "frame_03-3.tif")
+        )
+        self.assertTrue(link.is_symlink())
+        self.assertFalse((self.tmp / "missing-target.tif").exists())
+        self.assertFalse((self.tmp / "missing-folder").exists())
+
+    def test_name_created_after_the_check_is_never_overwritten(self):
+        """#214: a file that appears between the check and the claim is kept."""
+        import studio.framedetect as framedetect
+
+        raced = self.tmp / "frame_03.tif"
+        raced.write_bytes(b"written by another run")
+        real_lexists = os.path.lexists
+
+        def blind_to_raced(path):
+            # Simulate the race: the check misses the file just made.
+            if os.fspath(path) == str(raced):
+                return False
+            return real_lexists(path)
+
+        with mock.patch.object(framedetect.os.path, "lexists", blind_to_raced):
+            path = framedetect.claim_frame_path(self.tmp, 3)
+
+        self.assertEqual(path, str(self.tmp / "frame_03-2.tif"))
+        self.assertEqual(raced.read_bytes(), b"written by another run")
+
+    def test_bad_parameters_raise_value_error(self):
+        """#214: pure-module rule — a bad number or folder is a ValueError."""
+        from studio.framedetect import claim_frame_path
+
+        for number in (0, -1, 1.0, "3", None, True):
+            with self.subTest(number=number):
+                with self.assertRaises(ValueError):
+                    claim_frame_path(self.tmp, number)
+        for folder in (None, "", 7):
+            with self.subTest(folder=folder):
+                with self.assertRaises(ValueError):
+                    claim_frame_path(folder, 3)
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_missing_folder_raises_os_error(self):
+        """#214: the caller creates the folder; a missing one is an OSError."""
+        from studio.framedetect import claim_frame_path
+
+        with self.assertRaises(OSError):
+            claim_frame_path(self.tmp / "absent", 3)
+        self.assertFalse((self.tmp / "absent").exists())
+
+
 class FramesGuiWiringTests(unittest.TestCase):
     """Frames group wiring, automated end to end (skips without a display).
 
@@ -909,6 +1045,203 @@ class FramesGuiWiringTests(unittest.TestCase):
         convert._converting = True  # simulate a running batch
         window.activate_action("win.cancel", None)
         self.assertTrue(convert._stop_requested)
+
+    # --- issue #214: frame files carry the frame's own number ---------
+
+    def only_negpy(self, convert):
+        """Keep one adapter, so each frame is one conversion."""
+        for name in list(convert._adapter_rows)[1:]:
+            convert._adapter_rows[name]["check"].set_active(False)
+
+    def tick_only(self, convert, numbers):
+        """Tick exactly the frames whose numbers are given."""
+        for number, entry in enumerate(convert._frames_rows, start=1):
+            entry["check"].set_active(number in numbers)
+
+    def run_frames(self, convert, calls):
+        """Click Convert Selected Frames with a stub converter; pump to the end.
+
+        The stub records ``(input, out_dir)`` in ``calls`` and writes the
+        SHA-256 of the frame it was given into ``out_dir/positive.txt``,
+        so a result folder shows which frame's conversion it holds.
+        Returns every text the progress label showed.
+        """
+        import studio.ui.convert_page as convert_module
+
+        def fake_result(adapter, input_path, out_dir, options=None):
+            calls.append((str(input_path), str(out_dir)))
+            Path(out_dir, "positive.txt").write_text(_sha256(input_path))
+            return SimpleNamespace(
+                exit_code=0,
+                outputs=[],
+                warnings=[],
+                image_stats={},
+                duration_seconds=0.1,
+                to_dict=lambda: {},
+            )
+
+        label = convert._progress_label
+        shown = []
+        real_set_text = label.set_text
+
+        def record(text):
+            shown.append(text)
+            real_set_text(text)
+
+        with mock.patch.object(
+            convert_module, "run_with_recovery", side_effect=fake_result
+        ), mock.patch.object(label, "set_text", record):
+            convert._frames_convert_button.emit("clicked")
+            context = self.GLib.MainContext.default()
+            deadline = time.monotonic() + 10.0
+            while convert._converting or convert._frame_batch is not None:
+                if time.monotonic() > deadline:
+                    break
+                if not context.iteration(False):
+                    time.sleep(0.001)
+
+        self.assertFalse(convert._converting, "the frames batch never finished")
+        self.assertIsNone(convert._frame_batch)
+        return shown
+
+    def test_reconverting_one_frame_never_overwrites_another(self):
+        """#214: frames 1–3, then frame 3 alone, never touches frame 1.
+
+        Each frame's file is named from its own number, so the second
+        run writes a new file for frame 3 (``frame_03-2.tif``, because
+        ``frame_03.tif`` is the first run's) and its row says frame 3.
+        Before the fix it was saved as ``frame_01.tif`` over frame 1's
+        crop, with its results in ``frame_01_converted/``.
+        """
+        window = self.make_window()
+        convert = self.detect_frames_on(window._pages["convert"])
+        self.assertEqual(len(convert._frames_rows), 6)
+        self.only_negpy(convert)
+        frames_dir = self.tmp / "strip_frames"
+
+        first_calls = []
+        self.tick_only(convert, {1, 2, 3})
+        self.run_frames(convert, first_calls)
+
+        names = ("frame_01", "frame_02", "frame_03")
+        for stem in names:
+            self.assertTrue((frames_dir / f"{stem}.tif").is_file(), stem)
+        crops = {stem: _sha256(frames_dir / f"{stem}.tif") for stem in names}
+        results = {
+            stem: (frames_dir / f"{stem}_converted" / "negpy" / "positive.txt")
+            .read_text()
+            for stem in names
+        }
+        self.assertEqual(results["frame_01"], crops["frame_01"])
+
+        second_calls = []
+        rows_before = len(convert._result_rows)
+        self.tick_only(convert, {3})
+        shown = self.run_frames(convert, second_calls)
+
+        # Every first-run crop and result is byte-identical.
+        for stem in names:
+            self.assertEqual(_sha256(frames_dir / f"{stem}.tif"), crops[stem], stem)
+            self.assertEqual(
+                (frames_dir / f"{stem}_converted" / "negpy" / "positive.txt")
+                .read_text(),
+                results[stem],
+                stem,
+            )
+
+        # Frame 3 went to a new file, the same crop as the first run's.
+        again = frames_dir / "frame_03-2.tif"
+        self.assertTrue(again.is_file())
+        self.assertEqual(_sha256(again), crops["frame_03"])
+        self.assertEqual(len(second_calls), 1)
+        frame_input, out_dir = second_calls[0]
+        self.assertEqual(frame_input, str(again))
+        self.assertEqual(
+            Path(out_dir).parent, frames_dir / "frame_03-2_converted"
+        )
+
+        # The one new row names frame 3, and so does the progress text.
+        self.assertEqual(len(convert._result_rows) - rows_before, 1)
+        self.assertEqual(
+            convert._result_rows[-1].get_title(), "frame_03-2 · negpy"
+        )
+        self.assertIn("Extracting frame 3 (1/1)…", shown)
+        self.assertIn("Frame 3 — negpy (1/1)…", shown)
+        self.assertEqual(
+            sorted(p.name for p in frames_dir.glob("*.tif")),
+            ["frame_01.tif", "frame_02.tif", "frame_03-2.tif", "frame_03.tif"],
+        )
+
+    def test_unticked_first_frame_keeps_frame_numbers(self):
+        """#214: with frame 1 unticked, frames 2 and 3 are frame_02 and frame_03.
+
+        Before the fix they were saved as ``frame_01`` and ``frame_02``.
+        Each file holds its own frame's crop.
+        """
+        window = self.make_window()
+        convert = self.detect_frames_on(window._pages["convert"])
+        self.assertEqual(len(convert._frames_rows), 6)
+        self.only_negpy(convert)
+        frames_dir = self.tmp / "strip_frames"
+        rows_before = len(convert._result_rows)
+
+        calls = []
+        self.tick_only(convert, {2, 3})
+        shown = self.run_frames(convert, calls)
+
+        self.assertEqual(
+            sorted(p.name for p in frames_dir.glob("*.tif")),
+            ["frame_02.tif", "frame_03.tif"],
+        )
+        with Image.open(self.tmp / "strip.tiff") as strip:
+            for number in (2, 3):
+                box = convert._frames_rows[number - 1]["box"]
+                expected = strip.crop(
+                    (box["x0"], box["y0"], box["x1"], box["y1"])
+                ).tobytes()
+                with Image.open(frames_dir / f"frame_{number:02d}.tif") as im:
+                    self.assertEqual(im.tobytes(), expected, number)
+                self.assertTrue(
+                    (frames_dir / f"frame_{number:02d}_converted" / "negpy").is_dir()
+                )
+        self.assertEqual(
+            [row.get_title() for row in convert._result_rows[rows_before:]],
+            ["frame_02 · negpy", "frame_03 · negpy"],
+        )
+        self.assertIn("Extracting frame 2 (1/2)…", shown)
+        self.assertIn("Extracting frame 3 (2/2)…", shown)
+        self.assertIn("Frame 3 — negpy (2/2)…", shown)
+
+    def test_failed_extraction_leaves_no_empty_frame(self):
+        """#214: a failed crop or claim leaves no frame file; the row names frame 3."""
+        import studio.ui.convert_page as convert_module
+
+        window = self.make_window()
+        convert = self.detect_frames_on(window._pages["convert"])
+        self.only_negpy(convert)
+        self.tick_only(convert, {3})
+        frames_dir = self.tmp / "strip_frames"
+
+        failed = {"success": False, "error": "disk full", "path": None}
+        with mock.patch.object(
+            convert_module, "extract_frame", return_value=failed
+        ):
+            self.run_frames(convert, [])
+        self.assertEqual(list(frames_dir.iterdir()), [])
+        self.assertEqual(convert._result_rows[-1].get_title(), "frame_03 · extract")
+        self.assertEqual(convert._result_rows[-1].get_subtitle(), "disk full")
+
+        # The claim itself failing (no permission) is a row too, and
+        # the pane is ready again rather than stuck converting.
+        with mock.patch.object(
+            convert_module,
+            "claim_frame_path",
+            side_effect=PermissionError("permission denied"),
+        ):
+            self.run_frames(convert, [])
+        self.assertEqual(list(frames_dir.iterdir()), [])
+        self.assertEqual(convert._result_rows[-1].get_title(), "frame_03 · extract")
+        self.assertTrue(convert._frames_convert_button.get_sensitive())
 
 
 if __name__ == "__main__":

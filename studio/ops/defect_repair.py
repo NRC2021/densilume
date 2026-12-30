@@ -6,6 +6,12 @@ channel). The default sensitivity 0 is the op's "off" setting; exposure
 dicts bring their own sensitivity (50 by default) through
 ``studio.recipe.exposure_to_recipe``.
 
+Version 1 was corrected in place (issue #209) to match its declared
+"0 = off": sensitivity 0 used to still repair a pure-white speck on
+pure black. Saved recipes at sensitivity 0 now render as off. The
+registry accepts one version per op, so a v2 would have made every
+saved recipe with this op fail to load.
+
 Issue: https://github.com/NRC2021/densilume/issues/71
 """
 

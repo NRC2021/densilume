@@ -34,6 +34,7 @@ import math
 from PIL import Image, ImageChops
 
 from .. import adjust
+from ._schema import UnknownSettingError
 
 ID = "retouch"
 VERSION = 1
@@ -49,6 +50,12 @@ MAX_STROKES = 500
 
 #: At most this many points per stroke.
 MAX_POINTS = 2000
+
+#: The smallest brush radius: a fraction of the image's long edge. It
+#: is the brush slider's own minimum, so every stroke the app paints
+#: passes; a smaller one (a damaged file) would stamp millions of
+#: sub-pixel circles and stall the render (issue #200).
+MIN_RADIUS = 0.005
 
 #: The largest brush radius: a fraction of the image's long edge.
 MAX_RADIUS = 0.25
@@ -103,11 +110,7 @@ def _normalise_stroke(stroke, index):
                 adjust._number(point[1], f"{name}.points[{i}][1]", 0.0, 1.0),
             ]
         )
-    radius = adjust._number(stroke.get("radius"), f"{name}.radius", 0.0, MAX_RADIUS)
-    if radius <= 0.0:
-        raise ValueError(
-            f"{name}.radius must be greater than 0, got {stroke.get('radius')!r}"
-        )
+    radius = adjust._number(stroke.get("radius"), f"{name}.radius", MIN_RADIUS, MAX_RADIUS)
     hardness = adjust._number(stroke.get("hardness"), f"{name}.hardness", 0.0, 1.0)
     stroke_out = {
         "mode": mode,
@@ -142,7 +145,9 @@ def validate(params):
         raise ValueError(f"{ID} params must be a dict, got {params!r}")
     unknown = sorted(str(key) for key in params if key != "strokes")
     if unknown:
-        raise ValueError(f"{ID} has unknown parameter(s): {', '.join(unknown)}")
+        raise UnknownSettingError(
+            f"{ID} has unknown parameter(s): {', '.join(unknown)}", unknown
+        )
     strokes = params.get("strokes", [])
     if not isinstance(strokes, (list, tuple)):
         raise ValueError(f"{ID}.strokes must be a list, got {strokes!r}")

@@ -292,3 +292,31 @@ class ExportPageRawArchiveTests(_GuiMixin, unittest.TestCase):
 
         self.page._raw_archive_row.set_active(False)
         self.assertFalse(self.page._export_button.get_sensitive())
+
+    def test_completion_names_the_capture_actually_archived(self):
+        """#195 review: the status names the archived capture, not the file shown.
+
+        The Export pane shows ``scan_adjusted.tiff``; the raw archive
+        holds the capture ``scan.tiff``. The completion status says so.
+        """
+        from PIL import Image
+
+        from studio.jobs import apply_exposure_adjustments, write_adjusted_outputs
+
+        exposure = {"levels": (10, 1.2, 240)}
+        adjusted = self.tmp / "scan_adjusted.tiff"
+        with Image.open(self.scan) as im:
+            im.load()
+            image, steps = apply_exposure_adjustments(im, exposure)
+        write_adjusted_outputs(exposure, str(self.scan), image, str(adjusted), steps)
+        archive_dir = self.tmp / "out" / "densilume_test"
+        result = export_raw_archive(str(adjusted), str(archive_dir))
+        self.assertTrue(result["ok"], result["message"])
+        self.page._exporting = True
+        self.page._export_done(result, True)
+        self.assertEqual(
+            self.page._status_label.get_text(),
+            f"Export complete: {archive_dir}\n"
+            "Archived capture: scan.tiff\n"
+            f"Manifest: {archive_dir / 'export_manifest.json'}",
+        )

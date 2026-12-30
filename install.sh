@@ -12,9 +12,13 @@
 # adapters are optional (warnings only — the app remains usable for
 # scanning/conversion with whichever tools are present).
 #
-# Idempotent: safe to re-run over an existing installation. The old
-# installed copy is removed before the new one is copied, so files
-# deleted from the source tree never linger in the install.
+# Idempotent: safe to re-run over an existing installation. The new
+# studio/ copy is made beside the installed one, checked, and only then
+# swapped in (issue #390), so a failed copy leaves the old version working
+# and files deleted from the source tree never linger. Only studio/
+# is replaced: everything else in ~/.local/share/densilume/ (the archive
+# of projects, rolls, ratings and tags, archive.db and its -wal/-shm
+# files, issue #114) is kept, as user settings are.
 #
 # Part of the Densilume project (GPL-3.0).
 
@@ -43,6 +47,10 @@ die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 # --- sanity: the source tree must be present -------------------------------
 
 [ -d "$SRC_STUDIO" ] || die "studio/ not found next to install.sh (run from the repository checkout)"
+
+# The one place the version is typed (issue #388).
+VERSION="$(sed -n 's/^VERSION = "\([^"]*\)"$/\1/p' "$REPO_DIR/studio/version.py")"
+[ -n "$VERSION" ] || die "could not read the version from studio/version.py"
 
 say "Densilume Studio — installation"
 say "  source:        $REPO_DIR"
@@ -91,21 +99,68 @@ else
     warn "  (the app stays fully usable for conversion and library features)"
 fi
 
-# --- clean copy of studio/ (rsync-style: remove old, then copy) ------------
+# --- copy studio/ beside the installed one, check it, then swap (#390) ------
+# The new version is copied into a staging folder next to the installed
+# one and checked there. Only then are the two swapped, so a copy that
+# fails partway (a full disk, say) leaves the installed version untouched.
+# Only the studio/ package is replaced. $INSTALL_ROOT also holds the
+# user's archive (archive.db, #114), which an update must never delete.
+
+STAGE_STUDIO="$INSTALL_ROOT/.studio.new"
+OLD_STUDIO="$INSTALL_ROOT/.studio.old"
 
 say ""
 say "Installing application files to $INSTALL_STUDIO ..."
-if [ -d "$INSTALL_ROOT" ]; then
-    say "  removing previous installation at $INSTALL_ROOT"
-    rm -rf "$INSTALL_ROOT"
-fi
 mkdir -p "$INSTALL_ROOT"
-cp -a "$SRC_STUDIO" "$INSTALL_STUDIO"
-# Drop bytecode caches from the source checkout — the installed copy
+
+# An earlier run that was killed between its two renames leaves the
+# installed version parked in .studio.old: put it back first.
+if [ -d "$OLD_STUDIO" ] && [ ! -e "$INSTALL_STUDIO" ] && [ ! -L "$INSTALL_STUDIO" ]; then
+    say "  restoring the previous installation left by an interrupted update"
+    mv "$OLD_STUDIO" "$INSTALL_STUDIO" \
+        || die "could not restore the previous installation from $OLD_STUDIO"
+fi
+rm -rf "$STAGE_STUDIO" "$OLD_STUDIO"
+
+say "  copying the new version to $STAGE_STUDIO"
+if ! cp -a "$SRC_STUDIO" "$STAGE_STUDIO"; then
+    rm -rf "$STAGE_STUDIO"
+    die "copying the new version failed (disk full?). Nothing was changed: the previous installation is still in place."
+fi
+# Drop bytecode caches from the source checkout: the installed copy
 # regenerates its own on first run.
-find "$INSTALL_STUDIO" -type d -name __pycache__ -prune -exec rm -rf {} +
-say "  copied $(find "$INSTALL_STUDIO" -type f | wc -l) files"
-[ -f "$INSTALL_STUDIO/__main__.py" ] || die "installed copy is incomplete (__main__.py missing)"
+find "$STAGE_STUDIO" -type d -name __pycache__ -prune -exec rm -rf {} +
+
+expected_files="$(find "$SRC_STUDIO" -type d -name __pycache__ -prune -o -type f -print | wc -l)"
+staged_files="$(find "$STAGE_STUDIO" -type f | wc -l)"
+if [ ! -f "$STAGE_STUDIO/__main__.py" ] || [ "$staged_files" -ne "$expected_files" ]; then
+    rm -rf "$STAGE_STUDIO"
+    die "the new copy is incomplete ($staged_files of $expected_files files). Nothing was changed: the previous installation is still in place."
+fi
+say "  checked $staged_files files"
+
+if [ -e "$INSTALL_STUDIO" ] || [ -L "$INSTALL_STUDIO" ]; then
+    say "  swapping out the previous installation"
+    if ! mv "$INSTALL_STUDIO" "$OLD_STUDIO"; then
+        rm -rf "$STAGE_STUDIO"
+        die "could not move the previous installation aside. Nothing was changed: the previous installation is still in place."
+    fi
+fi
+if ! mv "$STAGE_STUDIO" "$INSTALL_STUDIO"; then
+    if [ -d "$OLD_STUDIO" ]; then
+        if mv "$OLD_STUDIO" "$INSTALL_STUDIO"; then
+            rm -rf "$STAGE_STUDIO"
+            die "could not put the new version in place. The previous installation was put back."
+        fi
+        die "could not put the new version in place, and the previous installation could not be put back. It is saved at $OLD_STUDIO (rename it to $INSTALL_STUDIO)."
+    fi
+    rm -rf "$STAGE_STUDIO"
+    die "could not put the new version in place."
+fi
+if [ -e "$OLD_STUDIO" ] && ! rm -rf "$OLD_STUDIO"; then
+    warn "  could not remove the previous version at $OLD_STUDIO (safe to delete by hand)"
+fi
+say "  installed $staged_files files"
 
 # --- optional: converter adapters, probed FROM THE INSTALLED COPY -----------
 
@@ -178,7 +233,7 @@ StartupWMClass=densilume
 Categories=Graphics;Photography;Scanner;
 Keywords=film;negative;scan;scanner;tiff;negpy;darktable;minilab;photography;analog;
 MimeType=image/tiff;
-X-Densilume-Version=1.1.2
+X-Densilume-Version=$VERSION
 DESKTOP_EOF
 say "  desktop entry installed"
 

@@ -19,12 +19,14 @@ Run from the repo root:
 """
 
 import os
+import random
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -198,6 +200,23 @@ class ReduceGrainTests(unittest.TestCase):
         self.assertEqual(out.mode, img.mode)
         self.assertEqual(out.tobytes(), img.tobytes())
 
+    def test_strength_zero_returns_rgba_as_rgb_like_strength_one(self):
+        """Issue #209: strength 0 returns the same mode as strength 1.
+
+        An RGBA input used to come back RGBA at 0 and RGB at every
+        other strength. At 0 the pixels are the input's, alpha dropped.
+        """
+        img = flat_rgb((16, 16), (100, 150, 200)).convert("RGBA")
+        img.putpixel((3, 3), (10, 20, 30, 40))
+        before = img.tobytes()
+        out = adjust.reduce_grain(img, 0)
+        self.assertIsNot(out, img)
+        self.assertEqual(out.mode, adjust.reduce_grain(img, 1).mode)
+        self.assertEqual(out.mode, "RGB")
+        self.assertEqual(out.tobytes(), img.convert("RGB").tobytes())
+        self.assertEqual(img.mode, "RGBA")
+        self.assertEqual(img.tobytes(), before)
+
     def test_returns_new_image_and_input_untouched(self):
         img = self.noisy()
         before = img.tobytes()
@@ -306,6 +325,24 @@ class DetectDefectsTests(unittest.TestCase):
         boxes = adjust.detect_defects(self.speckled(), sensitivity=100)
         self.assertEqual(len(boxes), 3)
 
+    def test_sensitivity_zero_finds_nothing_on_white_speck_on_black(self):
+        """Issue #209: sensitivity 0 finds nothing, even at full contrast.
+
+        A pure-white speck on pure black (a hot pixel, a clipped film
+        border) used to beat the 255 threshold at sensitivity 0.
+        """
+        for mode in ("RGB", "L"):
+            with self.subTest(mode=mode):
+                img = flat_rgb((64, 48), (0, 0, 0)).convert(mode)
+                paint_speck(img, 20, 20, 2, 2, 255 if mode == "L" else (255, 255, 255))
+                self.assertEqual(adjust.detect_defects(img, sensitivity=0), [])
+                self.assertEqual(adjust._detect_defects_mask(img, 0), ([], None))
+                # Any other sensitivity still finds the speck.
+                self.assertEqual(
+                    adjust.detect_defects(img, sensitivity=1),
+                    [{"x": 20, "y": 20, "w": 2, "h": 2}],
+                )
+
     def test_default_reaches_low_contrast_film_band(self):
         # Issue #68: film dust measured at 32..63 contrast levels must
         # be found at the DEFAULT sensitivity; below the band stays quiet.
@@ -393,11 +430,129 @@ class SmartHealTests(unittest.TestCase):
         self.assertIsNot(out, img)
         self.assertEqual(out.tobytes(), img.tobytes())
 
+    def test_sensitivity_zero_leaves_white_speck_on_black_unchanged(self):
+        """Issue #209: smart heal at sensitivity 0 changes no pixel.
+
+        The pure-white speck on pure black used to be repaired to black.
+        """
+        for mode in ("RGB", "L"):
+            with self.subTest(mode=mode):
+                img = flat_rgb((64, 48), (0, 0, 0)).convert(mode)
+                paint_speck(img, 20, 20, 2, 2, 255 if mode == "L" else (255, 255, 255))
+                before = img.tobytes()
+                out = adjust.smart_heal(img, 0)
+                self.assertIsNot(out, img)
+                self.assertEqual(out.mode, mode)
+                self.assertEqual(out.tobytes(), before)
+                self.assertEqual(img.tobytes(), before)
+
     def test_heal_leaves_dense_texture_alone(self):
         img = texture_l()
         out = adjust.smart_heal(img)
         self.assertIsNot(out, img)
         self.assertEqual(out.tobytes(), img.tobytes())
+
+
+def noise_image(mode, size, seed):
+    """Seeded random noise in ``mode``: every pixel independent."""
+    w, h = size
+    data = random.Random(seed).randbytes(w * h * Image.getmodebands(mode))
+    return Image.frombytes(mode, size, data)
+
+
+def gentle_scene(size=(150, 300)):
+    """A smooth gradient with a little noise and four small specks.
+
+    The specks sit across and beside the 64-row strip edges, and stay
+    under smart heal's inpainting thresholds (48 pixels, 12 boxes).
+    """
+    w, h = size
+    noise = random.Random(298).randbytes(w * h * 3)
+    data = bytearray(w * h * 3)
+    for i in range(w * h):
+        base = 60 + ((i % w) + (i // w)) // 4
+        for c in range(3):
+            data[3 * i + c] = base + noise[3 * i + c] % 9 - 4
+    image = Image.frombytes("RGB", size, bytes(data))
+    paint_speck(image, 20, 62, 3, 3, (255, 255, 255))   # across rows 63/64
+    paint_speck(image, 80, 126, 2, 4, (255, 255, 255))  # across rows 127/128
+    paint_speck(image, 40, 200, 3, 3, (0, 0, 0))
+    paint_speck(image, 100, 64, 2, 2, (0, 0, 0))        # first row of a strip
+    return image
+
+
+class MedianInStripsTests(unittest.TestCase):
+    """Issue #298 (#337 review): the median filter runs in row strips.
+
+    Pillow holds Python's global lock for all of one ``MedianFilter``
+    call, so one call on a full-size scan froze the window even from a
+    worker thread (Smart Heal's background step, grain reduction). The
+    strips must give exactly the whole image's bytes, and no single
+    call may see more than one strip.
+    """
+
+    SIZES = (
+        (1, 1), (1, 200), (200, 1), (5, 64), (37, 63), (37, 65),
+        (37, 127), (37, 128), (37, 129), (53, 203), (4, 300),
+    )
+
+    def test_strips_give_the_whole_image_bytes(self):
+        seed = 0
+        for mode in ("L", "RGB"):
+            for kernel in (3, 5, 7, 9):
+                for size in self.SIZES:
+                    seed += 1
+                    with self.subTest(mode=mode, kernel=kernel, size=size):
+                        image = noise_image(mode, size, seed)
+                        image.info["dpi"] = (1600, 1600)
+                        before = image.tobytes()
+                        whole = image.filter(ImageFilter.MedianFilter(size=kernel))
+                        strips = adjust._median_filter(image, kernel)
+                        self.assertIsNot(strips, image)
+                        self.assertEqual(strips.mode, whole.mode)
+                        self.assertEqual(strips.size, whole.size)
+                        self.assertEqual(strips.tobytes(), whole.tobytes())
+                        self.assertEqual(strips.info, whole.info)
+                        self.assertEqual(image.tobytes(), before)
+
+    def test_smart_heal_and_grain_give_the_same_bytes_as_one_whole_image_call(self):
+        image = gentle_scene()
+        results = {}
+        with mock.patch("studio.inpaint.heal", return_value=None):
+            for label, rows in (("strips", adjust._MEDIAN_STRIP_ROWS), ("whole", 10**9)):
+                with mock.patch.object(adjust, "_MEDIAN_STRIP_ROWS", rows):
+                    results[label] = (
+                        adjust.detect_defects(image, 50),
+                        adjust.smart_heal(image, 50).tobytes(),
+                        adjust.reduce_grain(image, 7).tobytes(),
+                        adjust.reduce_grain(image.convert("L"), 3).tobytes(),
+                    )
+        self.assertEqual(len(results["whole"][0]), 4, "the scene's four specks")
+        self.assertNotEqual(results["whole"][1], image.tobytes())
+        self.assertEqual(results["strips"], results["whole"])
+
+    def test_no_median_call_sees_more_than_one_strip(self):
+        """A single long call, which froze the window, cannot come back."""
+        image = gentle_scene()
+        height = image.size[1]
+        calls = []
+        real_filter = ImageFilter.MedianFilter.filter
+
+        def spy(median, core):
+            calls.append((median.size, core.size[1]))
+            return real_filter(median, core)
+
+        with mock.patch("studio.inpaint.heal", return_value=None):
+            with mock.patch.object(ImageFilter.MedianFilter, "filter", spy):
+                adjust.smart_heal(image, 50)
+                adjust.reduce_grain(image, 7)
+        self.assertEqual({kernel for kernel, _ in calls}, {9, 7})
+        tallest = max(rows for _, rows in calls)
+        self.assertLess(
+            tallest, height, f"one median-filter call saw all {height} rows"
+        )
+        for kernel, rows in calls:
+            self.assertLessEqual(rows, adjust._MEDIAN_STRIP_ROWS + 2 * (kernel // 2))
 
 
 class WhiteBalanceTests(unittest.TestCase):

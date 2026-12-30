@@ -66,6 +66,11 @@ Conventions shared with ``hdr_venv_script.py`` and asserted by
   translation column reports the same quantity directly.
 - ``rotated`` is ``abs(alpha) > 0.0005`` radians (~0.03°).
 
+Issue #336 adds :func:`average_passes_deep`: the same aligned passes
+averaged straight into a 16-, 48- or 64-bit output, so the precision
+the mean measured survives (venv only; without the venv the caller
+keeps today's 8-bit average and upconversion).
+
 Inputs are only ever read and results go to NEW files — the
 project's originals-are-sacred rule holds by construction and is
 enforced: an output path equal to an input is rejected.
@@ -91,6 +96,8 @@ import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageStat
+
+from .depth import recorded_dpi
 
 #: The sanctioned filmscan venv interpreter (hard constraint #4).
 VENV_PYTHON = Path.home() / ".venvs" / "filmscan" / "bin" / "python"
@@ -136,6 +143,20 @@ AVERAGED_DESCRIPTION = (
 
 #: Averaging modes ``average_passes`` accepts (issue #106).
 AVERAGE_MODES = ("mean", "median")
+
+#: Output depths :func:`average_passes_deep` writes (issue #336) — the
+#: ``studio.depth`` ids of the deeper outputs.
+DEEP_DEPTHS = ("16-gray", "48-rgb", "64-rgba")
+
+#: TIFF ImageDescription stamped onto an :func:`average_passes_deep`
+#: output (issue #336). Honest labelling (ADR-0006): it was averaged
+#: from N 8-bit passes and never claims a 16-bit capture. Must stay in
+#: sync with ``hdr_venv_script.AVERAGED_DEEP_DESCRIPTION``.
+AVERAGED_DEEP_DESCRIPTION = (
+    "Averaged from {count} aligned 8-bit passes (mean, Densilume "
+    "Studio). Capture is 8-bit (verified V550/epkowa limit); the extra "
+    "precision comes from averaging the passes after the scan."
+)
 
 #: Module-level cache for :func:`venv_available`.
 _VENV_CACHE = None
@@ -250,8 +271,9 @@ def average_passes(input_paths, output_path, mode="mean"):
     (``noise_single_pass / sqrt(pass_count)``).
 
     Backend contract: the venv path handles mean and median for any N;
-    the pure-PIL fallback handles mean for ANY N (an exact running
-    mean) and median for exactly two passes (median of two == mean);
+    the pure-PIL fallback handles mean for ANY N (summed at full
+    precision and rounded once, matching the venv) and median for
+    exactly two passes (median of two == mean);
     median of more than two passes without the venv is an honest
     failure result whose ``error`` says so. Apart from the pure
     parameter contract — an unknown ``mode`` raises ``ValueError``
@@ -294,6 +316,93 @@ def average_passes(input_paths, output_path, mode="mean"):
             "method": "venv" if venv_available() else "pil",
             "report": {},
         }
+
+
+def average_passes_deep(input_paths, output_path, depth):
+    """Average N passes straight into a 16-bit output (issue #336).
+
+    Noise reduction by averaging measures finer tones than 8 bits hold,
+    but :func:`average_passes` writes an 8-bit file and
+    ``studio.depth`` only widens that (every value a multiple of 257).
+    This writes the 16-, 48- or 64-bit output from the passes
+    themselves: the same alignment as :func:`average_passes`'s venv
+    path, then each value ``round(mean × 257)`` (half to even, clamped
+    to 0..65535), so a pixel every pass agrees on lands exactly where
+    the upconversion puts it and the rest keep the mean's precision.
+    ``depth`` is a :data:`DEEP_DEPTHS` id: ``"16-gray"`` averages each
+    pass's grey value (Pillow's ``convert("L")``), ``"48-rgb"`` keeps
+    RGB and ``"64-rgba"`` adds an opaque alpha. The file records the
+    reference pass's dpi (issue #283) and the description
+    :data:`AVERAGED_DEEP_DESCRIPTION`.
+
+    Venv only: with no filmscan venv this writes nothing and returns a
+    failure whose ``error`` says so, so the caller makes the output the
+    way it always has. Returns ``{"success": bool, "error": None|str,
+    "method": "venv"|None, "depth": depth, "output_path": str|None,
+    "report": dict}``. An unknown ``depth`` raises ``ValueError`` (the
+    pure parameter contract, like ``mode`` in :func:`average_passes`);
+    nothing else raises. Inputs are only ever read; the output must be a
+    new file, and a failed run leaves no partial file behind.
+    """
+    if depth not in DEEP_DEPTHS:
+        raise ValueError(
+            f"average_passes_deep depth must be one of {DEEP_DEPTHS}, "
+            f"got {depth!r}"
+        )
+    result = {
+        "success": False,
+        "error": None,
+        "method": None,
+        "depth": depth,
+        "output_path": None,
+        "report": {},
+    }
+    existed = None
+    try:
+        paths = [str(p) for p in input_paths]
+        if len(paths) < 2:
+            raise ValueError(
+                "average_passes_deep needs at least two input passes, got "
+                f"{len(paths)}"
+            )
+        for index, path in enumerate(paths):
+            _require_readable(path, f"input pass {index}")
+        _require_new_output(output_path, paths)
+        if not venv_available():
+            result["error"] = (
+                "averaging into a 16-bit output needs the filmscan venv "
+                f"({VENV_PYTHON}), which is not available"
+            )
+            return result
+        _require_matching_sizes(paths)
+        _ensure_parent(output_path)
+        existed = os.path.exists(str(output_path))
+        result["method"] = "venv"
+        outcome = _run_venv(
+            ["average-deep", str(output_path), "--depth", depth, "--ref", "0"]
+            + paths
+        )
+        if outcome["error"] is not None:
+            result["error"] = outcome["error"]
+        elif not os.path.isfile(str(output_path)):
+            result["error"] = "venv backend reported success but wrote no output"
+        else:
+            result.update(
+                success=True,
+                output_path=str(output_path),
+                report=outcome["report"],
+            )
+    except Exception as e:
+        result["error"] = str(e)
+    finally:
+        if not result["success"] and existed is False:
+            # A failed run leaves no partial file for the caller's
+            # fallback to trip over.
+            try:
+                os.remove(str(output_path))
+            except OSError:
+                pass
+    return result
 
 
 # --- venv backend -------------------------------------------------------
@@ -443,7 +552,7 @@ def _align_pil(reference_path, moving_path, output_path):
     aligned = moving.transform(
         reference.size, Image.AFFINE, (1, 0, dx, 0, 1, dy)
     )
-    _save_tiff(aligned, output_path)
+    _save_tiff(aligned, output_path, dpi=recorded_dpi(reference_path))
     return {
         "success": True,
         "error": None,
@@ -471,7 +580,12 @@ def _merge_pil(reference_path, moving_path, output_path):
         reference.size, Image.AFFINE, (1, 0, dx, 0, 1, dy)
     )
     merged = _blend_two(reference, aligned)
-    _save_tiff(merged, output_path, description=MERGE_DESCRIPTION.format(count=2))
+    _save_tiff(
+        merged,
+        output_path,
+        description=MERGE_DESCRIPTION.format(count=2),
+        dpi=recorded_dpi(reference_path),
+    )
     report = {
         "passes": [
             {"index": 0, "dx": 0.0, "dy": 0.0, "alpha": 0.0, "converged": True},
@@ -491,10 +605,12 @@ def _average_pil(paths, output_path, mode):
     Pure stdlib+PIL. The alignment reuses the existing
     :func:`align_passes` per pass (its aligned products go to a private
     temp directory that is removed again — no sidecar files survive).
-    The merge is an exact running mean, ``acc = Image.blend(acc,
-    pass_i, 1 / (i + 1))``, valid for ANY pass count; ``mode`` may only
-    reach here as ``"median"`` with exactly two passes, whose median IS
-    the mean, so one code path covers both honestly.
+    The merge is :func:`_mean_of_passes`: the passes are summed at
+    full precision and rounded ONCE, half to even, exactly as the venv's
+    ``np.rint(stack.mean(axis=0))`` (issue #209), valid for ANY pass
+    count; ``mode`` may only reach here as ``"median"`` with exactly two
+    passes, whose median IS the mean, so one code path covers both
+    honestly.
 
     ``alignments`` records come straight from :func:`align_passes`
     (``method`` is ``"pil-translation"`` on this path); pass 0 is the
@@ -531,13 +647,12 @@ def _average_pil(paths, output_path, mode):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
-    merged = aligned[0]
-    for count, image in enumerate(aligned[1:], start=2):
-        merged = Image.blend(merged, image, 1.0 / count)
+    merged = _mean_of_passes(aligned)
     _save_tiff(
         merged,
         output_path,
         description=AVERAGED_DESCRIPTION.format(count=len(paths), mode=mode),
+        dpi=recorded_dpi(paths[0]),
     )
     noise_single = _noise_single_pass(aligned)
     report = {
@@ -548,6 +663,43 @@ def _average_pil(paths, output_path, mode):
         "noise_expected_merged": noise_single / math.sqrt(len(paths)),
     }
     return {"success": True, "error": None, "method": "pil", "report": report}
+
+
+def _mean_of_passes(images):
+    """Per-pixel mean of same-size RGB images, rounded once (issue #209).
+
+    Each channel is summed over every pass in exact 32-bit integer
+    arithmetic (``ImageMath``), then divided with ONE rounding, half
+    to even, so the result equals the venv path's
+    ``np.rint(stack.mean(axis=0))``. A running ``Image.blend`` would
+    truncate at every step and drift dark (about 0.8 levels at four
+    passes). ``(2·S + N) / (2·N)`` rounds half up in integers (plain
+    ``/`` truncates; every operand is non-negative); an exact tie is
+    when ``2·S + N`` divides by ``2·N``, and an odd result there steps
+    down one level to the even neighbour. Operands stay far below 2³¹.
+    """
+    count = len(images)
+    names = [f"p{index}" for index in range(count)]
+
+    def mean_callable(env):
+        total = env[names[0]]
+        for name in names[1:]:
+            total = total + env[name]
+        rounded_up = (2 * total + count) / (2 * count)
+        tie = env["equal"]((2 * total + count) % (2 * count), 0)
+        return env["convert"](rounded_up - (tie & (rounded_up & 1)), "L")
+
+    channels = [
+        ImageMath.lambda_eval(
+            mean_callable,
+            **{
+                name: image.getchannel(index)
+                for name, image in zip(names, images)
+            },
+        )
+        for index in range(3)
+    ]
+    return Image.merge("RGB", channels)
 
 
 def _recover_translation(reference_rgb, moving_rgb):
@@ -814,15 +966,21 @@ def _ensure_parent(output_path):
         os.makedirs(parent, exist_ok=True)
 
 
-def _save_tiff(image, output_path, description=None):
-    """Write a TIFF; never fail the save over the description nicety."""
+def _save_tiff(image, output_path, description=None, dpi=None):
+    """Write a TIFF; never fail the save over the description nicety.
+
+    ``dpi`` (issue #283) is the reference pass's resolution
+    (:func:`studio.depth.recorded_dpi`), so a merged, averaged or
+    aligned file keeps it; None writes none, as before.
+    """
+    extra = {"dpi": dpi} if dpi else {}
     if description:
         try:
-            image.save(str(output_path), format="TIFF", description=description)
+            image.save(str(output_path), format="TIFF", description=description, **extra)
             return
         except TypeError:
             pass  # a PIL build without the description kwarg
-    image.save(str(output_path), format="TIFF")
+    image.save(str(output_path), format="TIFF", **extra)
 
 
 def _last_line(stdout):

@@ -13,8 +13,9 @@ SilverFast-style preview window.
 
 - Current release **1.1.2** (2026-11-30). The next release has no number yet: it is cut
   only when every open GitHub Issue is closed. A release means a CHANGELOG entry, a git tag,
-  and the version string bumped in `AGENTS.md`, `CLAUDE.md`, `install.sh` and the About
-  dialog (`studio/main.py`).
+  a GitHub release published for that tag, and the version changed in its one place,
+  `studio/version.py` (the About dialog and `install.sh` read it). The docs that state the
+  current version (`AGENTS.md`, `CLAUDE.md`) are still updated by hand.
 - **Active effort: SilverFast editing parity.** Gap analysis and phased plan:
   `docs/plans/silverfast-parity.md`. It is governed by `ADR-0011` (accepted 2026-11-30),
   which authorizes an in-house editing and inversion engine. The work is split into
@@ -34,7 +35,8 @@ SilverFast-style preview window.
   about product behaviour, scope, priorities and workflow. Luz (`LRobles917`) is the
   **CSE (Chief Software Engineer)**: the code lead. Ask Luz about architecture,
   implementation, tests and tooling. Either may decide anything; this only tells you who
-  to ask first. See `AGENTS.md` → The co-owners.
+  to ask first. See `AGENTS.md` → The co-owners. When you give River options to choose
+  from, say what each one does and list its pros and cons (same section).
 - `TASK_BOARD.md`, `CHANGELOG.md` (Keep a Changelog; new work goes under `[Unreleased]`).
 - `docs/decisions/ADR-*.md` (numbered; scope changes need one) and `docs/plans/` (one plan
   per round).
@@ -117,6 +119,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `depth.py` | 8→16/48/64-bit **upconversion** of output files, labelled as such |
 | `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
+| `denoise.py` / `denoise_venv_script.py` | `noise_reduction` op engine: OpenCV non-local means in the venv with an edge-detail blend; cached, off-GTK-thread `check()` probe that runs the real calls (a fourth startup check); labelled median-filter fallback with a reason (#97) |
 | `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
 | `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (#96) |
@@ -127,15 +130,18 @@ already running always finishes. Keep that "honest stop" wording.
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (#112) |
+| `metadata.py` | Per-picture metadata (title, date taken, film stock, camera, …): the record beside a capture, `captured_at` (taken when the scan starts; a fresh record per scan) written by `acquire.scan_8bit`, or by `jobs`/the split worker on the merged file or each crop, and on export an XMP sidecar plus EXIF in the archived positive (only when no pixel changes; ASCII-only EXIF text). Never writes the original (#116) |
+| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags, `relink_roll` for a renamed or moved roll folder (#316), and `fold_roll` to fold a renamed folder already ingested as a second roll back into the original, keeping a record of the retired roll in `folded_rolls` (#335). It indexes files and never writes one (#114) |
 | `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
 | `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (#75) |
+| `ui/stage_histograms.py` | Levels/Curves histograms of a converted negative: `count_stages` renders the preview copy up to each tool, `StageHistograms` runs it debounced on a worker and drops stale counts; used by `AdjustmentPanel` only while `invert` is on (#177) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (#75) |
 | `ui/retouch_brush.py` | The `Retouch` brush group on the Edit pane's canvas toolbar: Off/Clone/Heal, Radius, Hardness, Ctrl+click clone source (#96) |
 | `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (#103) |
 | `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (#103) |
-| `startup.py` | GTK-free startup checks behind the loading overlay: `StartupChecks` runs the scanner, converter and 48/64-bit output probes in parallel on worker threads, reports "started" then one "finished"/"failed" event each, never raises, 45 s deadline (#176) |
+| `startup.py` | GTK-free startup checks behind the loading overlay: `StartupChecks` runs the scanner, converter, 48/64-bit output, noise reduction and local contrast probes in parallel on worker threads, reports "started" then one "finished"/"failed" event each, never raises, 45 s deadline (#176) |
 | `ui/loading_overlay.py` | The startup `LoadingOverlay`: dark scrim over the panes, card with `Adw.Spinner` (`Gtk.Spinner` before libadwaita 1.6), heading and status lines; `StudioWindow` shows it until every startup check has reported (#176) |
 | `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (#104) |
 
@@ -166,16 +172,30 @@ byte-identical in every environment. Strokes are file-specific
 presets, and one drag is one undo step. They never enter the exposure dict, so the scan
 path above is unchanged.
 
-Several things don't exist yet:
-- per-channel levels (`levels` applies one LUT to R, G and B);
-- curves;
-- in-house inversion (negatives are inverted only by the adapters);
+Per-channel levels (#77), curves (#78) and an in-house colour-negative
+conversion (the `invert` op, #88) exist as recipe ops. An exposure keeps
+every tool beyond the six legacy settings in its `extra_ops` (#158), so a
+scan from the Preview window renders the whole recipe, as the Edit pane
+does. Still missing:
 - 16-bit processing.
 
 `adjustment_steps()` and `apply_exposure_adjustments()` both derive from
 `exposure_to_recipe()`, so they cannot drift apart. `tests/test_exposure_golden.py` pins their
 output bytes and steps against a frozen copy of the pre-recipe code: an op change that alters
-output needs a new op version, not an edit to a v1 op.
+output needs a new op version, not an edit to a v1 op. The one recorded exception is #209
+(River's decision, 2026-12-14), which corrected the `defect_repair`, `grain` and `film_look` v1
+ops in place as a one-off; the rule otherwise stands.
+
+Adding a parameter to an existing op (#305): an optional parameter that is absent by default
+keeps the op at v1 (a version bump would stop every saved recipe loading, because `validate_op`
+accepts only the op's own `VERSION`; #98's precedent). A change to existing output still needs
+a new version. A recipe that uses the new parameter fails an older build's `check_params` with
+"unknown parameter", so that build says "could not be read", not "saved by a newer version":
+#159's "newer" covers only an unknown op id or a higher op version, never an unknown parameter.
+Pattern, as `neutral.points` (#80): the op's `validate` takes the key out before `check_params`,
+checks it only if present, and leaves it out of the result when absent, so it is not in
+`PARAMS` (declared there, it would be written into every saved recipe, and `tests/test_ops.py`
+derives its invalid cases from `PARAMS`).
 
 ## Invariants (tests and review enforce these)
 
@@ -184,8 +204,9 @@ output needs a new op version, not an edit to a v1 op.
   (`hdr._require_new_output`, the `depth.py` snapshot check).
 - **Honest labelling (ADR-0006/0009).** Software features never claim "AI", "ICE" or
   "infrared". Film looks say "inspired by stock characteristics — not manufacturer data".
-  16/48/64-bit outputs are labelled upconversions. Capture is 8-bit: 16-bit is a verified
-  hardware limitation, so do not try to "fix" it.
+  16/48/64-bit outputs are labelled upconversions, except a file averaged from several passes
+  (#336), which says "Averaged from N aligned 8-bit passes" instead and still says that capture
+  is 8-bit. Capture is 8-bit: 16-bit is a verified hardware limitation, so do not try to "fix" it.
 - **`scanimage` option order.** `--source` (plus `--film-type`) comes before every other
   option, because epkowa silently resets resolution on a source change (PR #51 regression
   test). Preview uses only the `--preview=yes` equals form. The "ultra" preview is a normal
@@ -198,6 +219,10 @@ output needs a new op version, not an edit to a v1 op.
   return `None` or an error dict so the caller can fall back.
 - New persisted settings go into `settings.DEFAULTS`. New dependencies or tools get a
   license audit in `docs/LEGAL_COMPLIANCE.md` (the app is GPL-3.0).
+- **Shared tool behaviour lives in `ui/tools/_common.py`.** When two or more Adjustments
+  panel tools need the same behaviour, it goes on the `Tool` base class (or a helper) in
+  `studio/ui/tools/_common.py` and each tool calls it. Never copy it between tools (Luz,
+  PR #153 review; first case: `Tool._lock_rows`).
 - Don't use LaserSoft's trademarked tool names (NegaFix, SRDx, GANE, AACO, …) in UI or
   code. Name features for what they do.
 

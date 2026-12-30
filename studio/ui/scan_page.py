@@ -20,7 +20,9 @@ outputs instead land in a ``<name>/`` folder numbered
 This page keeps Scanner Status, Scan Settings, Output and Start Scan.
 
 Single-scanner contract: Start Scan, Preview and the preview window's
-Test Scan / Scan Selected Exposures are mutually exclusive.
+Test Scan / Scan Selected Exposures are mutually exclusive, and Start
+Scan and Preview hold ``jobs.SCANNER_LOCK`` for their whole scan, so a
+Queue Scan Jobs run and a scan here never overlap either (issue #183).
 
 Scanner detection never runs on the UI thread (issue #176): the window
 runs ``create_scanner_probe()`` and ``create_output_depth_probe()`` on
@@ -47,14 +49,11 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Adw, Gtk, GLib, Gio
 
 from .. import acquire, depth, jobs, startup
-from ..acquire import (
-    list_scanners,
-    scan_8bit,
-    ScannerNotReady,
-    AcquisitionError,
-)
+from ..acquire import list_scanners, scan_8bit
 from ..export import batch_base_name, reserve_batch_index, sanitize_batch_name
+from .a11y import set_accessible_label
 from .preview_canvas import PREVIEW_FILE
+from .plain_text import plain_row
 from .preview_window import PreviewWindow
 
 #: Preview-quality choice ids in ComboRow order (issues #46/#54/#55).
@@ -97,18 +96,6 @@ def create_output_depth_probe():
     return probe_output_depths
 
 
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8).
-
-    update_property is the GTK4 way to announce a control, but
-    PyGObject builds vary, so a failure is ignored rather than fatal.
-    """
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
-
-
 def _notify(widget, title):
     """Raise a toast on the main window's overlay (issue #56).
 
@@ -138,6 +125,11 @@ class ScanPage(Gtk.Box):
         self._scanner_check_running = False  # a Refresh probe is running
         self._preview_running = False  # a preview scan thread is running
         self._scan_running = False  # a Start Scan thread is running
+        #: True from a save-dialog choice until the next Start Scan uses
+        #: it: the dialog already asked before replacing that file, so
+        #: that one scan may write it. Every other scan to an existing
+        #: file takes the next free name (issue #286).
+        self._output_confirmed = False
         self._preview_requested_mm = None  # preview_scan geometry, for reference
         self._pulse_source = None
         self._preview_window = None  # created once, reused (issue #55)
@@ -165,7 +157,7 @@ class ScanPage(Gtk.Box):
             title="Scanner Status",
             description="The Epson V550 must be powered on and ready to scan.",
         )
-        self._status_row = Adw.ActionRow(title="Checking…")
+        self._status_row = plain_row(title="Checking…")
         status_frame.add(self._status_row)
         self._refresh_button = Gtk.Button(label="Refresh")
         self._refresh_button.connect("clicked", self._on_refresh)
@@ -259,7 +251,7 @@ class ScanPage(Gtk.Box):
             "is sharp enough to pinpoint frames — a full TPU area "
             "takes ~60–120 s"
         )
-        _set_accessible_label(self._quality_row, "Preview quality")
+        set_accessible_label(self._quality_row, "Preview Quality")
         self._quality_row.connect("notify::selected", self._on_quality_changed)
         settings_frame.add(self._quality_row)
 
@@ -294,7 +286,7 @@ class ScanPage(Gtk.Box):
             "letters, digits, '.', '_' and '-' become '-'. Left empty, "
             "today's naming is kept."
         )
-        _set_accessible_label(self._batch_row, "Batch name")
+        set_accessible_label(self._batch_row, "Batch name (optional)")
         self._batch_row.connect("changed", self._on_batch_changed)
         output_frame.add(self._batch_row)
 
@@ -308,7 +300,7 @@ class ScanPage(Gtk.Box):
         self._scan_button.add_css_class("pill")
         self._scan_button.set_size_request(200, 48)
         self._scan_button.set_tooltip_text("Start an 8-bit scan (Ctrl+S)")
-        _set_accessible_label(self._scan_button, "Start scan")
+        set_accessible_label(self._scan_button, "Start Scan")
         self._scan_button.connect("clicked", self._on_scan)
         button_box.append(self._scan_button)
 
@@ -319,7 +311,7 @@ class ScanPage(Gtk.Box):
             "window, where exposures can be drawn, zoomed, tweaked per "
             "exposure and scanned individually (Ctrl+P)"
         )
-        _set_accessible_label(self._preview_button, "Preview the scan")
+        set_accessible_label(self._preview_button, "Preview the scan")
         self._preview_button.connect("clicked", self._on_preview)
         self._preview_button.set_sensitive(False)  # until a healthy scanner
         button_box.append(self._preview_button)
@@ -584,6 +576,7 @@ class ScanPage(Gtk.Box):
                 if path:
                     self._output_path_label.set_text(path)
                     self._output_path = path
+                    self._output_confirmed = True
                     if self._settings is not None:
                         self._settings.set("last_output_dir", str(Path(path).parent))
                     _notify(self, f"Scans will be saved as {Path(path).name}")
@@ -608,6 +601,28 @@ class ScanPage(Gtk.Box):
                 "The preview window is scanning — stop it first."
             )
             return
+        # One scanner user at a time (issue #183): the same lock the
+        # Queue's Scan Jobs and the preview window's scans hold. The
+        # scan's worker releases it when the scan ends, however it ends.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self._status_label.set_text(jobs.SCANNER_BUSY_ERROR)
+            return
+        try:
+            self._begin_scan()
+        except Exception as exc:
+            # The worker never started, so nothing else would free the
+            # scanner: every scan in the app would be refused until a
+            # restart, and this page would stay busy.
+            jobs.SCANNER_LOCK.release()
+            self._scan_error(str(exc) or type(exc).__name__)
+
+    def _begin_scan(self):
+        """Set up Start Scan and start its worker; the caller holds the lock.
+
+        The worker owns ``jobs.SCANNER_LOCK`` once it has started and
+        releases it when the scan ends. If this raises, the worker never
+        started and the caller releases the lock (issue #183).
+        """
         self._scan_running = True
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
@@ -628,37 +643,46 @@ class ScanPage(Gtk.Box):
         depth_id = getattr(self, "_depth_id", "8")
         batch = sanitize_batch_name(self._batch_row.get_text())
 
-        if depth_id == "8":
-            # Exactly the legacy behavior: the scan writes straight
-            # to the user-chosen path, no conversion step.
-            capture_path = chosen
-        else:
-            # The 8-bit capture is preserved on disk under a
-            # _capture8 name; the deep file takes the chosen path.
-            chosen_path = Path(chosen)
-            capture_path = str(
-                chosen_path.parent / f"{chosen_path.stem}_capture8.tiff"
-            )
+        # The first scan after a save-dialog choice may write that file
+        # (the dialog asked); later scans never overwrite (issue #286).
+        reuse_chosen, self._output_confirmed = self._output_confirmed, False
 
         # Run in a background thread so the GUI doesn't freeze
         def do_scan():
-            scan_target = capture_path
-            final_target = chosen
             try:
                 if batch:
                     # Named batch (issue #105): outputs land in a
                     # <batch>/ folder as <batch>_NNN.tiff, one index
                     # per scan, reserved here in the worker at the
-                    # moment the output is written.
+                    # moment the output is written. The counter first
+                    # moves past what the folder already holds, so
+                    # files Scan Jobs wrote are never overwritten (#193).
+                    folder = Path(chosen).parent / batch
+                    jobs.seed_batch_counter(
+                        self._settings
+                        if self._settings is not None
+                        else self._batch_counters,
+                        batch,
+                        folder,
+                    )
                     index = self._reserve_batch_index(batch)
                     base = batch_base_name(batch, index)
-                    folder = Path(chosen).parent / batch
                     folder.mkdir(parents=True, exist_ok=True)
                     final_target = str(folder / f"{base}.tiff")
                     scan_target = (
                         final_target
                         if depth_id == "8"
                         else str(folder / f"{base}_capture8.tiff")
+                    )
+                else:
+                    # At depth 8 the scan writes the chosen file; deeper,
+                    # the 8-bit capture keeps a _capture8 name beside the
+                    # deep file. A file an earlier scan wrote is never
+                    # replaced: the scan takes the next free <stem>_NNN
+                    # name, picked here in the worker when the output is
+                    # written (issue #286).
+                    scan_target, final_target = jobs.free_scan_paths(
+                        chosen, depth_id, reuse_chosen
                     )
                 result = scan_8bit(
                     output_path=scan_target,
@@ -668,18 +692,24 @@ class ScanPage(Gtk.Box):
                     timeout=600,
                 )
                 if depth_id == "8":
-                    GLib.idle_add(self._scan_complete, result)
+                    done = (self._scan_complete, result)
                 else:
                     # Conversion never runs on the UI thread and
                     # convert_depth never raises.
                     conversion = depth.convert_depth(
                         scan_target, final_target, depth_id
                     )
-                    GLib.idle_add(
-                        self._depth_scan_complete, result, conversion
-                    )
-            except (ScannerNotReady, AcquisitionError, OSError) as e:
-                GLib.idle_add(self._scan_error, str(e))
+                    done = (self._depth_scan_complete, result, conversion)
+            except Exception as e:  # ScannerNotReady, AcquisitionError, OSError, …
+                # Any error, expected or not, ends in "Scan failed:", so
+                # the page never stays busy after its worker has gone.
+                done = (self._scan_error, str(e) or type(e).__name__)
+            finally:
+                jobs.SCANNER_LOCK.release()
+            # The page hears the scan ended only once the scanner is
+            # free (issue #183), so a click on the finished scan's
+            # status can never be turned away as busy.
+            GLib.idle_add(*done)
 
         thread = threading.Thread(target=do_scan, daemon=True)
         thread.start()
@@ -823,6 +853,24 @@ class ScanPage(Gtk.Box):
                 "The preview window is scanning — stop it first."
             )
             return
+        # One scanner user at a time (issue #183), as in _on_scan.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self._status_label.set_text(jobs.SCANNER_BUSY_ERROR)
+            return
+        try:
+            self._begin_preview(window)
+        except Exception as exc:
+            # The worker never started: free the scanner here (as in
+            # _on_scan) and leave the page usable.
+            jobs.SCANNER_LOCK.release()
+            self._preview_failed(str(exc) or type(exc).__name__)
+
+    def _begin_preview(self, window):
+        """Set up Preview and start its worker; the caller holds the lock.
+
+        Same ownership as :meth:`_begin_scan`: the started worker
+        releases ``jobs.SCANNER_LOCK``; if this raises, the caller does.
+        """
         window.present()
 
         config = self._scan_config()
@@ -845,9 +893,12 @@ class ScanPage(Gtk.Box):
                     film_type=config["film_type"],
                     quality=quality,
                 )
-                GLib.idle_add(self._preview_done, result)
+                done = (self._preview_done, result)
             except Exception as exc:  # ScannerNotReady, AcquisitionError, …
-                GLib.idle_add(self._preview_failed, str(exc))
+                done = (self._preview_failed, str(exc))
+            finally:
+                jobs.SCANNER_LOCK.release()
+            GLib.idle_add(*done)  # only once the scanner is free (#183)
 
         threading.Thread(target=do_preview, daemon=True).start()
 

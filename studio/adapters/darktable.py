@@ -15,6 +15,7 @@ Sandbox notes (verified empirically):
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -156,23 +157,32 @@ class DarktableAdapter(BaseAdapter):
         stem = Path(input_path).stem
         staging_input = staging / f"{stem}{Path(input_path).suffix}"
         staging_xmp = staging / "preset.xmp"
-        staging_output = staging / f"{stem}.jpg"
+        # darktable-cli expands its own $(...) variables and drops
+        # backslashes in the output name, so the output is staged under a
+        # fixed name and copied back as <stem>.jpg (#210).
+        staging_output = staging / "output.jpg"
+        final_output = out_dir / f"{stem}.jpg"
         shutil.copy2(input_path, staging_input)  # read-only: the original is never touched
         # The snap cannot read ~/.local, so the preset is staged too.
         shutil.copy2(xmp_path, staging_xmp)
 
         timeout = int(options.get("timeout", 600))
         jpeg_quality = int(options.get("jpeg_quality", 95))
+        # Every path is shell-quoted (the other values are fixed literals or
+        # an int): the script runs in the snap's shell, and scan names such
+        # as "Roll 1.tif", "scan (1).tif" or "Mum's roll.tif" must reach
+        # darktable-cli as one argument, never as shell syntax (#210).
+        q = shlex.quote
         script = (
-            f"{DARKTABLE_CLI} \\\n"
-            f"  {staging_input} \\\n"
-            f"  {staging_xmp} \\\n"
-            f"  {staging_output} \\\n"
+            f"{q(DARKTABLE_CLI)} \\\n"
+            f"  {q(str(staging_input))} \\\n"
+            f"  {q(str(staging_xmp))} \\\n"
+            f"  {q(str(staging_output))} \\\n"
             f"  --verbose --core \\\n"
-            f"  --datadir {DARKTABLE_DATADIR} \\\n"
-            f"  --moduledir {DARKTABLE_MODULEDIR} \\\n"
-            f"  --configdir {config_dir} \\\n"
-            f"  --cachedir {cache_dir} \\\n"
+            f"  --datadir {q(DARKTABLE_DATADIR)} \\\n"
+            f"  --moduledir {q(DARKTABLE_MODULEDIR)} \\\n"
+            f"  --configdir {q(str(config_dir))} \\\n"
+            f"  --cachedir {q(str(cache_dir))} \\\n"
             f"  --library :memory: \\\n"
             f"  --conf write_sidecar_files=never \\\n"
             f"  --conf plugins/imageio/format/jpeg/quality={jpeg_quality} \\\n"
@@ -184,7 +194,7 @@ class DarktableAdapter(BaseAdapter):
         try:
             exit_code, _, stderr, duration = self._run_snap_shell(script, timeout)
             if staging_output.exists():
-                shutil.copy2(staging_output, out_dir / staging_output.name)
+                shutil.copy2(staging_output, final_output)
             elif exit_code == 0:
                 warnings.append("darktable exited 0 but produced no output file")
             if exit_code != 0:

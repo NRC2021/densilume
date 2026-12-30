@@ -22,7 +22,20 @@ Headless, scanner-free checks mirroring tests/test_framedetect.py:
 No GTK, no scanner, no real converter tool. Runs under both the
 system python3 and the filmscan venv's pytest.
 
-Issue: https://github.com/NRC2021/densilume/issues/32
+Issue #208: the 16/48/64-bit outputs keep the capture's dpi (they
+said 1 dpi with no unit, or nothing at all).
+
+Issue #349: every 16/48/64-bit output carries exactly one
+ImageDescription, the upconversion note (no tifffile JSON second tag).
+
+Issue #360: a one-channel (grey) input gives a real 48-bit RGB and
+64-bit RGBA file, one page of the input's size with three equal
+channels (the same file as an equal-channel colour input), and colour
+inputs are written exactly as before.
+
+Issues: https://github.com/NRC2021/densilume/issues/32
+        https://github.com/NRC2021/densilume/issues/208
+        https://github.com/NRC2021/densilume/issues/360
 
 Run from the repo root:
 
@@ -91,6 +104,33 @@ def build_spotcheck_tiff(path) -> Path:
     return path
 
 
+def build_dpi_tiff(path, dpi=2400) -> Path:
+    """The spot-check TIFF, saved at ``dpi`` (inches)."""
+    build_spotcheck_tiff(path)
+    with Image.open(path) as im:
+        im.load()
+        im.save(path, format="TIFF", dpi=(dpi, dpi))
+    return path
+
+
+def resolution_of(path) -> tuple:
+    """``(x_dpi, y_dpi, unit)`` from a TIFF's tags, read by PIL.
+
+    Only the tags are read (no pixel decode), so a 16-bit RGB file
+    is fine. Missing tags read back as None.
+    """
+    with Image.open(path) as im:
+        tags = im.tag_v2
+        x = tags.get(282)
+        y = tags.get(283)
+        unit = tags.get(296)
+    return (
+        None if x is None else float(x),
+        None if y is None else float(y),
+        unit,
+    )
+
+
 #: One-liner run BY the venv python: reads a TIFF with tifffile and
 #: prints one JSON line describing dtype, shape and spot samples.
 _VENV_READBACK = """
@@ -108,6 +148,28 @@ if arr.ndim == 3 and arr.shape[-1] == 4:
     info["alpha_max"] = int(arr[..., 3].max())
 print(json.dumps(info))
 """
+
+
+#: Run BY the venv python: every ImageDescription (tag 270) in page 0.
+_VENV_DESCRIPTIONS = """
+import json, sys, tifffile
+with tifffile.TiffFile(sys.argv[1]) as tif:
+    tags = tif.pages[0].tags
+    print(json.dumps([t.value for t in tags if t.code == 270]))
+"""
+
+
+def descriptions_via_venv(path) -> list:
+    """Every ImageDescription value in a TIFF's first page (venv tifffile)."""
+    completed = subprocess.run(
+        [str(depth.VENV_PYTHON), "-c", _VENV_DESCRIPTIONS, str(path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(f"venv readback failed: {completed.stderr}")
+    return json.loads(completed.stdout.strip().splitlines()[-1])
 
 
 def readback_via_venv(path) -> dict:
@@ -153,6 +215,18 @@ class DepthTests(unittest.TestCase):
         self.assertEqual(result["output_path"], str(out))
         self.assertTrue(result["input_unchanged"])
         self.assertEqual(_sha256(out), before)
+        self.assertEqual(_sha256(source), before)
+
+    def test_16bit_gray_keeps_the_capture_dpi(self):
+        """#208: a 2400 dpi capture gives a 2400 dpi 16-gray file."""
+        source = build_dpi_tiff(self.tmp / "capture.tiff")
+        before = _sha256(source)
+        out = self.tmp / "capture_16.tiff"
+
+        result = depth.convert_depth(str(source), str(out), "16-gray")
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))  # 2 = inch
         self.assertEqual(_sha256(source), before)
 
     def test_16bit_gray_readback(self):
@@ -295,6 +369,35 @@ class VenvDepthTests(unittest.TestCase):
 
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def test_48_and_64bit_keep_the_capture_dpi(self):
+        """#208: a 2400 dpi capture gives 2400 dpi deep files, in inches."""
+        source = build_dpi_tiff(self.tmp / "capture.tiff")
+        before = _sha256(source)
+        for depth_id in ("48-rgb", "64-rgba"):
+            with self.subTest(depth=depth_id):
+                out = self.tmp / f"capture_{depth_id}.tiff"
+                result = depth.convert_depth(str(source), str(out), depth_id)
+                self.assertTrue(result["success"], result)
+                self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))
+        self.assertEqual(_sha256(source), before)
+
+    def test_deep_outputs_carry_only_the_upconversion_note(self):
+        """#349: one ImageDescription, the note, for 16/48/64-bit."""
+        source = build_dpi_tiff(self.tmp / "capture.tiff")
+        before = _sha256(source)
+        for depth_id in ("16-gray", "48-rgb", "64-rgba"):
+            with self.subTest(depth=depth_id):
+                out = self.tmp / f"capture_{depth_id}.tiff"
+                result = depth.convert_depth(str(source), str(out), depth_id)
+                self.assertTrue(result["success"], result)
+                self.assertEqual(
+                    descriptions_via_venv(out), [depth.DEPTH_NOTE]
+                )
+                with Image.open(out) as im:
+                    self.assertEqual(im.tag_v2[270], depth.DEPTH_NOTE)
+                self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))
+        self.assertEqual(_sha256(source), before)
+
     def test_48bit_rgb_output(self):
         """48-rgb: uint16, 3 channels, v * 257 samples, input untouched."""
         source = build_spotcheck_tiff(self.tmp / "capture.tiff")
@@ -352,6 +455,151 @@ class VenvDepthTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertTrue(result["error"])
         self.assertTrue(result["input_unchanged"])
+
+
+# --- issue #360: one-channel inputs --------------------------------------
+
+#: Run BY the venv python: page count and page 0's layout and first row,
+#: for any shape (a grey input used to give 2-D or multi-page files).
+_VENV_PAGES = """
+import json, sys, tifffile
+with tifffile.TiffFile(sys.argv[1]) as tif:
+    page = tif.pages[0]
+    arr = page.asarray()
+    print(json.dumps({
+        "pages": len(tif.pages),
+        "shape": list(arr.shape),
+        "dtype": str(arr.dtype),
+        "samples": int(page.samplesperpixel),
+        "photometric": int(page.photometric),
+        "row": arr[0].tolist(),
+    }))
+"""
+
+#: Run BY the venv python: a frozen copy of depth_venv_script.py's
+#: writer as it was before #360, for colour (H, W, 3) inputs. Argv:
+#: INPUT OUTPUT MODE NOTE.
+_VENV_FROZEN_COLOUR_WRITER = """
+import sys, numpy, tifffile
+source, target, mode, note = sys.argv[1:5]
+def resolution_of(path):
+    with tifffile.TiffFile(path) as tif:
+        tags = tif.pages[0].tags
+        x = tags.get("XResolution")
+        y = tags.get("YResolution")
+        if x is None or y is None:
+            return {}
+        unit = tags.get("ResolutionUnit")
+        return {
+            "resolution": (tuple(x.value), tuple(y.value)),
+            "resolutionunit": int(unit.value) if unit is not None else 2,
+        }
+widened = tifffile.imread(source).astype(numpy.uint16) * 257
+if mode == "64":
+    height, width = widened.shape[:2]
+    alpha = numpy.full((height, width, 1), 65535, dtype=numpy.uint16)
+    widened = numpy.concatenate([widened, alpha], axis=2)
+tifffile.imwrite(target, widened, description=note, metadata=None, **resolution_of(source))
+"""
+
+
+def run_in_venv(script, *args) -> str:
+    """Run ``script`` with the venv python; its stdout, or AssertionError."""
+    completed = subprocess.run(
+        [str(depth.VENV_PYTHON), "-c", script, *[str(a) for a in args]],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(f"venv script failed: {completed.stderr}")
+    return completed.stdout
+
+
+def build_grey_spotcheck_tiff(path, dpi=2400) -> Path:
+    """The spot-check picture as a one-channel "L" TIFF: 0 / 1 / 255 / 17."""
+    im = Image.new("L", (4, 2))
+    im.putdata([0, 1, 255, 17] * 2)
+    im.save(path, format="TIFF", dpi=(dpi, dpi))
+    return path
+
+
+@unittest.skipUnless(
+    depth.venv_available(), "filmscan venv (numpy/tifffile) not available"
+)
+class GreyInputDeepOutputTests(unittest.TestCase):
+    """Issue #360: a grey input's 48/64-bit files are real RGB and RGBA."""
+
+    def setUp(self):
+        self.tmp = make_scratch_dir()
+
+    def tearDown(self):
+        import shutil
+
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def check_one_page(self, depth_id, samples, row):
+        source = build_grey_spotcheck_tiff(self.tmp / "grey.tiff")
+        before = _sha256(source)
+        out = self.tmp / f"grey_{depth_id}.tiff"
+        result = depth.convert_depth(str(source), str(out), depth_id)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["bits_per_sample"], [16] * samples)
+        info = json.loads(run_in_venv(_VENV_PAGES, out).strip().splitlines()[-1])
+        self.assertEqual(info["pages"], 1, "one page, not one per row")
+        self.assertEqual(info["shape"], [2, 4, samples])
+        self.assertEqual(info["dtype"], "uint16")
+        self.assertEqual(info["samples"], samples)
+        self.assertEqual(info["photometric"], 2)  # RGB
+        self.assertEqual(info["row"], row)
+        with Image.open(out) as im:
+            self.assertEqual(getattr(im, "n_frames", 1), 1)
+            self.assertEqual(im.size, (4, 2))
+        self.assertEqual(descriptions_via_venv(out), [depth.DEPTH_NOTE])
+        self.assertEqual(resolution_of(out), (2400.0, 2400.0, 2))
+        self.assertEqual(_sha256(source), before)
+
+    def test_a_grey_input_gives_a_48bit_rgb_file(self):
+        """Fails before #360: a 2-D one-channel file reported as [16, 16, 16]."""
+        self.check_one_page(
+            "48-rgb", 3, [[0, 0, 0], [257, 257, 257], [65535] * 3, [17 * 257] * 3]
+        )
+
+    def test_a_grey_input_gives_a_64bit_rgba_file(self):
+        """Fails before #360: one page per row of the picture, each 2 wide."""
+        self.check_one_page(
+            "64-rgba",
+            4,
+            [[0, 0, 0, 65535], [257, 257, 257, 65535], [65535] * 4, [17 * 257] * 3 + [65535]],
+        )
+
+    def test_a_grey_input_gives_the_same_file_as_an_equal_channel_colour_input(self):
+        grey = build_grey_spotcheck_tiff(self.tmp / "grey.tiff")
+        colour = build_dpi_tiff(self.tmp / "colour.tiff")  # (v, v, v), 2400 dpi
+        for depth_id in ("48-rgb", "64-rgba"):
+            with self.subTest(depth=depth_id):
+                outs = []
+                for source in (grey, colour):
+                    out = self.tmp / f"{source.stem}_{depth_id}.tiff"
+                    result = depth.convert_depth(str(source), str(out), depth_id)
+                    self.assertTrue(result["success"], result)
+                    outs.append(out.read_bytes())
+                self.assertEqual(outs[0], outs[1])
+
+    def test_colour_inputs_are_written_exactly_as_before(self):
+        """A colour file's 48/64-bit output is byte-identical to the pre-#360 writer's."""
+        source = self.tmp / "colour.tiff"
+        im = Image.new("RGB", (4, 2))
+        im.putdata([(0, 10, 20), (1, 128, 254), (255, 0, 255), (17, 34, 51)] * 2)
+        im.save(source, format="TIFF", dpi=(1600, 1600))
+        for depth_id, mode in (("48-rgb", "48"), ("64-rgba", "64")):
+            with self.subTest(depth=depth_id):
+                out = self.tmp / f"colour_{depth_id}.tiff"
+                frozen = self.tmp / f"frozen_{depth_id}.tiff"
+                result = depth.convert_depth(str(source), str(out), depth_id)
+                self.assertTrue(result["success"], result)
+                run_in_venv(_VENV_FROZEN_COLOUR_WRITER, source, frozen, mode, depth.DEPTH_NOTE)
+                self.assertEqual(out.read_bytes(), frozen.read_bytes())
 
 
 if __name__ == "__main__":

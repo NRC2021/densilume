@@ -157,17 +157,17 @@ def apply_profile(image, profile_id, strength=1.0) -> Image:
 
     Steps at full strength: base neutralization toward the profile's
     ``base_rgb``, the contrast curve, then the warmth shift. ``strength``
-    blends the result with the untouched input — 0.0 returns a plain
-    copy of the input, 1.0 the full effect. "L" input stays "L" (the
+    blends the result with the untouched input — 0.0 returns an
+    untouched copy, 1.0 the full effect. "L" input stays "L" (the
     stack runs in RGB and converts back); other non-RGB modes convert
-    to "RGB". Raises ValueError on ``strength`` outside 0.0..1.0 and
-    KeyError on an unknown ``profile_id``. The input is never mutated
-    or closed.
+    to "RGB", at every strength including 0.0 (issue #209). Raises
+    ValueError on ``strength`` outside 0.0..1.0 and KeyError on an
+    unknown ``profile_id``. The input is never mutated or closed.
     """
     profile = get_profile(profile_id)
     strength_v = adjust._number(strength, "strength", 0.0, 1.0)
     if strength_v == 0.0:
-        return image.copy()
+        return adjust._work_copy(image)
     to_luma = image.mode == "L"
     rgb = image if image.mode == "RGB" else image.convert("RGB")
     full = adjust.apply_white_balance(

@@ -16,9 +16,11 @@ channel (H, W, 4). Every 8-bit value v becomes ``v * 257``, mapping
 output TIFF's description tag says so (NOTE must stay in sync with
 ``studio.depth.DEPTH_NOTE``).
 
-A single-sample (grayscale) input is widened the same way: mode 48
-writes a 16-bit grayscale TIFF; mode 64 promotes it to (H, W, 1)
-and appends alpha.
+A single-sample (grayscale) input is first copied into three equal
+channels, so mode 48 writes a real RGB file and mode 64 a real RGBA
+file, exactly as for a colour input with equal channels (issue
+#360). A one-channel 16-bit file is ``studio.depth``'s "16-gray"
+output, written by PIL.
 
 Exit status: 0 on success; 2 on bad usage; 3 when the venv lacks
 numpy/tifffile; 1 on any conversion failure (message on stderr).
@@ -43,6 +45,26 @@ WIDEN_FACTOR = 257
 
 #: Alpha channel value in 16-bit output: fully opaque.
 ALPHA_OPAQUE = 65535
+
+
+def _resolution_of(tifffile, input_path) -> dict:
+    """``imwrite`` keywords carrying INPUT's resolution (issue #208).
+
+    The X/Y resolution rationals and the unit are copied as they are, so
+    the deep file has the capture's dpi. Empty when the input records no
+    resolution (tifffile then writes its default).
+    """
+    with tifffile.TiffFile(input_path) as tif:
+        tags = tif.pages[0].tags
+        x = tags.get("XResolution")
+        y = tags.get("YResolution")
+        if x is None or y is None:
+            return {}
+        unit = tags.get("ResolutionUnit")
+        return {
+            "resolution": (tuple(x.value), tuple(y.value)),
+            "resolutionunit": int(unit.value) if unit is not None else 2,
+        }
 
 
 def main(argv) -> int:
@@ -71,16 +93,27 @@ def main(argv) -> int:
 
     try:
         arr = tifffile.imread(input_path)
+        if arr.ndim == 2:
+            # Grayscale input (issue #360): three equal channels, so
+            # the file is RGB(A) like its name says. Left 2-D, mode 48
+            # wrote a one-channel file reported as [16, 16, 16], and
+            # mode 64's (H, W, 2) array was stored as H pages of W x 2.
+            arr = numpy.repeat(arr[:, :, None], 3, axis=2)
         widened = arr.astype(numpy.uint16) * WIDEN_FACTOR
         if mode == "64":
             height, width = widened.shape[:2]
-            if widened.ndim == 2:
-                # Grayscale input: promote to (H, W, 1) so the
-                # alpha channel can be appended.
-                widened = widened[:, :, None]
             alpha = numpy.full((height, width, 1), ALPHA_OPAQUE, dtype=numpy.uint16)
             widened = numpy.concatenate([widened, alpha], axis=2)
-        tifffile.imwrite(output_path, widened, description=NOTE)
+        # metadata=None keeps tifffile's own {"shape": ...} JSON out of
+        # ImageDescription, so the upconversion note is the only one
+        # (#349); Pillow-based viewers read the first-and-only tag.
+        tifffile.imwrite(
+            output_path,
+            widened,
+            description=NOTE,
+            metadata=None,
+            **_resolution_of(tifffile, input_path),
+        )
     except Exception as e:
         print(f"depth conversion failed: {e}", file=sys.stderr)
         return 1

@@ -57,6 +57,7 @@ Run from the repo root:
     python3 -m unittest tests.test_preview_window -v
 """
 
+import copy
 import os
 import threading
 from pathlib import Path
@@ -72,11 +73,14 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, jobs, layouts, presets, recipe
+from .. import acquire, adjust, depth, framedetect, jobs, layouts, metadata, pipettes
+from .. import filmprofiles, presets, recipe, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
-from ..adapters import get_all_adapters
+from ..ops import neutral as neutral_op
+from ..ops import sharpen as sharpen_op
+from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..export import (
     batch_base_name,
@@ -84,8 +88,11 @@ from ..export import (
     reserve_batch_index,
     sanitize_batch_name,
 )
+from .a11y import set_accessible_label
 from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
+from .pipette_controller import STALE_TEXT, PipetteController
+from .plain_text import plain_row
 from .recipe_toolbar import RecipeToolbar
 from .preview_canvas import (
     MM_PER_INCH,
@@ -94,6 +101,7 @@ from .preview_canvas import (
     format_exposure_label,
     mm_to_scan_area_v2,
     pil_to_texture,
+    px_to_mm_v2,
 )
 from .tools.neutral_tool import format_gains
 
@@ -180,12 +188,39 @@ LIVE_PREVIEW_DESCRIPTION = (
 )
 LIVE_PREVIEW_FAILED = "Live preview failed: {message}"
 
-#: Load Settings from Capture (issue #141): a sidecar whose tools the
-#: exposure dict cannot hold (e.g. retouch strokes) still loads, and
-#: the toast names what was left out rather than claiming it all applied.
-SETTINGS_LOADED_PARTIAL = (
-    "Settings loaded from {name} — not applied in this window: {tools}"
+#: Issue #80 (River, 2026-12-21): neutral-point markers stay on their
+#: spot of film when an exposure box is moved or resized; the ones the
+#: box no longer covers are removed and the gains stay as they were.
+MARKERS_DROPPED_TEXT = (
+    "Removed {count} neutral point(s) now outside the exposure box — "
+    "white-balance gains unchanged: {gains}."
 )
+
+#: Load Settings from Capture (issue #141): a sidecar holding tools that
+#: never travel to another image (retouch strokes, decision D4) still
+#: loads, and the toast names what was left out rather than claiming it
+#: all applied. Every other tool in it loads and scans apply it (#158).
+SETTINGS_LOADED = "Settings loaded from {name}"
+LOADED_LEFT_OUT_PART = "not applied in this window: {tools}"
+SETTINGS_LOADED_PARTIAL = SETTINGS_LOADED + " — " + LOADED_LEFT_OUT_PART
+
+#: Load Settings from Capture (issue #300): an exposure holds a film
+#: look at full strength only, so a look saved below full strength loads
+#: at full strength and the toast says so (River, 2026-12-21: the same
+#: rule as Paste and #238's option B). Every other setting still loads.
+LOADED_LOOK_FULL_PART = (
+    "film profile {profile} loaded at full strength (saved at {percent}%)"
+)
+
+#: Save Settings to Capture right after such a load (issue #300): while
+#: the user has not changed the look, the file's own strength is kept
+#: rather than raised to full, and the toast's "kept" part names it.
+LOOK_STRENGTH_KEPT_LABEL = "film profile strength {percent}%"
+
+#: The exposure key remembering the film-look op as Load Settings from
+#: Capture read it below full strength (issue #300). Removed as soon as
+#: the user changes the exposure's look, pastes or loads other settings.
+LOADED_LOOK_KEY = "loaded_film_look"
 
 #: Save Settings to Capture (issue #141): the capture's existing sidecar
 #: may hold tools this window has no control for (e.g. retouch strokes
@@ -195,29 +230,14 @@ SETTINGS_SAVED = "Settings saved beside {name}"
 SAVED_KEPT_PART = "kept from the existing settings: {tools}"
 SETTINGS_SAVED_KEPT = SETTINGS_SAVED + " — " + SAVED_KEPT_PART
 
-#: Save Settings to Capture also writes the tools drawn in this window's
-#: Adjustments panel that an exposure cannot store (e.g. a curve), so they
-#: reach the Edit pane; the toast says scans from this window do not
-#: apply them (the fused scan seam is PAR-30, #88).
-SAVED_UNAPPLIED_PART = "saved but not applied to scans from this window: {tools}"
 
-#: Save Settings to Capture over a sidecar this build cannot read (e.g.
-#: one written by a newer version, issue #144): the old file is kept
-#: under a new name, never overwritten, and the toast names that file.
-SAVED_UNREADABLE_PART = (
-    "the settings file this version could not read was kept as {backup}"
-)
-
-
-def _saved_message(name, kept, unapplied, backup=None):
+def _saved_message(name, kept, backup=None):
     """The Save Settings to Capture toast: the base line plus any parts."""
     parts = [SETTINGS_SAVED.format(name=name)]
     if backup:
-        parts.append(SAVED_UNREADABLE_PART.format(backup=backup))
+        parts.append(recipe.kept_note(backup))
     if kept:
         parts.append(SAVED_KEPT_PART.format(tools=", ".join(kept)))
-    if unapplied:
-        parts.append(SAVED_UNAPPLIED_PART.format(tools=", ".join(unapplied)))
     return " — ".join(parts)
 
 VIEW_LABEL = "View:"
@@ -226,16 +246,16 @@ VIEW_AFTER_TOOLTIP = (
     "Show the selected exposure with its adjustments "
     "(\\ switches Before and After)"
 )
-VIEW_AFTER_ACCESSIBLE = "Show adjusted preview"
+VIEW_AFTER_ACCESSIBLE = f"{VIEW_AFTER} (adjusted preview)"
 VIEW_BEFORE = "Before"
 VIEW_BEFORE_TOOLTIP = (
     "Show the selected exposure without adjustments "
     "(\\ switches Before and After)"
 )
-VIEW_BEFORE_ACCESSIBLE = "Show original preview"
+VIEW_BEFORE_ACCESSIBLE = f"{VIEW_BEFORE} (original preview)"
 VIEW_SPLIT = "Split"
 VIEW_SPLIT_TOOLTIP = "Left half without adjustments, right half with them"
-VIEW_SPLIT_ACCESSIBLE = "Show before and after side by side"
+VIEW_SPLIT_ACCESSIBLE = f"{VIEW_SPLIT} (before and after side by side)"
 
 
 # The per-exposure pipeline moved to :mod:`studio.jobs` (issue #103).
@@ -265,25 +285,29 @@ def _built_in_layout(name):
     raise ValueError(f"built-in layout {name!r} not found")
 
 
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
-
-
-#: The six ops an exposure dict can express — exactly the ops
-#: ``recipe.exposure_to_recipe`` writes (issue #141).
-LEGACY_EXPOSURE_OPS = frozenset(
-    ("defect_repair", "neutral", "film_look", "levels", "grain", "sharpen")
-)
+#: The six ops an exposure dict's own keys express — exactly the ops
+#: ``recipe.exposure_to_recipe`` writes (issue #141). The rest of what
+#: the panel shows is kept in the exposure's ``extra_ops`` (issue #158).
+LEGACY_EXPOSURE_OPS = recipe.LEGACY_EXPOSURE_OPS
 
 
 #: How the toasts name per-channel levels values (issue #77): the
-#: exposure dict holds one shared black/mid/white, so R/G/B overrides
-#: on a ``levels`` op are, like a non-legacy op, beyond this window.
+#: exposure's ``levels`` key holds one shared black/mid/white, so R/G/B
+#: overrides on a ``levels`` op are, like a non-legacy op, kept in its
+#: ``extra_ops`` (issue #158).
 PER_CHANNEL_LEVELS_LABEL = "per-channel levels"
+
+#: How the Save Settings to Capture toast names a sharpen radius,
+#: threshold or brightness-only it keeps from the existing settings
+#: (issue #98, Luz's PR #307 review): named like per-channel levels, so
+#: a value the window does not show is never kept silently. Only the
+#: kept settings are named, in the tool's order (:func:`_sharpen_kept_label`).
+SHARPEN_KEPT_LABEL = "sharpen {settings}"
+SHARPEN_KEPT_NAMES = (
+    ("radius", "radius"),
+    ("threshold", "threshold"),
+    ("mode", "brightness-only"),
+)
 
 
 def _channel_overrides(op):
@@ -297,11 +321,116 @@ def _channel_overrides(op):
     }
 
 
+def _sharpen_detail(op):
+    """The radius/threshold/mode keys a ``sharpen`` op sets (issue #98), else ``{}``."""
+    if op["op"] != sharpen_op.ID:
+        return {}
+    return {key: op[key] for key in sharpen_op.DETAIL_KEYS if key in op}
+
+
+def _sharpen_shown_key(key):
+    """How ``exposure["shown_ops"]`` records a sharpen detail key (issue #98)."""
+    return f"{sharpen_op.ID}.{key}"
+
+
 def _master_only(op):
-    """``op`` without its per-channel levels keys (a NEW dict)."""
-    if op["op"] != levels_op.ID:
+    """``op`` without the keys an exposure's six settings cannot hold (a NEW dict).
+
+    Per-channel levels keys (issue #77) and a ``sharpen`` op's radius,
+    threshold and mode (issue #98) are dropped: the exposure keeps them
+    in its ``extra_ops`` (``recipe.exposure_extra_ops``). Other ops come
+    back as they are.
+    """
+    if op["op"] == levels_op.ID:
+        dropped = levels_op.CHANNEL_PARAMS
+    elif op["op"] == sharpen_op.ID:
+        dropped = sharpen_op.DETAIL_KEYS
+    else:
         return op
-    return {key: value for key, value in op.items() if key not in levels_op.CHANNEL_PARAMS}
+    return {key: value for key, value in op.items() if key not in dropped}
+
+
+def _full_strength_film_look(source_recipe):
+    """A NEW Recipe like ``source_recipe`` with any film look at strength 1.0.
+
+    The exposure dict has no film-look strength (issue #202): the
+    Preview window shows and scans a look at full strength only.
+    """
+    return recipe.Recipe(
+        ops=[
+            dict(op, strength=1.0) if op["op"] == "film_look" else op
+            for op in source_recipe.ops
+        ],
+        source=source_recipe.source,
+        output=source_recipe.output,
+        app=source_recipe.app,
+    )
+
+
+def _partial_film_look(source_recipe):
+    """``source_recipe``'s film-look op when it is below full strength, else None.
+
+    A NEW dict. An exposure cannot hold that strength (issue #300).
+    """
+    for op in source_recipe.ops:
+        if op["op"] == "film_look" and op["strength"] != 1.0:
+            return dict(op)
+    return None
+
+
+def _strength_percent(strength):
+    """A film-look strength (0..1) as whole-percent text for the toasts.
+
+    Rounded, but never to a false "0" or "100": only 0.0 reads "0", and
+    a strength below 1.0 reads "99" at most.
+    """
+    value = float(strength) * 100.0
+    percent = int(round(value))
+    if percent >= 100 and strength < 1.0:
+        percent = 99
+    elif percent <= 0 < value:
+        percent = 1
+    return str(percent)
+
+
+def _profile_name(profile_id):
+    """A film profile's display name; its id when the profile is unknown."""
+    try:
+        return filmprofiles.get_profile(profile_id)["name"]
+    except KeyError:
+        return str(profile_id)
+
+
+def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
+    """The loaded partial look Save Settings to Capture keeps, or None (#300).
+
+    Load Settings from Capture brought the look in at full strength and
+    remembered the file's op in ``exposure[LOADED_LOOK_KEY]``; any change
+    the user makes to the look (or a paste or another load) removes it.
+    While it is there, and the settings file about to be replaced still
+    holds exactly that op, and ``new_recipe`` holds the same look at
+    full strength, the save keeps the file's strength rather than
+    writing a changed one over it.
+    """
+    loaded = exposure.get(LOADED_LOOK_KEY)
+    if not loaded or existing_recipe is None:
+        return None
+    if loaded not in existing_recipe.ops:
+        return None
+    shown = next((op for op in new_recipe.ops if op["op"] == "film_look"), None)
+    if shown is None or shown["profile"] != loaded["profile"]:
+        return None
+    return dict(loaded)
+
+
+def _with_film_look(source_recipe, look):
+    """A NEW Recipe: ``source_recipe`` with its film-look op replaced by ``look``."""
+    return recipe.Recipe(
+        ops=[dict(look) if op["op"] == "film_look" else op for op in source_recipe.ops],
+        source=source_recipe.source,
+        output=source_recipe.output,
+        app=source_recipe.app,
+    )
 
 
 def _legacy_exposure_recipe(source_recipe):
@@ -309,16 +438,17 @@ def _legacy_exposure_recipe(source_recipe):
 
     ``recipe.exposure_settings_from_recipe`` and
     ``recipe.recipe_to_exposure`` raise ValueError for any other op, and
-    the Adjustments panel now carries ops the exposure dict cannot
+    the Adjustments panel carries ops the exposure's six keys cannot
     express (issue #141). Dropping those ops here keeps both helpers
     exact for the ops they do know — a legacy-only recipe behaves
-    exactly as before — while the live preview still renders the whole
-    recipe. Until the fused scan seam lands (PAR-30, #88) a scanned
-    ``_adjusted`` file applies the legacy six only, and no status line
-    claims otherwise.
+    exactly as before. What it drops is the exposure's ``extra_ops``
+    (``recipe.exposure_extra_ops``, issue #158), so the exposure still
+    holds the whole recipe and scans apply all of it.
 
-    A ``levels`` op keeps only its master black/mid/white: the exposure
-    dict has no per-channel values (issue #77).
+    A ``levels`` op keeps only its master black/mid/white, and a
+    ``sharpen`` op only its amount: the per-channel values (issue #77)
+    and the radius, threshold and mode (issue #98) go into
+    ``extra_ops`` too.
     """
     return recipe.Recipe(
         ops=[
@@ -332,10 +462,10 @@ def _legacy_exposure_recipe(source_recipe):
 def _dropped_tool_labels(source_recipe):
     """The step labels of ``source_recipe``'s non-legacy ops, once each, in order.
 
-    These are the tools :func:`_legacy_exposure_recipe` leaves out; the
-    sidecar-load toast names them so it never claims they were applied
-    (issue #141). A ``levels`` op with R/G/B overrides contributes
-    :data:`PER_CHANNEL_LEVELS_LABEL` (issue #77).
+    The toasts use it to name tools: Load Settings from Capture names
+    the tools it left out (issue #141), and Save Settings to Capture the
+    tools it kept from the existing file. A ``levels`` op with R/G/B
+    overrides contributes :data:`PER_CHANNEL_LEVELS_LABEL` (issue #77).
     """
     labels = []
     for op in source_recipe.ops:
@@ -344,6 +474,30 @@ def _dropped_tool_labels(source_recipe):
         elif _channel_overrides(op):
             labels.append(PER_CHANNEL_LEVELS_LABEL)
     return list(dict.fromkeys(labels))
+
+
+def _recipe_sharpen_detail(source_recipe):
+    """The radius/threshold/mode set on ``source_recipe``'s ``sharpen`` op (issue #98)."""
+    found = {}
+    for op in source_recipe.ops:
+        found.update(_sharpen_detail(op))
+    return found
+
+
+def _with_sharpen_detail(ops_list, detail):
+    """NEW op dicts: ``ops_list`` with ``detail`` filled in on its ``sharpen`` op.
+
+    Issue #98. Each key the ``sharpen`` op already sets keeps its own
+    value. With no ``sharpen`` op (amount 0) there is nothing to carry
+    the detail, so the list comes back unchanged.
+    """
+    new_ops = [dict(op) for op in ops_list]
+    target = next((op for op in new_ops if op["op"] == sharpen_op.ID), None)
+    if target is None:
+        return new_ops
+    for key, value in detail.items():
+        target.setdefault(key, value)
+    return new_ops
 
 
 def _panel_overrides(source_recipe):
@@ -392,81 +546,189 @@ def _sorted_recipe(ops_list, like):
 def _with_panel_ops(new_recipe, panel_recipe):
     """A NEW Recipe: ``new_recipe`` plus what the panel shows beyond it.
 
-    ``new_recipe`` is built from the exposure dict (legacy ops, master
-    levels only); ``panel_recipe`` is what the Adjustments panel shows
-    for the same exposure. The tools the exposure cannot store (e.g. a
+    ``new_recipe`` is built from the exposure's six settings (legacy
+    ops, master levels only); ``panel_recipe`` is what the Adjustments
+    panel shows for the same exposure. The tools beyond the six (e.g. a
     curve) are added, and the panel's per-channel levels overrides go
     onto the ``levels`` op (issue #77), so Save Settings to Capture
-    writes what the window shows (issue #141 review). Source, output
-    and app come from ``new_recipe``.
+    writes what the window shows (issue #141 review). The same merge
+    as ``recipe.exposure_full_recipe`` (issue #158). Source, output and
+    app come from ``new_recipe``.
     """
-    extra = [op for op in panel_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS]
-    ops_list = _with_overrides(
-        new_recipe.ops, _panel_overrides(panel_recipe), fill_only=False
-    )
-    return _sorted_recipe(ops_list + extra, new_recipe)
+    return recipe.with_extra_ops(new_recipe, recipe.exposure_extra_ops(panel_recipe))
 
 
-def _kept_from_existing(new_recipe, existing_recipe):
-    """``existing_recipe``'s non-legacy ops that ``new_recipe`` lacks, in order.
+def _shown_keys(shown_recipe):
+    """What ``shown_recipe`` holds beyond the six exposure settings.
 
-    An op id ``new_recipe`` already holds (drawn in the panel) wins over
-    the saved one, so it is not kept.
+    The op ids of its other tools (a curve, say), the per-channel
+    levels keys (``"r"``, ``"g"``, ``"b"``) its ``levels`` op overrides,
+    and ``"sharpen.radius"``, ``"sharpen.threshold"`` and
+    ``"sharpen.mode"`` for each of those its ``sharpen`` op sets
+    (issue #98).
+    The Preview window records these per exposure in
+    ``exposure["shown_ops"]`` (see :func:`_note_shown`), so Save
+    Settings to Capture can tell a tool the window removed from one it
+    never showed (issue #158, assumption 5).
+    """
+    keys = {
+        op["op"] for op in shown_recipe.ops if op["op"] not in LEGACY_EXPOSURE_OPS
+    }
+    keys.update(_panel_overrides(shown_recipe))
+    keys.update(_sharpen_shown_key(key) for key in _recipe_sharpen_detail(shown_recipe))
+    return keys
+
+
+def _note_shown(exposure, shown_recipe):
+    """Add ``shown_recipe``'s tools to the exposure's ``shown_ops`` record.
+
+    A NEW sorted list each time, never changed in place, so a Test Scan
+    snapshot (a shallow copy of the exposure) never sees a later edit.
+    """
+    shown = set(exposure.get("shown_ops") or ()) | _shown_keys(shown_recipe)
+    exposure["shown_ops"] = sorted(shown)
+
+
+def _kept_from_existing(new_recipe, existing_recipe, shown):
+    """``existing_recipe``'s ops the window never showed, in order.
+
+    ``shown`` holds the op ids this window has shown for the exposure
+    (``exposure["shown_ops"]``). An op the window showed and that is
+    missing from ``new_recipe`` was removed there on purpose (e.g. a
+    curve reset after the scan wrote it to the sidecar), so it is not
+    kept (issue #158). An op the window never showed, such as a curve
+    drawn in the Edit pane or retouch strokes, is kept: Save Settings
+    to Capture never deletes what the window didn't show (River's
+    decision on #245's assumption 5, 2026-12-21). An op id
+    ``new_recipe`` already holds wins over the saved one, so it is not
+    kept either.
     """
     present = {op["op"] for op in new_recipe.ops}
     return [
         op
         for op in existing_recipe.ops
-        if op["op"] not in LEGACY_EXPOSURE_OPS and op["op"] not in present
+        if op["op"] not in LEGACY_EXPOSURE_OPS
+        and op["op"] not in shown
+        and op["op"] not in present
     ]
 
 
-def _overrides_to_keep(new_recipe, existing_recipe):
-    """The saved per-channel overrides for channels ``new_recipe`` leaves unset."""
+def _overrides_to_keep(new_recipe, existing_recipe, shown):
+    """The saved per-channel overrides the window never showed.
+
+    A channel key (``"r"``, ``"g"``, ``"b"``) in ``shown`` was shown by
+    the window's Levels tool, so one ``new_recipe`` leaves on the master
+    was set so on purpose and is not kept (issue #158). A saved
+    override the window never showed (set in the Edit pane) is kept for
+    each channel ``new_recipe`` leaves unset.
+    """
     current = _panel_overrides(new_recipe)
     return {
         key: value
         for key, value in _panel_overrides(existing_recipe).items()
-        if key not in current
+        if key not in current and key not in shown
     }
 
 
-def _kept_labels(new_recipe, existing_recipe):
+def _kept_labels(new_recipe, existing_recipe, shown):
     """How the save toast names what is kept from the existing sidecar."""
     labels = _dropped_tool_labels(
-        recipe.Recipe(ops=_kept_from_existing(new_recipe, existing_recipe))
+        recipe.Recipe(
+            ops=_kept_from_existing(new_recipe, existing_recipe, shown)
+        )
     )
-    if _overrides_to_keep(new_recipe, existing_recipe):
+    if _overrides_to_keep(new_recipe, existing_recipe, shown):
         labels.append(PER_CHANNEL_LEVELS_LABEL)
+    sharpen_label = _sharpen_kept_label(
+        _sharpen_detail_to_keep(new_recipe, existing_recipe, shown)
+    )
+    if sharpen_label is not None:
+        labels.append(sharpen_label)
     return labels
 
 
-def _with_kept_ops(new_recipe, existing_recipe):
-    """A NEW Recipe: ``new_recipe`` plus ``existing_recipe``'s non-legacy ops.
+def _sharpen_kept_label(kept):
+    """How the save toast names the kept sharpen detail ``kept``, or None.
 
-    ``new_recipe`` is built from an exposure dict, so it holds legacy
-    ops only; ``existing_recipe`` is the sidecar about to be replaced.
-    The ops this window cannot express (e.g. Edit-pane retouch strokes)
-    are carried over in :data:`studio.ops.CANONICAL_ORDER`, so Save
-    Settings to Capture never drops them (issue #141). The legacy ops,
-    source and app come from ``new_recipe``; an op id ``new_recipe``
-    already holds is not duplicated (the new one wins). The ``output``
-    block (e.g. an Edit-pane depth choice) comes from
-    ``existing_recipe``: this window has no output controls, so it has
-    nothing to replace it with (issue #144).
+    Issue #98, Luz's PR #307 review: for example ``sharpen radius,
+    threshold and brightness-only``, or ``sharpen radius`` when only the
+    radius is kept. A kept value equal to v1's is what the panel shows
+    already, so it is not named; nor is an all-channel ``mode`` spelled
+    out in a file ever called brightness-only.
+    """
+    names = [
+        name
+        for key, name in SHARPEN_KEPT_NAMES
+        if key in kept and kept[key] != sharpen_op.DETAIL_DEFAULTS[key]
+    ]
+    if not names:
+        return None
+    text = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return SHARPEN_KEPT_LABEL.format(settings=text)
 
-    Per-channel levels overrides (issue #77) are carried the same way:
-    they go onto ``new_recipe``'s ``levels`` op (whose master values
-    come from the exposure), or onto a master-identity ``levels`` op
-    when it has none, for each channel ``new_recipe`` leaves unset.
+
+def _sharpen_detail_to_keep(new_recipe, existing_recipe, shown):
+    """The saved sharpen radius/threshold/mode the window never showed.
+
+    Issue #98, following :func:`_overrides_to_keep`: a detail key in
+    ``shown`` was shown by the window's Sharpen tool, so one
+    ``new_recipe`` leaves at its default was set so on purpose and is
+    not kept. A saved value the window never showed (set in the Edit
+    pane) is kept for each key ``new_recipe``'s ``sharpen`` op leaves
+    unset. With no ``sharpen`` op in ``new_recipe`` (amount 0) there is
+    nothing to keep it on. The toast names what is kept
+    (:func:`_sharpen_kept_label`, Luz's PR #307 review): the panel and
+    the next scan from this window use the values the panel shows, so a
+    kept one that differs from them is never kept silently.
+    """
+    if not any(op["op"] == sharpen_op.ID for op in new_recipe.ops):
+        return {}
+    current = _recipe_sharpen_detail(new_recipe)
+    return {
+        key: value
+        for key, value in _recipe_sharpen_detail(existing_recipe).items()
+        if key not in current and _sharpen_shown_key(key) not in shown
+    }
+
+
+def _with_kept_ops(new_recipe, existing_recipe, shown):
+    """A NEW Recipe: ``new_recipe`` plus the saved ops the window never showed.
+
+    ``new_recipe`` is what the window shows (the exposure's settings plus
+    the panel's other tools); ``existing_recipe`` is the sidecar about to
+    be replaced; ``shown`` is what the window has shown for the exposure
+    (:func:`_shown_keys`, recorded in ``exposure["shown_ops"]``). The
+    ops the window never showed (e.g. an Edit-pane curve or retouch
+    strokes) are carried over in :data:`studio.ops.CANONICAL_ORDER`, so
+    Save Settings to Capture never drops them (issue #141; #245
+    assumption 5). A tool the window showed comes from ``new_recipe``
+    alone, so one the window removed stays removed (issue #158). Source
+    and app come from ``new_recipe``; an op id ``new_recipe`` already
+    holds is not duplicated (the new one wins). The ``output`` block
+    (e.g. an Edit-pane depth choice) comes from ``existing_recipe``:
+    this window has no output controls, so it has nothing to replace it
+    with (issue #144).
+
+    Per-channel levels overrides (issue #77) follow the same rule: a
+    channel the window never showed keeps its saved values, on
+    ``new_recipe``'s ``levels`` op (whose master values come from the
+    exposure), or on a master-identity ``levels`` op when it has none,
+    for each channel ``new_recipe`` leaves unset. A saved sharpen
+    radius, threshold or mode (issue #98) the window never showed goes
+    back onto ``new_recipe``'s ``sharpen`` op the same way
+    (:func:`_sharpen_detail_to_keep`).
     """
     ops_list = _with_overrides(
         new_recipe.ops,
-        _overrides_to_keep(new_recipe, existing_recipe),
+        _overrides_to_keep(new_recipe, existing_recipe, shown),
         fill_only=True,
     )
+    ops_list = _with_sharpen_detail(
+        ops_list, _sharpen_detail_to_keep(new_recipe, existing_recipe, shown)
+    )
     merged = _sorted_recipe(
-        ops_list + _kept_from_existing(new_recipe, existing_recipe), new_recipe
+        ops_list + _kept_from_existing(new_recipe, existing_recipe, shown),
+        new_recipe,
     )
     return recipe.Recipe(
         ops=merged.ops,
@@ -474,6 +736,45 @@ def _with_kept_ops(new_recipe, existing_recipe):
         output=existing_recipe.output,
         app=merged.app,
     )
+
+
+def _is_own_sidecar(exposure, loaded):
+    """True when ``loaded`` (a ``load_sidecar`` result) is ``exposure``'s own.
+
+    That is the sidecar of the capture this exposure was scanned to
+    (``capture_path``). Never raises: anything unknown is not its own.
+    """
+    capture = exposure.get("capture_path")
+    found = loaded.get("path")
+    if not capture or found is None:
+        return False
+    try:
+        return Path(found).resolve() == recipe.sidecar_path(capture).resolve()
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _own_points_in_box(neutral, current_mm):
+    """A ``neutral`` op's points re-expressed in the exposure's box now (issue #318).
+
+    River's rule (2026-12-21), the same as a box drag: each point stays
+    on the spot of film it was picked from. The op's ``points_box_mm``
+    is the box the saved points are fractions of; they become fractions
+    of ``current_mm`` (the exposure's ``mm`` box) through
+    :func:`studio.pipettes.remap_points`, and a point the box no longer
+    covers is dropped. Gains are never touched here. Settings saved
+    without a box (before #318) give their points as saved, exactly as
+    before. A box that cannot be used drops every point, as a drag
+    does. Returns a NEW list, possibly empty; never raises.
+    """
+    points = neutral.get("points") or []
+    saved_box = neutral.get(neutral_op.POINTS_BOX_PARAM)
+    if not points or saved_box is None:
+        return copy.deepcopy(list(points))
+    try:
+        return pipettes.remap_points(points, saved_box, current_mm)
+    except ValueError:
+        return []  # a marker that cannot be placed is removed
 
 
 def _existing_sidecar_recipe(capture):
@@ -528,6 +829,8 @@ class PreviewWindow(Adw.Window):
         }
 
         self._preview_image = None   # PIL image for sampling + crops
+        #: The last ``_selected_crop``: (exposure, preview image, box, crop).
+        self._last_crop = None
         self._preview_path = None
         self._session_running = False
         self._test_running = False
@@ -536,6 +839,7 @@ class PreviewWindow(Adw.Window):
         self._syncing_tools = False
         self._pulse_source = None
         self._picked = None          # last picked (r, g, b) sample
+        self._picked_at = None       # its preview-px point (issue #80)
         self._default_wb_gains = None  # pipette default for new exposures
         self._test_window = None     # keep the Test Scan result alive
         # Batch counter fallback when no Settings is wired (issue #105).
@@ -617,11 +921,12 @@ class PreviewWindow(Adw.Window):
             "mm position. Scroll zooms at the cursor; Delete removes "
             "the selected exposure."
         )
-        _set_accessible_label(self._canvas, "Preview image with exposure boxes")
+        set_accessible_label(self._canvas, "Preview image with exposure boxes")
         self._canvas.on_exposures_changed = self._on_canvas_exposures_changed
         self._canvas.on_selection_changed = self._on_canvas_selection_changed
         self._canvas.on_pick = self._on_pick
         self._canvas.on_motion = self._on_canvas_motion
+        self._canvas.on_box_edited = self._on_canvas_box_edited  # issue #80
         self._canvas.default_multipass = self._default_multipass()
         self._scrolled.set_child(self._canvas)
         main.append(self._scrolled)
@@ -658,7 +963,7 @@ class PreviewWindow(Adw.Window):
                     "pick": "Click to read RGB/mm and set white balance",
                 }[tool]
             )
-            _set_accessible_label(button, f"{label} tool")
+            set_accessible_label(button, f"{label} tool")
             button.connect("toggled", self._make_tool_handler(tool))
             toolbar.append(button)
             self._tool_buttons[tool] = button
@@ -672,28 +977,28 @@ class PreviewWindow(Adw.Window):
         )
         self._zoom_out_button.add_css_class("tool-button")
         self._zoom_out_button.set_tooltip_text("Zoom out")
-        _set_accessible_label(self._zoom_out_button, "Zoom out")
+        set_accessible_label(self._zoom_out_button, "Zoom out")
         self._zoom_out_button.connect("clicked", lambda b: self._canvas.zoom_out())
         toolbar.append(self._zoom_out_button)
 
         self._zoom_in_button = Gtk.Button.new_from_icon_name("zoom-in-symbolic")
         self._zoom_in_button.add_css_class("tool-button")
         self._zoom_in_button.set_tooltip_text("Zoom in")
-        _set_accessible_label(self._zoom_in_button, "Zoom in")
+        set_accessible_label(self._zoom_in_button, "Zoom in")
         self._zoom_in_button.connect("clicked", lambda b: self._canvas.zoom_in())
         toolbar.append(self._zoom_in_button)
 
         self._zoom_fit_button = Gtk.Button(label="Fit")
         self._zoom_fit_button.add_css_class("tool-button")
         self._zoom_fit_button.set_tooltip_text("Fit the whole preview in view")
-        _set_accessible_label(self._zoom_fit_button, "Fit preview in view")
+        set_accessible_label(self._zoom_fit_button, "Fit preview in view")
         self._zoom_fit_button.connect("clicked", lambda b: self._canvas.zoom_fit())
         toolbar.append(self._zoom_fit_button)
 
         self._zoom_100_button = Gtk.Button(label="100%")
         self._zoom_100_button.add_css_class("tool-button")
         self._zoom_100_button.set_tooltip_text("Show pixels at 1:1")
-        _set_accessible_label(self._zoom_100_button, "Zoom to 100 percent")
+        set_accessible_label(self._zoom_100_button, "100% zoom")
         self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
         toolbar.append(self._zoom_100_button)
 
@@ -716,7 +1021,7 @@ class PreviewWindow(Adw.Window):
         ):
             button = Gtk.ToggleButton(label=label)
             button.set_tooltip_text(tooltip)
-            _set_accessible_label(button, accessible)
+            set_accessible_label(button, accessible)
             button.connect("toggled", self._make_compare_handler(mode))
             if first is None:
                 first = button
@@ -734,16 +1039,16 @@ class PreviewWindow(Adw.Window):
             "Find individual photos in the current preview at the "
             "chosen sensitivity (no new scan)"
         )
-        _set_accessible_label(self._detect_button, "Detect frames")
+        set_accessible_label(self._detect_button, "Detect Frames")
         self._detect_button.connect("clicked", self._on_detect_frames)
         toolbar.append(self._detect_button)
 
-        self._sensitivity_button = Gtk.MenuButton(label="Sensitivity: 50")
+        self._sensitivity_button = Gtk.MenuButton()
+        self._show_sensitivity(50)
         self._sensitivity_button.set_tooltip_text(
             "Frame-detection sensitivity (0..100) — higher finds more, "
             "smaller boxes; lower is stricter"
         )
-        _set_accessible_label(self._sensitivity_button, "Detection sensitivity")
         popover = Gtk.Popover()
         popover_box = Gtk.Box(
             orientation=Gtk.Orientation.VERTICAL, spacing=6
@@ -764,7 +1069,7 @@ class PreviewWindow(Adw.Window):
         self._sensitivity_scale.connect(
             "value-changed", self._on_sensitivity_changed
         )
-        _set_accessible_label(self._sensitivity_scale, "Sensitivity value")
+        set_accessible_label(self._sensitivity_scale, "Sensitivity value")
         popover_box.append(self._sensitivity_scale)
         popover.set_child(popover_box)
         self._sensitivity_button.set_popover(popover)
@@ -786,7 +1091,7 @@ class PreviewWindow(Adw.Window):
             "Saved exposure-box layouts — geometry only; per-exposure "
             "settings are not stored"
         )
-        _set_accessible_label(self._layout_dropdown, "Saved layouts")
+        set_accessible_label(self._layout_dropdown, "Saved layouts")
         toolbar.append(self._layout_dropdown)
         self._refresh_layouts_dropdown()
 
@@ -795,7 +1100,7 @@ class PreviewWindow(Adw.Window):
         self._layout_save_button.set_tooltip_text(
             "Save the current exposure boxes as a named layout"
         )
-        _set_accessible_label(self._layout_save_button, "Save layout")
+        set_accessible_label(self._layout_save_button, "Save… (layout)")
         self._layout_save_button.connect("clicked", self._on_layout_save_clicked)
         toolbar.append(self._layout_save_button)
 
@@ -805,7 +1110,7 @@ class PreviewWindow(Adw.Window):
             "Replace the current exposure boxes with the chosen layout "
             "(per-exposure settings reset)"
         )
-        _set_accessible_label(self._layout_load_button, "Load layout")
+        set_accessible_label(self._layout_load_button, "Load layout")
         self._layout_load_button.connect("clicked", self._on_layout_load_clicked)
         toolbar.append(self._layout_load_button)
 
@@ -814,7 +1119,7 @@ class PreviewWindow(Adw.Window):
         self._layout_rename_button.set_tooltip_text(
             "Rename the chosen layout"
         )
-        _set_accessible_label(self._layout_rename_button, "Rename layout")
+        set_accessible_label(self._layout_rename_button, "Rename… (layout)")
         self._layout_rename_button.connect(
             "clicked", self._on_layout_rename_clicked
         )
@@ -826,7 +1131,7 @@ class PreviewWindow(Adw.Window):
             "Delete the chosen layout (the scans themselves are never "
             "touched)"
         )
-        _set_accessible_label(self._layout_delete_button, "Delete layout")
+        set_accessible_label(self._layout_delete_button, "Delete layout")
         self._layout_delete_button.connect(
             "clicked", self._on_layout_delete_clicked
         )
@@ -860,7 +1165,7 @@ class PreviewWindow(Adw.Window):
         self._add_button.set_tooltip_text(
             "Add a 36 × 24 mm exposure box centered in the current view"
         )
-        _set_accessible_label(self._add_button, "Add exposure")
+        set_accessible_label(self._add_button, "+ Add Exposure")
         self._add_button.connect("clicked", self._on_add_exposure)
         sidebar.append(self._add_button)
 
@@ -881,7 +1186,7 @@ class PreviewWindow(Adw.Window):
         self._brightness_row.set_tooltip_text(
             "Brightness shift for this exposure, -100 to 100"
         )
-        _set_accessible_label(self._brightness_row, "Exposure brightness")
+        set_accessible_label(self._brightness_row, "Brightness (selected exposure)")
         self._brightness_row.connect(
             "notify::value", self._on_brightness_changed
         )
@@ -897,7 +1202,7 @@ class PreviewWindow(Adw.Window):
         self._contrast_row.set_tooltip_text(
             "Contrast shift for this exposure, -100 to 100"
         )
-        _set_accessible_label(self._contrast_row, "Exposure contrast")
+        set_accessible_label(self._contrast_row, "Contrast (selected exposure)")
         self._contrast_row.connect("notify::value", self._on_contrast_changed)
         self._settings_group.add(self._contrast_row)
 
@@ -909,8 +1214,8 @@ class PreviewWindow(Adw.Window):
             "aligns it with the first, and merges the two into ONE file. "
             "Capture stays 8-bit; the align and merge are software."
         )
-        _set_accessible_label(
-            self._multi_switch, "Multi-pass capture, auto-align and merge"
+        set_accessible_label(
+            self._multi_switch, "Multi-pass capture (auto-align and merge)"
         )
         self._multi_switch.connect("notify::active", self._on_multi_toggled)
         self._settings_group.add(self._multi_switch)
@@ -925,7 +1230,7 @@ class PreviewWindow(Adw.Window):
         self._offset_row.set_tooltip_text(
             "Extra-pass brightness offset, -100 to 100"
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._offset_row, "Extra-pass brightness offset"
         )
         self._offset_row.connect("notify::value", self._on_offset_changed)
@@ -940,14 +1245,17 @@ class PreviewWindow(Adw.Window):
         self._multisample_row.set_model(multisample_model)
         self._multisample_row.set_selected(0)
         self._multisample_row.set_tooltip_text(MULTISAMPLE_TOOLTIP)
-        _set_accessible_label(self._multisample_row, MULTISAMPLE_TITLE)
+        set_accessible_label(self._multisample_row, MULTISAMPLE_TITLE)
         self._multisample_row.connect(
             "notify::selected", self._on_multisample_changed
         )
         self._settings_group.add(self._multisample_row)
 
         # --- adjustments: a reusable recipe panel (issue #73) -----------
-        self._adjust_panel = AdjustmentPanel()
+        # New sharpening starts brightness-only, as in the Edit pane: a
+        # scan applies its radius, threshold and mode too (issue #98,
+        # River's option A, 2026-12-22).
+        self._adjust_panel = AdjustmentPanel(settings=self._settings)
         self._adjust_panel.connect("changed", self._on_adjustments_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current recipe and box.
@@ -957,6 +1265,22 @@ class PreviewWindow(Adw.Window):
         self._adjust_panel.tools["neutral"].on_reset = lambda: self.set_status(
             "White balance removed from the selected exposure."
         )
+        # Issue #80: the panel's pipettes pick inside the selected
+        # exposure's box, sampling its preview crop where each op acts.
+        self._pipettes = PipetteController(
+            self._canvas,
+            self._adjust_panel,
+            get_image=self._pipette_image,
+            get_box=self._pipette_box,
+            set_status=self.set_status,
+            set_tool=self._select_canvas_tool,
+            get_marker_box=self._marker_box,
+            background=True,  # Smart Heal can take seconds (issue #177)
+        )
+        # An exposure stores only a full-strength film profile, so this
+        # window does not offer Profile strength (River, 2026-12-07; the
+        # Edit pane keeps it).
+        self._adjust_panel.tools["film_look"].set_strength_offered(False)
 
         # --- copy/paste/presets of exposure settings (issue #75) --------
         # Placed ABOVE the Adjustments panel: the toolbar edits the SAME
@@ -972,7 +1296,7 @@ class PreviewWindow(Adw.Window):
         sidebar.append(self._adjust_panel)
 
         # --- saved settings (issue #74) ---------------------------------
-        self._recipe_row = Adw.ActionRow(title="Saved settings")
+        self._recipe_row = plain_row(title="Saved settings")
         self._recipe_row.set_subtitle("Scan this exposure to save its settings")
         self._save_recipe_button = Gtk.Button(label="Save Settings to Capture")
         self._save_recipe_button.set_valign(Gtk.Align.CENTER)
@@ -980,7 +1304,7 @@ class PreviewWindow(Adw.Window):
             "Write this exposure's settings to a .densilume.json file beside "
             "its last capture (the capture itself is never modified)"
         )
-        _set_accessible_label(self._save_recipe_button, "Save settings to capture")
+        set_accessible_label(self._save_recipe_button, "Save Settings to Capture")
         self._save_recipe_button.connect("clicked", self._on_save_recipe)
         self._recipe_row.add_suffix(self._save_recipe_button)
         self._load_recipe_button = Gtk.Button(label="Load Settings from Capture…")
@@ -988,7 +1312,7 @@ class PreviewWindow(Adw.Window):
         self._load_recipe_button.set_tooltip_text(
             "Apply the settings saved beside an earlier capture to this exposure"
         )
-        _set_accessible_label(self._load_recipe_button, "Load settings from capture")
+        set_accessible_label(self._load_recipe_button, "Load Settings from Capture…")
         self._load_recipe_button.connect("clicked", self._on_load_recipe_clicked)
         self._recipe_row.add_suffix(self._load_recipe_button)
         self._settings_group.add(self._recipe_row)
@@ -1020,7 +1344,7 @@ class PreviewWindow(Adw.Window):
         self._offset_row_original_tooltip = self._offset_row.get_tooltip_text()
         self._split_check = Gtk.CheckButton(label=SPLIT_SCAN_LABEL)
         self._split_check.set_tooltip_text(SPLIT_SCAN_TOOLTIP)
-        _set_accessible_label(self._split_check, SPLIT_SCAN_LABEL)
+        set_accessible_label(self._split_check, SPLIT_SCAN_LABEL)
         self._split_check.connect("toggled", self._on_split_toggled)
         sidebar.append(self._split_check)
 
@@ -1033,7 +1357,7 @@ class PreviewWindow(Adw.Window):
             "Scan ONLY the selected exposure's box at its current "
             "settings and show the result (originals are never modified)"
         )
-        _set_accessible_label(self._test_scan_button, "Test scan")
+        set_accessible_label(self._test_scan_button, "Test Scan")
         self._test_scan_button.connect("clicked", self._on_test_scan)
         actions.append(self._test_scan_button)
 
@@ -1044,8 +1368,8 @@ class PreviewWindow(Adw.Window):
         self._scan_exposures_button.set_tooltip_text(
             "Scan every ticked exposure to its own file"
         )
-        _set_accessible_label(
-            self._scan_exposures_button, "Scan selected exposures"
+        set_accessible_label(
+            self._scan_exposures_button, "Scan Selected Exposures…"
         )
         self._scan_exposures_button.connect("clicked", self._on_scan_exposures)
         actions.append(self._scan_exposures_button)
@@ -1055,7 +1379,7 @@ class PreviewWindow(Adw.Window):
         self._stop_button.set_tooltip_text(
             "Stop after the scan in progress (it finishes honestly)"
         )
-        _set_accessible_label(self._stop_button, "Stop the exposure scans")
+        set_accessible_label(self._stop_button, "Stop the exposure scans")
         self._stop_button.connect("clicked", self._on_stop_clicked)
         actions.append(self._stop_button)
 
@@ -1083,10 +1407,10 @@ class PreviewWindow(Adw.Window):
         self._engine_dropdown.set_tooltip_text(
             "Engine for Scan & Archive: \"None\" archives the scans as "
             "captured; a chosen converter runs on each finished scan "
-            "(results in converted/) and its positive is archived "
-            "alongside the scan"
+            "(results in converted/, one folder per scan) and its positive "
+            "is archived alongside the scan"
         )
-        _set_accessible_label(
+        set_accessible_label(
             self._engine_dropdown, "Convert engine for Scan and Archive"
         )
         engine_box.append(self._engine_dropdown)
@@ -1099,7 +1423,7 @@ class PreviewWindow(Adw.Window):
             "archive the results into archive/ (originals are never "
             "modified)"
         )
-        _set_accessible_label(self._scan_archive_button, "Scan and archive")
+        set_accessible_label(self._scan_archive_button, "Scan & Archive")
         self._scan_archive_button.connect("clicked", self._on_scan_archive)
         archive_box.append(self._scan_archive_button)
 
@@ -1113,8 +1437,8 @@ class PreviewWindow(Adw.Window):
             "Queue every ticked exposure as one scan job for the job "
             "manager — nothing is scanned now"
         )
-        _set_accessible_label(
-            self._add_to_scan_jobs_button, "Add to scan jobs"
+        set_accessible_label(
+            self._add_to_scan_jobs_button, "Add to Scan Jobs"
         )
         self._add_to_scan_jobs_button.connect(
             "clicked", self._on_add_to_scan_jobs
@@ -1231,7 +1555,7 @@ class PreviewWindow(Adw.Window):
         self._use_wb_button.set_tooltip_text(
             "Compute white-balance gains from the last picked pixel"
         )
-        _set_accessible_label(self._use_wb_button, "Use picked pixel as white balance")
+        set_accessible_label(self._use_wb_button, "Use as white balance (picked pixel)")
         self._use_wb_button.connect("clicked", self._on_use_wb)
         bottom.append(self._use_wb_button)
 
@@ -1297,6 +1621,10 @@ class PreviewWindow(Adw.Window):
                 return
             if button.get_active():
                 self._canvas.set_tool(tool)
+                if tool != "pick" and getattr(self, "_pipettes", None) is not None:
+                    # Issue #80: choosing another tool cancels a waiting
+                    # pipette, so a later Pick Color click only reads.
+                    self._pipettes.disarm()
                 self._syncing_tools = True
                 try:
                     for name, other in self._tool_buttons.items():
@@ -1345,6 +1673,7 @@ class PreviewWindow(Adw.Window):
         if width <= 0 or height <= 0 or not output_path:
             self.set_status("the preview scan reported no usable image")
             return
+        self._last_crop = None  # let go of the previous preview
         try:
             with Image.open(output_path) as im:
                 self._preview_image = im.convert("RGB")
@@ -1372,8 +1701,17 @@ class PreviewWindow(Adw.Window):
         self._run_detection()
 
     def _on_sensitivity_changed(self, scale):
-        value = int(scale.get_value())
-        self._sensitivity_button.set_label(f"Sensitivity: {value}")
+        self._show_sensitivity(int(scale.get_value()))
+
+    def _show_sensitivity(self, value):
+        """Show ``value`` on the Sensitivity button, and in its name.
+
+        The accessible name begins with the words the button shows
+        (issue #384), so it changes with the label.
+        """
+        label = f"Sensitivity: {value}"
+        self._sensitivity_button.set_label(label)
+        set_accessible_label(self._sensitivity_button, f"{label} (frame detection)")
 
     def _run_detection(self):
         """Detection is a helper: results become editable exposures.
@@ -1529,13 +1867,13 @@ class PreviewWindow(Adw.Window):
         name_entry = Gtk.Entry()
         name_entry.set_text(initial)
         name_entry.set_placeholder_text("Layout name")
-        _set_accessible_label(name_entry, "Layout name")
+        set_accessible_label(name_entry, "Layout name")
         box.append(name_entry)
         notes_entry = None
         if mode == "save":
             notes_entry = Gtk.Entry()
             notes_entry.set_placeholder_text("Notes (optional)")
-            _set_accessible_label(notes_entry, "Layout notes")
+            set_accessible_label(notes_entry, "Layout notes")
             box.append(notes_entry)
         dialog.set_extra_child(box)
         dialog.add_response("cancel", "Cancel")
@@ -1739,14 +2077,14 @@ class PreviewWindow(Adw.Window):
             check.set_valign(Gtk.Align.CENTER)
             check.set_active(bool(exposure.get("checked")))
             check.set_tooltip_text("Include this exposure in the scan")
-            _set_accessible_label(check, f"Scan exposure {index + 1}")
+            set_accessible_label(check, f"Scan exposure {index + 1}")
             check.connect("toggled", self._make_check_handler(index))
             row.add_suffix(check)
 
             remove = Gtk.Button.new_from_icon_name("edit-delete-symbolic")
             remove.set_valign(Gtk.Align.CENTER)
             remove.set_tooltip_text(f"Remove exposure {index + 1}")
-            _set_accessible_label(remove, f"Remove exposure {index + 1}")
+            set_accessible_label(remove, f"Remove exposure {index + 1}")
             remove.connect("clicked", self._make_remove_handler(index))
             row.add_suffix(remove)
 
@@ -1830,6 +2168,8 @@ class PreviewWindow(Adw.Window):
         self._settings_group.set_sensitive(exposure is not None)
         self._recipe_toolbar.set_sensitive(exposure is not None)  # issue #75
         if exposure is None:
+            if getattr(self, "_pipettes", None) is not None:
+                self._pipettes.disarm()  # issue #80: nothing left to pick in
             self._settings_group.set_description(
                 "Select an exposure (or add one) to adjust its settings."
             )
@@ -1878,7 +2218,12 @@ class PreviewWindow(Adw.Window):
             else "Scan this exposure to save its settings"
         )
         try:
-            self._adjust_panel.set_recipe(recipe.exposure_to_recipe(exposure))
+            # The whole recipe — the six settings plus extra_ops — so a
+            # curve or per-channel levels survive a reselection, a box
+            # nudge or the end of a scan (issue #158).
+            self._adjust_panel.set_recipe(recipe.exposure_full_recipe(exposure))
+            # What the panel now shows counts as shown (#245 assumption 5).
+            _note_shown(exposure, recipe.Recipe(ops=list(exposure.get("extra_ops") or ())))
         except ValueError as exc:
             self.set_status(f"These adjustment settings are invalid: {exc}")
             self._adjust_panel.set_recipe(recipe.Recipe())
@@ -1891,14 +2236,125 @@ class PreviewWindow(Adw.Window):
         self._request_live_preview()
 
     def _selected_crop(self, exposure):
-        """The preview crop of the exposure's box (histogram + live preview)."""
-        crop = None
+        """The preview crop of the exposure's box (histogram + live preview).
+
+        The SAME image for as long as the exposure, its box and the
+        preview stay the same, so a pick read in the background can tell
+        that its picture has not changed (issue #177).
+        """
         px = exposure.get("px")
-        if self._preview_image is not None and px is not None:
-            x0, y0, x1, y1 = (int(v) for v in px)
-            if x1 > x0 and y1 > y0:
-                crop = self._preview_image.crop((x0, y0, x1, y1))
-        return crop
+        if self._preview_image is None or px is None:
+            return None
+        box = tuple(int(v) for v in px)
+        x0, y0, x1, y1 = box
+        if x1 <= x0 or y1 <= y0:
+            return None
+        last = self._last_crop
+        if (
+            last is None
+            or last[0] is not exposure
+            or last[1] is not self._preview_image
+            or last[2] != box
+        ):
+            crop = self._preview_image.crop(box)
+            last = self._last_crop = (exposure, self._preview_image, box, crop)
+        return last[3]
+
+    # --- pipettes (issue #80) --------------------------------------------
+
+    def _pipette_image(self):
+        """The image the selected exposure's recipe acts on: its preview crop."""
+        exposure = self._selected_exposure()
+        return self._selected_crop(exposure) if exposure is not None else None
+
+    @staticmethod
+    def _crop_box(px):
+        """``(x0, y0, w, h)`` of the crop a px box gives (whole px, as ``_selected_crop``)."""
+        if px is None:
+            return None
+        x0, y0, x1, y1 = (int(v) for v in px)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return (x0, y0, x1 - x0, y1 - y0)
+
+    def _crop_mm(self, px):
+        """``(left, top, width, height)`` in mm of the crop a px box gives, or None."""
+        box = self._crop_box(px)
+        if box is None:
+            return None
+        x0, y0, width, height = box
+        dpi_x, dpi_y = self._canvas.get_dpi()
+        return px_to_mm_v2((x0, y0, x0 + width, y0 + height), dpi_x, dpi_y)
+
+    def _pipette_box(self):
+        """The selected crop's place on the canvas, ``(x0, y0, w, h)`` preview px."""
+        exposure = self._selected_exposure()
+        if exposure is None or self._preview_image is None:
+            return None
+        return self._crop_box(exposure.get("px"))
+
+    def _marker_box(self):
+        """Where the selected exposure's markers are drawn (issue #80).
+
+        Its crop box, except while that box is being moved or resized:
+        then the box the drag started from. The stored points stay
+        fractions of that box until the drag ends and
+        ``_on_canvas_box_edited`` remaps them once, so meanwhile the
+        markers stay on their spot of film instead of riding along.
+        """
+        box = self._pipette_box()
+        held = self._canvas.box_drag_start()
+        if box is not None and held is not None and held[0] == self._canvas.get_selected_index():
+            return self._crop_box(held[1])
+        return box
+
+    def _on_canvas_box_edited(self, index, old_px, new_px):
+        """An exposure box was moved or resized: markers stay on the film (issue #80).
+
+        River's decision (2026-12-21): each neutral point keeps the
+        spot of film it was picked from. Its fraction of the old box
+        becomes a position in mm on the scanner bed, then a fraction of
+        the new box (:func:`studio.pipettes.remap_points`); a point the
+        new box no longer covers is removed. Nothing is re-sampled and
+        the gains are NOT changed, not even when every point is removed:
+        the exposure then keeps plain gains, as after ``Use as white
+        balance`` outside a box. The next add, move or removal of a
+        point re-fits the gains from the points left. The canvas calls
+        this once per move or resize drag, at its end, never on a
+        motion step.
+        """
+        exposures = self._canvas.exposures
+        if not 0 <= index < len(exposures):
+            return
+        exposure = exposures[index]
+        points = exposure.get("wb_points")
+        if not points:
+            return
+        old_mm = self._crop_mm(old_px)
+        new_mm = self._crop_mm(new_px)
+        try:
+            if old_mm is None or new_mm is None:
+                raise ValueError("the box has no area")
+            kept = pipettes.remap_points(points, old_mm, new_mm)
+        except ValueError:
+            kept = []  # a marker that cannot be placed is removed
+        exposure["wb_points"] = kept or None
+        if index == self._canvas.get_selected_index():
+            self._update_exposure_settings()  # the point rows and markers follow
+        dropped = len(points) - len(kept)
+        gains = exposure.get("wb_gains")
+        if dropped and gains:
+            self.set_status(
+                MARKERS_DROPPED_TEXT.format(count=dropped, gains=format_gains(gains))
+            )
+
+    def _select_canvas_tool(self, tool):
+        """Switch the canvas tool through its toggle, so the buttons follow."""
+        button = self._tool_buttons.get(tool)
+        if button is not None:
+            button.set_active(True)
+        else:
+            self._canvas.set_tool(tool)
 
     def _on_brightness_changed(self, row, param):
         if self._loading:
@@ -1990,13 +2446,21 @@ class PreviewWindow(Adw.Window):
     def _on_save_recipe(self, button):
         """Save Settings to Capture (issue #74): a NEW sidecar file.
 
-        The file holds what the window shows: the exposure's settings,
-        plus the tools drawn in the Adjustments panel that an exposure
-        cannot store (e.g. a curve), plus the ops in the capture's
-        existing sidecar this window has no control for (e.g. Edit-pane
-        retouch strokes) unless the panel holds the same tool. The toast
-        names the kept tools and the tools scans from this window do not
-        apply (issue #141).
+        The file holds what the window shows: the exposure's settings and
+        every other tool drawn in the Adjustments panel (e.g. a curve),
+        plus the ops in the capture's existing sidecar this window never
+        showed for the exposure (e.g. an Edit-pane curve, per-channel
+        levels or retouch strokes). A tool the window showed is never
+        brought back from the old file, so a curve or per-channel levels
+        reset after the scan stay reset (issue #158), but nothing the
+        window didn't show is deleted (#245 assumption 5). The toast
+        names the kept tools (issue #141), and any sharpen radius,
+        threshold or brightness-only kept (issue #98, PR #307 review).
+
+        A film look that Load Settings from Capture brought in at full
+        strength from this very file keeps the file's own strength while
+        the user has not changed the look (issue #300), and the toast
+        names it among the kept settings.
         """
         exposure = self._selected_exposure()
         capture = exposure.get("capture_path") if exposure else None
@@ -2004,25 +2468,35 @@ class PreviewWindow(Adw.Window):
             return
         name = Path(capture).name
         kept = []
-        unapplied = []
         backup = None
         try:
-            rec = recipe.exposure_to_recipe(
-                exposure, source=recipe.source_from_file(capture)
-            )
-            panel = self._adjust_panel.get_recipe()
-            unapplied = _dropped_tool_labels(panel)
-            rec = _with_panel_ops(rec, panel)
             existing = _existing_sidecar_recipe(capture)
+            # The Film Type the scan recorded stays with the capture (#92).
+            kind = ((existing.source if existing else None) or {}).get(
+                "kind", "unknown"
+            )
+            rec = recipe.exposure_to_recipe(
+                exposure, source=recipe.source_from_file(capture, kind=kind)
+            )
+            rec = _with_panel_ops(rec, self._adjust_panel.get_recipe())
             if existing is not None:
-                kept = _kept_labels(rec, existing)
-                rec = _with_kept_ops(rec, existing)
+                shown = set(exposure.get("shown_ops") or ()) | _shown_keys(rec)
+                kept = _kept_labels(rec, existing, shown)
+                rec = _with_kept_ops(rec, existing, shown)
+                look = _loaded_look_to_keep(exposure, rec, existing)
+                if look is not None:
+                    rec = _with_film_look(rec, look)
+                    kept.append(
+                        LOOK_STRENGTH_KEPT_LABEL.format(
+                            percent=_strength_percent(look["strength"])
+                        )
+                    )
             _sidecar, kept_as = recipe.save_sidecar_with_backup(rec, capture)
-            backup = kept_as.name if kept_as is not None else None
+            backup = kept_as
         except (OSError, ValueError) as exc:
             self._toast(f"Settings could not be saved: {exc}")
             return
-        self._toast(_saved_message(name, kept, unapplied, backup))
+        self._toast(_saved_message(name, kept, backup))
 
     def _on_load_recipe_clicked(self, button):
         """Pick a capture whose saved settings to apply (issue #74)."""
@@ -2052,47 +2526,122 @@ class PreviewWindow(Adw.Window):
     def apply_saved_settings(self, image_path):
         """Apply ``image_path``'s sidecar to the selected exposure.
 
-        A missing or unreadable sidecar falls back to the default
-        settings with a toast; it never raises (issue #74).
+        Every tool in the sidecar replaces the exposure's settings — the
+        six legacy ones and its ``extra_ops`` (e.g. a curve, issue #158)
+        — so scans apply them. Tools that never travel to another image
+        (``recipe_edit.NON_TRANSFERABLE_OPS``: retouch strokes, decision
+        D4) are left out through ``merge_transferable_ops``, the one
+        merge for a settings file (issue #165), and the toast names them.
+        A film look below full strength loads at full strength, the only
+        strength an exposure holds, and the toast says so (issue #300,
+        River 2026-12-21: the same rule as Paste); the file's op is
+        remembered in ``exposure[LOADED_LOOK_KEY]`` so a following Save
+        Settings to Capture does not raise the file's strength unless the
+        user changes the look. A missing or unreadable sidecar falls back
+        to the default settings with a toast; it never raises (issue
+        #74). The settings file is only ever read.
         """
         exposure = self._selected_exposure()
         if exposure is None:
             return
         name = Path(image_path).name
         loaded = recipe.load_sidecar(image_path)
+        partial_look = None
         try:
-            values = recipe.recipe_to_exposure(
-                _legacy_exposure_recipe(loaded["recipe"])
+            partial_look = _partial_film_look(loaded["recipe"])
+            merged = recipe_edit.merge_transferable_ops(
+                recipe.Recipe(ops=list(exposure.get("extra_ops") or ())),
+                _full_strength_film_look(loaded["recipe"]).ops,
+                replace_all=True,
             )
+            values = recipe.recipe_to_exposure(_legacy_exposure_recipe(merged))
+            extra_ops = recipe.exposure_extra_ops(merged)
         except ValueError as exc:
             loaded = {"status": "corrupt", "message": str(exc)}
             values = dict(recipe.EXPOSURE_DEFAULTS)
+            extra_ops = []
+            partial_look = None
+        dropped_points = 0
+        if _is_own_sidecar(exposure, loaded):
+            # Issue #80: merge_transferable_ops drops the neutral op's
+            # points (recipe_edit.NON_TRANSFERABLE_PARAMS), but the
+            # exposure's OWN capture brings its markers back, on the
+            # spot of film they were picked from (issue #318).
+            for op in loaded["recipe"].ops:
+                if op["op"] == "neutral":
+                    points = op.get("points") or []
+                    kept = _own_points_in_box(op, exposure.get("mm"))
+                    values["wb_points"] = kept or None
+                    dropped_points = len(points) - len(kept)
+        else:
+            # Issue #80: neutral points mark spots in ONE image
+            # (recipe_edit.NON_TRANSFERABLE_PARAMS), so another
+            # capture's settings bring their white-balance gains only.
+            values["wb_points"] = None
         exposure.update(values)
+        exposure["extra_ops"] = extra_ops
+        if partial_look is not None:
+            exposure[LOADED_LOOK_KEY] = partial_look
+        else:
+            exposure.pop(LOADED_LOOK_KEY, None)
+        _note_shown(exposure, recipe.Recipe(ops=list(extra_ops)))
         self._update_exposure_settings()
+        gains = exposure.get("wb_gains")
+        if dropped_points and gains:
+            # Issue #318: the same note as a box drag that drops markers.
+            self.set_status(
+                MARKERS_DROPPED_TEXT.format(count=dropped_points, gains=format_gains(gains))
+            )
         if loaded["status"] == "loaded":
-            dropped = _dropped_tool_labels(loaded["recipe"])
-            if dropped:
-                self._toast(
-                    SETTINGS_LOADED_PARTIAL.format(name=name, tools=", ".join(dropped))
+            parts = [SETTINGS_LOADED.format(name=name)]
+            dropped = _dropped_tool_labels(
+                recipe.Recipe(
+                    ops=[
+                        op
+                        for op in loaded["recipe"].ops
+                        if op["op"] in recipe_edit.NON_TRANSFERABLE_OPS
+                    ]
                 )
-            else:
-                self._toast(f"Settings loaded from {name}")
+            )
+            if dropped:
+                parts.append(LOADED_LEFT_OUT_PART.format(tools=", ".join(dropped)))
+            if partial_look is not None:
+                parts.append(
+                    LOADED_LOOK_FULL_PART.format(
+                        profile=_profile_name(partial_look["profile"]),
+                        percent=_strength_percent(partial_look["strength"]),
+                    )
+                )
+            self._toast(" — ".join(parts))
         elif loaded["status"] == "missing":
             self._toast(f"No saved settings for {name} — using defaults")
         else:
-            self._toast(f"Saved settings for {name} could not be read — using defaults")
+            self._toast(recipe.unreadable_note(loaded["status"], name, then="using"))
 
     # --- live preview (issue #73) ----------------------------------------
 
     def _on_adjustments_changed(self, panel):
+        """Write the panel's whole recipe into the selected exposure.
+
+        The six legacy settings go to their own keys and everything else
+        (a curve, per-channel levels, …) to ``extra_ops`` (issue #158),
+        so the exposure holds what the live preview shows and scans
+        apply all of it. A NEW list each time: a Test Scan snapshot
+        (a shallow copy) never sees a later edit.
+        """
         exposure = self._selected_exposure()
         if exposure is None:
             return
+        panel_recipe = panel.get_recipe()
+        previous_look = exposure.get("profile")
         exposure.update(
-            recipe.exposure_settings_from_recipe(
-                _legacy_exposure_recipe(panel.get_recipe())
-            )
+            recipe.exposure_settings_from_recipe(_legacy_exposure_recipe(panel_recipe))
         )
+        if exposure.get("profile") != previous_look:
+            # The user changed the look: a later save writes it as shown (#300).
+            exposure.pop(LOADED_LOOK_KEY, None)
+        exposure["extra_ops"] = recipe.exposure_extra_ops(panel_recipe)
+        _note_shown(exposure, panel_recipe)
         self._request_live_preview()
 
     def _on_toolbar_set_recipe(self, new_recipe):
@@ -2102,8 +2651,18 @@ class PreviewWindow(Adw.Window):
         and the live-preview request are made explicitly — the same
         path the panel's own edits take, so the exposure, the live
         preview and the saved settings all follow.
+
+        An exposure only holds a film look at full strength, so a pasted
+        look at partial strength is shown at full strength here, as it
+        always was: the panel's Film look tool now keeps the strength it
+        is given (issue #202), and the exposure write-back would refuse it.
+        A paste replaces whatever look Load Settings from Capture brought
+        in, so a later save writes the pasted look as shown (issue #300).
         """
-        self._adjust_panel.set_recipe(new_recipe)
+        exposure = self._selected_exposure()
+        if exposure is not None:
+            exposure.pop(LOADED_LOOK_KEY, None)
+        self._adjust_panel.set_recipe(_full_strength_film_look(new_recipe))
         self._on_adjustments_changed(self._adjust_panel)
 
     def _request_live_preview(self):
@@ -2116,13 +2675,20 @@ class PreviewWindow(Adw.Window):
         if box != self._live_box:
             self._canvas.clear_overlay()   # never show a result in the wrong place
         self._live_box = box
-        self._live.request(self._selected_crop(exposure), self._adjust_panel.get_recipe())
+        panel_recipe = self._adjust_panel.get_recipe()
+        # The affected-area mask or clipping marks are drawn by the worker
+        # with the render, never on the GTK thread (issue #295).
+        self._live.request(
+            self._selected_crop(exposure),
+            panel_recipe,
+            view=self._adjust_panel.live_view(panel_recipe),
+        )
 
-    def _on_live_result(self, image):
+    def _on_live_result(self, image, shown=None):
         if image is None or self._live_box is None:
             self._canvas.clear_overlay()
         else:
-            shown = self._adjust_panel.decorate_live_result(image)
+            shown = self._adjust_panel.decorate_live_result(image, shown)
             self._canvas.set_overlay(pil_to_texture(shown), self._live_box)
 
     def _on_live_error(self, message):
@@ -2164,10 +2730,12 @@ class PreviewWindow(Adw.Window):
         self._update_readout(px_x, px_y)
         if sample is None:
             self._picked = None
+            self._picked_at = None
             self._use_wb_button.set_sensitive(False)
             self.set_status("No preview pixel under that click.")
             return
         self._picked = sample
+        self._picked_at = (float(px_x), float(px_y))
         self._use_wb_button.set_sensitive(True)
         r, g, b = sample
         self.set_status(
@@ -2176,32 +2744,76 @@ class PreviewWindow(Adw.Window):
         )
 
     def _on_use_wb(self, button):
+        """Store white balance from the last pick (issues #55, #80).
+
+        Inside the selected exposure's box the pick REPLACES every
+        neutral point with this one (a numbered marker): the pixel is
+        re-read from the crop as the white-balance step sees it (after
+        defect repair and a negative conversion), and one point gives
+        exactly ``adjust.white_balance_gains`` of it — the picked
+        pixel's own gains whenever no op runs before white balance. When
+        one does, the pixel is read in the background and the gains are
+        stored when that is done (issue #177). Outside the box it stores
+        plain gains with no marker, from the picked preview pixel after
+        the exposure's negative conversion, if it has one. With no
+        selection the picked pixel's gains become the default for new
+        exposures.
+        """
         if self._picked is None:
             return
-        try:
-            gains = adjust.white_balance_gains(self._picked)
-        except ValueError as exc:
-            self.set_status(f"Could not compute white balance: {exc}")
-            return
         exposure = self._selected_exposure()
-        if exposure is not None:
-            # Emits "changed": the window writes the gains to the
-            # exposure and requests a live render (issue #73).
-            self._adjust_panel.tools["neutral"].set_gains(gains)
-            where = (
-                f"Exposure {self._canvas.get_selected_index() + 1}"
-            )
-        else:
-            # No selection: a window-level default applied to NEW
-            # exposures (interaction spec, issue #55).
-            self._default_wb_gains = gains
-            self._canvas.default_wb_gains = gains
-            self._adjust_panel.tools["neutral"].set_default_hint(gains)
-            where = "the window default for new exposures"
+        converted = exposure is not None and self._adjust_panel.is_conversion_on()
+        try:
+            if not converted:
+                # The picked pixel is what white balance sees: refuse one
+                # it cannot use before anything changes.
+                adjust.white_balance_gains(self._picked)
+            if exposure is None:
+                self._store_default_wb(adjust.white_balance_gains(self._picked))
+                return
+            if self._picked_at is not None and self._pipettes.pick_neutral_point(
+                *self._picked_at,
+                apply=self._store_wb_point,
+                failed=self._on_wb_pick_failed,
+                radius=0,
+            ):
+                return
+            colour = pipettes.convert_colour(self._picked, self._adjust_panel.get_recipe())
+            gains = adjust.white_balance_gains(colour)
+        except ValueError as exc:
+            self._on_wb_pick_failed(str(exc))
+            return
+        # Emits "changed" ONCE: the window writes the gains to the
+        # exposure and requests a live render (#73).
+        self._adjust_panel.tools["neutral"].set_gains(gains)
+        self._report_wb_stored(gains)
+
+    def _store_wb_point(self, point):
+        """The picked spot as white balance sees it: the exposure's one neutral point."""
+        neutral = self._adjust_panel.tools["neutral"]
+        neutral.replace_points([point])  # emits "changed" ONCE
+        self._report_wb_stored(neutral.get_op()["gains"])
+
+    def _store_default_wb(self, gains):
+        """No selection: a window-level default for NEW exposures (issue #55)."""
+        self._default_wb_gains = gains
+        self._canvas.default_wb_gains = gains
+        self._adjust_panel.tools["neutral"].set_default_hint(gains)
+        self._report_wb_stored(gains, "the window default for new exposures")
+
+    def _report_wb_stored(self, gains, where=None):
+        if where is None:
+            where = f"Exposure {self._canvas.get_selected_index() + 1}"
         self.set_status(
-            f"White-balance gains ({format_gains(gains)}) stored "
-            f"on {where}."
+            f"White-balance gains ({format_gains(gains)}) stored on {where}."
         )
+
+    def _on_wb_pick_failed(self, message):
+        """The pick cannot be used: an error, or None when its picture changed."""
+        if message is None:
+            self.set_status(STALE_TEXT)
+        else:
+            self.set_status(f"Could not compute white balance: {message}")
 
     # --- Test Scan -------------------------------------------------------
 
@@ -2224,17 +2836,32 @@ class PreviewWindow(Adw.Window):
         contrast = int(exposure.get("contrast") or 0)
         snapshot = dict(exposure)
 
-        self._test_running = True
-        self._set_session_ui(True)
-        self.set_status(
-            f"Test-scanning Exposure {self._canvas.get_selected_index() + 1}…"
-        )
-        self._toast("Test scan started")
-        threading.Thread(
-            target=self._test_scan_worker,
-            args=(snapshot, mm, brightness, contrast, config),
-            daemon=True,
-        ).start()
+        # One scanner user at a time (issue #183): Test Scan holds
+        # ``jobs.SCANNER_LOCK`` like every other scan, so it never runs
+        # alongside a Queue Scan Jobs run (which ``is_busy()`` cannot
+        # see). Its worker releases the lock when the scan ends, however
+        # it ends.
+        if not jobs.SCANNER_LOCK.acquire(blocking=False):
+            self.set_status(jobs.SCANNER_BUSY_ERROR)
+            return
+        try:
+            self._test_running = True
+            self._set_session_ui(True)
+            self.set_status(
+                f"Test-scanning Exposure "
+                f"{self._canvas.get_selected_index() + 1}…"
+            )
+            self._toast("Test scan started")
+            threading.Thread(
+                target=self._test_scan_worker,
+                args=(snapshot, mm, brightness, contrast, config),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            # The worker never started, so nothing else would free the
+            # scanner: release it here and leave the window usable.
+            jobs.SCANNER_LOCK.release()
+            self._test_scan_failed(str(exc) or type(exc).__name__)
 
     def _test_scan_worker(self, exposure, mm, brightness, contrast, config):
         try:
@@ -2257,12 +2884,17 @@ class PreviewWindow(Adw.Window):
                 adjusted.save(result_path, format="TIFF")
             else:
                 result_path = capture
-            GLib.idle_add(
+            done = (
                 self._test_scan_done,
                 str(result_path), steps, brightness, contrast,
             )
         except Exception as exc:
-            GLib.idle_add(self._test_scan_failed, str(exc))
+            done = (self._test_scan_failed, str(exc))
+        finally:
+            jobs.SCANNER_LOCK.release()  # taken by _on_test_scan (issue #183)
+        # The window hears the test scan ended only once the scanner is
+        # free (issue #183).
+        GLib.idle_add(*done)
 
     def _test_scan_done(self, result_path, steps, brightness, contrast):
         self._test_running = False
@@ -2475,9 +3107,16 @@ class PreviewWindow(Adw.Window):
         # slip in mid-session. Taken before the first item and released
         # after the last one (the post step touches no scanner).
         acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if batch_name:
                 Path(out_dir).mkdir(parents=True, exist_ok=True)
+                if acquired:
+                    # Never restart at 001 over files already there
+                    # (#193); in the worker, so a failure reaches the
+                    # session status instead of the click handler.
+                    self._seed_batch_counter(batch_name, out_dir)
+            next_index = 1
             for nn, (_index, exposure) in enumerate(selected, start=1):
                 if self._stop_requested:
                     stopped = True
@@ -2490,7 +3129,13 @@ class PreviewWindow(Adw.Window):
                             batch_name, self._reserve_batch_index(batch_name)
                         )
                     else:
-                        base = f"{stem}_exposure{nn:02d}"
+                        # Never assume 01 is free: an earlier session
+                        # into this folder may own it (issue #193).
+                        next_index = jobs._first_free_exposure_index(
+                            out_dir, stem, next_index
+                        )
+                        base = f"{stem}_exposure{next_index:02d}"
+                        next_index += 1
                     result = jobs._run_exposure(
                         exposure,
                         out_dir,
@@ -2529,6 +3174,13 @@ class PreviewWindow(Adw.Window):
                     output_nns.append(nn)
                     settings_used.append(result["summary"])
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2541,14 +3193,11 @@ class PreviewWindow(Adw.Window):
                     "multisample": multisample_reports,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                 },
             )
             return
-        finally:
-            if acquired:
-                jobs.SCANNER_LOCK.release()
 
         # Scan & Archive (issue #105): convert (optional) + archive
         # each finished scan. Failures never lose the scans — they are
@@ -2605,6 +3254,13 @@ class PreviewWindow(Adw.Window):
         with nothing scanned; once the capture exists every crop is
         produced from it (crops are free) and the status says the
         capture completed and was split into N files.
+
+        The scanner is a SESSION lock here too (issues #103 and #183):
+        the worker holds ``jobs.SCANNER_LOCK`` exactly as
+        :meth:`_exposure_worker` does, so a Queue Scan Jobs run cannot
+        scan alongside the capture. A session that finds it held scans
+        NOTHING and every ticked exposure reports
+        ``jobs.SCANNER_BUSY_ERROR``.
         """
         outputs = []
         output_nns = []
@@ -2619,10 +3275,20 @@ class PreviewWindow(Adw.Window):
             "split_stopped_during_capture": False,
         }
 
+        # Session lock (issue #183): taken before the capture, released
+        # once the crops are made (the post step touches no scanner).
+        acquired = jobs.SCANNER_LOCK.acquire(blocking=False)
+        session_error = None
         try:
             if self._stop_requested:
                 # Stop before the capture starts: nothing is scanned.
                 stopped = True
+            elif not acquired:
+                # Another scan holds the scanner: scan NOTHING, and
+                # report the same honest busy error for every exposure.
+                errors.extend(
+                    (nn, jobs.SCANNER_BUSY_ERROR) for nn in range(1, total + 1)
+                )
             else:
                 if batch_name:
                     Path(out_dir).mkdir(parents=True, exist_ok=True)
@@ -2645,12 +3311,22 @@ class PreviewWindow(Adw.Window):
                 else:
                     # The kept capture carries the naming base
                     # reserved for the FIRST exposure of the session.
+                    # Never an earlier session's name (issue #193): the
+                    # first free number, then onward from there.
+                    next_index = 1
                     if batch_name:
+                        # Never restart at 001 over files already there
+                        # (#193); a failure lands in the session status.
+                        self._seed_batch_counter(batch_name, out_dir)
                         first_base = batch_base_name(
                             batch_name, self._reserve_batch_index(batch_name)
                         )
                     else:
-                        first_base = f"{stem}_exposure01"
+                        next_index = jobs._first_free_exposure_index(
+                            out_dir, stem, 1
+                        )
+                        first_base = f"{stem}_exposure{next_index:02d}"
+                        next_index += 1
                     split_path = os.path.join(
                         out_dir, f"{first_base}_splitsource.tiff"
                     )
@@ -2660,7 +3336,9 @@ class PreviewWindow(Adw.Window):
                         f"Scanning once over the {total} ticked "
                         "exposure(s)…",
                     )
-                    # Exactly ONE capture for the whole session.
+                    # Exactly ONE capture for the whole session; its
+                    # start time is each crop's scan time (issue #116).
+                    captured_at = metadata.now_utc()
                     acquire.scan_frame(
                         split_path,
                         union_mm,
@@ -2674,24 +3352,30 @@ class PreviewWindow(Adw.Window):
                         self._stop_requested
                     )
 
+                    # The kept capture is an intermediate: each crop
+                    # carries the scan time, so it keeps no record.
+                    metadata.discard_record(split_path)
                     with Image.open(split_path) as capture:
                         capture_width, capture_height = capture.size
 
                     for nn, ((_index, exposure), mm) in enumerate(
                         zip(selected, clamped), start=1
                     ):
-                        # The existing naming seam, exactly.
-                        if batch_name:
-                            base = (
-                                first_base
-                                if nn == 1
-                                else batch_base_name(
-                                    batch_name,
-                                    self._reserve_batch_index(batch_name),
-                                )
+                        # The existing naming seam; the first crop
+                        # takes the capture's base.
+                        if nn == 1:
+                            base = first_base
+                        elif batch_name:
+                            base = batch_base_name(
+                                batch_name,
+                                self._reserve_batch_index(batch_name),
                             )
                         else:
-                            base = f"{stem}_exposure{nn:02d}"
+                            next_index = jobs._first_free_exposure_index(
+                                out_dir, stem, next_index
+                            )
+                            base = f"{stem}_exposure{next_index:02d}"
+                            next_index += 1
                         final_path = os.path.join(out_dir, f"{base}.tiff")
                         if depth_id != "8":
                             target_path = os.path.join(
@@ -2719,6 +3403,7 @@ class PreviewWindow(Adw.Window):
                                 )
                                 continue
                             split_info["crops"] += 1
+                            metadata.record_capture_time(target_path, captured_at)
 
                             # Software adjustments (issue #55) — NEW
                             # file, the crop is never modified.
@@ -2740,6 +3425,9 @@ class PreviewWindow(Adw.Window):
                                 adjusted_path
                                 or os.path.join(out_dir, f"{base}_adjusted.tiff"),
                                 steps,
+                                source_kind=recipe.source_kind_for_film_type(
+                                    film_type
+                                ),
                             )
                             if sidecar_error:
                                 errors.append((nn, sidecar_error))
@@ -2778,6 +3466,13 @@ class PreviewWindow(Adw.Window):
                         except Exception as exc:  # one failure never stops the rest
                             errors.append((nn, str(exc)))
         except Exception as exc:  # session-level safety net
+            session_error = str(exc)
+        finally:
+            if acquired:
+                jobs.SCANNER_LOCK.release()
+
+        if session_error is not None:
+            # Reported only now, with the scanner already free (#183).
             GLib.idle_add(
                 self._exposure_session_done,
                 outputs,
@@ -2789,7 +3484,7 @@ class PreviewWindow(Adw.Window):
                     "multipass_used": False,
                     "settings_used": settings_used,
                     "captures": captures,
-                    "session_error": str(exc),
+                    "session_error": session_error,
                     "post": None,
                     **split_info,
                 },
@@ -2820,12 +3515,30 @@ class PreviewWindow(Adw.Window):
             },
         )
 
+    def _seed_batch_counter(self, batch, out_dir):
+        """Move ``batch``'s counter past what ``out_dir`` holds (#193).
+
+        Called once per session, in the worker thread inside its error
+        handling, before the first index is reserved: the counter jumps
+        to the highest ``<batch>_NNN`` already in the folder, exactly as
+        ``jobs.run_jobs`` seeds its own. A folder Scan Jobs filled (Scan
+        Jobs keeps its own count), or one left from before the settings
+        were reset, is never overwritten. The counter never moves
+        backwards.
+        """
+        jobs.seed_batch_counter(
+            self._settings if self._settings is not None else self._batch_counters,
+            batch,
+            out_dir,
+        )
+
     def _reserve_batch_index(self, batch) -> int:
         """One index per exposure for a named batch (issue #105).
 
         Persisted through the settings store so numbering continues
         across scans and app sessions; without settings it falls back
-        to the same single counter implementation in memory.
+        to the same single counter implementation in memory. The
+        session seeds it from the folder first (``_seed_batch_counter``).
         """
         if self._settings is not None:
             return self._settings.reserve_batch_index(batch)
@@ -2835,8 +3548,11 @@ class PreviewWindow(Adw.Window):
         """Scan & Archive post-step (issue #105) — worker thread only.
 
         Per finished scan: optionally convert with the engine chosen
-        in "Convert with:" (``run_with_recovery``; results into
-        ``converted/``), then ``export_scan`` into a fresh
+        in "Convert with:" (``run_with_recovery``; results into a fresh
+        ``converted/<engine>/`` folder per scan — ``<engine>``, then
+        ``<engine>-2``, … as Convert names them, issues #212 and #287 —
+        because some engines always write the same file name), then
+        ``export_scan`` into a fresh
         ``archive/<scan base>/`` folder — one archive folder per scan
         so repeated runs never overwrite each other (the Export pane's
         promise). With no engine (or a failed conversion) only the
@@ -2854,9 +3570,14 @@ class PreviewWindow(Adw.Window):
             adapter_results = {}
             if adapter is not None:
                 try:
-                    result = run_with_recovery(
-                        adapter, scan_path, converted_dir
-                    )
+                    # A fresh folder per scan (<engine>, <engine>-2, …):
+                    # minilab and Negative Vibes always write the same
+                    # file name, so a shared folder let the next scan
+                    # overwrite this one's positive (issue #287). Made
+                    # inside the try, so a folder that can't be created
+                    # is this scan's error and the session goes on.
+                    run_dir = new_output_dir(converted_dir, adapter.name)
+                    result = run_with_recovery(adapter, scan_path, run_dir)
                     adapter_results[adapter.name] = result
                     if result.exit_code == 0 and result.outputs:
                         positive = result.outputs[0]
@@ -3014,7 +3735,8 @@ class PreviewWindow(Adw.Window):
         """Ask the running session to stop (Stop / Escape).
 
         Honest like the Convert page's Escape: the flag is consulted
-        between passes/exposures, so the scan in progress finishes.
+        between exposures, so the exposure in progress finishes — all
+        its passes included (issue #313).
         """
         self._stop_requested = True
         if self._session_running:

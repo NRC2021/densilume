@@ -25,6 +25,8 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gtk
 
+from .a11y import set_accessible_label
+
 #: Pixel size of the spinner on the card.
 SPINNER_SIZE = 48
 
@@ -40,14 +42,6 @@ SCRIM_CSS_CLASS = "loading-scrim"
 CARD_CSS_CLASS = "loading-card"
 MESSAGE_CSS_CLASS = "loading-message"
 FAILED_MESSAGE_CSS_CLASS = "loading-message-failed"
-
-
-def _set_accessible_label(widget, label):
-    """Best-effort screen-reader label for a widget (issue #8)."""
-    try:
-        widget.update_property([Gtk.AccessibleProperty.LABEL], [label])
-    except Exception:
-        pass
 
 
 def create_spinner() -> Gtk.Widget:
@@ -92,7 +86,7 @@ class LoadingOverlay(Gtk.Box):
         self._heading_label.set_wrap(True)
         self._heading_label.set_justify(Gtk.Justification.CENTER)
         card.append(self._heading_label)
-        _set_accessible_label(card, heading)
+        set_accessible_label(card, heading)
 
         self._message_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         card.append(self._message_list)

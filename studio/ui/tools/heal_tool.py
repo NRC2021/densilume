@@ -6,13 +6,20 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from ._common import Tool, set_accessible_label  # noqa: E402
+from ._common import (  # noqa: E402
+    Tool,
+    load_spin,
+    set_accessible_label,
+    spin_edited,
+    spin_value,
+)
 
 HEAL_PROXY_NOTE = "Approximate preview; the final render runs at full resolution."
 
 
 class HealTool(Tool):
     OP_ID = "defect_repair"
+    NUMERIC_CONTROLS = {"sensitivity": ("sensitivity_row",)}
 
     def __init__(self, on_changed):
         super().__init__(on_changed)
@@ -38,9 +45,7 @@ class HealTool(Tool):
             "Defect-detection sensitivity, 0 to 100"
         )
         set_accessible_label(self.sensitivity_row, "Heal sensitivity")
-        self.sensitivity_row.connect(
-            "notify::value", lambda row, param: self._emit()
-        )
+        self.sensitivity_row.connect("notify::value", self._on_sensitivity)
 
         self.note_label = Gtk.Label(label=HEAL_PROXY_NOTE)
         self.note_label.add_css_class("dim-label")
@@ -54,6 +59,15 @@ class HealTool(Tool):
         self.sensitivity_row.set_sensitive(active)
         self.note_label.set_visible(active)
 
+    def _on_sensitivity(self, row, _pspec):
+        if self._loading or not spin_edited(row):
+            return
+        self._emit()
+
+    def refresh_visibility(self):
+        """The note follows the switch again after Beginner mode (#87)."""
+        self._update_visibility()
+
     def _on_switch(self, row, param):
         self._update_visibility()
         self._emit()
@@ -62,8 +76,8 @@ class HealTool(Tool):
         self._loading = True
         try:
             self.switch.set_active(params is not None)
-            self.sensitivity_row.set_value(
-                float((params or {}).get("sensitivity", 50))
+            load_spin(
+                self.sensitivity_row, float((params or {}).get("sensitivity", 50))
             )
             self._update_visibility()
         finally:
@@ -72,4 +86,4 @@ class HealTool(Tool):
     def _params(self):
         if not self.switch.get_active():
             return None
-        return {"sensitivity": float(self.sensitivity_row.get_value())}
+        return {"sensitivity": spin_value(self.sensitivity_row)}
