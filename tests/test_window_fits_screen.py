@@ -17,10 +17,10 @@ screen, because their toolbars never went on to a second line.
 - ``WidthOnALaptopTests`` — acceptance box 3: with a picture open (its
   name long, as the app's own file names are), the Edit pane (in the
   main window) and the Preview window need no more than 1366 px of
-  width (both failed before the fix); the settings column
-  beside the picture is at most 520 px wide and the picture gets the
-  rest; laid out 1366 px wide, every control on their toolbars shows,
-  inside the window, and none covers another.
+  width (both failed before the fix); laid out 2560 px wide, the
+  settings column beside the picture is at most 520 px wide and the
+  picture gets the rest; laid out 1366 px wide, every control on their
+  toolbars shows, inside the window, and none covers another.
 - ``PanesStillShowTests`` — acceptance box 4: each of the eight panes
   shows when its sidebar shortcut is used, and the loading overlay still
   covers every pane while the app starts.
@@ -77,9 +77,6 @@ LARGE = (2560, 1440)
 
 #: The settings column beside the picture is at most this wide (#406).
 SETTINGS_COLUMN_MAX = 520
-
-#: The width of a window on a 1920 px screen, for the settings column.
-WIDE = 1920
 
 #: The desktop font the width tests measure with: Ubuntu 26.04's
 #: interface font, at the size GNOME uses. Where it is not installed,
@@ -616,7 +613,7 @@ class WidthOnALaptopTests(_WindowCase):
         )
 
     def test_the_settings_column_beside_the_picture_is_at_most_520_px(self):
-        """On a wide window the picture gets the spare width, not the column.
+        """Laid out 2560 px wide, the picture gets the spare width, not the column.
 
         The column is never wider than 520 px, or than its own minimum
         where that is more (a wider font than Ubuntu Sans can need a few
@@ -632,13 +629,13 @@ class WidthOnALaptopTests(_WindowCase):
                 canvas = harness.find_instance(root, PreviewCanvas)
                 panel = harness.find_instance(root, AdjustmentPanel)
                 picture_side, settings_side = _beside_the_picture(root, canvas, panel)
-                _allocate(root, WIDE)
+                _allocate(root, LARGE[0])
                 least = self.minimum(settings_side)[0]
                 width = settings_side.get_width()
                 self.assertLessEqual(
                     width,
                     max(SETTINGS_COLUMN_MAX, least),
-                    f"{WIDE} px wide, the {which}'s settings column takes {width} px "
+                    f"{LARGE[0]} px wide, the {which}'s settings column takes {width} px "
                     f"(it needs {least} px); the picture's side gets "
                     f"{picture_side.get_width()} px",
                 )
