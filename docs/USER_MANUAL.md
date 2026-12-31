@@ -38,6 +38,10 @@ backticks appear exactly as shown.
   other scanning app (such as `iscan`) before scanning here. **After
   a failed scan, power-cycle the scanner and wait for a solid green
   light** before trying again.
+- **The app goes online once per start, only to check for a new
+  version.** Everything else works offline. See
+  [New versions](#new-versions) for what is sent and how to turn it
+  off.
 
 ## Your first scan to archived positive in ten steps
 
@@ -126,6 +130,7 @@ to install nothing).
 
 The window opens (about 1200 × 800) with the eight panes in the
 sidebar; Scan is selected. The header-bar menu (top right) has
+`Check for New Versions at Startup` (see [New versions](#new-versions)),
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
 
 #### The loading screen
@@ -163,8 +168,9 @@ from (switch off, extra-pass brightness offset −40), the adapter
 checkboxes on Convert and Queue (NegPy and
 darktable pre-checked on Queue), the contact-sheet toggle and its
 JPEG quality (on, 95), the export color profile and custom profile
-path (sRGB, none), and your last-used folders (scan output, export
-destination, Library, input). The file is plain JSON and safe to
+path (sRGB, none), your last-used folders (scan output, export
+destination, Library, input), and whether to check for new versions
+at startup (on). The file is plain JSON and safe to
 delete — see Troubleshooting for a reset. Per-exposure settings
 (brightness, contrast, multi-pass, levels, film profile, sharpening,
 grain, Smart Heal, white balance) live with the exposures and are not
@@ -172,6 +178,53 @@ stored in this file — but they are saved beside a capture as its
 recipe sidecar when the exposure is scanned with adjustments (and on
 demand with `Save Settings to Capture`); see
 [Saved settings (recipes)](#saved-settings-recipes).
+
+#### New versions
+
+Each time it starts, the app asks GitHub once whether a newer version
+has been released. This is the only time the app goes online. The check
+runs in the background: the loading screen never waits for it, and it
+never delays closing the app. Opening more files into the app while it
+is running does not check again.
+
+If a newer version is out, a notification appears at the bottom of the
+window once the loading screen has gone, for example
+`Version 1.2.0 is available`. It stays until you close it. Its
+`Open Release Page` button opens that version's page on GitHub in your
+web browser, where you can download it; the app itself downloads and
+installs nothing. If you already have the newest version, the computer
+is offline, or GitHub does not answer, nothing is shown (one line about
+it goes to the terminal the app was started from, if there is one). A
+test version (a draft or pre-release on GitHub) is never offered. The
+notification comes back at each start until you update or turn the
+check off.
+
+To turn the check off, open the header-bar menu and untick
+`Check for New Versions at Startup`. While it is unticked, the app never
+goes online. Unticking it while a check is running means its answer is
+ignored. The choice is saved with your other settings.
+
+What is sent: one encrypted request to GitHub's address for this
+project's latest release,
+
+```
+https://api.github.com/repos/NRC2021/densilume/releases/latest
+```
+
+with only these two headers, plus the Host, Accept-Encoding and
+Connection lines Python adds to every request:
+
+```
+User-Agent: Densilume
+Accept: application/vnd.github+json
+```
+
+The app's version is not sent (the app compares versions itself), and
+nothing about you, your files or your scanner is: no account, login,
+cookie or identifier. GitHub's certificate is checked. GitHub still
+sees what any website sees: your computer's IP address and the time.
+Without a login, GitHub answers 60 requests an hour from one network;
+past that, the check fails quietly until a later start.
 
 ### Opening scans from the file manager ("Open With")
 

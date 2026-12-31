@@ -9,6 +9,12 @@ scanner, and a window test should not start the filmscan venv), and pump
 the main loop until the loading overlay has closed before it uses the
 panes or the shortcut actions.
 
+The same stubs turn the update check's ``urlopen`` into a tripwire (issue
+#389): building the window never starts the check (``StudioApp`` does),
+but a test that starts it without its own fake ``urlopen`` fails instead
+of contacting GitHub. ``tests.network_guard`` (installed by
+``tests/__init__.py``) also refuses any real connection.
+
 Not a test module itself; test files import it as
 ``from tests.startup_support import …``.
 
@@ -27,7 +33,8 @@ def stub_startup_probes(test_case, scanners=(), depth_ids=("8", "16-gray")):
     ``scanners`` is what ``scanimage -L`` "finds"; ``depth_ids`` is what
     the venv probe "offers"; the noise-reduction probe reports the median
     fallback. Converter probes are stubbed by each test's own fake
-    ``get_all_adapters``.
+    ``get_all_adapters``. The update check is guarded too
+    (:func:`guard_update_check`).
     """
     import studio.denoise as denoise_module
     import studio.depth as depth_module
@@ -48,6 +55,37 @@ def stub_startup_probes(test_case, scanners=(), depth_ids=("8", "16-gray")):
         patcher = mock.patch.object(target, name, stub)
         patcher.start()
         test_case.addCleanup(patcher.stop)
+    guard_update_check(test_case)
+
+
+def guard_update_check(test_case):
+    """Make the update check's ``urlopen`` a tripwire for one test (issue #389).
+
+    A request is refused (the check fails quietly) and fails the test
+    when it ends, saying what to do. A test that wants an answer replaces
+    ``studio.update_check.urlopen`` itself, after this. Returns the list
+    of addresses the tripwire refused.
+    """
+    import studio.update_check as update_check_module
+
+    refused = []
+
+    def refuse(request, timeout=None):
+        refused.append(getattr(request, "full_url", request))
+        raise ConnectionRefusedError("tests never contact GitHub (issue #389)")
+
+    def fail_if_requested():
+        if refused:
+            raise AssertionError(
+                f"the test sent the update check's request to {refused[0]}; "
+                "replace studio.update_check.urlopen with a fake (issue #389)"
+            )
+
+    test_case.addCleanup(fail_if_requested)
+    patcher = mock.patch.object(update_check_module, "urlopen", refuse)
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
+    return refused
 
 
 def wait_for_startup(window, timeout=10.0):

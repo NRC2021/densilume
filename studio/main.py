@@ -63,9 +63,15 @@ class StudioApp(Adw.Application):
         self._window = None
 
     def _ensure_window(self):
-        """Create the window on first use. Shared by activate and open."""
+        """Create the window on first use. Shared by activate and open.
+
+        Building the window also starts the update check (issue #389),
+        so it runs once per start: opening more files into the running
+        app reuses the window and never checks again.
+        """
         if self._window is None:
             self._window = StudioWindow(application=self)
+            self._window.start_update_check()
         return self._window
 
     def do_activate(self):

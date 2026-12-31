@@ -3,9 +3,13 @@
 GTK4/libadwaita shell with sidebar navigation and a Gtk.Stack for
 content pages. Scan, Convert, and Export pages are functional;
 Compare is wired to accept results; other pages are placeholders.
+
+Once per start, ``StudioApp`` asks the window to check GitHub for a newer
+release (issue #389, ADR-0014): see :meth:`StudioWindow.start_update_check`.
 """
 
 import inspect
+import threading
 import traceback
 from pathlib import Path
 
@@ -27,7 +31,7 @@ from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
 from .edit_page import EditPage
-from .. import denoise, jobs, startup, venv_worker
+from .. import denoise, jobs, startup, update_check, venv_worker
 from ..settings import Settings
 
 
@@ -87,6 +91,13 @@ SHORTCUT_HELP_TEXT = (
 )
 
 
+# The update check (issue #389): the main menu's tickable item is this
+# stateful window action, bound to the ``check_for_updates`` setting; the
+# check itself runs on a daemon thread with this name.
+UPDATE_ACTION = "check-for-updates"
+UPDATE_THREAD_NAME = "update-check"
+
+
 class StudioWindow(Adw.ApplicationWindow):
     """Main application window with sidebar navigation and content stack."""
 
@@ -108,6 +119,13 @@ class StudioWindow(Adw.ApplicationWindow):
         #: runs it through ``studio.jobs.run_jobs``.
         self.scan_jobs = jobs.JobQueue()
         self._is_destroyed = False
+        # The update check (issue #389): started at most once; its answer
+        # is wanted until the setting is turned off; a newer release that
+        # arrives during startup waits here for the loading screen to close.
+        self._update_check_started = False
+        self._update_answer_wanted = False
+        self._pending_update = None
+        self._shortcut_action_names = []
         self.connect("destroy", self._on_destroy)
         self._build_ui()
         self._start_startup_checks()
@@ -159,6 +177,7 @@ class StudioWindow(Adw.ApplicationWindow):
         # presence (tests build the window without one).
         self._install_shortcut_actions()
         self._install_accels()
+        self._install_update_setting_action()
 
     # --- Startup checks and the loading overlay (issue #176) ---
 
@@ -280,10 +299,17 @@ class StudioWindow(Adw.ApplicationWindow):
             )
 
     def _finish_startup(self):
-        """Remove the overlay and give the panes and shortcuts back."""
+        """Remove the overlay and give the panes and shortcuts back.
+
+        A newer release found while the overlay was up is shown now
+        (issue #389).
+        """
         self._content_overlay.remove_overlay(self._loading_overlay)
         self._body.set_sensitive(True)
         self._set_shortcut_actions_enabled(True)
+        pending, self._pending_update = self._pending_update, None
+        if pending is not None and self.settings.get(update_check.SETTING):
+            self._show_update_toast(pending)
 
     def is_starting_up(self):
         """True while the loading overlay is shown."""
@@ -294,15 +320,20 @@ class StudioWindow(Adw.ApplicationWindow):
         return self._loading_overlay
 
     def _set_shortcut_actions_enabled(self, enabled):
-        """Enable or disable every window-scoped shortcut action."""
-        for name in self.list_actions():
+        """Enable or disable every window-scoped shortcut action.
+
+        Only the shortcut actions: the main menu's update-check item
+        stays usable while the loading screen is up (issue #389).
+        """
+        for name in self._shortcut_action_names:
             action = self.lookup_action(name)
             if isinstance(action, Gio.SimpleAction):
                 action.set_enabled(enabled)
 
     def _on_destroy(self, window):
-        """Drop late startup events once the window is gone."""
+        """Drop late startup events and update answers once the window is gone."""
         self._is_destroyed = True
+        self.settings.unlisten(self._on_setting_changed)
 
     def _build_header(self) -> Adw.HeaderBar:
         """Build the header bar with menu."""
@@ -311,8 +342,13 @@ class StudioWindow(Adw.ApplicationWindow):
         menu_button = Gtk.MenuButton()
         menu_button.set_icon_name("open-menu-symbolic")
         menu_button.set_tooltip_text("Main menu")
+        set_accessible_label(menu_button, "Main menu")
 
         menu_model = Gio.Menu()
+        # A tickable item: its action is stateful (issue #389).
+        section_updates = Gio.Menu()
+        section_updates.append(update_check.MENU_LABEL, f"win.{UPDATE_ACTION}")
+        menu_model.append_section(None, section_updates)
         section = Gio.Menu()
         section.append("About", "app.about")
         menu_model.append_section(None, section)
@@ -461,6 +497,7 @@ class StudioWindow(Adw.ApplicationWindow):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", handler)
             self.add_action(action)
+            self._shortcut_action_names.append(name)
 
     def _install_accels(self):
         """Attach the key accelerators for the shortcut actions.
@@ -554,6 +591,109 @@ class StudioWindow(Adw.ApplicationWindow):
         """Ctrl+Shift+Z — redo the settings change, Edit pane only."""
         if self._stack.get_visible_child_name() == "edit":
             self._pages["edit"].redo()
+
+    # --- The update check (issue #389, ADR-0014) ---
+
+    def _install_update_setting_action(self):
+        """The main menu's tickable ``Check for New Versions at Startup``.
+
+        A stateful window action bound to the ``check_for_updates``
+        setting, which is the one truth: ticking the item writes the
+        setting, and the item follows the setting (``Settings.listen``),
+        so a later Preferences switch for it keeps the menu right. It is
+        not a shortcut action, so it stays usable while the loading
+        screen is up.
+        """
+        on = bool(self.settings.get(update_check.SETTING))
+        action = Gio.SimpleAction.new_stateful(
+            UPDATE_ACTION, None, GLib.Variant.new_boolean(on)
+        )
+        action.connect("change-state", self._on_update_item_changed)
+        self.add_action(action)
+        self._update_action = action
+        self.settings.listen(self._on_setting_changed)
+
+    def _on_update_item_changed(self, action, value):
+        """The menu item was ticked or unticked: write the setting."""
+        action.set_state(value)
+        self.settings.set(update_check.SETTING, value.get_boolean())
+
+    def _on_setting_changed(self, key, value):
+        """Keep the menu item on the setting; turned off, drop a running check's answer."""
+        if key != update_check.SETTING:
+            return
+        on = bool(value)
+        if self._update_action.get_state().get_boolean() != on:
+            self._update_action.set_state(GLib.Variant.new_boolean(on))
+        if not on:
+            self._update_answer_wanted = False
+            self._pending_update = None
+
+    def start_update_check(self):
+        """Ask GitHub once, in the background, whether a newer release is out.
+
+        ``StudioApp`` calls this when it builds its window, so the check
+        runs once per start; building a window alone checks nothing. A
+        second call does nothing, so opening more files into the running
+        app never checks again. With ``check_for_updates`` off nothing is
+        requested. The check is not one of the startup checks: it runs on
+        its own daemon thread, so the loading screen never waits for it
+        and it never holds up quitting; its result comes back through
+        ``GLib.idle_add``. Returns the thread, or None when nothing was
+        started.
+        """
+        if self._update_check_started or self._is_destroyed:
+            return None
+        self._update_check_started = True
+        if not self.settings.get(update_check.SETTING):
+            return None
+        self._update_answer_wanted = True
+        thread = threading.Thread(
+            target=self._run_update_check, name=UPDATE_THREAD_NAME, daemon=True
+        )
+        thread.start()
+        return thread
+
+    def _run_update_check(self):
+        """Worker thread: run the check and hand its result to the UI thread."""
+        result = update_check.check_for_update()
+        GLib.idle_add(self._on_update_check_result, result)
+
+    def _on_update_check_result(self, result):
+        """UI thread: one toast for a newer release; nothing otherwise.
+
+        The answer is ignored when the window is gone or the setting was
+        turned off while the check ran (even if it was turned on again).
+        A newer release found during startup waits for the loading screen
+        to close.
+        """
+        wanted = (
+            self._update_answer_wanted
+            and not self._is_destroyed
+            and bool(self.settings.get(update_check.SETTING))
+        )
+        self._update_answer_wanted = False
+        if wanted and result.is_newer:
+            if self.is_starting_up():
+                self._pending_update = result
+            else:
+                self._show_update_toast(result)
+        return GLib.SOURCE_REMOVE
+
+    def _show_update_toast(self, result):
+        """``Version <version> is available`` with ``Open Release Page``.
+
+        It stays until it is closed. The button opens the page built from
+        the repository constant and the checked tag, never an address
+        taken from GitHub's answer.
+        """
+        url = result.release_page_url
+        self.show_toast(
+            update_check.NEWER_TOAST_TEXT.format(version=result.version),
+            button_label=update_check.RELEASE_PAGE_BUTTON,
+            on_button=lambda: kit.open_uri(self, url),
+            timeout=kit.TOAST_STAYS,
+        )
 
     # --- Cross-page communication ---
 
@@ -664,12 +804,19 @@ class StudioWindow(Adw.ApplicationWindow):
         self._list_box.select_row(self._nav_rows["edit"])
         return len(tiffs)
 
-    def show_toast(self, message):
+    def show_toast(
+        self, message, button_label=None, on_button=None, timeout=kit.TOAST_TIMEOUT_SECONDS
+    ):
         """Raise a brief, non-intrusive notification over the content.
 
         The window is the app's toast host (issue #255): every pane and
         the Preview window raise toasts through ``kit.show_toast``,
         which lands here. Plain text, never markup: toasts name files
-        and errors (#219).
+        and errors (#219). ``button_label``, ``on_button`` and
+        ``timeout`` are as for ``kit.make_toast`` (issue #389).
         """
-        self._toast_overlay.add_toast(kit.make_toast(message))
+        self._toast_overlay.add_toast(
+            kit.make_toast(
+                message, button_label=button_label, on_button=on_button, timeout=timeout
+            )
+        )

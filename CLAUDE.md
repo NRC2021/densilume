@@ -142,6 +142,7 @@ already running always finishes. Keep that "honest stop" wording.
 | `jobs.py` | Scan-job core, GTK-free: `ScanJob`, `JobQueue`, `run_exposure`, `run_jobs`, `SCANNER_LOCK` (one scanner user at a time); never-overwrite output naming (#103) |
 | `ui/scan_jobs_view.py` | The Queue pane's `Scan Jobs` mode: the queued jobs, `Run Scan Jobs` / `Stop`, honest between-exposure stop (#103) |
 | `startup.py` | GTK-free startup checks behind the loading overlay: `StartupChecks` runs the scanner, converter, 48/64-bit output, noise reduction and local contrast probes in parallel on worker threads, reports "started" then one "finished"/"failed" event each, never raises, 45 s deadline (#176) |
+| `update_check.py` | The update check, the app's one network request (ADR-0014): once per start, one HTTPS GET for GitHub's latest release, compared with `version.py`; stdlib only, GTK-free, never raises (a failure is one stderr line). `StudioApp` starts it when it builds its window (`StudioWindow.start_update_check`, a daemon thread, not a startup check); a newer release shows one toast with `Open Release Page`; the `check_for_updates` setting (main-menu item) turns it off (#389) |
 | `ui/loading_overlay.py` | The startup `LoadingOverlay`: dark scrim over the panes, card with `Adw.Spinner` (`Gtk.Spinner` before libadwaita 1.6), heading and status lines; `StudioWindow` shows it until every startup check has reported (#176) |
 | `ui/guide.py` | The `Guide` toggle + stepper bar in the Edit pane header: moves panel focus to each step's first tool, never changes a setting (#104) |
 
@@ -219,6 +220,15 @@ derives its invalid cases from `PARAMS`).
   return `None` or an error dict so the caller can fall back.
 - New persisted settings go into `settings.DEFAULTS`. New dependencies or tools get a
   license audit in `docs/LEGAL_COMPLIANCE.md` (the app is GPL-3.0).
+- **One network request (ADR-0014).** The app works offline, with one exception: the
+  update check in `studio/update_check.py`, one HTTPS GET to GitHub's latest-release
+  address per start, sending only `User-Agent` (the app's name) and `Accept`, and only
+  while the `check_for_updates` setting is on. Any other network use needs its own ADR.
+  No other module in `studio/` may import `urllib.request`, `http.client` or `socket`
+  (`tests/test_update_check.py` fails if one does). Tests never contact GitHub: they
+  replace `update_check.urlopen`; the shared startup stubs fail a test that sends the
+  request, and `tests/network_guard.py` (installed by `tests/__init__.py`) refuses every
+  real connection in a test run.
 - **Shared tool behaviour lives in `ui/tools/_common.py`.** When two or more Adjustments
   panel tools need the same behaviour, it goes on the `Tool` base class (or a helper) in
   `studio/ui/tools/_common.py` and each tool calls it. Never copy it between tools (Luz,

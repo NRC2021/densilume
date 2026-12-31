@@ -52,6 +52,10 @@ DEFAULTS = {
     # controls only, "expert" every control with numeric entry. Expert by
     # default, so an existing panel keeps every control it showed before.
     "adjust_mode": "expert",
+    # The update check (issue #389, ADR-0014): once per start, ask GitHub
+    # whether a newer release is out. On by default (River, 2026-12-24);
+    # the main menu's "Check for New Versions at Startup" turns it off.
+    "check_for_updates": True,
 }
 
 

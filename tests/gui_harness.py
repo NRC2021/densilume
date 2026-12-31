@@ -404,10 +404,15 @@ def collect_toasts(widget):
     toasts go to the nearest *toast host* (``studio.ui.kit.show_toast``:
     the nearest widget, up through parents and transient parents, with a
     public ``show_toast`` callable); this makes ``widget`` that host, for
-    a pane built on its own or a window whose toasts a test reads.
+    a pane built on its own or a window whose toasts a test reads. A
+    toast with a button (issue #389) is recorded by its message too.
     """
     messages = []
-    widget.show_toast = messages.append
+
+    def record(message, **_toast_options):
+        messages.append(message)
+
+    widget.show_toast = record
     return messages
 
 
