@@ -63,7 +63,6 @@ class RetouchBrushTests(unittest.TestCase):
         from PIL import Image
 
         from studio.recipe import sidecar_path
-        from studio.ui import retouch_brush
         from studio.ui.edit_page import EditPage
 
         self.sidecar_path = sidecar_path
@@ -83,7 +82,7 @@ class RetouchBrushTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
-        notify_patcher = mock.patch.object(retouch_brush, "_notify")
+        notify_patcher = mock.patch("studio.ui.kit.show_toast")  # issue #255
         self.notify = notify_patcher.start()
         self.addCleanup(notify_patcher.stop)
         self.page = self._new_page()

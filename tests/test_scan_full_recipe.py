@@ -555,7 +555,7 @@ class PanelKeepsExtraOpsTests(_WindowCase):
             self.window._canvas.exposures[0]["capture_path"], str(capture)
         )
         toasts = []
-        with mock.patch.object(self.window, "_toast", toasts.append):
+        with mock.patch.object(self.window, "show_toast", toasts.append, create=True):
             self.window._on_save_recipe(None)
         saved = {op["op"]: op for op in recipe_module.load_sidecar(capture)["recipe"].ops}
         self.assertEqual(saved["curves"]["master"], CURVES_OP["master"])
@@ -575,7 +575,7 @@ class PanelKeepsExtraOpsTests(_WindowCase):
         )
         self.window._canvas.set_selected(1)  # a fresh exposure
         toasts = []
-        with mock.patch.object(self.window, "_toast", toasts.append):
+        with mock.patch.object(self.window, "show_toast", toasts.append, create=True):
             self.window.apply_saved_settings(str(other))
 
         self.assert_panel_keeps_the_extra_ops(self.window, "after Load Settings")
@@ -716,7 +716,7 @@ class SaveAfterScanTests(_WindowCase):
 
     def save(self):
         toasts = []
-        with mock.patch.object(self.window, "_toast", toasts.append):
+        with mock.patch.object(self.window, "show_toast", toasts.append, create=True):
             self.window._on_save_recipe(None)
         return toasts
 
@@ -820,7 +820,7 @@ class SaveKeepsWhatTheWindowNeverShowedTests(_WindowCase):
 
     def save(self):
         toasts = []
-        with mock.patch.object(self.window, "_toast", toasts.append):
+        with mock.patch.object(self.window, "show_toast", toasts.append, create=True):
             self.window._on_save_recipe(None)
         return toasts
 
@@ -857,7 +857,7 @@ class SaveKeepsWhatTheWindowNeverShowedTests(_WindowCase):
         """Guard: a curve the window showed (via Load Settings) and that
         was reset there stays reset (issue #158)."""
         self.edit_pane_adds(CURVES_OP)
-        with mock.patch.object(self.window, "_toast"), mock.patch.object(
+        with mock.patch.object(self.window, "show_toast", create=True), mock.patch.object(
             self.window, "_request_live_preview"
         ):
             self.window.apply_saved_settings(str(self.capture))

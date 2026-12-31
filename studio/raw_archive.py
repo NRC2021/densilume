@@ -58,6 +58,13 @@ _EIGHT_BIT_MODES = ("L", "LA", "P", "PA", "RGB", "RGBA", "CMYK", "YCbCr", "LAB",
 #: Shown when an archive opens cleanly with its archived settings.
 OPENED_NOTE = "Opened the untouched capture and its saved settings from the archive."
 
+#: The next step when an archive fails its checksum check (issue #255):
+#: the Edit pane shows it in its error banner with the failure.
+CHECKSUM_FAILED_NEXT_STEP = (
+    "A file in the archive changed after it was written; open a backup "
+    "copy of the archive instead."
+)
+
 #: Shown when an archive opens cleanly but archived no settings.
 NO_SETTINGS_NOTE = (
     "Opened the untouched capture from the archive; no saved settings were archived."
@@ -595,8 +602,9 @@ def attach_to_edit_page(page) -> None:
     folder — the archive itself.
 
     Decision D11: when the archive fails its checksum check the opener
-    raises its OWN toast ``Archive {folder} failed its checksum check:
-    {details}`` and returns ``None``. It does not raise ``ValueError``
+    shows its OWN error ``Archive {folder} failed its checksum check:
+    {details}`` (the Edit pane's banner, with a next step, issue #255)
+    and returns ``None``. It does not raise ``ValueError``
     there — the Edit pane's generic opener contract would wrap that in
     ``Could not open {file}: {message}`` and the two sentences would
     nest inside each other. An archive that verifies but whose capture
@@ -736,19 +744,21 @@ def attach_to_edit_page(page) -> None:
     def opener(item):
         """``EditTarget`` for one raw archive, or None when not claimed.
 
-        Decision D11: a checksum failure is the opener's own toast and
-        ``None`` — never a raised ``ValueError``.
+        Decision D11: a checksum failure is the opener's own error (the
+        pane's banner, issue #255) and ``None`` — never a raised
+        ``ValueError``.
         """
         folder = archive_folder(item)
         if folder is None:
             return None
         verified = verify_archive(folder)
         if not verified["ok"]:
-            page._toast(
+            page.show_error(
                 "Archive {folder} failed its checksum check: {details}".format(
                     folder=folder.name,
                     details="; ".join(verified["errors"]),
-                )
+                ),
+                CHECKSUM_FAILED_NEXT_STEP,
             )
             return None
         capture, recipe, note = open_archive(folder)

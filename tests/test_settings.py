@@ -45,6 +45,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from studio.settings import DEFAULTS, SETTINGS_PATH, Settings  # noqa: E402
+from tests import file_dialog_support  # noqa: E402
 from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
@@ -401,18 +402,16 @@ class SettingsGuiWiringTests(unittest.TestCase):
         write must be skipped and the input cleared gracefully (found
         during the PR #19 self-review).
 
-        Not moved (#254): it calls the chooser's private response
-        handler with a fake dialog. #255 rewrites the choosers to
-        ``Gtk.FileDialog``, and this test moves with it.
+        Issue #255: the chooser is a ``Gtk.FileDialog``, answered here by
+        a stand-in (``tests/file_dialog_support.py``) with a remote URI.
         """
         from studio.ui.convert_page import ConvertPage
 
         window = self.make_window()
         convert = self.page(window, ConvertPage)
-        fake_file = SimpleNamespace(get_path=lambda: None)
-        fake_dialog = SimpleNamespace(get_file=lambda: fake_file, destroy=lambda: None)
-
-        convert._on_input_chosen(fake_dialog, self.Gtk.ResponseType.ACCEPT)
+        with file_dialog_support.fake_file_dialogs() as dialogs:
+            window.activate_action("win.open-file", None)  # Ctrl+O
+        dialogs.last.choose("sftp://example.invalid/roll.tiff")
 
         self.assertIsNone(convert._input_path)
         self.assertFalse(self.path.exists(), "no settings write may happen")

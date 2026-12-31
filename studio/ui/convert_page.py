@@ -22,36 +22,77 @@ import os
 import threading
 from pathlib import Path
 
-from gi.repository import Adw, Gtk, GLib, Gio
+from gi.repository import Adw, Gtk, GLib
 
 from .. import recipe
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from ..framedetect import claim_frame_path, detect_frames, extract_frame
+from . import kit
 from .a11y import set_accessible_label
 from .recovery_options import make_recovery_group
-from .plain_text import plain_row
+
+#: The Convert pane's sentences (issue #255): Convert counts converters,
+#: Convert Selected Frames counts conversions (frame × converter), and
+#: its first step counts the frames cut out of the scan.
+CONVERTERS_FINISHED = kit.CONVERTERS_FINISHED
+CONVERSIONS_FINISHED = kit.CONVERSIONS_FINISHED
+FRAMES_EXTRACTED = kit.ProgressWording(
+    "{done} of {total} frames extracted",
+    "{done} of {total} frame extracted",
+    running_item="frame",
+)
+
+#: The next step each error banner gives (issue #255).
+CONVERSION_FAILED_NEXT_STEP = (
+    "The Results list below says why and what to try; then convert again."
+)
+FOLDER_FAILED_NEXT_STEP = (
+    "Move the scan to a folder you can write to, or fix that folder's "
+    "permissions, then try again."
+)
+FRAMES_FAILED_NEXT_STEP = (
+    "The rows under Results say why; check that the scan's folder can be "
+    "written, then try again."
+)
+RETRY_NEXT_STEP = "Try again; if it keeps failing, restart Densilume."
+
+#: The actions whose errors the banner keeps apart.
+CONVERT_ACTION = "convert"
+FRAMES_ACTION = "frames"
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
+def _failed_problem(names, things):
+    """The banner's problem sentence: ``darktable failed`` or ``2 converters
+    failed: darktable, minilab`` (``things`` is the plural counted).
+    A long list names the first few and counts the rest."""
+    if len(names) == 1:
+        return f"{names[0]} failed"
+    return f"{len(names)} {things} failed: {kit.list_names(names)}"
 
-    The overlay lives on ``StudioWindow`` (issue #14); pages reach it
-    through their toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
+
+def _not_extracted_problem(names):
+    """The banner's sentence for frames that were not cut out of the scan."""
+    if len(names) == 1:
+        return f"{names[0]} could not be cut out of the scan"
+    return (
+        f"{len(names)} frames could not be cut out of the scan: "
+        f"{kit.list_names(names)}"
+    )
+
+
+def _frame_counts(batch):
+    """``(done, total, failed)`` conversions of a frames batch, the ones
+    lost with a frame that was not cut out included."""
+    missed = batch["missed"]
+    return batch["succeeded"], batch["total"] + missed, len(batch["failed"]) + missed
 
 
 class ConvertPage(Gtk.Box):
     """Convert pane with adapter selection and batch execution."""
 
     #: Resting subtitle of the "Detect frames" row (issue #5).
-    _DETECT_SUBTITLE = (
-        "Split a multi-frame strip scan into individual frames (issue #5)"
-    )
+    _DETECT_SUBTITLE = "Split a multi-frame strip scan into individual frames"
 
     def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
@@ -98,6 +139,10 @@ class ConvertPage(Gtk.Box):
         header.append(title)
         self.append(header)
 
+        # --- Errors (issue #255): top of the pane, under the header ---
+        self._banner = kit.ErrorBanner(pane="Convert")
+        self.append(self._banner)
+
         # --- Input file ---
         input_frame = Adw.PreferencesGroup(
             title="Input Scan",
@@ -108,18 +153,18 @@ class ConvertPage(Gtk.Box):
         )
         self.append(input_frame)
 
-        self._input_row = plain_row(
+        self._input_row = kit.plain_row(
             title="No file selected",
             subtitle="Click to choose a TIFF scan, or scan from the Scan pane first",
         )
         self._input_row.set_activatable(True)
         self._input_row.set_tooltip_text("Choose the input TIFF scan (Ctrl+O)")
-        self._input_row.connect("activated", self._on_choose_input)
+        self._input_row.connect("activated", lambda _row: self.choose_input())
         input_frame.add(self._input_row)
 
         # Saved settings for the input (issue #74): shown, not applied —
         # converters always receive the untouched file.
-        self._recipe_row = plain_row(
+        self._recipe_row = kit.plain_row(
             title="Saved settings",
             subtitle="None saved — defaults",
         )
@@ -182,9 +227,8 @@ class ConvertPage(Gtk.Box):
         self._convert_button.set_sensitive(False)
         button_box.append(self._convert_button)
 
-        # --- Progress ---
-        self._progress_label = Gtk.Label()
-        self._progress_label.set_halign(Gtk.Align.START)
+        # --- Progress: one sentence, "N of M …" (issue #255) ---
+        self._progress_label = kit.status_line()
         self.append(self._progress_label)
 
         self._progress_bar = Gtk.ProgressBar()
@@ -313,7 +357,7 @@ class ConvertPage(Gtk.Box):
             self._recipe_row.set_subtitle(
                 "Saved by a newer version — defaults" if newer else "Unreadable — defaults"
             )
-            _notify(
+            kit.show_toast(
                 self,
                 recipe.unreadable_note(loaded["status"], Path(path).name, then="using"),
             )
@@ -329,39 +373,30 @@ class ConvertPage(Gtk.Box):
         self._stop_requested = True
         self._progress_bar.set_visible(False)
 
-    def _on_choose_input(self, row):
-        """Open a file chooser for the input scan."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose a scan TIFF",
-            action=Gtk.FileChooserAction.OPEN,
+    def choose_input(self):
+        """Ask for the input scan: the input row and Ctrl+O (issue #255)."""
+        folder = (
+            self._settings.get("last_input_dir") if self._settings is not None else None
         )
-        if self._settings is not None:
-            folder = self._settings.get("last_input_dir")
-            if folder and os.path.isdir(str(folder)):
-                dialog.set_current_folder(Gio.File.new_for_path(str(folder)))
-        filter_img = Gtk.FileFilter()
-        filter_img.set_name("Image files")
-        filter_img.add_pattern("*.tiff")
-        filter_img.add_pattern("*.tif")
-        filter_img.add_pattern("*.ppm")
-        dialog.add_filter(filter_img)
-        dialog.connect("response", self._on_input_chosen)
-        dialog.show()
+        kit.choose_files(
+            self,
+            kit.OPEN,
+            "Choose a scan TIFF",
+            self._on_input_chosen,
+            filters=[kit.file_filter("Image files", "*.tiff", "*.tif", "*.ppm")],
+            folder=folder,
+        )
 
-    def _on_input_chosen(self, dialog, response):
-        """Handle input file selection."""
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file:
-                path = file.get_path()
-                # get_path() is None for non-local files (remote URIs);
-                # remember the folder only when there is one.
-                if path and self._settings is not None:
-                    self._settings.set("last_input_dir", str(Path(path).parent))
-                if path:
-                    _notify(self, f"Opened {Path(path).name}")
-                self.set_input_path(path)
-        dialog.destroy()
+    def _on_input_chosen(self, files):
+        """The file dialog's answer: the scan to convert."""
+        path = files[0].get_path()
+        # get_path() is None for non-local files (remote URIs);
+        # remember the folder only when there is one.
+        if path and self._settings is not None:
+            self._settings.set("last_input_dir", str(Path(path).parent))
+        if path:
+            kit.show_toast(self, f"Opened {Path(path).name}")
+        self.set_input_path(path)
 
     def _on_clear_input(self, button):
         """Clear the selected input file."""
@@ -491,7 +526,7 @@ class ConvertPage(Gtk.Box):
         else:
             header_title = f"{len(frames)} frames detected ({result.get('axis')} strip)"
 
-        header = plain_row(title=header_title)
+        header = kit.plain_row(title=header_title)
         header.set_activatable(False)
         set_accessible_label(header, header_title)
         self._frames_header_row = header
@@ -579,9 +614,12 @@ class ConvertPage(Gtk.Box):
         # Made before the pane goes busy: a folder that can't be
         # written ends here with an error, Convert still clickable
         # (issue #211).
-        if not self._make_output_folder(frames_dir, "Frames not converted"):
+        if not self._make_output_folder(
+            frames_dir, "Frames not converted", FRAMES_ACTION
+        ):
             return
 
+        self._banner.clear(FRAMES_ACTION)  # a new try: its last error is over
         self._converting = True
         self._stop_requested = False
         self._convert_button.set_sensitive(False)
@@ -597,10 +635,13 @@ class ConvertPage(Gtk.Box):
         # no frame or result is ever overwritten (issue #214).
         total_frames = len(checked)
         extracted = []
+        not_extracted = []  # names of the frames that were not cut out
         for position, entry in enumerate(checked, start=1):
             number = entry["number"]
             self._progress_label.set_text(
-                f"Extracting frame {number} ({position}/{total_frames})…"
+                FRAMES_EXTRACTED.running(
+                    len(extracted), total_frames, len(not_extracted)
+                )
             )
             frame_path = None
             try:
@@ -623,6 +664,7 @@ class ConvertPage(Gtk.Box):
                     stem = Path(frame_path).stem
                 else:
                     stem = f"frame_{number:02d}"
+                not_extracted.append(stem)
                 # Skip honestly: the failure becomes a result row.
                 self._add_result_row(
                     f"{stem} · extract",
@@ -647,7 +689,12 @@ class ConvertPage(Gtk.Box):
             # Every extraction failed; restore the pane honestly.
             self._converting = False
             self._progress_label.set_text(
-                "Frames done — 0/0 conversions succeeded"
+                FRAMES_EXTRACTED.finished(0, total_frames, len(not_extracted))
+            )
+            self._banner.show(
+                "No frame could be extracted from the scan",
+                FRAMES_FAILED_NEXT_STEP,
+                action=FRAMES_ACTION,
             )
             self._progress_bar.set_visible(False)
             self._update_convert_state()
@@ -660,6 +707,11 @@ class ConvertPage(Gtk.Box):
             "launched": 0,
             "reported": 0,
             "succeeded": 0,
+            "failed": [],
+            # A frame that was not cut out still counts: none of its
+            # conversions can run, so each one is a failed conversion.
+            "not_extracted": not_extracted,
+            "missed": len(not_extracted) * len(selected),
             "options": self._get_recovery_options(),
         }
         self._frame_launch_next()
@@ -677,10 +729,9 @@ class ConvertPage(Gtk.Box):
             return
 
         index = batch["next_index"]
-        position, frame_path, name, out_parent = batch["items"][index]
+        _position, frame_path, name, out_parent = batch["items"][index]
         self._progress_label.set_text(
-            f"Frame {position} — {name} "
-            f"({index + 1}/{batch['total']})…"
+            CONVERSIONS_FINISHED.running(*_frame_counts(batch))
         )
         adapter = self._adapters[name]
         options = batch["options"]
@@ -721,12 +772,15 @@ class ConvertPage(Gtk.Box):
                 "duration": result.duration_seconds,
             }
 
+        label = f"{Path(frame_path).stem} · {name}"
         if info["status"] == "pass":
             batch["succeeded"] += 1
+        else:
+            batch["failed"].append(label)
         batch["reported"] += 1
         self._progress_bar.set_fraction(batch["reported"] / batch["total"])
 
-        self._add_result_row(f"{Path(frame_path).stem} · {name}", info)
+        self._add_result_row(label, info)
 
         if self._stop_requested:
             # Stop before launching the next item. With the
@@ -741,48 +795,57 @@ class ConvertPage(Gtk.Box):
             self._frame_launch_next()
 
     def _frame_batch_finalize(self, stopped):
-        """Finish the frames batch and restore the pane (issue #5)."""
+        """Finish the frames batch and restore the pane (issues #5, #255).
+
+        The status line and the toast say the same sentence; failed
+        conversions and frames that were not cut out also raise a banner
+        with the next step.
+        """
         batch = self._frame_batch
         self._frame_batch = None
         self._converting = False
+        counts = _frame_counts(batch)
         if stopped:
-            self._progress_label.set_text(
-                f"Stopped — {batch['launched']}/{batch['total']} conversions ran"
-            )
-            _notify(self, "Frame conversions stopped")
+            summary = CONVERSIONS_FINISHED.stopped(*counts)
         else:
-            self._progress_label.set_text(
-                f"Frames done — {batch['succeeded']}/{batch['total']}"
-                " conversions succeeded"
-            )
-            _notify(
-                self,
-                f"Frames done — {batch['succeeded']}/{batch['total']}"
-                " conversions succeeded",
+            summary = CONVERSIONS_FINISHED.finished(*counts)
+        self._progress_label.set_text(summary)
+        kit.show_toast(self, summary)
+        problems = []
+        if batch["not_extracted"]:
+            problems.append(_not_extracted_problem(batch["not_extracted"]))
+        if batch["failed"]:
+            problems.append(_failed_problem(batch["failed"], "conversions"))
+        if problems:
+            self._banner.show(
+                "; ".join(problems),
+                CONVERSION_FAILED_NEXT_STEP,
+                action=FRAMES_ACTION,
+                announce=False,  # the summary toast above says it failed
             )
         self._progress_bar.set_visible(False)
         self._update_convert_state()
 
-    def _make_output_folder(self, folder, not_started):
+    def _make_output_folder(self, folder, not_started, action):
         """Create a run's output folder on the GTK thread (issue #211).
 
         Returns True when the folder exists. When it can't be created
-        (a read-only mount, another user's folder) the status line
-        says why, a toast says the run did not start, and the pane is
-        left ready: this runs before the pane is marked busy, so
-        nothing stays greyed out. ``not_started`` opens both messages.
+        (a read-only mount, another user's folder) the banner says the
+        run did not start and why, and the pane is left ready: this
+        runs before the pane is marked busy, so nothing stays greyed
+        out. ``not_started`` opens the message; ``action`` is the run.
         """
         try:
             os.makedirs(folder, exist_ok=True)
         except OSError as e:
             reason = e.strerror or str(e)
-            self._progress_label.set_text(
-                f"{not_started} — can't create {folder}: {reason}"
+            self._progress_label.set_text("")
+            self._banner.show(
+                f"{not_started} — can't create {folder}: {reason}",
+                FOLDER_FAILED_NEXT_STEP,
+                action=action,
             )
             self._progress_bar.set_visible(False)
-            _notify(
-                self, f"{not_started} — can't create {Path(folder).name}"
-            )
             self._update_convert_state()
             return False
         return True
@@ -809,9 +872,12 @@ class ConvertPage(Gtk.Box):
         input_dir = str(Path(input_path).parent)
         base_name = Path(input_path).stem
         output_base = os.path.join(input_dir, f"{base_name}_converted")
-        if not self._make_output_folder(output_base, "Conversion not started"):
+        if not self._make_output_folder(
+            output_base, "Conversion not started", CONVERT_ACTION
+        ):
             return
 
+        self._banner.clear(CONVERT_ACTION)  # a new try: its last error is over
         self._converting = True
         try:
             self._convert_button.set_sensitive(False)
@@ -822,7 +888,7 @@ class ConvertPage(Gtk.Box):
             self._stop_requested = False
             self._progress_bar.set_visible(True)
             self._progress_bar.set_fraction(0.0)
-            _notify(self, "Conversion started")
+            kit.show_toast(self, "Conversion started")
 
             self._convert_batch = {
                 "names": selected,
@@ -839,9 +905,11 @@ class ConvertPage(Gtk.Box):
             # Nothing may leave the pane greyed out (issue #211).
             self._convert_batch = None
             self._converting = False
-            self._progress_label.set_text(f"Conversion not started — {e}")
+            self._progress_label.set_text("")
+            self._banner.show(
+                f"Conversion not started — {e}", RETRY_NEXT_STEP, action=CONVERT_ACTION
+            )
             self._progress_bar.set_visible(False)
-            _notify(self, "Conversion not started")
             self._update_convert_state()
 
     def _convert_launch_next(self):
@@ -862,8 +930,9 @@ class ConvertPage(Gtk.Box):
 
         index = batch["next_index"]
         name = batch["names"][index]
+        passed, failed = self._convert_counts()
         self._progress_label.set_text(
-            f"Converting with {name} ({index + 1}/{batch['total']})…"
+            CONVERTERS_FINISHED.running(passed, batch["total"], len(failed))
         )
         adapter = self._adapters[name]
         input_path = batch["input_path"]
@@ -920,25 +989,36 @@ class ConvertPage(Gtk.Box):
             return  # wrap up only once every launched converter reported
         self._convert_launch_next()
 
+    def _convert_counts(self):
+        """``(passed, failed names)`` of the converters this run reported."""
+        passed = sum(1 for r in self._results.values() if r["status"] == "pass")
+        failed = [name for name, r in self._results.items() if r["status"] != "pass"]
+        return passed, failed
+
     def _convert_batch_finalize(self, stopped):
-        """Finish a Convert run, restore the pane and feed Compare."""
+        """Finish a Convert run, restore the pane and feed Compare.
+
+        The status line and the toast say the same sentence (issue
+        #255); failed converters also raise a banner with the next step.
+        """
         batch = self._convert_batch
         self._convert_batch = None
         self._converting = False
-        total = batch["total"]
+        passed, failed = self._convert_counts()
+        counts = (passed, batch["total"], len(failed))
         if stopped:
-            self._progress_label.set_text(
-                f"Stopped — {batch['launched']}/{total} adapters ran"
-            )
-            _notify(self, "Conversion stopped")
+            summary = CONVERTERS_FINISHED.stopped(*counts)
         else:
-            passed = sum(
-                1 for r in self._results.values() if r["status"] == "pass"
+            summary = CONVERTERS_FINISHED.finished(*counts)
+        self._progress_label.set_text(summary)
+        kit.show_toast(self, summary)
+        if failed:
+            self._banner.show(
+                _failed_problem(failed, "converters"),
+                CONVERSION_FAILED_NEXT_STEP,
+                action=CONVERT_ACTION,
+                announce=False,  # the summary toast above says it failed
             )
-            self._progress_label.set_text(
-                f"Done — {passed}/{total} adapters succeeded"
-            )
-            _notify(self, f"Conversion finished — {passed}/{total} succeeded")
         self._progress_bar.set_visible(False)
         self._update_convert_state()
 
@@ -973,7 +1053,7 @@ class ConvertPage(Gtk.Box):
             # run_with_recovery(); 160 chars keeps it readable.
             subtitle = "; ".join(info.get("warnings", []))[:160]
 
-        row = plain_row(title=name, subtitle=subtitle)
+        row = kit.plain_row(title=name, subtitle=subtitle)
         row.set_activatable(False)
         status_icon = Gtk.Image.new_from_icon_name(icon)
         row.add_prefix(status_icon)
