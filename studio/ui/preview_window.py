@@ -382,14 +382,11 @@ def _full_strength_film_look(source_recipe):
     The exposure dict has no film-look strength (issue #202): the
     Preview window shows and scans a look at full strength only.
     """
-    return recipe.Recipe(
-        ops=[
+    return source_recipe.with_ops(
+        [
             dict(op, strength=1.0) if op["op"] == "film_look" else op
             for op in source_recipe.ops
-        ],
-        source=source_recipe.source,
-        output=source_recipe.output,
-        app=source_recipe.app,
+        ]
     )
 
 
@@ -451,11 +448,8 @@ def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
 
 def _with_film_look(source_recipe, look):
     """A NEW Recipe: ``source_recipe`` with its film-look op replaced by ``look``."""
-    return recipe.Recipe(
-        ops=[dict(look) if op["op"] == "film_look" else op for op in source_recipe.ops],
-        source=source_recipe.source,
-        output=source_recipe.output,
-        app=source_recipe.app,
+    return source_recipe.with_ops(
+        [dict(look) if op["op"] == "film_look" else op for op in source_recipe.ops]
     )
 
 
@@ -561,11 +555,8 @@ def _with_overrides(ops_list, overrides, fill_only):
 
 def _sorted_recipe(ops_list, like):
     """A NEW Recipe of ``ops_list`` in canonical order; source etc. from ``like``."""
-    return recipe.Recipe(
-        ops=sorted(ops_list, key=lambda op: CANONICAL_ORDER.index(op["op"])),
-        source=like.source,
-        output=like.output,
-        app=like.app,
+    return like.with_ops(
+        sorted(ops_list, key=lambda op: CANONICAL_ORDER.index(op["op"]))
     )
 
 
@@ -761,6 +752,7 @@ def _with_kept_ops(new_recipe, existing_recipe, shown):
         source=merged.source,
         output=existing_recipe.output,
         app=merged.app,
+        colour=existing_recipe.colour,
     )
 
 

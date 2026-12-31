@@ -31,6 +31,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import icc
 from . import ops as oplib
 from .depth import narrow_to_8bit, recorded_dpi
 from .recipe import SCHEMA, Recipe, recipe_hash
@@ -310,6 +311,93 @@ def _render_high_bit(source, target, recipe, depth, description, dpi=None):
         _unlink_quietly(staging)
 
 
+#: Why a grey render is neither converted nor given a profile (River's
+#: decision on issue #108: greyscale files stay untagged, as since #205).
+GREY_NOT_CONVERTED = (
+    "The picture is greyscale: it keeps its grey values and gets no colour profile."
+)
+
+
+#: What ``render_file``'s ``colour`` holds before anything is done.
+_EMPTY_REPORT = {
+    "source_profile": None,
+    "target_profile": None,
+    "intent": None,
+    "converted": False,
+    "skip_reason": None,
+}
+
+
+def _wants_colour(recipe):
+    """True when ``recipe`` asks for a working space or an output profile."""
+    return recipe.colour["working"] != "srgb" or recipe.output["icc"] is not None
+
+
+def _finish_colour(rendered, embedded, recipe):
+    """``(image, profile bytes or None, report or None)`` for an 8-bit file.
+
+    The last step of :func:`render_file` (issue #108), after every op:
+    the numbers are converted to the recipe's ``output.icc``, and the
+    file gets the profile that matches them. They are in the recipe's
+    working space, or, while that is the default, in the profile the
+    source file carries (``embedded``); without one they are sRGB.
+
+    A recipe that asks for neither changes no pixel and has no report;
+    the source's own profile then stays with the file whatever ops ran.
+    A profile that can't be used is never swapped for another: the
+    picture stays as rendered and the report's ``skip_reason`` says why.
+    """
+    if not icc.cms_available():
+        # Nothing can be read or converted: the picture keeps what it has.
+        if not _wants_colour(recipe):
+            return rendered, embedded, None
+        return rendered, embedded, {**_EMPTY_REPORT, "skip_reason": icc.NO_CMS_REASON}
+    own = embedded if icc.matches_mode(rendered.mode, embedded) else None
+    if not _wants_colour(recipe):
+        return rendered, own, None
+    working, target = recipe.colour["working"], recipe.output["icc"]
+    report = {**_EMPTY_REPORT, "intent": recipe.colour["intent"]}
+    if rendered.mode == "L":
+        report["skip_reason"] = GREY_NOT_CONVERTED
+        return rendered, own, report
+
+    if working == "srgb" and own is not None:
+        source, origin = own, "embedded"
+    else:
+        found = icc.get_profile(working)
+        source, origin = found["bytes"], "working" if working != "srgb" else "assumed"
+        if source is None:
+            report["skip_reason"] = (
+                f"{found['label']} was not found on this computer, so the file "
+                "has no colour profile and was not converted"
+            )
+            return rendered, None, report
+    report["source_profile"] = {"origin": origin, **icc.describe_profile(source)}
+    if target is None:
+        return rendered, source, report
+
+    wanted = icc.get_profile(target)
+    if wanted["bytes"] is None:
+        report["skip_reason"] = (
+            f"{wanted['label']} was not found on this computer, so the colours "
+            "were not converted to it"
+        )
+        return rendered, source, report
+    if not icc.is_same_profile(wanted["bytes"], source):
+        try:
+            rendered = icc.convert_image(
+                rendered, source, wanted["bytes"], recipe.colour["intent"]
+            )
+        except ValueError as exc:
+            report["skip_reason"] = f"The colours were not converted: {exc}"
+            return rendered, source, report
+        report["converted"] = True
+    report["target_profile"] = {
+        "choice": target, **icc.describe_profile(wanted["bytes"])
+    }
+    return rendered, wanted["bytes"], report
+
+
 def _dpi_kwargs(dpi):
     """``save`` keywords for ``dpi`` (issue #353); empty for None."""
     return {"dpi": dpi} if dpi else {}
@@ -350,6 +438,15 @@ def render_file(src, recipe, out, depth="8"):
     records none. Only the resolution tags depend on it: the pixels and the
     description are the same either way.
 
+    The 8-bit file carries the colour profile its numbers are in (issue
+    #108, :func:`_finish_colour`): converted to the recipe's
+    ``output.icc`` when it has one. ``colour`` in the result says what
+    was done (``source_profile``, ``target_profile``, ``intent``,
+    ``converted``, ``skip_reason``), or is None when the recipe asks for
+    nothing. A reason other than a grey picture is in ``error`` too. The
+    worker can't convert, so a 48-bit render of a recipe that asks for a
+    profile falls back to 8 bits and says so.
+
     ``engines`` is ``{op_id: engine}`` for every op that picked an engine at
     render time (``adaptive_contrast``'s local contrast: ``cv2-clahe`` or
     ``pil-usm``), and ``{}`` when none did. A non-empty one is also written
@@ -372,7 +469,37 @@ def render_file(src, recipe, out, depth="8"):
         "steps": [],
         "recipe_hash": None,
         "engines": {},
+        "colour": None,
     }
+
+    def write_8bit(description, make_grey=False):
+        """Render ``source`` at 8 bits to ``target`` and complete ``result``."""
+        with Image.open(source) as image:
+            embedded = image.info.get("icc_profile")
+            rendered, result["steps"], result["engines"] = render_recording(
+                narrow_to_8bit(image), recipe
+            )
+            if make_grey and rendered.mode != "L":
+                # Depth 16 is grey: the fallback keeps that meaning,
+                # converting after the render, never before it.
+                rendered = rendered.convert("L")
+            rendered, profile, result["colour"] = _finish_colour(
+                rendered, embedded, recipe
+            )
+            rendered.save(
+                str(target),
+                format="TIFF",
+                description=_with_engines(description, result["engines"]),
+                icc_profile=profile,
+                **_dpi_kwargs(dpi),
+            )
+        reason = (result["colour"] or {}).get("skip_reason")
+        if reason and reason != GREY_NOT_CONVERTED:
+            result["error"] = "; ".join(filter(None, (result["error"], reason)))
+        result["success"] = True
+        result["backend"] = "pil"
+        result["bits_per_sample"] = 8
+
     try:
         # A recipe's output.depth uses studio.depth.OUTPUT_DEPTHS ids; the
         # two this renderer can write mean exactly its "16" and "48"
@@ -405,29 +532,19 @@ def render_file(src, recipe, out, depth="8"):
         if parent:
             os.makedirs(parent, exist_ok=True)
 
+        short = f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}"
         if depth == "8":
-            with Image.open(source) as image:
-                rendered, steps, engines = render_recording(narrow_to_8bit(image), recipe)
-                result["steps"] = steps
-                result["engines"] = engines
-                description = _with_engines(
-                    f"Densilume Studio adjusted output; recipe {SCHEMA} "
-                    f"sha256:{digest}",
-                    engines,
-                )
-                rendered.save(
-                    str(target), format="TIFF", description=description, **_dpi_kwargs(dpi)
-                )
-            result["success"] = True
-            result["backend"] = "pil"
-            result["bits_per_sample"] = 8
+            write_8bit(short)
             return result
 
         description = (
-            f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}. "
-            "Capture is 8-bit; this deeper file is an upconversion."
+            f"{short}. Capture is 8-bit; this deeper file is an upconversion."
         )
         try:
+            if depth == "48" and _wants_colour(recipe):
+                raise ValueError(
+                    "a file with a chosen colour profile can only have 8 bits per channel"
+                )
             remote = _render_high_bit(source, target, recipe, depth, description, dpi)
         except Exception as exc:
             # An honest fallback, never a silent downgrade: the caller is told
@@ -435,27 +552,7 @@ def render_file(src, recipe, out, depth="8"):
             result["error"] = (
                 f"deep render unavailable ({exc}); writing the 8-bit path instead"
             )
-            with Image.open(source) as image:
-                rendered, steps, engines = render_recording(narrow_to_8bit(image), recipe)
-                result["steps"] = steps
-                result["engines"] = engines
-                if depth == "16" and rendered.mode != "L":
-                    # Depth 16 is grey: the fallback keeps that meaning,
-                    # converting after the render, never before it.
-                    rendered = rendered.convert("L")
-                rendered.save(
-                    str(target),
-                    format="TIFF",
-                    description=_with_engines(
-                        f"Densilume Studio adjusted output; recipe {SCHEMA} "
-                        f"sha256:{digest}",
-                        engines,
-                    ),
-                    **_dpi_kwargs(dpi),
-                )
-            result["success"] = True
-            result["backend"] = "pil"
-            result["bits_per_sample"] = 8
+            write_8bit(short, make_grey=depth == "16")
             return result
 
         result["success"] = True

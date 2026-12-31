@@ -26,7 +26,7 @@ Run from the repo root:
     python3 -m unittest tests.test_edit_io -v
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -252,12 +252,10 @@ def save_edit(src, recipe, render_file=None) -> dict:
         }
     render_name = None
     try:
-        saved = Recipe(
-            ops=list(recipe.ops),
+        saved = replace(
+            recipe,
             # The kind the scan recorded (its Film Type) stays (#92).
             source=source_from_file(src, kind=_source_kind(recipe)),
-            output=recipe.output,
-            app=recipe.app,
         )
         out = edited_output_path(src)
         result = render_file(src, saved, out, depth=saved.output["depth"])

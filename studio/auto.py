@@ -507,7 +507,7 @@ def apply_to_recipe(recipe, result):
     kept = [op for op in recipe.ops if op["op"] not in replaced]
     merged = kept + to_ops(result)
     merged.sort(key=lambda op: oplib.CANONICAL_ORDER.index(op["op"]))
-    return Recipe(ops=merged, source=recipe.source, output=recipe.output, app=recipe.app)
+    return recipe.with_ops(merged)
 
 
 # --- faded-colour restoration (issue #86) ----------------------------------------

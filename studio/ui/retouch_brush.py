@@ -41,7 +41,6 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 
 from .. import ops as oplib  # noqa: E402
 from ..ops import retouch  # noqa: E402
-from ..recipe import Recipe  # noqa: E402
 from . import kit  # noqa: E402
 from .a11y import set_accessible_label  # noqa: E402
 from .tools._common import claim_canvas, release_canvas  # noqa: E402
@@ -337,9 +336,7 @@ class _RetouchBrush:
                 "strokes": [stroke],
             })
         ops_list.sort(key=lambda op: oplib.CANONICAL_ORDER.index(op["op"]))
-        return Recipe(
-            ops=ops_list, source=recipe.source, output=recipe.output, app=recipe.app
-        )
+        return recipe.with_ops(ops_list)
 
     # --- marks + pointer -------------------------------------------------
 

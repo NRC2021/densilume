@@ -126,9 +126,7 @@ def merge_ops(recipe, ops, replace_all=False) -> Recipe:
         merged = sorted(
             by_id.values(), key=lambda op: oplib.CANONICAL_ORDER.index(op["op"])
         )
-    return Recipe(
-        ops=merged, source=recipe.source, output=recipe.output, app=recipe.app
-    )
+    return recipe.with_ops(merged)
 
 
 def merge_transferable_ops(recipe, ops, replace_all=False) -> Recipe:

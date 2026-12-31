@@ -36,6 +36,7 @@ Run from the repo root:
 import hashlib
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import List
 
@@ -706,11 +707,8 @@ def attach_to_edit_page(page) -> None:
                 # source is the archived capture the render was made
                 # from (issue #194): the provenance is kept, and the
                 # render opens in Edit as itself, not edited twice.
-                saved = Recipe(
-                    ops=list(recipe.ops),
-                    source=recipes.source_from_file(str(capture)),
-                    output=recipe.output,
-                    app=recipe.app,
+                saved = replace(
+                    recipe, source=recipes.source_from_file(str(capture))
                 )
                 sidecar = recipes.save_sidecar(saved, render_name)
                 notes = [str(result["error"])] if result.get("error") else []

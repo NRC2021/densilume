@@ -54,7 +54,6 @@ from .. import measure  # noqa: E402
 from .. import ops as oplib  # noqa: E402
 from .. import render  # noqa: E402
 from ..ops import densitometer  # noqa: E402
-from ..recipe import Recipe  # noqa: E402
 from . import kit  # noqa: E402
 from .tools._common import (  # noqa: E402
     claim_canvas,
@@ -286,9 +285,7 @@ class _Densitometer:
             )
         ops_list.sort(key=lambda op: oplib.CANONICAL_ORDER.index(op["op"]))
         try:
-            new = Recipe(
-                ops=ops_list, source=recipe.source, output=recipe.output, app=recipe.app
-            )
+            new = recipe.with_ops(ops_list)
         except ValueError as exc:
             kit.show_toast(self._page, str(exc))
             return False
