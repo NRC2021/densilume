@@ -8,8 +8,10 @@ screen, because their toolbars never went on to a second line.
 
 - ``HiddenPaneTests`` — acceptance box 1: with Library showing, the
   main window's minimum width is below the Edit pane's and its minimum
-  height below the Convert pane's (both failed before the fix), and it
-  fits a 1366×768 screen.
+  height below the tallest hidden pane's (both failed before the fix),
+  and it fits a 1366×768 screen. The tallest pane is Calibration or
+  Convert on today's main and Edit once the long panes scroll (#407),
+  so the height check compares with whichever is tallest.
 - ``OpeningSizeTests`` — acceptance box 2: on a 1366×768 screen
   (stubbed) the main window and the Preview window open no wider and no
   taller than the screen; on a 2560×1440 screen (stubbed) they open at
@@ -212,10 +214,15 @@ class _WindowCase(unittest.TestCase):
 class HiddenPaneTests(_WindowCase):
     """Acceptance box 1: a pane out of view no longer sets the window's size."""
 
-    def test_with_library_showing_the_window_needs_less_than_edit_and_convert(self):
+    def test_with_library_showing_the_window_needs_less_than_the_hidden_panes(self):
+        from studio.ui.calibration_page import CalibrationPage
+        from studio.ui.compare_page import ComparePage
         from studio.ui.convert_page import ConvertPage
         from studio.ui.edit_page import EditPage
+        from studio.ui.export_page import ExportPage
         from studio.ui.library_page import LibraryPage
+        from studio.ui.queue_page import QueuePage
+        from studio.ui.scan_page import ScanPage
 
         self.stub_screen(LARGE)
         window = self.build_main_window()
@@ -224,7 +231,14 @@ class HiddenPaneTests(_WindowCase):
 
         window_width, window_height = self.minimum(window)
         edit_width, _edit_height = self.minimum(harness.find_instance(window, EditPage))
-        _convert_width, convert_height = self.minimum(harness.find_instance(window, ConvertPage))
+        # The tallest pane out of view: Calibration on today's main, Edit once
+        # the long panes scroll (#407), so the check doesn't name one pane.
+        hidden = (
+            ScanPage, ConvertPage, ComparePage, ExportPage, QueuePage, CalibrationPage, EditPage
+        )
+        tallest_height, tallest = max(
+            (self.minimum(harness.find_instance(window, page))[1], page.__name__) for page in hidden
+        )
         with self.subTest("width"):
             self.assertLess(
                 window_width,
@@ -235,9 +249,9 @@ class HiddenPaneTests(_WindowCase):
         with self.subTest("height"):
             self.assertLess(
                 window_height,
-                convert_height,
+                tallest_height,
                 f"with Library showing the window still needs {window_height} px of "
-                f"height; the hidden Convert pane needs {convert_height} px",
+                f"height; the tallest hidden pane, {tallest}, needs {tallest_height} px",
             )
         # So, on a laptop, Library can be made smaller than the screen.
         self.assertLessEqual(window_width, LAPTOP[0])
