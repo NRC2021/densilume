@@ -114,6 +114,21 @@ class ProgressWordingTests(unittest.TestCase):
         )
         self.assertEqual(kit.FILES_SAVED.running(0, 4), "0 of 4 files saved…")
 
+    def test_notes_follow_the_sentence(self):
+        """After a stop they are a sentence of their own (issue #401)."""
+        saved = self.kit.FILES_SAVED
+        notes = "; 1 archive(s) skipped; 2 settings file(s) kept"
+        self.assertEqual(
+            saved.add_notes(saved.finished(3, 3), notes),
+            "Done — 3 of 3 files saved; 1 archive(s) skipped; 2 settings file(s) kept",
+        )
+        self.assertEqual(
+            saved.add_notes(saved.stopped(1, 3), notes),
+            "Stopped — 1 of 3 files saved. The file already running finished first. "
+            "1 archive(s) skipped; 2 settings file(s) kept.",
+        )
+        self.assertEqual(saved.add_notes(saved.stopped(1, 3), ""), saved.stopped(1, 3))
+
     def test_one_thing_is_singular(self):
         self.assertEqual(
             self.kit.CONVERTERS_FINISHED.finished(1, 1), "Done — 1 of 1 converter finished"

@@ -284,7 +284,7 @@ class EditPageTests(unittest.TestCase):
         self.assertTrue(all(item["ok"] for item in results), results)
         self.assertEqual(
             self.page._status_label.get_text(),
-            'Preset "Warm": 2 of 2 files saved; 1 settings file(s) this '
+            "Done — 2 of 2 files saved; 1 settings file(s) this "
             "version could not read kept",
         )
         kept = self.tmp / f"{self.src.name}.densilume.unreadable-1.json"
@@ -300,7 +300,7 @@ class EditPageTests(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertTrue(all(item["ok"] for item in results), results)
         self.assertEqual(
-            self.page._status_label.get_text(), 'Preset "Warm": 2 of 2 files saved'
+            self.page._status_label.get_text(), "Done — 2 of 2 files saved"
         )
         for source in (self.src, self.src2):
             edited = self.tmp / f"{source.stem}_edited.tiff"

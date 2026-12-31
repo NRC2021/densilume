@@ -281,7 +281,7 @@ class EditPageSeamTests(unittest.TestCase):
         self.assertTrue((self.tmp / "a_edited.tiff").is_file())
         self.assertEqual(
             self.page._status_label.get_text(),
-            'Preset "Warm": 1 of 1 files saved; 1 archive(s) skipped',
+            "Done — 1 of 1 file saved; 1 archive(s) skipped",
         )
 
     # --- the rest of the public API --------------------------------------

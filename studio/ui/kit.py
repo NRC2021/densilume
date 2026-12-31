@@ -444,6 +444,17 @@ class ProgressWording:
             count=self.count(done, total, failed), item=self.running_item
         )
 
+    @staticmethod
+    def add_notes(sentence, notes):
+        """``sentence`` followed by ``notes`` (``; 1 archive(s) skipped``).
+
+        The stopped sentence already ends with a full stop, so there the
+        notes follow as a sentence of their own.
+        """
+        if notes and sentence.endswith("."):
+            return f"{sentence} {notes.removeprefix('; ')}."
+        return sentence + notes
+
 
 #: Convert pane: each selected converter on the scan.
 CONVERTERS_FINISHED = ProgressWording(
@@ -464,7 +475,8 @@ FILES_CONVERTED = ProgressWording(
     "{done} of {total} file converted",
     running_item="conversion",
 )
-#: Queue pane, Apply Preset mode: the stop lands between files.
+#: Queue pane, Apply Preset mode, and the Edit pane's Apply Preset to All
+#: Files (issue #401): the stop lands between files.
 FILES_SAVED = ProgressWording(
     "{done} of {total} files saved",
     "{done} of {total} file saved",

@@ -2511,14 +2511,20 @@ store.
 to every file open in the pane, saving a new edited copy and sidecar
 for each. The preset is added to the settings the pane shows for each
 file, unsaved changes included, so each saved copy matches what the
-pane shows afterwards. The status line counts the work as
-`Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
-honestly — the file already running finishes — with `Stopped — {ok} of
-{total} files saved; the file already running finished`. Either
-summary ends with `; {kept} settings file(s) this version could not
-read kept` when some files had settings this version could not read,
-and with `; {kept} settings file(s) saved by a newer version kept` when
-some had settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+pane shows afterwards. The status line counts the work with the same
+sentence as the Queue's `Apply Preset` mode: `2 of 3 files saved` while
+it runs (with "…") and `Done — 3 of 3 files saved` when it's finished,
+with `1 failed` added after a comma when a file could not be saved. `Stop`
+ends the batch honestly, after the file already running, with
+`Stopped — 1 of 3 files saved. The file already running finished first.`
+
+The finished sentence ends with `; {skipped} archive(s) skipped` when raw
+archives are open too, because the batch only saves files. It ends with
+`; {kept} settings file(s) this version could not read kept` when some
+files had settings this version could not read, and with
+`; {kept} settings file(s) saved by a newer version kept` when some had
+settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+After a stop, the same parts follow as their own sentence.
 
 ### The guided workflow (`Guide`)
 
