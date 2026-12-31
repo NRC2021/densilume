@@ -1,8 +1,8 @@
 # ADR-0013: Name change: Lumenosity
 
-- Status: **PROPOSED**. River decided the name on 2026-12-24 and the full sweep on
-  2026-12-27, on #172. The record takes effect when River and Luz have both signed it
-  (see Approvals).
+- Status: **ACCEPTED** on 2026-12-30, when River and Luz had both signed it (see
+  Approvals). River decided the name on 2026-12-24 and the full sweep on 2026-12-27, on
+  #172.
 - Date: 2026-12-27; amended 2026-12-30 with Luz's answers on #420 and #421
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0010 (the name Densilume Studio), including its rule that the old name
@@ -159,6 +159,6 @@ named. The docs therefore always spell the name in full.
 River signs for product and Luz for architecture, each with the date:
 
 - **River (product):** River (NRC2021)  Date: 2026-12-30
-- **Luz (architecture):** ____________________  Date: __________
+- **Luz (architecture):** Luz (LRobles917)  Date: 2026-12-30
 
 Filling them is #418's by-hand check.
