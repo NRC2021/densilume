@@ -36,6 +36,7 @@ from .recipe import (
     KEPT_NOTES,
     NewerRecipeError,
     Recipe,
+    create_colour,
     kept_note,
     load,
     save_sidecar_with_backup,
@@ -122,7 +123,7 @@ def edited_output_path(src) -> Path:
     return candidate
 
 
-def open_for_edit(src) -> tuple:
+def open_for_edit(src, working_space="srgb") -> tuple:
     """``(recipe, note_or_None)`` for opening ``src`` in the Edit pane.
 
     Only ``src``'s OWN sidecar (``recipe.sidecar_path(src)``) is read,
@@ -149,12 +150,16 @@ def open_for_edit(src) -> tuple:
       plus ``"Saved settings for {file} were saved by a newer version of
       Densilume — starting from defaults"``.
 
+    A default recipe records ``working_space`` (issue #108,
+    :func:`studio.recipe.create_colour`); saved settings keep their own.
     Never modifies ``src`` or the sidecar; both are only read.
     """
     status, loaded = _own_sidecar(src)
     if status == "loaded" and _names_file(loaded, src):
         return loaded, None
-    default = Recipe(ops=[], source=source_from_file(src))
+    default = Recipe(
+        ops=[], source=source_from_file(src), colour=create_colour(src, working_space)
+    )
     if status == "loaded" and loaded.source["sha256"] == default.source["sha256"]:
         # Renamed together with its capture: the same pixels, so these
         # are still this file's own settings.
@@ -192,7 +197,7 @@ def _names_file(recipe, src) -> bool:
     return Path(source["path"]).name == Path(src).name
 
 
-def file_target(src) -> EditTarget:
+def file_target(src, working_space="srgb") -> EditTarget:
     """An :class:`EditTarget` for the plain image file ``src``.
 
     A thin wrap of :func:`open_for_edit`: the recipe and the note are
@@ -202,7 +207,7 @@ def file_target(src) -> EditTarget:
     and ``save`` stay ``None``, so :func:`save_target` saves through
     :func:`save_edit`.
     """
-    recipe, note = open_for_edit(src)
+    recipe, note = open_for_edit(src, working_space)
     return EditTarget(image_path=str(src), recipe=recipe, note=note)
 
 
@@ -329,7 +334,7 @@ def save_target(target, recipe, render_file=None) -> dict:
 
 def apply_preset_to_files(
     paths, ops, render_file=None, stop_check=None, progress=None,
-    replace_all=False, recipes=None,
+    replace_all=False, recipes=None, working_space="srgb",
 ) -> list:
     """Merge ``ops`` into each file's saved settings and save the results.
 
@@ -345,7 +350,8 @@ def apply_preset_to_files(
     :func:`studio.recipe_edit.merge_transferable_ops` (decision D4, issue
     #165): an incoming op in ``NON_TRANSFERABLE_OPS`` (retouch strokes)
     is never applied, and each file keeps its own, even with
-    ``replace_all``. Each entry is that
+    ``replace_all``. A file without saved settings gets a new recipe in
+    ``working_space`` (issue #108). Each entry is that
     result dict plus ``"path"``; ``progress(index, total, result)`` is
     called after each file with a 1-based ``index``.
 
@@ -363,7 +369,7 @@ def apply_preset_to_files(
         try:
             recipe = recipes.get(str(path)) if recipes is not None else None
             if recipe is None:
-                recipe, _note = open_for_edit(path)
+                recipe, _note = open_for_edit(path, working_space)
             merged = merge_transferable_ops(recipe, ops, replace_all)
             result = save_edit(path, merged, render_file)
         except Exception as exc:

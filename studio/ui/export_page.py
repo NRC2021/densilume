@@ -21,27 +21,46 @@ from datetime import datetime
 
 from ..icc import (
     CUSTOM_LABEL,
+    DEFAULT_INTENT,
+    INTENTS,
     NAMED_PROFILES,
     available_choices,
+    available_working_spaces,
+    get_intent_label,
     get_profile,
+    get_working_space,
 )
 from . import kit
 from .a11y import set_accessible_label
 
 
-# --- the ICC profile wording (issues #4, #205, #284) ---------------------
+# --- the colour wording (issues #4, #108, #205, #284) ---------------------
 
-#: The Color Profile group's description: a profile is embedded only when
-#: that leaves the positive unchanged (issue #205).
+#: The Color Profile group's description: what is converted, and what is
+#: archived unchanged instead (issues #108, #205).
 PROFILE_GROUP_DESCRIPTION = (
-    "The ICC profile to embed in the archived positive. Only an 8-bit TIFF "
-    "can take one without changing; a JPEG, a 16-bit file or a profile that "
-    "does not match the picture is archived without it, and the export says so."
+    "The archived positive's colours are converted to the output profile, "
+    "which is embedded in the file. Only an 8-bit TIFF can be converted; a "
+    "JPEG, a 16-bit file or a picture the profile does not match is archived "
+    "without it, unchanged, and the export says so."
 )
-PROFILE_ROW_TOOLTIP = (
-    "ICC profile to embed in the exported positive, when it can be added "
-    "without changing the file"
+PROFILE_ROW_TITLE = "Output profile"
+PROFILE_ROW_SUBTITLE = "Keep sRGB unless you know you need another"
+PROFILE_ROW_TOOLTIP = "ICC profile the exported positive's colours are converted to"
+INTENT_ROW_TITLE = "Rendering intent"
+#: Measured in issue #108: the built-in profiles have no tables of their
+#: own for an intent to choose from.
+INTENT_ROW_SUBTITLE = (
+    "Usually matters only with a custom profile: between sRGB, Adobe RGB and "
+    "ProPhoto all four give the same colours"
 )
+INTENT_ROW_TOOLTIP = "How colours that do not fit the output profile are changed"
+WORKING_ROW_TITLE = "Working space"
+WORKING_ROW_SUBTITLE = (
+    "For new edits and scans. Saved edits, and files with their own profile, "
+    "keep theirs"
+)
+WORKING_ROW_TOOLTIP = "Colour space that new edits and scans are made in"
 #: The completion status line when the profile was left out; ``reason``
 #: is the plain-language reason from ``studio.icc`` (issue #284).
 PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
@@ -54,6 +73,16 @@ EXPORT_FAILED_NEXT_STEP = (
 )
 
 
+
+
+def _choice_row(title, subtitle, tooltip, labels, selected):
+    """An ``Adw.ComboRow`` offering ``labels`` with ``selected`` chosen."""
+    row = Adw.ComboRow(title=title, subtitle=subtitle)
+    row.set_model(Gtk.StringList.new(labels))
+    row.set_selected(selected)
+    row.set_tooltip_text(tooltip)
+    set_accessible_label(row, title)
+    return row
 
 
 class ExportPage(Gtk.Box):
@@ -149,8 +178,7 @@ class ExportPage(Gtk.Box):
         # user change.
         self._profile_ids = available_choices()
         self._profile_row = Adw.ComboRow(
-            title="Embedded profile",
-            subtitle="Assigned to the archived positive on export",
+            title=PROFILE_ROW_TITLE, subtitle=PROFILE_ROW_SUBTITLE
         )
         labels = Gtk.StringList()
         for profile_id in self._profile_ids:
@@ -170,7 +198,7 @@ class ExportPage(Gtk.Box):
             else 0
         )
         self._profile_row.set_selected(initial)
-        set_accessible_label(self._profile_row, "Embedded profile (ICC)")
+        set_accessible_label(self._profile_row, f"{PROFILE_ROW_TITLE} (ICC)")
         profile_frame.add(self._profile_row)
         self._profile_row.connect("notify::selected", self._on_profile_changed)
 
@@ -188,6 +216,34 @@ class ExportPage(Gtk.Box):
         if saved_custom and os.path.isfile(str(saved_custom)):
             self._custom_path = str(saved_custom)
             self._custom_row.set_subtitle(os.path.basename(self._custom_path))
+
+        # Rendering intent and working space (issue #108).
+        saved_intent = (
+            self._settings.get("export_intent") if self._settings else DEFAULT_INTENT
+        )
+        self._intent_ids = list(INTENTS)
+        self._intent_row = _choice_row(
+            INTENT_ROW_TITLE,
+            INTENT_ROW_SUBTITLE,
+            INTENT_ROW_TOOLTIP,
+            [get_intent_label(intent) for intent in self._intent_ids],
+            self._intent_ids.index(
+                saved_intent if saved_intent in self._intent_ids else DEFAULT_INTENT
+            ),
+        )
+        self._intent_row.connect("notify::selected", self._on_intent_changed)
+        profile_frame.add(self._intent_row)
+
+        self._working_ids = available_working_spaces()
+        self._working_row = _choice_row(
+            WORKING_ROW_TITLE,
+            WORKING_ROW_SUBTITLE,
+            WORKING_ROW_TOOLTIP,
+            [NAMED_PROFILES[choice]["label"] for choice in self._working_ids],
+            self._working_ids.index(get_working_space(self._settings)),
+        )
+        self._working_row.connect("notify::selected", self._on_working_space_changed)
+        profile_frame.add(self._working_row)
 
         # --- Options ---
         options_frame = Adw.PreferencesGroup(
@@ -328,6 +384,20 @@ class ExportPage(Gtk.Box):
         """Persist the ICC profile choice when the user changes it."""
         if self._settings is not None:
             self._settings.set("export_profile", self._selected_profile_id())
+
+    def _get_intent(self):
+        """The rendering intent currently selected (an ``icc.INTENTS`` id)."""
+        return self._intent_ids[self._intent_row.get_selected()]
+
+    def _on_intent_changed(self, _row, _param):
+        """Persist the rendering intent when the user changes it."""
+        if self._settings is not None:
+            self._settings.set("export_intent", self._get_intent())
+
+    def _on_working_space_changed(self, row, _param):
+        """Persist the working space when the user changes it."""
+        if self._settings is not None:
+            self._settings.set("working_space", self._working_ids[row.get_selected()])
 
     def _on_choose_custom_profile(self, row):
         """Ask for a custom ICC profile file (issue #255)."""
@@ -471,6 +541,7 @@ class ExportPage(Gtk.Box):
         )
         self._profile_label = profile["label"]
         options = {"jpeg_quality": jpeg_quality, "icc_profile": icc_entry}
+        intent = self._get_intent()
 
         def do_export():
             try:
@@ -483,6 +554,7 @@ class ExportPage(Gtk.Box):
                     adapter_results=self._adapter_results or {},
                     options=options,
                     icc_profile_bytes=profile["bytes"],
+                    convert_intent=intent,
                 )
 
                 if want_contact_sheet and result.get("success"):

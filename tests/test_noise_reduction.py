@@ -551,6 +551,9 @@ class EngineRecordTests(_ScratchMixin, unittest.TestCase):
             def register_opener(self, opener, patterns, label):
                 self.opener = opener
 
+            def get_working_space(self):
+                return "srgb"
+
             def _toast(self, text):
                 raise AssertionError(text)
 

@@ -143,6 +143,9 @@ class EightBitCopyTests(_Scratch):
             def register_opener(self, opener, *_args):
                 self.opener = opener
 
+            def get_working_space(self):
+                return "srgb"
+
             def _toast(self, message):
                 raise AssertionError(message)
 

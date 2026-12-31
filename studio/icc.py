@@ -131,6 +131,21 @@ def available_choices():
     return ids
 
 
+def available_working_spaces():
+    """The :data:`WORKING_SPACES` whose profile is on this computer, in UI order."""
+    return [choice for choice in WORKING_SPACES if choice in available_choices()]
+
+
+def get_working_space(settings) -> str:
+    """The working space for new edits and scans (the ``working_space`` setting).
+
+    sRGB without ``settings``, and while the chosen profile is not on this
+    computer: a recipe must not promise a profile its files can't carry.
+    """
+    choice = settings.get("working_space") if settings is not None else None
+    return choice if choice in available_working_spaces() else "srgb"
+
+
 def _validate_profile_bytes(data: bytes) -> str:
     """Parse ICC bytes with LittleCMS; returns the profile name.
 

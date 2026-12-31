@@ -856,10 +856,10 @@ class ErrorsAreNotLostTests(_WindowTestCase):
     def test_every_file_that_cannot_be_opened_is_named(self):
         import studio.ui.edit_page as edit_module
 
-        def refuse(path):
+        def refuse(path, *args):
             if Path(path).name in ("a.tif", "b.tif"):
                 raise ValueError(f"{Path(path).name} is no TIFF")
-            return real(path)
+            return real(path, *args)
 
         real = edit_module.edit_io.file_target
         window = self.make_window()

@@ -43,7 +43,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import acquire, depth, hdr, layouts, metadata, ops, recipe, render
+from . import acquire, depth, hdr, icc, layouts, metadata, ops, recipe, render
 from .export import (
     batch_base_name,
     reserve_batch_index,
@@ -68,6 +68,7 @@ OUTPUT_DEFAULTS = {
     "resolution": 400,
     "source": "Flatbed",
     "film_type": None,
+    "working_space": "srgb",
 }
 
 
@@ -219,7 +220,8 @@ def apply_exposure_adjustments(image, exposure):
 
 
 def write_adjusted_outputs(
-    exposure, capture_path, adjusted_image, adjusted_path, steps, source_kind="unknown"
+    exposure, capture_path, adjusted_image, adjusted_path, steps,
+    source_kind="unknown", working_space="srgb",
 ):
     """Write the capture's recipe sidecar and the ``_adjusted`` TIFF (issue #74).
 
@@ -239,27 +241,36 @@ def write_adjusted_outputs(
     ``(sidecar_path_or_None, error_or_None)``; a sidecar failure never
     stops the adjusted file. ``source_kind`` is the sidecar's
     ``source.kind``: the scan's Film Type
-    (``recipe.source_kind_for_film_type``, issue #92).
+    (``recipe.source_kind_for_film_type``, issue #92). The recipe
+    records ``working_space`` (issue #108), and when that isn't sRGB the
+    ``_adjusted`` TIFF carries its profile, as ``render.render_file``'s
+    files do.
     """
     existing = recipe.sidecar_path(capture_path)
     if not steps and not existing.is_file():
         return None, None
     sidecar, error = None, None
+    colour = recipe.create_colour(capture_path, working_space)
     try:
-        rec = recipe.exposure_full_recipe(
-            exposure, source=recipe.source_from_file(capture_path, kind=source_kind)
+        rec = replace(
+            recipe.exposure_full_recipe(
+                exposure, source=recipe.source_from_file(capture_path, kind=source_kind)
+            ),
+            colour=colour,
         )
         sidecar = recipe.save_sidecar(rec, capture_path)
     except OSError as exc:
         # Unreadable capture or unwritable folder: keep the adjusted
         # file; its description still names the settings' hash.
-        rec = recipe.exposure_full_recipe(exposure)
+        rec = replace(recipe.exposure_full_recipe(exposure), colour=colour)
         error = f"settings not saved: {exc}"
     if steps:
         extra = {}
         dpi = depth.recorded_dpi(capture_path)
         if dpi:
             extra["dpi"] = dpi
+        if colour["working"] != "srgb":
+            extra["icc_profile"] = icc.get_profile(colour["working"])["bytes"]
         engines = getattr(adjusted_image, "info", {}).get(ops.ENGINES_INFO_KEY)
         adjusted_image.save(
             adjusted_path,
@@ -496,6 +507,7 @@ def _run_exposure(exposure, out_dir, base_name, options, stop_check, on_status):
             adjusted_path or os.path.join(out_dir, f"{base_name}_adjusted.tiff"),
             steps,
             source_kind=recipe.source_kind_for_film_type(film_type),
+            working_space=options.get("working_space") or "srgb",
         )
         result["capture"] = target_path
         result["sidecar"] = sidecar
@@ -557,8 +569,8 @@ def run_exposure(exposure, out_dir, base_name, options, stop_check=None, on_stat
     conversion. ``exposure`` is the canvas exposure dict (mm box,
     brightness/contrast, multi-pass / multi-sampling, adjustments) and
     is never mutated; ``options`` carries ``"depth"``, ``"resolution"``,
-    ``"source"``, ``"film_type"`` and the optional narration counters
-    ``"index"`` / ``"total"``. ``stop_check`` is honest: it is checked
+    ``"source"``, ``"film_type"``, ``"working_space"`` (issue #108) and
+    the optional narration counters ``"index"`` / ``"total"``. ``stop_check`` is honest: it is checked
     once, before the first pass; once the exposure has started, all its
     passes are scanned and merged (multi-pass and multi-sampling alike,
     issue #313) — an exposure is never left half-done and a file being
@@ -595,7 +607,8 @@ class ScanJob:
     ``exposures`` is stored as a DEEP COPY — later edits to the caller's
     list or dicts never change the job. ``output`` always carries
     exactly the keys of :data:`OUTPUT_DEFAULTS` (``dir``, ``depth``,
-    ``batch_name``, ``resolution``, ``source``, ``film_type``); missing
+    ``batch_name``, ``resolution``, ``source``, ``film_type``,
+    ``working_space``); missing
     ones fall back to those defaults. Malformed input raises ValueError.
     """
 
@@ -976,6 +989,7 @@ def run_jobs(jobs, stop_check=None, progress=None) -> list:
                             "resolution": job.output["resolution"],
                             "source": job.output["source"],
                             "film_type": job.output["film_type"],
+                            "working_space": job.output["working_space"],
                             "index": nn,
                             "total": len(job.exposures),
                         },

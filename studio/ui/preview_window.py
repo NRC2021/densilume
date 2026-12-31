@@ -73,8 +73,8 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, jobs, layouts, metadata, pipettes
-from .. import filmprofiles, presets, recipe, recipe_edit
+from .. import acquire, adjust, depth, framedetect, icc, jobs, layouts, metadata
+from .. import filmprofiles, pipettes, presets, recipe, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import levels as levels_op
@@ -1548,6 +1548,7 @@ class PreviewWindow(Adw.Window):
                 ),
                 "source": self._scan_config.get("source") or "Flatbed",
                 "film_type": self._scan_config.get("film_type"),
+                "working_space": icc.get_working_space(self._settings),
             },
         )
         root = self.get_transient_for()
@@ -2534,6 +2535,11 @@ class PreviewWindow(Adw.Window):
                 exposure, source=recipe.source_from_file(capture, kind=kind)
             )
             rec = _with_panel_ops(rec, self._adjust_panel.get_recipe())
+            # New settings start in the chosen working space; saved ones
+            # keep their own (_with_kept_ops, issue #108).
+            rec.colour = recipe.create_colour(
+                capture, icc.get_working_space(self._settings)
+            )
             if existing is not None:
                 shown = set(exposure.get("shown_ops") or ()) | _shown_keys(rec)
                 kept = _kept_labels(rec, existing, shown)
@@ -3119,14 +3125,14 @@ class PreviewWindow(Adw.Window):
             args=(
                 selected, out_dir, stem, depth_id,
                 resolution, source, film_type, _source_bounds(source),
-                batch_name, post,
+                batch_name, post, icc.get_working_space(self._settings),
             ),
             daemon=True,
         ).start()
 
     def _exposure_worker(
         self, selected, out_dir, stem, depth_id, resolution, source,
-        film_type, bounds, batch_name="", post=None,
+        film_type, bounds, batch_name="", post=None, working_space="srgb",
     ):
         """Background thread: one ``studio.jobs.run_exposure`` per item.
 
@@ -3202,6 +3208,7 @@ class PreviewWindow(Adw.Window):
                             "resolution": resolution,
                             "source": source,
                             "film_type": film_type,
+                            "working_space": working_space,
                             "index": nn,
                             "total": total,
                         },
@@ -3284,7 +3291,7 @@ class PreviewWindow(Adw.Window):
 
     def _split_exposure_worker(
         self, selected, out_dir, stem, depth_id, resolution, source,
-        film_type, bounds, batch_name="", post=None,
+        film_type, bounds, batch_name="", post=None, working_space="srgb",
     ):
         """Background thread: ONE capture, cropped per exposure (#107).
 
@@ -3485,6 +3492,7 @@ class PreviewWindow(Adw.Window):
                                 source_kind=recipe.source_kind_for_film_type(
                                     film_type
                                 ),
+                                working_space=working_space,
                             )
                             if sidecar_error:
                                 errors.append((nn, sidecar_error))

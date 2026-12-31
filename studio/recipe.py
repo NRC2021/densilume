@@ -356,6 +356,28 @@ def _points_box(mm):
         return None
 
 
+def create_colour(path, working_space="srgb"):
+    """The ``colour`` block of a NEW recipe for the picture ``path`` (#108).
+
+    ``working_space`` says what the numbers mean in a file that doesn't say
+    so itself. A file with its own colour profile keeps that one, and a
+    grey picture has no working space, so both get the default. Never
+    raises: a file that can't be read here counts as one without a profile.
+    """
+    colour = dict(DEFAULT_COLOUR)
+    if working_space == DEFAULT_COLOUR["working"]:
+        return colour
+    try:
+        with Image.open(path) as image:
+            has_own = icc.matches_mode(image.mode, image.info.get("icc_profile"))
+            is_grey = len(image.getbands()) < 3
+    except Exception:  # unreadable here: the caller reports it where it matters
+        has_own = is_grey = False
+    if not has_own and not is_grey:
+        colour["working"] = working_space
+    return colour
+
+
 def exposure_to_recipe(exposure, source=None):
     """Translate a preview-window exposure dict into a :class:`Recipe`.
 

@@ -433,7 +433,7 @@ class ShortcutGuiWiringTests(unittest.TestCase):
                 ("list-item", "Choose destination…", None),
                 ("checkbox", "Generate contact sheet", None),
                 ("spin-button", "JPEG quality for the contact sheet", None),
-                ("list-item", "Embedded profile (ICC)", None),
+                ("list-item", "Output profile (ICC)", None),
                 ("list-item", "Custom profile file", None),
             ],
             "queue": [("button", "Run Queue", None)],

@@ -546,7 +546,7 @@ def verify_archive(path) -> dict:
     return result
 
 
-def open_archive(path) -> tuple:
+def open_archive(path, working_space="srgb") -> tuple:
     """Verify a raw archive and open it: ``(capture_path, Recipe, note)``.
 
     Returns the archived capture's path (a ``str`` — the capture is
@@ -570,7 +570,11 @@ def open_archive(path) -> tuple:
     if recipe is not None:
         return capture, recipe, OPENED_NOTE
     try:
-        default = Recipe(ops=[], source=recipes.source_from_file(capture))
+        default = Recipe(
+            ops=[],
+            source=recipes.source_from_file(capture),
+            colour=recipes.create_colour(capture, working_space),
+        )
     except (OSError, ValueError, TypeError) as exc:
         raise ValueError(f"cannot read the archived capture {capture}: {exc}") from None
     if verified["recipe_status"] == "newer":
@@ -759,7 +763,7 @@ def attach_to_edit_page(page) -> None:
                 CHECKSUM_FAILED_NEXT_STEP,
             )
             return None
-        capture, recipe, note = open_archive(folder)
+        capture, recipe, note = open_archive(folder, page.get_working_space())
         return EditTarget(
             image_path=str(capture),
             recipe=recipe,

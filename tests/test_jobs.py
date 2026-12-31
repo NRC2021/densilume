@@ -698,7 +698,7 @@ class ScanJobTests(_JobsTestCase):
         source.append({"mm": None})
         self.assertEqual(job.exposures, [{"mm": (0.0, 0.0, 10.0, 10.0)}])
 
-    def test_output_always_carries_the_six_keys(self):
+    def test_output_always_carries_every_key(self):
         job = jobs.ScanJob(
             name="roll",
             exposures=[],
@@ -706,8 +706,12 @@ class ScanJobTests(_JobsTestCase):
         )
         self.assertEqual(
             sorted(job.output),
-            ["batch_name", "depth", "dir", "film_type", "resolution", "source"],
+            [
+                "batch_name", "depth", "dir", "film_type", "resolution", "source",
+                "working_space",
+            ],
         )
+        self.assertEqual(job.output["working_space"], "srgb")
         self.assertEqual(job.output["depth"], "16-gray")
         self.assertEqual(job.output["batch_name"], "")
         self.assertEqual(job.output["resolution"], 400)
