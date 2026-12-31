@@ -7,7 +7,8 @@ button, that it runs the same chooser as the file-list button, that a
 chosen TIFF opens, and that a cancelled chooser changes nothing.
 
 GUI tests (skipped without a display). ``Gtk.FileDialog`` is replaced by
-a recorder, so no real chooser opens; ``render_proxy`` is stubbed as in
+the stand-in in ``tests/file_dialog_support.py`` (issue #255), so no real
+chooser opens; ``render_proxy`` is stubbed as in
 ``tests/test_edit_page.py``. The widgets are found by walking the widget
 tree, by role (``Gtk.Button``) and label, not through private attributes.
 Every test builds its own TIFF and checks its bytes are unchanged
@@ -31,6 +32,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import file_dialog_support  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 
@@ -41,55 +44,6 @@ def _walk(widget):
     while child is not None:
         yield from _walk(child)
         child = child.get_next_sibling()
-
-
-class _RecordingDialog:
-    """Stands in for ``Gtk.FileDialog``: records what the page asks for."""
-
-    made = []
-
-    def __init__(self, title=None):
-        self.title = title
-        self.filter_names = None
-        self.callback = None
-        _RecordingDialog.made.append(self)
-
-    def set_filters(self, filters):
-        self.filter_names = [
-            filters.get_item(index).get_name()
-            for index in range(filters.get_n_items())
-        ]
-
-    def open_multiple(self, _parent, _cancellable, callback):
-        self.callback = callback
-
-
-class _Chosen:
-    """The list model ``open_multiple_finish`` returns."""
-
-    def __init__(self, paths):
-        from gi.repository import Gio
-
-        self._items = [Gio.File.new_for_path(str(path)) for path in paths]
-
-    def get_n_items(self):
-        return len(self._items)
-
-    def get_item(self, index):
-        return self._items[index]
-
-
-class _Source:
-    """The dialog object handed to the page's chooser callback."""
-
-    def __init__(self, chosen=None, error=None):
-        self._chosen = chosen
-        self._error = error
-
-    def open_multiple_finish(self, _result):
-        if self._error is not None:
-            raise self._error
-        return self._chosen
 
 
 class EmptyEditPaneOpenFilesTests(unittest.TestCase):
@@ -126,13 +80,12 @@ class EmptyEditPaneOpenFilesTests(unittest.TestCase):
         self.src = self.tmp / "a.tiff"
         Image.new("RGB", (64, 48), (120, 90, 60)).save(self.src)
         self.src_bytes = self.src.read_bytes()
-        _RecordingDialog.made = []
         self.patches = [
             mock.patch("studio.render.render_proxy", side_effect=lambda image, recipe: image),
-            mock.patch.object(self.Gtk, "FileDialog", _RecordingDialog),
         ]
         for patch in self.patches:
             patch.start()
+        self.dialogs = file_dialog_support.patch_file_dialogs(self)
         self.page = edit_page.EditPage(presets_dir=self.tmp / "presets")
 
     def tearDown(self):
@@ -184,26 +137,26 @@ class EmptyEditPaneOpenFilesTests(unittest.TestCase):
         chooser (title and filters).
         """
         self._shown_open_button().emit("clicked")
-        self.assertEqual(len(_RecordingDialog.made), 1)
-        from_empty = _RecordingDialog.made[0]
+        self.assertEqual(len(self.dialogs), 1)
+        from_empty = self.dialogs.last
         self.assertEqual(from_empty.title, self.edit_page.OPEN_FILES_LABEL)
-        self.assertIn("TIFF scans", from_empty.filter_names)
+        self.assertEqual(from_empty.method, "open_multiple")
+        self.assertIn("TIFF scans", from_empty.filter_names())
 
-        from_empty.callback(_Source(_Chosen([self.src])), None)
+        from_empty.choose(self.src)
         self.assertEqual(self.page.get_current_path(), str(self.src))
         self.assertEqual(self._stack().get_visible_child_name(), "editor")
 
         self._shown_open_button().emit("clicked")
-        self.assertEqual(len(_RecordingDialog.made), 2)
-        from_list = _RecordingDialog.made[1]
+        self.assertEqual(len(self.dialogs), 2)
+        from_list = self.dialogs.last
         self.assertEqual(from_list.title, from_empty.title)
-        self.assertEqual(from_list.filter_names, from_empty.filter_names)
+        self.assertEqual(from_list.filter_names(), from_empty.filter_names())
 
     def test_a_cancelled_chooser_leaves_the_empty_pane_as_it_was(self):
         """Dismissing the chooser opens nothing and keeps the message."""
         self._shown_open_button().emit("clicked")
-        dialog = _RecordingDialog.made[0]
-        dialog.callback(_Source(error=self.GLib.Error("Dismissed by user")), None)
+        self.dialogs.last.cancel()
         self.assertIsNone(self.page.get_current_path())
         self.assertEqual(self._stack().get_visible_child_name(), "empty")
         self._shown_open_button()  # still there, still the only one

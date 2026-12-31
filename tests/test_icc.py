@@ -59,6 +59,8 @@ from studio.icc import (  # noqa: E402
     get_profile,
 )
 from studio.settings import Settings  # noqa: E402
+from tests import file_dialog_support  # noqa: E402
+from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -616,11 +618,13 @@ class ExportProfileGuiTests(unittest.TestCase):
 
         first = self.make_window()
         export = first._pages["export"]
-        fake = SimpleNamespace(
-            get_file=lambda: SimpleNamespace(get_path=lambda: str(profile_file)),
-            destroy=lambda: None,
-        )
-        export._on_custom_profile_chosen(fake, self.Gtk.ResponseType.ACCEPT)
+        first.activate_action("win.page-5", None)  # show the Export pane
+        # The profile is picked in a stand-in Gtk.FileDialog (issue #255).
+        with file_dialog_support.fake_file_dialogs() as dialogs:
+            harness.click(harness.find(export, "list-item", "Custom profile file"))
+        self.assertEqual(dialogs.last.title, "Choose an ICC profile")
+        self.assertEqual(dialogs.last.filter_names(), ["ICC profiles"])
+        dialogs.last.choose(profile_file)
 
         self.assertEqual(export._custom_path, str(profile_file))
         self.assertEqual(self.on_disk()["custom_profile_path"], str(profile_file))

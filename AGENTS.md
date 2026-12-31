@@ -48,6 +48,18 @@ When a question spans both (a feature whose behaviour and design are both open),
 and address both. Nobody is limited to their area: this guidance only tells you where to
 ask first. It does not limit what either co-owner may decide.
 
+**Giving River a choice.** When you ask River to choose between options, in a session, an
+issue or a PR, describe each option well enough to decide without opening the code
+(River, 2026-12-28):
+
+- **What it does:** what happens if River picks it, in plain words: what changes for the
+  user, what you will do next, and which issue, PR or file it touches.
+- **Pros:** what it gains.
+- **Cons:** what it costs or risks: extra work, a delay, something given up, or someone
+  else it affects.
+
+If you recommend one, list it first, mark it as recommended and say why.
+
 There is no agent coordinator persona. Dmax and Bulk Loader, named in older documents,
 were retired on 2026-12-06; where an older document asks for their approval, read it as
 the co-owners'. The specialist charters, dormant under ADR-0003, are `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,

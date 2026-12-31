@@ -55,6 +55,7 @@ from .. import ops as oplib  # noqa: E402
 from .. import render  # noqa: E402
 from ..ops import densitometer  # noqa: E402
 from ..recipe import Recipe  # noqa: E402
+from . import kit  # noqa: E402
 from .tools._common import (  # noqa: E402
     claim_canvas,
     release_canvas,
@@ -94,16 +95,6 @@ NOTE_TEXT = (
 NO_READING = "—"
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
-
-    The overlay lives on ``StudioWindow`` (issue #14); the page reaches
-    it through its toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
 
 
 def _modifier_state(widget):
@@ -272,7 +263,7 @@ class _Densitometer:
             return False
         points = self._points()
         if len(points) >= densitometer.MAX_POINTS:
-            _notify(self._page, FULL_TEXT)
+            kit.show_toast(self._page, FULL_TEXT)
             return False
         u, v = measure.normalise_point(x, y, base.size)
         return self._commit(recipe, points + [[u, v, self._radius]])
@@ -299,7 +290,7 @@ class _Densitometer:
                 ops=ops_list, source=recipe.source, output=recipe.output, app=recipe.app
             )
         except ValueError as exc:
-            _notify(self._page, str(exc))
+            kit.show_toast(self._page, str(exc))
             return False
         committed = self._page.commit_recipe(new)
         self._refresh()

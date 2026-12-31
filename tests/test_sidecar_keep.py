@@ -37,6 +37,7 @@ if str(REPO_ROOT) not in sys.path:
 from studio import edit_io  # noqa: E402
 from studio import recipe as recipe_module  # noqa: E402
 from studio.recipe import Recipe  # noqa: E402
+from tests import gui_harness as harness  # noqa: E402
 from tests.test_edit_io import make_scratch_dir, make_tiff, stub_render  # noqa: E402
 from tests.test_preview_seam import (  # noqa: E402
     GTK_AVAILABLE,
@@ -358,7 +359,7 @@ class EditPaneToastTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         page = EditPage(presets_dir=tmp / "presets")
         toasts = []
-        with mock.patch.object(page, "_toast", toasts.append):
+        with mock.patch.object(page, "show_toast", toasts.append, create=True):
             page._finish_save(result)
         return toasts
 
@@ -392,7 +393,7 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
         exposure["capture_path"] = str(capture)
         exposure.update(settings)
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window._on_save_recipe(None)
         return toasts
 
@@ -432,7 +433,9 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
         with mock.patch.object(recipe_module, "save", side_effect=OSError("disk full")):
             toasts = self.save(window, capture, sharpen=2.0)
 
-        self.assertEqual(toasts, ["Settings could not be saved: disk full"])
+        self.assertEqual(toasts, [])
+        [banner] = harness.banner_texts(window)
+        self.assertTrue(banner.startswith("Settings could not be saved: disk full. "))
         self.assertEqual(sidecar.read_bytes(), data)
         self.assertEqual(list(self.tmp.glob("*.unreadable-*")), [])
 

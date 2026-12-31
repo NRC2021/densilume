@@ -758,22 +758,6 @@ def descendants(widget):
         child = child.get_next_sibling()
 
 
-class FakeChooser:
-    """Stands in for ``Gtk.FileChooserNative``: records, never opens."""
-
-    made = []
-
-    def __init__(self, *args, **kwargs):
-        self.current_name = None
-        FakeChooser.made.append(self)
-
-    def set_current_name(self, name):
-        self.current_name = name
-
-    def __getattr__(self, name):
-        return lambda *args, **kwargs: None
-
-
 class DefaultNamesTests(WindowCase):
     """Test box 10: the names suggested for new files start with lumenosity_."""
 
@@ -815,11 +799,12 @@ class DefaultNamesTests(WindowCase):
         shown = [w.get_text() for w in descendants(rows[0]) if isinstance(w, Gtk.Label)]
         self.assertIn("/tmp/lumenosity_scan.tiff", shown)
 
-        FakeChooser.made.clear()
-        with mock.patch.object(Gtk, "FileChooserNative", FakeChooser):
+        from tests import file_dialog_support
+
+        with file_dialog_support.fake_file_dialogs() as dialogs:
             rows[0].emit("activated")
-        self.assertEqual(len(FakeChooser.made), 1, "Save to… opened no dialog")
-        self.assertEqual(FakeChooser.made[0].current_name, "lumenosity_scan.tiff")
+        self.assertEqual(len(dialogs.dialogs), 1, "Save to… opened no dialog")
+        self.assertEqual(dialogs.last.initial_name, "lumenosity_scan.tiff")
 
     def test_export_makes_a_lumenosity_folder(self):
         from PIL import Image

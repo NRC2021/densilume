@@ -16,6 +16,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from . import kit
 from .a11y import set_accessible_label
 from .loading_overlay import LoadingOverlay
 from .scan_page import ScanPage, create_output_depth_probe, create_scanner_probe
@@ -64,6 +65,7 @@ SHORTCUT_ACCELS = {
     "win.redo": ["<primary><shift>z"],
 }
 
+SHORTCUT_HELP_HEADING = "Keyboard Shortcuts"
 SHORTCUT_HELP_TEXT = (
     "Ctrl+O — Open a scan file in the Convert pane\n"
     "Ctrl+S — Start a scan\n"
@@ -476,7 +478,7 @@ class StudioWindow(Adw.ApplicationWindow):
     def _on_action_open_file(self, action, param):
         """Ctrl+O — open a file into the Convert pane."""
         self._list_box.select_row(self._nav_rows["convert"])
-        self._pages["convert"]._on_choose_input(None)
+        self._pages["convert"].choose_input()
 
     def _on_action_scan(self, action, param):
         """Ctrl+S — start a scan, only when the scanner is ready.
@@ -490,7 +492,7 @@ class StudioWindow(Adw.ApplicationWindow):
         if scan_page._scan_button.get_sensitive():
             scan_page._on_scan(None)
         else:
-            self._show_toast("The scanner isn't ready yet — check the Scan pane")
+            self.show_toast("The scanner isn't ready yet — check the Scan pane")
 
     def _on_action_preview(self, action, param):
         """Ctrl+P — preview the scan, only when the preview is ready.
@@ -503,7 +505,7 @@ class StudioWindow(Adw.ApplicationWindow):
         if scan_page._preview_button.get_sensitive():
             scan_page._on_preview(None)
         else:
-            self._show_toast("Preview needs a ready scanner — check the Scan pane")
+            self.show_toast("Preview needs a ready scanner — check the Scan pane")
 
     def _on_action_export(self, action, param):
         """Ctrl+E — export, only when the export button is ready."""
@@ -512,7 +514,7 @@ class StudioWindow(Adw.ApplicationWindow):
         if export_page._export_button.get_sensitive():
             export_page._on_export(None)
         else:
-            self._show_toast("Nothing to export yet — convert a scan first")
+            self.show_toast("Nothing to export yet — convert a scan first")
 
     def _on_action_page(self, action, param):
         """Ctrl+1..Ctrl+7 — select the numbered sidebar pane."""
@@ -537,17 +539,11 @@ class StudioWindow(Adw.ApplicationWindow):
         convert_page.request_stop()
         queue_page.request_stop()
         if was_running:
-            self._show_toast("Stopping after the current conversion…")
+            self.show_toast("Stopping after the current conversion…")
 
     def _on_action_help(self, action, param):
-        """F1 — show the keyboard shortcut list."""
-        dialog = Adw.MessageDialog(
-            heading="Keyboard Shortcuts",
-            body=SHORTCUT_HELP_TEXT,
-        )
-        dialog.set_transient_for(self)
-        dialog.set_modal(True)
-        dialog.present()
+        """F1 — show the keyboard shortcut list (an ``Adw.AlertDialog``)."""
+        kit.show_message(self, SHORTCUT_HELP_HEADING, SHORTCUT_HELP_TEXT)
 
     def _on_action_undo(self, action, param):
         """Ctrl+Z — undo the last settings change, Edit pane only."""
@@ -578,7 +574,7 @@ class StudioWindow(Adw.ApplicationWindow):
         cross-pane notice (issue #56).
         """
         self.scan_jobs.add(job)
-        self._show_toast(f'Added "{job.name}" to Scan Jobs')
+        self.show_toast(f'Added "{job.name}" to Scan Jobs')
 
     def on_convert_complete(self, results, input_path=None):
         """Called by ConvertPage — feeds the Compare and Export pages.
@@ -626,7 +622,7 @@ class StudioWindow(Adw.ApplicationWindow):
                 )
             else:
                 title = "Not a TIFF scan — only .tif/.tiff files can be opened"
-            self._show_toast(title)
+            self.show_toast(title)
 
         if not tiffs:
             return 0
@@ -659,7 +655,7 @@ class StudioWindow(Adw.ApplicationWindow):
                 )
             else:
                 title = "Not a TIFF scan — only .tif/.tiff files can be opened"
-            self._show_toast(title)
+            self.show_toast(title)
 
         if not tiffs:
             return 0
@@ -668,9 +664,12 @@ class StudioWindow(Adw.ApplicationWindow):
         self._list_box.select_row(self._nav_rows["edit"])
         return len(tiffs)
 
-    def _show_toast(self, title):
-        """Raise a brief, non-intrusive notification over the content."""
-        # Plain text, never markup: toasts name files and errors (#219).
-        toast = Adw.Toast(title=title, use_markup=False)
-        toast.set_timeout(5)
-        self._toast_overlay.add_toast(toast)
+    def show_toast(self, message):
+        """Raise a brief, non-intrusive notification over the content.
+
+        The window is the app's toast host (issue #255): every pane and
+        the Preview window raise toasts through ``kit.show_toast``,
+        which lands here. Plain text, never markup: toasts name files
+        and errors (#219).
+        """
+        self._toast_overlay.add_toast(kit.make_toast(message))

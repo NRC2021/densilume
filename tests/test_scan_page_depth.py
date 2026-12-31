@@ -49,6 +49,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness as harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 
@@ -382,16 +384,23 @@ class ScanPageDepthTests(unittest.TestCase):
         page._depth_row.set_selected(1)
 
         page._scan_button.emit("clicked")
-        ok = wait_until(
-            lambda: "conversion failed" in page._status_label.get_text()
-        )
+        # Issue #255: the failure is the pane's banner, with its next step.
+        ok = wait_until(lambda: harness.banner_texts(page))
         self.assertTrue(ok)
 
-        status = page._status_label.get_text()
-        self.assertIn("depth conversion failed", status)
-        self.assertIn("the filmscan venv is missing (stubbed)", status)
-        self.assertIn(str(self.tmp / "roll_capture8.tiff"), status)
-        self.assertIn("still available", status)
+        capture = self.tmp / "roll_capture8.tiff"
+        self.assertEqual(
+            harness.banner_texts(page),
+            [
+                "The depth conversion failed: the filmscan venv is missing "
+                "(stubbed). "
+                + scan_module.DEPTH_FAILED_NEXT_STEP.format(capture=capture)
+            ],
+        )
+        self.assertIn("untouched", scan_module.DEPTH_FAILED_NEXT_STEP)
+        self.assertEqual(
+            page._status_label.get_text(), f"Scan captured (8-bit) at {capture}"
+        )
 
         # The capture survived; nothing was routed to Convert.
         self.assertTrue((self.tmp / "roll_capture8.tiff").is_file())
@@ -409,12 +418,16 @@ class ScanPageDepthTests(unittest.TestCase):
             page, _root = self.make_page()
             page._output_path = str(self.tmp / "roll.tiff")
             page._scan_button.emit("clicked")
-            ok = wait_until(
-                lambda: page._status_label.get_text().startswith("Scan failed")
-            )
+            ok = wait_until(lambda: harness.banner_texts(page))
             self.assertTrue(ok)
 
-        self.assertIn("scanimage exploded (stubbed)", page._status_label.get_text())
+        self.assertEqual(
+            harness.banner_texts(page),
+            [
+                "Scan failed: scanimage exploded (stubbed). "
+                + scan_module.SCAN_FAILED_NEXT_STEP
+            ],
+        )
         self.assertTrue(page._scan_button.get_sensitive())
         self.assertTrue(page._preview_button.get_sensitive())
 

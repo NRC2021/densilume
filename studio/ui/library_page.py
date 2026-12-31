@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk, GdkPixbuf, GLib, Gio
+from gi.repository import Adw, Gtk, GdkPixbuf, GLib
 
 import os
 import tempfile
@@ -17,7 +17,7 @@ import threading
 from pathlib import Path
 
 from .. import recipe
-from .plain_text import plain_row
+from . import kit
 
 # File extensions to show in the library
 SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
@@ -25,6 +25,12 @@ SCAN_EXTENSIONS = {".tiff", ".tif", ".ppm", ".jpg", ".jpeg", ".png"}
 # Thumbnail size
 THUMB_WIDTH = 200
 THUMB_HEIGHT = 150
+
+#: The error banner's next step when the folder cannot be listed (#255).
+FOLDER_FAILED_NEXT_STEP = (
+    "Choose another folder below, or connect the drive it is on and click "
+    "Refresh."
+)
 
 
 class LibraryPage(Gtk.Box):
@@ -45,7 +51,7 @@ class LibraryPage(Gtk.Box):
             if saved and os.path.isdir(str(saved)):
                 self._current_dir = str(saved)
         self._build_ui()
-        self._refresh_listing()
+        self._refresh_listing(at_startup=True)
 
     def _build_ui(self):
         # --- Header ---
@@ -78,6 +84,10 @@ class LibraryPage(Gtk.Box):
         self._open_edit_button.connect("clicked", self._on_open_in_edit)
         header_box.append(self._open_edit_button)
 
+        # --- Errors (issue #255): top of the pane, under the header ---
+        self._banner = kit.ErrorBanner(pane="Library")
+        self.append(self._banner)
+
         # --- Directory bar ---
         dir_frame = Adw.PreferencesGroup(
             title="Scan Directory",
@@ -85,7 +95,7 @@ class LibraryPage(Gtk.Box):
         )
         self.append(dir_frame)
 
-        self._dir_row = plain_row(
+        self._dir_row = kit.plain_row(
             title=self._current_dir,
             subtitle="Click to choose a different directory",
         )
@@ -139,32 +149,34 @@ class LibraryPage(Gtk.Box):
         self.append(self._status_label)
 
     def _on_choose_dir(self, row):
-        """Open a directory chooser."""
-        dialog = Gtk.FileChooserNative(
-            title="Choose scan directory",
-            action=Gtk.FileChooserAction.SELECT_FOLDER,
+        """Ask for the folder to browse (issue #255)."""
+        saved = self._settings.get("library_dir") if self._settings is not None else None
+        kit.choose_files(
+            self,
+            kit.SELECT_FOLDER,
+            "Choose scan directory",
+            self._on_dir_chosen,
+            folder=saved,
         )
-        if self._settings is not None:
-            saved = self._settings.get("library_dir")
-            if saved and os.path.isdir(str(saved)):
-                dialog.set_current_folder(Gio.File.new_for_path(str(saved)))
-        dialog.connect("response", self._on_dir_chosen)
-        dialog.show()
 
-    def _on_dir_chosen(self, dialog, response):
-        """Handle directory chooser response."""
-        if response == Gtk.ResponseType.ACCEPT:
-            file = dialog.get_file()
-            if file:
-                self._current_dir = file.get_path()
-                self._dir_row.set_title(self._current_dir)
-                if self._settings is not None:
-                    self._settings.set("library_dir", str(self._current_dir))
-                self._refresh_listing()
-        dialog.destroy()
+    def _on_dir_chosen(self, files):
+        """The folder dialog's answer: the folder to browse."""
+        path = files[0].get_path()
+        if path:
+            self._current_dir = path
+            self._dir_row.set_title(self._current_dir)
+            if self._settings is not None:
+                self._settings.set("library_dir", str(self._current_dir))
+            self._refresh_listing()
 
-    def _refresh_listing(self):
-        """Scan the current directory for image files and populate the grid."""
+    def _refresh_listing(self, at_startup=False):
+        """Scan the current directory for image files and populate the grid.
+
+        ``at_startup`` is the first listing, before the person has asked
+        for anything: a missing folder (a new account may have no
+        ``~/Pictures``) is then a plain note, not an error.
+        """
+        self._banner.clear()  # a new try: the last error no longer applies
         # Clear existing entries
         child = self._flow_box.get_first_child()
         while child is not None:
@@ -173,8 +185,9 @@ class LibraryPage(Gtk.Box):
             child = next_child
 
         if not os.path.isdir(self._current_dir):
-            self._count_label.set_text("Directory does not exist")
-            self._stack.set_visible_child_name("empty")
+            self._show_folder_error(
+                f"The folder {self._current_dir} does not exist", at_startup
+            )
             return
 
         files = []
@@ -187,8 +200,10 @@ class LibraryPage(Gtk.Box):
                 if ext in SCAN_EXTENSIONS:
                     files.append(path)
         except OSError as e:
-            self._count_label.set_text(f"Cannot list directory: {e}")
-            self._stack.set_visible_child_name("empty")
+            self._show_folder_error(
+                f"The folder {self._current_dir} cannot be read: {e.strerror or e}",
+                at_startup,
+            )
             return
 
         if not files:
@@ -203,6 +218,13 @@ class LibraryPage(Gtk.Box):
         for path in files:
             child = self._create_file_item(path)
             self._flow_box.append(child)
+
+    def _show_folder_error(self, problem, at_startup):
+        """The folder cannot be listed: a banner, and no files (#255)."""
+        self._stack.set_visible_child_name("empty")
+        self._count_label.set_text(problem if at_startup else "")
+        if not at_startup:
+            self._banner.show(problem, FOLDER_FAILED_NEXT_STEP)
 
     def _create_file_item(self, path: str) -> Gtk.FlowBoxChild:
         """Create a FlowBoxChild with a thumbnail and filename for a scan file."""

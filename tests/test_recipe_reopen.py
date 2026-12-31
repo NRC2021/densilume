@@ -73,7 +73,7 @@ class ConvertReopenTests(unittest.TestCase):
         patcher = mock.patch.object(convert_module, "get_all_adapters", lambda: [])
         patcher.start()
         self.addCleanup(patcher.stop)
-        notify_patcher = mock.patch.object(convert_module, "_notify")
+        notify_patcher = mock.patch("studio.ui.kit.show_toast")  # issue #255
         self.notify = notify_patcher.start()
         self.addCleanup(notify_patcher.stop)
         self.page = ConvertPage(settings=Settings(path=self.tmp / "settings.json"))
