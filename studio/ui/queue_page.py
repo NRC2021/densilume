@@ -108,6 +108,13 @@ CONVERT_ACTION = "convert"
 PRESET_ACTION = "preset"
 
 
+def _create_mode_body():
+    """A scrolling mode body whose empty list has room for all its words."""
+    body = kit.create_pane_body()
+    body.get_child().set_vscroll_policy(Gtk.ScrollablePolicy.NATURAL)
+    return body
+
+
 class QueuePage(Gtk.Box):
     """Queue pane: Convert, Apply Preset and Scan Jobs (issue #103).
 
@@ -121,10 +128,6 @@ class QueuePage(Gtk.Box):
 
     def __init__(self, settings=None, job_queue=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16)
-        self.set_margin_top(24)
-        self.set_margin_bottom(24)
-        self.set_margin_start(24)
-        self.set_margin_end(24)
 
         self._settings = settings
         self._loading = False  # suppress save-on-restore
@@ -161,7 +164,6 @@ class QueuePage(Gtk.Box):
     def _build_ui(self):
         # --- Header ---
         header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        self.append(header_box)
 
         title_icon = Gtk.Image.new_from_icon_name("view-list-symbolic")
         title_icon.add_css_class("page-title-icon")
@@ -176,7 +178,7 @@ class QueuePage(Gtk.Box):
         # --- Errors (issue #255): top of the pane, under the header; the
         # Scan Jobs mode reports here too ---
         self._banner = kit.ErrorBanner(pane="Queue")
-        self.append(self._banner)
+        kit.add_pane_heading(self, header_box, self._banner)
 
         # --- Mode switcher (issue #103) ---
         switcher_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -195,23 +197,27 @@ class QueuePage(Gtk.Box):
             switcher_box.append(button)
             self._mode_buttons[mode] = button
 
-        # --- One body per mode ---
+        # --- One body per mode; each scrolls under the mode buttons
+        # (issue #407) ---
         self._mode_stack = Gtk.Stack()
         self._mode_stack.set_vexpand(True)
         self._mode_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.append(self._mode_stack)
 
-        convert_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        convert_body = _create_mode_body()
         self._mode_stack.add_named(convert_body, MODE_CONVERT)
         self._build_convert_body(convert_body)
 
-        preset_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        preset_body = _create_mode_body()
         self._mode_stack.add_named(preset_body, MODE_PRESET)
         self._build_preset_body(preset_body)
 
         self._scan_jobs_view = ScanJobsView(
             settings=self._settings, job_queue=self._job_queue, banner=self._banner
         )
+        # Short enough without scrolling: only its list grows.
+        for side in ("bottom", "start", "end"):
+            getattr(self._scan_jobs_view, f"set_margin_{side}")(kit.PANE_MARGIN)
         self._mode_stack.add_named(self._scan_jobs_view, MODE_SCAN)
 
         self._restore_mode()
@@ -262,6 +268,7 @@ class QueuePage(Gtk.Box):
                 "Add scan files to batch-convert them all in one go."
             ),
         )
+        self._empty_page.add_css_class("compact")
         self._list_stack.add_named(self._empty_page, "empty")
 
         scrolled = Gtk.ScrolledWindow()
@@ -360,6 +367,7 @@ class QueuePage(Gtk.Box):
             title="Queue is empty",
             description="Add scan files to apply the preset to.",
         )
+        self._preset_empty_page.add_css_class("compact")
         self._preset_list_stack.add_named(self._preset_empty_page, "empty")
 
         scrolled = Gtk.ScrolledWindow()
