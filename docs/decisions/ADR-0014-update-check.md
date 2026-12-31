@@ -122,6 +122,6 @@ redirects to the new one.
 River signs for product and Luz for architecture, each with the date:
 
 - **River (product):** ____________________  Date: __________
-- **Luz (architecture):** ____________________  Date: __________
+- **Luz (architecture):** Luz (LRobles917)  Date: 2026-12-31
 
 Filling them is #425's by-hand check.
