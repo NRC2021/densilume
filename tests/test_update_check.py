@@ -648,9 +648,10 @@ class NoNetworkTests(unittest.TestCase):
                 importers[str(path.relative_to(REPO_ROOT))] = sorted(found)
         self.assertEqual(importers, {"studio/update_check.py": ["urllib.request"]})
 
-    def test_the_test_run_refuses_lookups_and_internet_connections(self):
+    def test_the_test_run_refuses_the_checks_lookup_and_any_internet_connection(self):
         from tests import network_guard
 
+        update_check = load()
         self.assertTrue(network_guard.is_installed(), "tests/__init__.py installs the guard")
         before = len(network_guard.blocked())
         named = io.StringIO()
@@ -658,9 +659,10 @@ class NoNetworkTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         # sys.audit raises the events a real lookup and a real connection
-        # raise, to every installed hook, without touching the network.
+        # raise, to every installed hook, without touching the network:
+        # first the lookup the update check's own request starts with.
         with self.assertRaises(ConnectionRefusedError):
-            sys.audit("socket.getaddrinfo", "api.github.com", 443, 0, 0, 0)
+            sys.audit("socket.getaddrinfo", update_check.API_HOST, 443, 0, 0, 0)
         expected = ["socket.getaddrinfo"]
         for family, address in (
             (socket.AF_INET, ("140.82.112.6", 443)),
