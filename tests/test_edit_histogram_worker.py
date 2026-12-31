@@ -38,6 +38,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness as harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 try:
@@ -247,8 +249,6 @@ class EditPaneCountsOffThreadTests(unittest.TestCase):
         self.page = EditPage(presets_dir=self.tmp / "presets")
         self.panel = self.page._panel
         self.canvas = self.page.canvas
-        self.toasts = []
-        self.page._toast = self.toasts.append
 
     def tearDown(self):
         self.recorder.release()
@@ -395,7 +395,7 @@ class EditPaneCountsOffThreadTests(unittest.TestCase):
 
         self.assertEqual(self.page.open_files([str(self.bad)]), 1)
         self.assertTrue(
-            self._spin(lambda: any("Could not open" in t for t in self.toasts)),
+            self._spin(lambda: any("Could not open" in t for t in harness.banner_texts(self.page))),
             "the failed load was never reported",
         )
         self.recorder.release(SIZE_A)

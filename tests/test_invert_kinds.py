@@ -406,7 +406,7 @@ class SaveSettingsTests(_SidecarWindowCase):
         exposure = window._canvas.exposures[0]
         exposure["capture_path"] = str(capture)
         exposure["sharpen"] = 2.0
-        with mock.patch.object(window, "_toast", lambda *_: None):
+        with mock.patch.object(window, "show_toast", lambda *_: None, create=True):
             window._on_save_recipe(None)
         saved = recipe_module.load(recipe_module.sidecar_path(capture))
         self.assertEqual(saved.source["kind"], "positive")

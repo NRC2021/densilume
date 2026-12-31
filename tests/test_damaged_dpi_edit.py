@@ -234,7 +234,7 @@ class EditPaneOpensDamagedFileTests(_Scratch):
         self.addCleanup(patch.stop)
         self.page = EditPage(presets_dir=self.tmp / "presets")
         self.toasts = []
-        self.page._toast = self.toasts.append
+        self.page.show_toast = self.toasts.append
         self.addCleanup(self._spin, lambda: False, 0.2)
 
     def _spin(self, done, timeout=5.0):

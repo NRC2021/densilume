@@ -23,8 +23,9 @@ Adapters and saves are stubbed, the scanner is never touched, and
 every test byte-compares its sources afterwards (originals are
 sacred).
 
-Issues: https://github.com/NRC2021/densilume/issues/103 and
-https://github.com/NRC2021/densilume/issues/213
+Issues: https://github.com/NRC2021/densilume/issues/103,
+https://github.com/NRC2021/densilume/issues/213 and
+https://github.com/NRC2021/densilume/issues/255 (wording, banners)
 
 Run from the repo root:
 
@@ -48,6 +49,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from studio import startup  # noqa: E402  (GTK-free)
+
+from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -288,7 +291,7 @@ class ApplyPresetTests(_QueuePageTestCase):
         self.assertTrue(all(item["ok"] for item in results), results)
         self.assertEqual(
             self.page._preset_summary_label.get_text(),
-            'Preset "Warm": 2 of 2 files saved; 1 settings file(s) this '
+            "Done — 2 of 2 files saved; 1 settings file(s) this "
             "version could not read kept",
         )
         kept = self.tmp / f"{self.src.name}.densilume.unreadable-1.json"
@@ -305,7 +308,7 @@ class ApplyPresetTests(_QueuePageTestCase):
         self.assertTrue(all(item["ok"] for item in results), results)
         self.assertEqual(
             self.page._preset_summary_label.get_text(),
-            'Preset "Warm": 3 of 3 files saved',
+            "Done — 3 of 3 files saved",
         )
         for source in (self.src, self.src2, self.src3):
             edited = self.tmp / f"{source.stem}_edited.tiff"
@@ -337,7 +340,7 @@ class ApplyPresetTests(_QueuePageTestCase):
         self.assertEqual(Path(results[0]["path"]), self.src)
         self.assertEqual(
             self.page._preset_summary_label.get_text(),
-            "Stopped — 1 of 3 files saved; the file already running finished",
+            "Stopped — 1 of 3 files saved. The file already running finished first.",
         )
         # File one really landed; files two and three were never touched.
         self.assertTrue((self.tmp / "a_edited.tiff").is_file())
@@ -375,7 +378,15 @@ class ApplyPresetTests(_QueuePageTestCase):
         )
         self.assertEqual(
             self.page._preset_summary_label.get_text(),
-            'Preset "Warm": 2 of 3 files saved',
+            "Done — 2 of 3 files saved, 1 failed",
+        )
+        # The failure is a banner with its next step (issue #255).
+        self.assertEqual(
+            harness.banner_texts(self.page),
+            [
+                f'Preset "Warm" could not be saved to {self.src2.name}: '
+                f"stubbed failure. {self.queue_module.PRESET_FAILED_NEXT_STEP}"
+            ],
         )
         self.assertTrue((self.tmp / "a_edited.tiff").is_file())
         self.assertTrue((self.tmp / "c_edited.tiff").is_file())
@@ -396,7 +407,7 @@ class ApplyPresetTests(_QueuePageTestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(
             self.page._preset_summary_label.get_text(),
-            'Preset "Warm": 1 of 1 files saved',
+            "Done — 1 of 1 file saved",
         )
         self.assertFalse((self.tmp / "x_edited.tiff").exists())
         self.assertTrue((self.tmp / "a_edited.tiff").exists())
@@ -420,7 +431,7 @@ class ApplyPresetTests(_QueuePageTestCase):
         self.assertEqual(load_sidecar(self.src)["recipe"].ops, [LEVELS, GRAIN])
 
         # A settings file REPLACES the whole op set (decision D7).
-        self.page._on_preset_clear(None)
+        self.page.clear_preset_list()  # Clear Queue, once confirmed
         save_sidecar(Recipe(ops=[LEVELS]), self.src2)
         settings_file = self.tmp / "settings_recipe.json"
         save_recipe(Recipe(ops=[GRAIN]), settings_file)
@@ -432,7 +443,7 @@ class ApplyPresetTests(_QueuePageTestCase):
         self.assertEqual(load_sidecar(self.src2)["recipe"].ops, [GRAIN])
         self.assertEqual(
             self.page._preset_summary_label.get_text(),
-            'Preset "settings_recipe.json": 1 of 1 files saved',
+            "Done — 1 of 1 file saved",
         )
 
     def test_settings_file_keeps_each_files_own_strokes(self):
@@ -502,10 +513,14 @@ class ApplyPresetTests(_QueuePageTestCase):
         self.assertNotIn(other, ops)
 
     def test_apply_unknown_preset_reports(self):
-        """A missing preset fails in the summary line, never a crash."""
+        """A missing preset fails in a banner (issue #255), never a crash."""
         self.page._add_preset_file(str(self.src))
         self.assertEqual(self.page.apply_preset("Gone", run_sync=True), [])
-        self.assertIn("not found", self.page._preset_summary_label.get_text())
+        [banner] = harness.banner_texts(self.page)
+        self.assertIn("not found", banner)
+        self.assertTrue(
+            banner.endswith(self.queue_module.PRESET_UNREADABLE_NEXT_STEP), banner
+        )
 
 
 class ConvertModeTests(_QueuePageTestCase):
@@ -538,7 +553,7 @@ class ConvertModeTests(_QueuePageTestCase):
         self.assertEqual(self.page._list_stack.get_visible_child_name(), "list")
 
     def test_run_queue_behaviour_is_unchanged(self):
-        """Two files through both default adapters: 4/4 succeeded."""
+        """Two files through both default adapters: 2 of 2 files converted."""
         calls = []
 
         def fake_run(adapter, input_path, out_dir, options):
@@ -557,7 +572,7 @@ class ConvertModeTests(_QueuePageTestCase):
         self.assertEqual(len(calls), 4)
         self.assertEqual(
             self.page._progress_label.get_text(),
-            "Queue complete: 4/4 conversions succeeded",
+            "Done — 2 of 2 files converted",
         )
         for entry in self.page._queue:
             self.assertEqual(entry["status"], "done")
@@ -591,7 +606,8 @@ class ConvertModeTests(_QueuePageTestCase):
         self.assertEqual(calls, [str(self.src)])
         self.assertEqual(
             self.page._progress_label.get_text(),
-            "Queue stopped — 1/2 conversions ran",
+            "Stopped — 1 of 2 files converted. "
+            "The conversion already running finished first.",
         )
         self.assertEqual(self.page._queue[0]["status"], "done")
         self.assertEqual(self.page._queue[1]["status"], "pending")
@@ -655,7 +671,7 @@ class ConvertBookkeepingTests(_QueuePageTestCase):
         )
         self.assertEqual(
             self.page._progress_label.get_text(),
-            "Queue complete: 2/3 conversions succeeded",
+            "Done — 2 of 3 files converted, 1 failed",
         )
         first, locked_entry, third = self.page._queue
         self.assertEqual(locked_entry["status"], "error")
@@ -689,7 +705,7 @@ class ConvertBookkeepingTests(_QueuePageTestCase):
         self.run_queue(first_run)
         self.assertEqual(
             self.page._progress_label.get_text(),
-            "Queue complete: 1/2 conversions succeeded",
+            "Done — 1 of 2 files converted, 1 failed",
         )
 
         self.page._adapter_checks["negpy"].set_active(False)
@@ -698,7 +714,7 @@ class ConvertBookkeepingTests(_QueuePageTestCase):
 
         self.assertEqual(
             self.page._progress_label.get_text(),
-            "Queue complete: 2/2 conversions succeeded",
+            "Done — 2 of 2 files converted",
         )
         for entry in self.page._queue:
             self.assertEqual(sorted(entry["result"]), ["minilab"])
@@ -721,7 +737,12 @@ class ConvertBookkeepingTests(_QueuePageTestCase):
 
         self.assertEqual(
             self.page._progress_label.get_text(),
-            "Queue complete: 1/4 conversions succeeded",
+            "Done — 1 of 2 files converted, 1 failed",
+        )
+        # Three conversions failed: one banner, with the next step (#255).
+        self.assertEqual(
+            harness.banner_texts(self.page),
+            [f"3 conversions failed. {self.queue_module.CONVERSIONS_FAILED_NEXT_STEP}"],
         )
         all_failed, partial = self.page._queue
         self.assertEqual(all_failed["status"], "error")
@@ -780,10 +801,15 @@ class ConvertBookkeepingTests(_QueuePageTestCase):
         self.run_queue(fake_run)
 
         self.assertEqual(calls, [])
+        # Issue #255: the broken run is a banner with its next step.
         self.assertEqual(
-            self.page._progress_label.get_text(),
-            "Queue failed — KeyError: 'negpy'",
+            harness.banner_texts(self.page),
+            [
+                "The queue failed: KeyError: 'negpy'. "
+                + self.queue_module.QUEUE_FAILED_NEXT_STEP
+            ],
         )
+        self.assertEqual(self.page._progress_label.get_text(), "")
         for entry in self.page._queue:
             self.assertEqual(entry["status"], "pending")
             self.assertEqual(self.icon_of(entry), "content-loading-symbolic")
@@ -841,7 +867,8 @@ class EscapeContractTests(_QueuePageTestCase):
         self.assertTrue(page._stop_requested)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs stopped — 0 of 1 exposures scanned",
+            "Stopped — 0 of 1 exposure scanned. "
+            "The exposure already running finished first.",
         )
 
 

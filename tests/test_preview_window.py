@@ -136,7 +136,12 @@ from studio import depth as studio_depth  # noqa: E402
 from studio.framedetect import mm_box_to_px  # noqa: E402
 
 # The recipe sidecar API (issue #74) is headless the same way.
+from studio import metadata as metadata_module  # noqa: E402
 from studio import recipe as recipe_module  # noqa: E402
+
+# Finds controls by role and accessible name (issue #254); GTK loads lazily.
+from tests import gui_harness  # noqa: E402
+from tests import gui_harness as harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -960,9 +965,8 @@ class DetectionTests(_DisplayTestCase):
     def test_bad_preview_result_is_honest(self):
         window = self.make_window()
         window.show_preview({"width": 0, "height": 0, "dpi": (1.0, 1.0)})
-        self.assertIn(
-            "no usable image", window._status_label.get_text()
-        )
+        [banner] = harness.banner_texts(window)
+        self.assertIn("no usable image", banner)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -1104,11 +1108,11 @@ class TestScanTests(_DisplayTestCase):
         self.install_scan_stub(fail=True)
         window = self.make_window()
         window._test_scan_button.emit("clicked")
-        ok = wait_until(
-            lambda: "Test scan failed" in window._status_label.get_text()
-        )
-        self.assertTrue(ok)
-        self.assertIn("stubbed", window._status_label.get_text())
+        self.assertTrue(wait_until(lambda: harness.banner_texts(window)))
+        [banner] = harness.banner_texts(window)
+        self.assertIn("Test scan failed", banner)
+        self.assertIn("stubbed", banner)
+        self.assertTrue(banner.endswith(preview_window_module.SCAN_FAILED_NEXT_STEP))
         self.assertTrue(window._test_scan_button.get_sensitive())
         self.assertFalse(window._test_running)
 
@@ -1455,6 +1459,9 @@ class ScanSessionTests(_DisplayTestCase):
         self.assertIn("1 of 3 exposure(s) failed", status)
         self.assertIn("exposure 2", status)
         self.assertIn("scan exploded (stubbed)", status)
+        [banner] = harness.banner_texts(window)
+        self.assertTrue(banner.startswith("1 of 3 exposure(s) failed — exposure 2: "))
+        self.assertTrue(banner.endswith(preview_window_module.SCAN_FAILED_NEXT_STEP))
 
     def test_stop_flag_prevents_later_exposures(self):
         window = self.make_window()
@@ -3318,12 +3325,16 @@ class SplitScanSessionTests(_DisplayTestCase):
     # -- stubs ------------------------------------------------------------
 
     def install_scan_stub(
-        self, window=None, stop_during_capture=False, dpi=None
+        self, window=None, stop_during_capture=False, dpi=None,
+        record_like_scanner=False,
     ):
         """A recording fake whose capture encodes pixel coordinates.
 
         ``dpi`` (issue #334) is the resolution the fake capture records,
         as scanimage's TIFF does; None records none.
+
+        ``record_like_scanner`` makes it also write the metadata record
+        ``acquire.scan_8bit`` writes beside a real capture (issue #116).
         """
 
         def fake_scan_frame(
@@ -3355,6 +3366,10 @@ class SplitScanSessionTests(_DisplayTestCase):
                 int(round(float(height) * resolution / 25.4)),
             )
             write_marker_tiff(output_path, size, dpi=dpi)
+            if record_like_scanner:
+                metadata_module.record_capture_time(
+                    output_path, "2026-12-21T09:00:05+00:00"
+                )
             self.scan_calls[-1]["md5"] = hashlib.md5(
                 Path(output_path).read_bytes()
             ).hexdigest()
@@ -3571,6 +3586,38 @@ class SplitScanSessionTests(_DisplayTestCase):
         status = window._status_label.get_text()
         self.assertIn("one capture was split into 3 files", status)
         self.assertIn("multi-pass were not applied", status)
+
+    def test_each_crop_carries_the_scan_time_and_the_capture_keeps_no_record(self):
+        # Luz's #293 review (issue #116): each exposure's own crop gets the
+        # time the single capture started; the kept _splitsource capture
+        # is an intermediate and keeps no orphan record.
+        self.install_scan_stub(record_like_scanner=True)
+        window = self.make_window()
+        gui_harness.toggle(
+            gui_harness.find(
+                window, "checkbox", preview_window_module.SPLIT_SCAN_LABEL
+            ),
+            True,
+        )
+        self.set_exposures(window, *self.THREE_BOXES)
+
+        with mock.patch.object(
+            metadata_module, "now_utc", return_value="2026-12-21T09:00:00+00:00"
+        ):
+            self.run_session(window)
+
+        out = self.tmp
+        for nn in (1, 2, 3):
+            crop = out / f"roll_exposure{nn:02d}.tiff"
+            loaded = metadata_module.load(metadata_module.meta_path(crop))
+            self.assertEqual(loaded.captured_at, "2026-12-21T09:00:00+00:00")
+        splitsource = out / "roll_exposure01_splitsource.tiff"
+        self.assertTrue(splitsource.is_file())
+        self.assertFalse(metadata_module.meta_path(splitsource).exists())
+        self.assertEqual(
+            sorted(p.name for p in out.glob("*.lumenosity.meta.json")),
+            [f"roll_exposure0{nn}.tiff.lumenosity.meta.json" for nn in (1, 2, 3)],
+        )
 
     # -- issue #334: the crops keep the scan's dpi -----------------------
 
@@ -4157,7 +4204,7 @@ class LayoutsWiringTests(_DisplayTestCase):
 
         def fake_open(mode, initial=""):
             opened.append((mode, initial))
-            return SimpleNamespace(present=lambda: None)
+            return SimpleNamespace(present=lambda parent=None: None)
 
         window._open_layout_dialog = fake_open
 
@@ -4269,7 +4316,7 @@ class LayoutsWiringTests(_DisplayTestCase):
 
         def fake_open(mode, initial=""):
             opened.append((mode, initial))
-            return SimpleNamespace(present=lambda: None)
+            return SimpleNamespace(present=lambda parent=None: None)
 
         real_open = window._open_layout_dialog
         window._open_layout_dialog = fake_open
@@ -4288,7 +4335,18 @@ class LayoutsWiringTests(_DisplayTestCase):
             window._status_label.get_text(),
         )
 
+        # Delete asks first (issue #255): Cancel keeps the layout ...
         window._on_layout_delete_clicked(None)
+        dialog = harness.visible_dialog(window)
+        self.assertEqual(dialog.get_heading(), 'Delete layout "Second"?')
+        harness.respond(dialog, "Cancel")
+        self.assertTrue((self.layout_dir / "Second.json").is_file())
+        self.assertEqual(window._selected_layout(), ("user", "Second"))
+
+        # ... and Delete removes it.
+        window._on_layout_delete_clicked(None)
+        harness.respond(harness.visible_dialog(window), "Delete")
+        self.assertIsNone(harness.visible_dialog(window))
         self.assertEqual(
             window._status_label.get_text(), 'Layout "Second" deleted.'
         )
@@ -4537,7 +4595,7 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         self.add_exposure(window, (0, 0, 100, 100))
         window._canvas.set_selected(0)
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window.apply_saved_settings(str(tiff))
         self.assertEqual(window._canvas.exposures[0]["levels"], (10, 1.4, 240))
         self.assertTrue(toasts[0].startswith("Settings loaded from"), toasts)
@@ -4550,7 +4608,7 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         self.add_exposure(window, (0, 0, 100, 100), sharpen=3.0)
         window._canvas.set_selected(0)
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window.apply_saved_settings(str(tiff))
         self.assertEqual(window._canvas.exposures[0]["sharpen"], 0.0)
         self.assertIn("could not be read — using defaults", toasts[0])
@@ -4562,7 +4620,7 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         self.add_exposure(window, (0, 0, 100, 100))
         window._canvas.set_selected(0)
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window.apply_saved_settings(str(tiff))
         self.assertTrue(toasts[0].startswith("No saved settings for"), toasts)
 

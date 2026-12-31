@@ -166,10 +166,6 @@
       "reason": "composed"
     },
     {
-      "label": ", {failed} failed — {job}, exposure {n}: {error}",
-      "reason": "composed"
-    },
-    {
       "label": "TIFF · RGB",
       "reason": "composed"
     },

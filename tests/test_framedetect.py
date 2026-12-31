@@ -1033,7 +1033,10 @@ class FramesGuiWiringTests(unittest.TestCase):
         self.assertFalse((frames_dir / "frame_05.tif").exists())
         self.assertTrue((frames_dir / "frame_01_converted" / "negpy").is_dir())
 
-        self.assertIn("4/4", convert._progress_label.get_text())
+        # The one sentence of issue #255: what finished, of how many.
+        self.assertEqual(
+            convert._progress_label.get_text(), "Done — 4 of 4 conversions finished"
+        )
         self.assertFalse(convert._progress_bar.get_visible())
         self.assertFalse(convert._stop_requested)
 
@@ -1160,13 +1163,15 @@ class FramesGuiWiringTests(unittest.TestCase):
             Path(out_dir).parent, frames_dir / "frame_03-2_converted"
         )
 
-        # The one new row names frame 3, and so does the progress text.
+        # The one new row names frame 3; the progress text counts one
+        # frame and one conversion (issue #255's wording).
         self.assertEqual(len(convert._result_rows) - rows_before, 1)
         self.assertEqual(
             convert._result_rows[-1].get_title(), "frame_03-2 · negpy"
         )
-        self.assertIn("Extracting frame 3 (1/1)…", shown)
-        self.assertIn("Frame 3 — negpy (1/1)…", shown)
+        self.assertIn("0 of 1 frame extracted…", shown)
+        self.assertIn("0 of 1 conversion finished…", shown)
+        self.assertEqual(shown[-1], "Done — 1 of 1 conversion finished")
         self.assertEqual(
             sorted(p.name for p in frames_dir.glob("*.tif")),
             ["frame_01.tif", "frame_02.tif", "frame_03-2.tif", "frame_03.tif"],
@@ -1208,9 +1213,10 @@ class FramesGuiWiringTests(unittest.TestCase):
             [row.get_title() for row in convert._result_rows[rows_before:]],
             ["frame_02 · negpy", "frame_03 · negpy"],
         )
-        self.assertIn("Extracting frame 2 (1/2)…", shown)
-        self.assertIn("Extracting frame 3 (2/2)…", shown)
-        self.assertIn("Frame 3 — negpy (2/2)…", shown)
+        self.assertIn("0 of 2 frames extracted…", shown)
+        self.assertIn("1 of 2 frames extracted…", shown)
+        self.assertIn("1 of 2 conversions finished…", shown)
+        self.assertEqual(shown[-1], "Done — 2 of 2 conversions finished")
 
     def test_failed_extraction_leaves_no_empty_frame(self):
         """#214: a failed crop or claim leaves no frame file; the row names frame 3."""

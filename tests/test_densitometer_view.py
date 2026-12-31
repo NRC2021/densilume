@@ -86,7 +86,7 @@ class DensitometerViewTests(unittest.TestCase):
 
         from studio import measure, render
         from studio import ops as oplib
-        from studio.ui import densitometer_view, retouch_brush
+        from studio.ui import densitometer_view
         from studio.ui.edit_page import EditPage
 
         self.measure = measure
@@ -124,12 +124,10 @@ class DensitometerViewTests(unittest.TestCase):
         )
         modifier.start()
         self.addCleanup(modifier.stop)
-        notify = mock.patch.object(densitometer_view, "_notify")
+        # Every toast of the pane and its tools goes through the kit (#255).
+        notify = mock.patch("studio.ui.kit.show_toast")
         self.notify = notify.start()
         self.addCleanup(notify.stop)
-        retouch_notify = mock.patch.object(retouch_brush, "_notify")
-        retouch_notify.start()
-        self.addCleanup(retouch_notify.stop)
         self.threads_before = gui_harness.running_threads()
         self.page = self._open(self.src)
         self._expand(self.page)

@@ -28,6 +28,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness as harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
@@ -88,8 +90,6 @@ class FailedLoadShowsNoOtherPictureTests(unittest.TestCase):
             patch.start()
         self.page = EditPage(presets_dir=self.tmp / "presets")
         self.canvas = self.page.canvas
-        self.toasts = []
-        self.page._toast = self.toasts.append
 
     def tearDown(self):
         # Let any worker result still queued land while the stub is active.
@@ -140,7 +140,7 @@ class FailedLoadShowsNoOtherPictureTests(unittest.TestCase):
         self._assert_canvas_empty()
 
         self.assertTrue(
-            self._spin(lambda: any("Could not open" in t for t in self.toasts)),
+            self._spin(lambda: any("Could not open" in t for t in harness.banner_texts(self.page))),
             "the failed load was never reported",
         )
         self._assert_canvas_empty()
@@ -159,7 +159,7 @@ class FailedLoadShowsNoOtherPictureTests(unittest.TestCase):
 
         self.page.open_files([str(self.bad)])
         renders.pop()()  # A's render finishes only now, after the switch
-        self._spin(lambda: any("Could not open" in t for t in self.toasts))
+        self._spin(lambda: any("Could not open" in t for t in harness.banner_texts(self.page)))
         self._spin(lambda: False, timeout=0.3)
         self._assert_canvas_empty()
 
@@ -168,7 +168,7 @@ class FailedLoadShowsNoOtherPictureTests(unittest.TestCase):
         self._open_good_with_overlay()
         self.page.open_files([str(self.bad)])
         self.assertTrue(
-            self._spin(lambda: any("Could not open" in t for t in self.toasts))
+            self._spin(lambda: any("Could not open" in t for t in harness.banner_texts(self.page)))
         )
 
         self.assertEqual(self.page.open_files([str(self.good2)]), 1)

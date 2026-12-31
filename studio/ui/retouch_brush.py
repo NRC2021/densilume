@@ -42,6 +42,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from .. import ops as oplib  # noqa: E402
 from ..ops import retouch  # noqa: E402
 from ..recipe import Recipe  # noqa: E402
+from . import kit  # noqa: E402
 from .a11y import set_accessible_label  # noqa: E402
 from .tools._common import claim_canvas, release_canvas  # noqa: E402
 
@@ -70,16 +71,6 @@ _HARDNESS_STEP = 0.05
 _SLIDER_WIDTH = 96
 
 
-def _notify(widget, title):
-    """Raise a toast on the main window's overlay (issue #56).
-
-    The overlay lives on ``StudioWindow`` (issue #14); the page reaches
-    it through its toplevel. Test roots without the overlay are a
-    silent no-op.
-    """
-    root = widget.get_ancestor(Gtk.Window)
-    if root is not None and hasattr(root, "_show_toast"):
-        root._show_toast(title)
 
 
 def _clamp(value, lo, hi):
@@ -237,7 +228,7 @@ class _RetouchBrush:
             self._sync_marks()
             return
         if self._mode == "clone" and self._source is None:
-            _notify(self._page, NO_SOURCE_TEXT)
+            kit.show_toast(self._page, NO_SOURCE_TEXT)
             return
         if base is None:
             return
@@ -282,13 +273,13 @@ class _RetouchBrush:
         if base is None or recipe is None or not self._points:
             return
         if self._mode == "clone" and self._source is None:
-            _notify(page, NO_SOURCE_TEXT)
+            kit.show_toast(page, NO_SOURCE_TEXT)
             return
         try:
             stroke = self._make_stroke(base.size)
             new = self._with_stroke(recipe, stroke)
         except ValueError as exc:
-            _notify(page, str(exc))
+            kit.show_toast(page, str(exc))
             return
         self._points = []
         page.commit_recipe(new)

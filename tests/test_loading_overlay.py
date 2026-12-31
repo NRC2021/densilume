@@ -453,9 +453,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         refresh_gate.release.set()
         toasts = []
         with mock.patch.object(scan_module, "list_scanners", refresh_gate.probe), \
-                mock.patch.object(
-                    scan_module, "_notify", lambda widget, text: toasts.append(text)
-                ):
+                mock.patch.object(window, "show_toast", toasts.append):
             scan._scan_running = True  # Start Scan is running
             try:
                 scan._refresh_button.emit("clicked")

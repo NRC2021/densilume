@@ -238,7 +238,7 @@ class WindowSharpenTests(TexturedScanStub, _WindowCase):
 
     def save(self):
         toasts = []
-        with mock.patch.object(self.window, "_toast", toasts.append):
+        with mock.patch.object(self.window, "show_toast", toasts.append, create=True):
             self.window._on_save_recipe(None)
         return toasts
 
@@ -289,7 +289,7 @@ class WindowSharpenTests(TexturedScanStub, _WindowCase):
         recipe_module.save_sidecar(
             recipe_module.Recipe(ops=[{"op": "sharpen", "v": 1, "amount": 2.0}]), source
         )
-        with mock.patch.object(self.window, "_toast"), \
+        with mock.patch.object(self.window, "show_toast", create=True), \
                 mock.patch.object(self.window, "_request_live_preview"):
             self.window.apply_saved_settings(str(source))
         exposure = self.window._canvas.exposures[0]
@@ -303,7 +303,7 @@ class WindowSharpenTests(TexturedScanStub, _WindowCase):
         textured_image((50, 40)).save(source)
         recipe_module.save_sidecar(recipe_module.Recipe(ops=[PRINT_OP]), source)
         toasts = []
-        with mock.patch.object(self.window, "_toast", toasts.append), \
+        with mock.patch.object(self.window, "show_toast", toasts.append, create=True), \
                 mock.patch.object(self.window, "_request_live_preview"):
             self.window.apply_saved_settings(str(source))
         self.assertEqual(toasts, ["Settings loaded from edited.tiff"])
