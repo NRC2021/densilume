@@ -225,7 +225,7 @@ class EditPaneDamagedSidecarTests(_GtkCase):
         ):
             page = EditPage(presets_dir=tmp / "presets")
             toasts = []
-            page._toast = toasts.append
+            page.show_toast = toasts.append
             self.assertEqual(page.open_files([str(src)]), 1)
         self.assertEqual(page._docs[str(src)]["recipe"].ops, [])
         self.assertIn(

@@ -41,6 +41,18 @@ When a question spans both (a feature whose behaviour and design are both open),
 and address both. Nobody is limited to their area: this guidance only tells you where to
 ask first. It does not limit what either co-owner may decide.
 
+**Giving River a choice.** When you ask River to choose between options, in a session, an
+issue or a PR, describe each option well enough to decide without opening the code
+(River, 2026-12-28):
+
+- **What it does:** what happens if River picks it, in plain words: what changes for the
+  user, what you will do next, and which issue, PR or file it touches.
+- **Pros:** what it gains.
+- **Cons:** what it costs or risks: extra work, a delay, something given up, or someone
+  else it affects.
+
+If you recommend one, list it first, mark it as recommended and say why.
+
 There is no agent coordinator persona. Dmax and Bulk Loader, named in older documents,
 were retired on 2026-12-06; where an older document asks for their approval, read it as
 the co-owners'. The specialist charters, dormant under ADR-0003, are `AGENTS/01-emulsion.md`, `AGENTS/02-sprocket.md`,
@@ -175,7 +187,10 @@ These are **not bugs** — they are documented in ADR-0006:
 - **16-bit acquisition fails** on the V550 via `epkowa` (bulk-write timeout,
   `Epson (unknown model)`). Use 8-bit only. The owner declined the
   2026-11-29 re-test; ADR-0006's verdict is final. 16/48/64-bit OUTPUT
-  files are upconversions (`studio/depth.py`).
+  files are upconversions (`studio/depth.py`), except one averaged from
+  several 8-bit passes (`hdr.average_passes_deep`, #336). That one is
+  labelled "Averaged from N aligned 8-bit passes" and still says that
+  capture is 8-bit.
 - **No ICE/IR channel** is exposed by SANE (probed 2026-11-29; no IR
   option in the epkowa list). Software dust only. Hardware ICE is
   parked as a future feature (see `backlog/implementation_backlog.md`).
@@ -457,7 +472,11 @@ the merge policy above.
 - **1.1.2** is the current release (2026-11-30)
 - The next release has no fixed number yet — it must not be cut until
   ALL open GitHub Issues are resolved
-- Every release gets a CHANGELOG.md entry and a git tag
+- Every release gets a CHANGELOG.md entry and a git tag, and is also published as a
+  GitHub release for that tag (so GitHub's "latest release" is the real one)
+- The version number is typed in one place, `studio/version.py`; the About dialog and
+  `install.sh` read it. The docs that state the current version (`AGENTS.md`,
+  `CLAUDE.md`) are still updated by hand
 
 ## GitHub Issues (for future agents)
 

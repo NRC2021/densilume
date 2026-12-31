@@ -26,6 +26,7 @@ afterwards (originals are never modified). No real converter tool and
 no scanner is ever touched.
 
 Issue: https://github.com/NRC2021/densilume/issues/211
+Issue: https://github.com/NRC2021/densilume/issues/255 (wording, banners)
 
 Run from the repo root:
 
@@ -49,14 +50,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness as harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 #: The five stub converters, in row order (the real adapters' names).
 NAMES = ("negpy", "darktable", "negative_vibes", "minilab", "filmscankit")
 
 #: The stub converter that reports a failed run, so the count means
-#: something: a correct run ends "Done — 4/5 adapters succeeded".
+#: something: a correct run ends "Done — 4 of 5 converters finished, 1
+#: failed" (the wording of issue #255).
 FAILING = "darktable"
+
+#: What the pane says once all five ran (issue #255's wording).
+DONE_4_OF_5 = "Done — 4 of 5 converters finished, 1 failed"
 
 
 def _gtk_available() -> bool:
@@ -210,14 +217,15 @@ class _ConvertRunTestCase(unittest.TestCase):
 
         window.on_convert_complete = record
 
+        # The window is the toast host (issue #255): record what it shows.
         self.toasts = []
-        original_toast = window._show_toast
+        original_toast = window.show_toast
 
         def record_toast(title):
             self.toasts.append(title)
             original_toast(title)
 
-        window._show_toast = record_toast
+        window.show_toast = record_toast
         return window
 
     def make_scan(self, folder):
@@ -234,6 +242,9 @@ class _ConvertRunTestCase(unittest.TestCase):
         return scan
 
     def convert_page(self, window, scan):
+        # Show the Convert pane (Ctrl+3): its banner is seen only there.
+        window.activate_action("win.page-3", None)
+        harness.wait_idle()
         convert = window._pages["convert"]
         convert.set_input_path(str(scan))
         self.assertEqual(convert._get_selected_adapters(), list(NAMES))
@@ -273,9 +284,12 @@ class ConvertRunTests(_ConvertRunTestCase):
         self.assertTrue(pump_until(lambda: not convert._converting))
         pump_for(0.25)  # any straggler callback would land here
 
+        self.assertEqual(convert._progress_label.get_text(), DONE_4_OF_5)
+        self.assertIn(DONE_4_OF_5, self.toasts)
+        # The failed converter raises the pane's banner (issue #255).
         self.assertEqual(
-            convert._progress_label.get_text(),
-            "Done — 4/5 adapters succeeded",
+            harness.banner_texts(convert),
+            [f"{FAILING} failed. {self.convert_module.CONVERSION_FAILED_NEXT_STEP}"],
         )
         # One converter at a time, in row order.
         self.assertEqual(self.fake.started, list(NAMES))
@@ -310,10 +324,13 @@ class ConvertRunTests(_ConvertRunTestCase):
         pump_for(0.25)
 
         self.assertEqual(self.fake.started, ["negpy"])
-        self.assertEqual(
-            convert._progress_label.get_text(), "Stopped — 1/5 adapters ran"
+        stopped = (
+            "Stopped — 1 of 5 converters finished. "
+            "The converter already running finished first."
         )
-        self.assertIn("Conversion stopped", self.toasts)
+        self.assertEqual(convert._progress_label.get_text(), stopped)
+        self.assertIn(stopped, self.toasts)
+        self.assertEqual(harness.banner_texts(convert), [])  # nothing failed
         # Compare is handed what ran — the one converter.
         self.assertEqual([set(r) for r in self.completed], [{"negpy"}])
         # No folder for the converters that never started.
@@ -326,10 +343,7 @@ class ConvertRunTests(_ConvertRunTestCase):
         self.assertTrue(convert._convert_button.get_sensitive())
         convert._convert_button.emit("clicked")
         self.assertTrue(pump_until(lambda: not convert._converting))
-        self.assertEqual(
-            convert._progress_label.get_text(),
-            "Done — 4/5 adapters succeeded",
-        )
+        self.assertEqual(convert._progress_label.get_text(), DONE_4_OF_5)
         self.assertEqual(self.fake.started, ["negpy", *NAMES])
 
 
@@ -356,7 +370,7 @@ class ReadOnlyFolderTests(_ConvertRunTestCase):
         self.assertTrue(convert._convert_button.get_sensitive())
 
     def test_convert_in_a_read_only_folder_shows_an_error(self):
-        """Convert: error status and toast; Convert clickable; nothing runs."""
+        """Convert: an error banner; Convert clickable; nothing runs."""
         window = self.make_window()
         locked, scan = self.make_locked_scan()
         convert = self.convert_page(window, scan)
@@ -366,16 +380,18 @@ class ReadOnlyFolderTests(_ConvertRunTestCase):
         pump_for(0.25)
 
         output_base = locked / "scan_converted"
-        label = convert._progress_label.get_text()
+        # Issue #255: the error is a banner with its next step.
+        [banner] = harness.banner_texts(convert)
         self.assertTrue(
-            label.startswith(
+            banner.startswith(
                 f"Conversion not started — can't create {output_base}: "
             ),
-            label,
+            banner,
         )
-        self.assertIn(
-            "Conversion not started — can't create scan_converted", self.toasts
+        self.assertTrue(
+            banner.endswith(self.convert_module.FOLDER_FAILED_NEXT_STEP), banner
         )
+        self.assertEqual(convert._progress_label.get_text(), "")
         self.assert_pane_ready(convert)
         self.assertEqual(self.fake.started, [])
         self.assertEqual(self.completed, [])
@@ -399,12 +415,14 @@ class ReadOnlyFolderTests(_ConvertRunTestCase):
         pump_for(0.25)
 
         frames_dir = locked / "scan_frames"
-        label = convert._progress_label.get_text()
+        [banner] = harness.banner_texts(convert)
         self.assertTrue(
-            label.startswith(f"Frames not converted — can't create {frames_dir}: "),
-            label,
+            banner.startswith(f"Frames not converted — can't create {frames_dir}: "),
+            banner,
         )
-        self.assertIn("Frames not converted — can't create scan_frames", self.toasts)
+        self.assertTrue(
+            banner.endswith(self.convert_module.FOLDER_FAILED_NEXT_STEP), banner
+        )
         self.assert_pane_ready(convert)
         self.assertTrue(convert._frames_convert_button.get_sensitive())
         self.assertEqual(self.fake.started, [])
@@ -439,7 +457,14 @@ class ReadOnlyFolderTests(_ConvertRunTestCase):
 
         self.assertEqual(
             convert._progress_label.get_text(),
-            "Done — 3/5 adapters succeeded",
+            "Done — 3 of 5 converters finished, 2 failed",
+        )
+        self.assertEqual(
+            harness.banner_texts(convert),
+            [
+                "2 converters failed: darktable, minilab. "
+                + self.convert_module.CONVERSION_FAILED_NEXT_STEP
+            ],
         )
         self.assertEqual(
             self.fake.started, [name for name in NAMES if name != "minilab"]

@@ -563,7 +563,7 @@ class _SidecarWindowCase(_DisplayTestCase):
 
     def apply(self, window, capture):
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window.apply_saved_settings(str(capture))
         return toasts
 
@@ -725,7 +725,7 @@ class SaveSeamTests(_SidecarWindowCase):
         exposure["capture_path"] = str(capture)
         exposure.update(settings)
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window._on_save_recipe(None)
         return toasts
 
@@ -972,7 +972,7 @@ class PerChannelLevelsWindowTests(_SidecarWindowCase):
         exposure["capture_path"] = str(capture)
         exposure.update(settings)
         toasts = []
-        with mock.patch.object(window, "_toast", toasts.append):
+        with mock.patch.object(window, "show_toast", toasts.append, create=True):
             window._on_save_recipe(None)
         return toasts
 

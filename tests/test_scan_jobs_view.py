@@ -32,6 +32,7 @@ Layers:
    (later canvas edits never change the queued job).
 
 Issue: https://github.com/NRC2021/densilume/issues/103
+Issue: https://github.com/NRC2021/densilume/issues/255 (wording, banners)
 
 Run from the repo root:
 
@@ -55,7 +56,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness as harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+
+#: How a Stop between exposures ends the summary (issue #255's wording).
+STOPPED_TAIL = ". The exposure already running finished first."
 
 
 def make_scratch_dir() -> Path:
@@ -90,7 +96,11 @@ if GTK_AVAILABLE:
     from studio import jobs  # noqa: E402
     from studio.settings import Settings  # noqa: E402
     from studio.ui.preview_window import PreviewWindow  # noqa: E402
-    from studio.ui.scan_jobs_view import ScanJobsView  # noqa: E402
+    from studio.ui.scan_jobs_view import (  # noqa: E402
+        SCAN_JOBS_FAILED_NEXT_STEP,
+        SCANNER_BUSY_NEXT_STEP,
+        ScanJobsView,
+    )
 
 
 def wait_until(predicate, timeout=10.0):
@@ -316,7 +326,7 @@ class ScanJobsViewTests(_ScanJobsTestCase):
         )
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs finished — 3 of 3 exposures scanned",
+            "Done — 3 of 3 exposures scanned",
         )
         self.assertFalse(view._progress_bar.get_visible())
         # Originals are sacred: the captures stay byte-identical to
@@ -340,7 +350,7 @@ class ScanJobsViewTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 1)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs stopped — 1 of 3 exposures scanned",
+            "Stopped — 1 of 3 exposures scanned" + STOPPED_TAIL,
         )
 
     def test_one_failing_exposure_does_not_stop_the_rest(self):
@@ -355,8 +365,16 @@ class ScanJobsViewTests(_ScanJobsTestCase):
         )
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs finished — 2 of 3 exposures scanned, 1 failed"
-            " — roll, exposure 2: scan exploded (stubbed)",
+            "Done — 2 of 3 exposures scanned, 1 failed",
+        )
+        # The first failure, with its job and exposure, is the banner's
+        # problem (issues #216, #255).
+        self.assertEqual(
+            harness.banner_texts(view),
+            [
+                "roll, exposure 2 failed: scan exploded (stubbed). "
+                + SCAN_JOBS_FAILED_NEXT_STEP
+            ],
         )
 
     def test_a_busy_scanner_reports_the_honest_sentence(self):
@@ -367,7 +385,11 @@ class ScanJobsViewTests(_ScanJobsTestCase):
             self.assertTrue(wait_until(lambda: not view._running))
         finally:
             jobs.SCANNER_LOCK.release()
-        self.assertEqual(view._summary_label.get_text(), jobs.SCANNER_BUSY_ERROR)
+        self.assertEqual(
+            harness.banner_texts(view),
+            [f"{jobs.SCANNER_BUSY_ERROR}. {SCANNER_BUSY_NEXT_STEP}"],
+        )
+        self.assertEqual(view._summary_label.get_text(), "")
         self.assertEqual(self.scan_calls, [])
 
 
@@ -406,15 +428,16 @@ class HonestSummaryTests(_ScanJobsTestCase):
             sorted(path.name for path in (self.tmp / "three").glob("*.tiff")),
             ["third_exposure01.tiff", "third_exposure02.tiff"],
         )
-        summary = view._summary_label.get_text()
-        self.assertTrue(
-            summary.startswith(
-                "Scan jobs finished — 4 of 6 exposures scanned, 2 failed"
-                " — second, exposure 1: output folder not ready: "
-            ),
-            summary,
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Done — 4 of 6 exposures scanned, 2 failed",
         )
-        self.assertIn(str(blocker), summary)
+        [banner] = harness.banner_texts(view)
+        self.assertTrue(
+            banner.startswith("second, exposure 1 failed: output folder not ready: "),
+            banner,
+        )
+        self.assertIn(str(blocker), banner)
 
     def test_stop_during_the_last_exposure_reports_finished(self):
         view = self.make_view(count=3)
@@ -426,8 +449,14 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 3)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs finished — 2 of 3 exposures scanned, 1 failed"
-            " — roll, exposure 2: scan exploded (stubbed)",
+            "Done — 2 of 3 exposures scanned, 1 failed",
+        )
+        self.assertEqual(
+            harness.banner_texts(view),
+            [
+                "roll, exposure 2 failed: scan exploded (stubbed). "
+                + SCAN_JOBS_FAILED_NEXT_STEP
+            ],
         )
 
     def test_a_real_stop_still_counts_the_failures(self):
@@ -440,8 +469,14 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 2)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs stopped — 1 of 3 exposures scanned, 1 failed"
-            " — roll, exposure 1: scan exploded (stubbed)",
+            "Stopped — 1 of 3 exposures scanned, 1 failed" + STOPPED_TAIL,
+        )
+        self.assertEqual(
+            harness.banner_texts(view),
+            [
+                "roll, exposure 1 failed: scan exploded (stubbed). "
+                + SCAN_JOBS_FAILED_NEXT_STEP
+            ],
         )
 
     def test_the_summary_says_why_a_blocked_job_failed(self):
@@ -455,15 +490,16 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertTrue(wait_until(lambda: not view._running))
 
         self.assertEqual(self.scan_calls, [])
-        summary = view._summary_label.get_text()
-        self.assertTrue(
-            summary.startswith(
-                "Scan jobs finished — 0 of 2 exposures scanned, 2 failed"
-                " — roll, exposure 1: output folder not ready: "
-            ),
-            summary,
+        self.assertEqual(
+            view._summary_label.get_text(),
+            "Done — 0 of 2 exposures scanned, 2 failed",
         )
-        self.assertIn(str(blocker), summary)
+        [banner] = harness.banner_texts(view)
+        self.assertTrue(
+            banner.startswith("roll, exposure 1 failed: output folder not ready: "),
+            banner,
+        )
+        self.assertIn(str(blocker), banner)
         self.assertEqual(blocker.read_bytes(), b"not a folder")
 
     def run_multi_pass_view(self, count, stop_after_call):
@@ -506,7 +542,7 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 4)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs finished — 2 of 2 exposures scanned",
+            "Done — 2 of 2 exposures scanned",
         )
         self.assert_merged("roll_exposure02")
 
@@ -516,7 +552,7 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 2)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs stopped — 1 of 2 exposures scanned",
+            "Stopped — 1 of 2 exposures scanned" + STOPPED_TAIL,
         )
         self.assert_merged("roll_exposure01")
         self.assertEqual(list(self.tmp.glob("roll_exposure02*")), [])
@@ -527,17 +563,18 @@ class HonestSummaryTests(_ScanJobsTestCase):
         self.assertEqual(len(self.scan_calls), 2)
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs stopped — 1 of 2 exposures scanned",
+            "Stopped — 1 of 2 exposures scanned" + STOPPED_TAIL,
         )
         self.assert_merged("roll_exposure01")
         self.assertEqual(list(self.tmp.glob("roll_exposure02*")), [])
 
     def test_the_progress_line_counts_exposures_processed(self):
-        """Issue #216: a failed exposure is processed, not scanned."""
+        """Issues #216, #255: a failed exposure is counted, never as scanned."""
         view = self.make_view(count=3)
-        view._set_progress(2, 3)
+        view._set_progress(1, 3, {"ok": True})
+        view._set_progress(2, 3, {"ok": False, "error": "scan exploded"})
         self.assertEqual(
-            view._summary_label.get_text(), "2 of 3 exposures processed"
+            view._summary_label.get_text(), "1 of 3 exposures scanned, 1 failed…"
         )
 
 
@@ -597,7 +634,7 @@ class WorkerThreadTests(_ScanJobsTestCase):
         )
         self.assertEqual(
             view._summary_label.get_text(),
-            "Scan jobs finished — 2 of 2 exposures scanned",
+            "Done — 2 of 2 exposures scanned",
         )
 
 
