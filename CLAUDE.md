@@ -287,6 +287,15 @@ Full rules: `AGENTS.md` → Issues, branches and PRs. In short:
   an issue without a passing test. After the merge, update `TASK_BOARD.md` and
   `CHANGELOG.md`.
 
+### Shared Claude Code skills
+
+Skills for both co-owners live in `.claude/skills/<name>/SKILL.md` and are reviewed like any other
+change. Keep private notes, plans and paths on one computer out of them.
+
+- **`/todo`** shows the co-owner who is asking (the account `gh` runs as) what is waiting for them,
+  what they are waiting for from the other co-owner, and which unstarted work suits them. It only
+  reads. Use it too when one of them asks what needs their input or what to pick up next.
+
 ### Review, merge and commits
 
 - **Nobody merges a PR without a co-owner.** River or Luz reviews the PR and confirms
