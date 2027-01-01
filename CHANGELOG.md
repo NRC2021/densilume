@@ -482,6 +482,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pane, zooming to pixel size or closer now shows the whole picture
   rendered at full resolution, so you judge the real result.
 
+- **Pick a selective-colour hue from the picture** (GitHub #179). In
+  `Selective colour`, choose `Custom 1` or `Custom 2`, turn on `Pick
+  Hue` and click a colour in the picture: the range is centred on it,
+  with no degrees to type. A click on something grey changes nothing,
+  and the status line says why.
+
+- **Exports carry the picture's metadata and the time it was scanned**
+  (GitHub #116). An archive can hold the title, description, date taken,
+  film stock, camera, lens, roll and frame, photographer, copyright and
+  notes, in a standard `.xmp` file beside each image and, when that
+  changes no pixel, inside the archived positive. The time of the scan
+  is recorded when the scan starts. There is no form to type the
+  metadata into yet: it comes from a small file beside the scan.
+
+- **Save, share and import your own film profiles** (GitHub #91). The
+  settings that work for a film, either a negative conversion with its
+  curves or a film look, can be saved under a name, used on any picture
+  with one click, and shared as a file. Saving over one of your profiles
+  asks first. The eight built-in looks are unchanged.
+
 ### Changed
 
 - The preview window's exposure adjustments (Test Scan and Scan
@@ -662,6 +682,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   little or none. A picture that lost only its colour, not its contrast, gets
   little or no lift too; raise `Saturation` by hand for those.
 
+- **Screen readers say the words you see** (GitHub #384). Every button,
+  switch and row is now announced starting with the exact words it
+  shows, so `Start Scan` is read as "Start Scan". Nothing on screen
+  changes.
+
+- **Updating is safer** (GitHub #390). The installer keeps the installed
+  app in place until the new version has been copied and checked. If the
+  copy fails partway, for example because the disk is full, Densilume
+  still starts and the installer says that nothing was changed.
+
+- **Progress, errors and questions look the same in every pane** (GitHub
+  #255). While work runs, the status counts what has finished, in the
+  same sentence when it is done or stopped. A problem shows in a banner
+  at the top of the pane, with what to do next. `Clear Queue` and
+  deleting a saved layout ask first, the scanner light always has words
+  beside it, and every file chooser is the desktop's own.
+
+- **`Apply Preset to All Files…` says how many files failed** (GitHub
+  #401). The Edit pane counts saved files in the same words as the
+  Queue. Before, a file that could not be saved was only missing from
+  the count.
+
 ### Fixed
 
 - **Densilume opens when the Library folder holds a scan** (GitHub #191).
@@ -790,6 +832,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the golden test are untouched; 23 new tests
   (`tests/test_preview_seam.py`), suite 1037 OK. (#141)
 - CI lint failure from the recipe toolbar annotation (#75).
+
+- **No two scans use the scanner at the same time** (GitHub #183). A
+  `Scan Jobs` run could share the scanner with `Start Scan`, `Preview`,
+  `Test Scan` or a split scan, which could make both fail. Now whichever
+  starts second scans nothing and says `The scanner is busy with another
+  scan`, and the first one finishes normally.
 
 - **The Guide's grain step says what its tool does** (GitHub #201). It
   used to say "Add grain" and then highlight `Grain reduction`, which
@@ -1043,6 +1091,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Convert and the Queue. The app's tests now find controls by those names
   too, the way a person does.
 
+- **The `Local contrast` note is right from the start** (GitHub #180).
+  It could promise the better method on a computer that can't run it,
+  and finding out froze the window the first time the panel was built.
+  The app now checks while it starts, behind the loading screen.
+
+- **Tools after the negative conversion measure the converted picture**
+  (GitHub #177). With `Negative conversion` on, the `Levels` and
+  `Curves` histograms, `Adaptive contrast` → `Auto` and `Use as white
+  balance` used to look at the orange negative. They now look at the
+  picture you see.
+
+- **Every click on `White density` changes the picture** (GitHub #392).
+  After raising `Black density` had pushed White up, the next small step
+  on White changed the number but not the picture, and left nothing to
+  undo.
+
+- **The archive knows when a scan was made** (GitHub #314). It looked
+  for a date tag that the scanner never writes, so scans made in the app
+  had no time. It now reads the scan time recorded beside each scan,
+  then the dates in the file itself. Archive only for now; the light
+  table (#115) will show it.
+
+- **Every control can be reached on a laptop screen** (GitHub #407). The
+  Scan, Convert, Export, Calibration and Queue panes scroll when the
+  window is too short, while the heading and the error banner stay in
+  view. The mouse wheel over a number field on these panes scrolls and
+  leaves the number alone.
+
+- **The windows fit a laptop screen** (GitHub #406). The main window and
+  the Preview window open inside the screen, and a pane you are not
+  looking at no longer keeps the window large. When a row of buttons
+  doesn't fit, it continues on a second line, and no button is hidden.
+  The settings column is at most 520 pixels wide, so the picture gets
+  the rest.
+
 ### Governance
 
 - **CI retries its package install** (GitHub #248), so a package source
@@ -1092,6 +1175,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **CI has 10 minutes instead of 5** (GitHub #367), so a slow machine no
   longer fails a good pull request.
+
+- **One version number, and every release published on GitHub** (GitHub
+  #388). The About window and the installed desktop entry read the
+  version from one file, so they can't disagree. Every release is now
+  published on GitHub too, starting with 1.1.2.
+
+- **Agents explain each option when River has to choose** (GitHub #422).
+  Each one says what it does, its pros and its cons, with the
+  recommended one first and the reason for it.
+
+- **The redesign record carries River's six layout decisions** (GitHub
+  #405). ADR-0012, its plan and its drawings now cover one layout for
+  laptop and monitor, every adjustment under your control, changing a
+  frame after the scan, the way frames move through the app, whole-roll
+  runs, and building the layout before the looks.
+
+- **The app will be called Lumenosity** (GitHub #418). ADR-0013, which
+  replaces ADR-0010, records the new name and how settings, scans and
+  archives carry over. Nothing in the app changes until #419 and #420.
+
+- **`main` says which AI model wrote a change** (GitHub #250). Pull
+  requests end with a `Model:` line, because a squash merge keeps the
+  pull request's description and drops its commit messages.
+
+- **The tests give the same answer in any order** (GitHub #403). Every
+  test that opens the Edit pane or the Preview window now waits for its
+  background work before it ends. The app does not change.
 
 ---
 
