@@ -48,6 +48,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tests import file_dialog_support  # noqa: E402
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -206,11 +207,8 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         return harness.find(window, "list-item", f"{title} pane")
 
     def show_pane(self, window, page_id):
-        """Switch panes with the pane's Ctrl+<n> action, as a person would."""
-        position = [pid for pid, _title, _icon in self.PAGES].index(page_id) + 1
-        window.activate_action(f"win.page-{position}", None)
-        harness.wait_idle()
-        return self.page(window, page_id)
+        """Show the pane ``page_id`` as a person would (issue #257)."""
+        return window_support.show_home(window, self.page_classes[page_id])
 
     def hold_scanner(self):
         """Hold the app's one-scanner lock until the test ends.

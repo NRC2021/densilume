@@ -68,6 +68,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -198,10 +199,9 @@ class _WindowCase(unittest.TestCase):
         self.addCleanup(window.destroy)
         return window
 
-    def show_pane(self, window, position):
-        """Show the pane at sidebar ``position`` (1-8) with its shortcut."""
-        window.activate_action(f"win.page-{position}", None)
-        harness.wait_idle()
+    def show_pane(self, window, pane_class):
+        """Show the pane ``pane_class`` as a person would (issue #257)."""
+        return window_support.show_home(window, pane_class)
 
     def minimum(self, widget):
         """``(width, height)``: the smallest size GTK lets ``widget`` have."""
@@ -226,7 +226,7 @@ class HiddenPaneTests(_WindowCase):
 
         self.stub_screen(LARGE)
         window = self.build_main_window()
-        self.show_pane(window, 2)  # Ctrl+2: Library
+        self.show_pane(window, LibraryPage)
         self.assertTrue(harness.is_reachable(harness.find_instance(window, LibraryPage)))
 
         window_width, window_height = self.minimum(window)
@@ -260,14 +260,15 @@ class HiddenPaneTests(_WindowCase):
     def test_switching_back_to_a_small_pane_lowers_the_minimum_again(self):
         """Edit makes the window wide; back on Library it may be narrow again."""
         from studio.ui.edit_page import EditPage
+        from studio.ui.library_page import LibraryPage
 
         self.stub_screen(LARGE)
         window = self.build_main_window()
-        self.show_pane(window, 8)  # Ctrl+8: Edit
+        self.show_pane(window, EditPage)
         edit_width, _height = self.minimum(harness.find_instance(window, EditPage))
         self.assertGreaterEqual(self.minimum(window)[0], edit_width)
 
-        self.show_pane(window, 2)  # Ctrl+2: Library
+        self.show_pane(window, LibraryPage)
         self.assertLess(self.minimum(window)[0], edit_width)
 
 
@@ -343,7 +344,7 @@ class PanesStillShowTests(_WindowCase):
         pages = [harness.find_instance(window, cls) for cls in classes]
         for position, page in enumerate(pages, start=1):
             with self.subTest(pane=PAGES[position - 1][1]):
-                self.show_pane(window, position)
+                self.show_pane(window, type(page))
                 self.assertTrue(harness.is_reachable(page), f"{type(page).__name__} is hidden")
                 self.assertTrue(harness.is_usable(page))
                 others = [other for other in pages if other is not page]
@@ -553,7 +554,7 @@ class WidthOnALaptopTests(_WindowCase):
 
         self.stub_screen(LARGE)
         window = self.build_main_window()
-        self.show_pane(window, 8)  # Ctrl+8: Edit
+        self.show_pane(window, EditPage)
         edit = harness.find_instance(window, EditPage)
         picture = self.tmp / PICTURE_NAME
         Image.new("RGB", (64, 48), (120, 90, 60)).save(picture)

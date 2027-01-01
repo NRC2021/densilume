@@ -69,6 +69,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tests import file_dialog_support  # noqa: E402
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
 STUDIO = REPO_ROOT / "studio"
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
@@ -93,12 +94,6 @@ HEALTHY_SCANNER = SimpleNamespace(
     device_name="epkowa:interpreter:001:041", model="Epson Perfection V550 Photo"
 )
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
-#: The pane positions of ``window.PAGES`` (Ctrl+1 … Ctrl+8).
-PAGE_NUMBERS = {
-    "scan": 1, "library": 2, "convert": 3, "compare": 4,
-    "export": 5, "queue": 6, "calibration": 7, "edit": 8,
-}
-
 _HOME = None
 _ENV_PATCH = None
 
@@ -404,9 +399,7 @@ class _WindowTestCase(unittest.TestCase):
             "export": ExportPage, "queue": QueuePage, "calibration": CalibrationPage,
             "edit": EditPage,
         }
-        window.activate_action(f"win.page-{PAGE_NUMBERS[page_id]}", None)
-        harness.wait_idle()
-        page = harness.find_instance(window, classes[page_id])
+        page = window_support.show_home(window, classes[page_id])
         self.assertTrue(harness.is_reachable(page))
         return page
 
