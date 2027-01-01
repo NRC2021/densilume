@@ -142,7 +142,7 @@ class ToolbarRow(Adw.WrapBox):
     meets the toolbar as before.
     """
 
-    __gtype_name__ = "DensilumeToolbarRow"
+    __gtype_name__ = "LumenosityToolbarRow"
 
     def __init__(self, spacing=TOOLBAR_SPACING, **kwargs):
         kwargs.setdefault("accessible_role", Gtk.AccessibleRole.GENERIC)

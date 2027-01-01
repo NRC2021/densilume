@@ -26,7 +26,7 @@ call — and ``tests/test_exposure_golden.py`` stays untouched.
 :data:`PRESETS` are the Sharpen tool's starting points (River,
 2026-12-21), all brightness-only. A ``Web`` preset (0.6, 0.5, 2) was
 dropped on 2026-12-22 (River): its 0.5-pixel radius shows only on a
-picture already shrunk for the web, and Densilume sharpens the
+picture already shrunk for the web, and Lumenosity sharpens the
 full-size scan. It comes back with output size (issue #101).
 
 Issue: https://github.com/NRC2021/densilume/issues/71

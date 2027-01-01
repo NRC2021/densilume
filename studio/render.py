@@ -411,7 +411,7 @@ def render_file(src, recipe, out, depth="8"):
                 result["steps"] = steps
                 result["engines"] = engines
                 description = _with_engines(
-                    f"Densilume Studio adjusted output; recipe {SCHEMA} "
+                    f"Lumenosity adjusted output; recipe {SCHEMA} "
                     f"sha256:{digest}",
                     engines,
                 )
@@ -424,7 +424,7 @@ def render_file(src, recipe, out, depth="8"):
             return result
 
         description = (
-            f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}. "
+            f"Lumenosity adjusted output; recipe {SCHEMA} sha256:{digest}. "
             "Capture is 8-bit; this deeper file is an upconversion."
         )
         try:
@@ -447,7 +447,7 @@ def render_file(src, recipe, out, depth="8"):
                     str(target),
                     format="TIFF",
                     description=_with_engines(
-                        f"Densilume Studio adjusted output; recipe {SCHEMA} "
+                        f"Lumenosity adjusted output; recipe {SCHEMA} "
                         f"sha256:{digest}",
                         engines,
                     ),

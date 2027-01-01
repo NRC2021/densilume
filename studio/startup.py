@@ -55,7 +55,7 @@ CHECK_DEADLINE_SECONDS = 45.0
 
 #: Overlay heading and the user-facing step messages. The user manual
 #: quotes these verbatim (docs/USER_MANUAL.md → Starting the app).
-OVERLAY_HEADING = "Starting Densilume Studio…"
+OVERLAY_HEADING = "Starting Lumenosity…"
 SCANNER_STARTED_TEXT = "Looking for the scanner…"
 CONVERTERS_STARTED_TEXT = "Checking the converters…"
 OUTPUT_DEPTHS_STARTED_TEXT = "Checking 48/64-bit output support…"

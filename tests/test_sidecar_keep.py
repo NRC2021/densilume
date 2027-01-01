@@ -276,7 +276,7 @@ class EditPaneSaveTests(unittest.TestCase):
         # Opening it falls back to defaults, exactly as before #144. These
         # fixtures are files a newer build wrote, which #159 words as such.
         _recipe, note = edit_io.open_for_edit(self.src)
-        self.assertIn("saved by a newer version of Densilume", note)
+        self.assertIn("saved by a newer version of Lumenosity", note)
 
         result = self.save()
 
@@ -285,7 +285,7 @@ class EditPaneSaveTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
             result["message"],
-            "the settings file saved by a newer version of Densilume was kept "
+            "the settings file saved by a newer version of Lumenosity was kept "
             f"as {backup.name}",
         )
         self.assertEqual(recipe_module.load(result["sidecar"]).ops, [LEVELS])
@@ -413,7 +413,7 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
             toasts,
             [
                 "Settings saved beside roll.tiff — the settings file saved by a "
-                "newer version of Densilume was kept as "
+                "newer version of Lumenosity was kept as "
                 "roll.tiff.densilume.unreadable-1.json"
             ],
         )

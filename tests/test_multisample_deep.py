@@ -560,15 +560,15 @@ print("ok")
     def test_the_script_description_matches_the_module(self):
         script = (REPO_ROOT / "studio" / "hdr_venv_script.py").read_text()
         for line in (
-            '"Averaged from {count} aligned 8-bit passes (mean, Densilume "',
-            '"Studio). Capture is 8-bit (verified V550/epkowa limit); the extra "',
+            '"Averaged from {count} aligned 8-bit passes (mean, Lumenosity). "',
+            '"Capture is 8-bit (verified V550/epkowa limit); the extra "',
             '"precision comes from averaging the passes after the scan."',
         ):
             self.assertTrue(line in script, f"hdr_venv_script.py lacks {line}")
         self.assertEqual(
             hdr_module.AVERAGED_DEEP_DESCRIPTION,
-            "Averaged from {count} aligned 8-bit passes (mean, Densilume "
-            "Studio). Capture is 8-bit (verified V550/epkowa limit); the extra "
+            "Averaged from {count} aligned 8-bit passes (mean, Lumenosity). "
+            "Capture is 8-bit (verified V550/epkowa limit); the extra "
             "precision comes from averaging the passes after the scan.",
         )
 

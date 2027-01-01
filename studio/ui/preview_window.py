@@ -111,7 +111,7 @@ from . import screen_fit
 #: Window geometry and title (issue #55). The window opens at
 #: WINDOW_WIDTH x WINDOW_HEIGHT on a screen big enough for it, and no
 #: bigger than a smaller screen (issue #406, ``screen_fit``).
-WINDOW_TITLE = "Preview — Densilume Studio"
+WINDOW_TITLE = "Preview — Lumenosity"
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 800
 SIDEBAR_WIDTH = 340
@@ -864,7 +864,7 @@ class PreviewWindow(Adw.Window):
             "source": "Flatbed",
             "film_type": None,
             "depth_id": "8",
-            "output_path": "/tmp/densilume_scan.tiff",
+            "output_path": "/tmp/lumenosity_scan.tiff",
             "batch_name": "",
         }
 
@@ -1566,7 +1566,7 @@ class PreviewWindow(Adw.Window):
         output_path = Path(
             str(
                 self._scan_config.get("output_path")
-                or "/tmp/densilume_scan.tiff"
+                or "/tmp/lumenosity_scan.tiff"
             )
         )
         batch_name = sanitize_batch_name(
@@ -2997,7 +2997,7 @@ class PreviewWindow(Adw.Window):
         self.set_status(f"Test scan ready: {result_path}")
         kit.show_toast(self, "Test scan ready")
 
-        window = Adw.Window(title="Test Scan — Densilume Studio")
+        window = Adw.Window(title="Test Scan — Lumenosity")
         window.set_default_size(900, 700)
         window.set_transient_for(self)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -3119,7 +3119,7 @@ class PreviewWindow(Adw.Window):
         """Start the exposure worker for ``selected`` (post optional)."""
         output = Path(
             self._scan_config.get("output_path")
-            or "/tmp/densilume_scan.tiff"
+            or "/tmp/lumenosity_scan.tiff"
         )
         batch_name = sanitize_batch_name(
             self._scan_config.get("batch_name") or ""

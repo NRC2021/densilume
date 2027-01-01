@@ -146,7 +146,7 @@ class InstallKeepsArchiveTests(unittest.TestCase):
         output = self.run_script("uninstall.sh")
 
         self.assertFalse((self.root / "studio").exists())
-        self.assertFalse((self.home / ".local" / "bin" / "densilume").exists())
+        self.assertFalse((self.home / ".local" / "bin" / "lumenosity").exists())
         self.assert_archive_intact(path, frame_id, before)
         self.assertIn("your archive", output)
 

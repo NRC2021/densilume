@@ -1,4 +1,4 @@
-"""Main window for Densilume Studio.
+"""Main window for Lumenosity.
 
 GTK4/libadwaita shell with sidebar navigation and a Gtk.Stack for
 content pages. Scan, Convert, and Export pages are functional;
@@ -99,7 +99,7 @@ class StudioWindow(Adw.ApplicationWindow):
 
     def __init__(self, settings=None, **kwargs):
         super().__init__(**kwargs)
-        self.set_title("Densilume Studio")
+        self.set_title("Lumenosity")
         self.set_default_size(*screen_fit.fit_to_screen(DEFAULT_WIDTH, DEFAULT_HEIGHT))
 
         # User settings (issue #3): load once, share with every page.

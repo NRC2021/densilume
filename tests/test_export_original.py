@@ -175,7 +175,7 @@ class ExportOriginalTests(unittest.TestCase):
         self.assertTrue(
             self.pump_until(lambda: not export._exporting), "export never finished"
         )
-        manifests = list(self.out_dir.glob("densilume_*/export_manifest.json"))
+        manifests = list(self.out_dir.glob("lumenosity_*/export_manifest.json"))
         self.assertEqual(len(manifests), 1, export._status_label.get_text())
         return json.loads(manifests[0].read_text())
 

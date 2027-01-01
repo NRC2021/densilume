@@ -1,6 +1,6 @@
-# Densilume Studio — User Manual
+# Lumenosity — User Manual
 
-Densilume Studio is a Linux desktop application for scanning
+Lumenosity is a Linux desktop application for scanning
 film on an Epson Perfection V550, converting the negative to a
 positive with existing converter tools, comparing the results side by
 side, and archiving the best one with a verifiable manifest. It
@@ -42,8 +42,8 @@ backticks appear exactly as shown.
 ## Your first scan to archived positive in ten steps
 
 1. **Launch the app.** Run `python3 -m studio` from the repository
-   root, or the launcher `~/.local/bin/densilume` created
-   by `./install.sh`. The window "Densilume Studio" opens with
+   root, or the launcher `~/.local/bin/lumenosity` created
+   by `./install.sh`. The window "Lumenosity" opens with
    eight panes in the sidebar: **Scan**, **Library**, **Convert**,
    **Compare**, **Export**, **Queue**, **Calibration**, **Edit**.
 2. **Verify the scanner is ready.** On the Scan pane, "Scanner Status"
@@ -75,7 +75,7 @@ backticks appear exactly as shown.
    `Embedded profile` on sRGB (always available) and
    `Generate contact sheet` checked, then click `Export Archive`.
 10. **Done — the archive.** Everything lands in
-    `<destination>/densilume_<YYYYMMDD_HHMMSS>/`: a copy of the
+    `<destination>/lumenosity_<YYYYMMDD_HHMMSS>/`: a copy of the
     original scan, the chosen positive (ICC profile embedded),
     `export_manifest.json` (checksums, adapter provenance, settings),
     and `contact_sheet.jpg` when the run produced more than one
@@ -105,16 +105,32 @@ adapter](#choosing-the-right-converter-adapter)).
 From the repository root, `./install.sh` is the standard install path:
 entirely user-local — **no sudo** — installing to
 `~/.local/share/densilume`, with a launcher at
-`~/.local/bin/densilume` and a `.desktop` entry so the
+`~/.local/bin/lumenosity` and a `.desktop` entry so the
 app appears in your applications menu. Make sure `~/.local/bin` is on
-your `PATH` to use the launcher from a terminal. Running `./install.sh`
-again updates the app: it replaces only the installed program files.
-`./uninstall.sh` removes the program files, the launcher, the menu entry
-and the icon. Both keep your settings (`~/.config/densilume`) and your
+your `PATH` to use the launcher from a terminal: the command is
+**lumenosity**. Running `./install.sh` again updates the app: it
+replaces only the installed program files. The app was called
+Densilume before. An install made before the rename left the launcher
+`~/.local/bin/densilume`, a menu entry and an icon under that name;
+`./install.sh` removes them, so the menu shows the app once and the old
+command is gone. It removes only the ones an earlier `./install.sh`
+wrote: a file of your own under one of those names is left as it is,
+and the installer prints a line naming it. A file type that opened
+with the old menu entry by default, or listed it under Open With, now
+uses Lumenosity instead; the installer prints what it moved. A dock
+shortcut to the old entry goes with it: pin Lumenosity again. The
+program, settings and archive folders keep their old names for now.
+`./uninstall.sh` removes the program files, the launcher, the menu
+entry and the icon, under the new name and the old one (again, only
+the old-name files an earlier install wrote). It also removes the
+`.studio.new` and `.studio.old` folders that an update which did not
+finish can leave beside the program files, with a line for each. Both
+keep your settings (`~/.config/densilume`) and your
 archive of projects, rolls, ratings and tags (`archive.db` in
-`~/.local/share/densilume`); the uninstaller ends with "Note: your
-archive (projects, rolls, ratings and tags) was left in place at" and
-the folder. Delete those folders yourself for a full reset.
+`~/.local/share/densilume`); when your archive is in that folder, the
+uninstaller ends with "Note: your archive (projects, rolls, ratings
+and tags) was left in place at" and the folder. Delete those folders
+yourself for a full reset.
 
 ### Running from a repo checkout
 
@@ -151,7 +167,7 @@ picture gets the rest of the width.
 
 While the app starts, a dark overlay covers the sidebar and the panes.
 In front of it, a card shows a spinner, the heading `Starting
-Densilume Studio…` and a list of what the app is checking. The five
+Lumenosity…` and a list of what the app is checking. The five
 checks run at the same time, and each adds a line when it starts and
 another when it finishes:
 
@@ -194,8 +210,8 @@ demand with `Save Settings to Capture`); see
 
 ### Opening scans from the file manager ("Open With")
 
-Right-click a scan and choose **Open With → Densilume
-Studio**: a single TIFF (`.tif`/`.tiff`) opens on the Convert pane as
+Right-click a scan and choose **Open With → Lumenosity**:
+a single TIFF (`.tif`/`.tiff`) opens on the Convert pane as
 the input — and as the "original" Export will archive alongside the
 positive; multiple TIFFs load onto the Queue pane for batch
 processing; files that are not TIFFs are skipped with a toast
@@ -298,7 +314,7 @@ scan.`
   (400 dpi)` (the default), `Fast (preview mode)` or `Ultra (800
   dpi)`. See [The preview window](#the-preview-window-preview).
 - **`Save to…`**: click to choose the output TIFF (suggested name
-  `densilume_scan.tiff`; the last folder is remembered). Pick a
+  `lumenosity_scan.tiff`; the last folder is remembered). Pick a
   real location — the default under `/tmp` is wiped on reboot.
 - **`Batch name (optional)`**: a name for this batch of scans (e.g.
   band name + date). When set, every output lands in a matching
@@ -332,7 +348,7 @@ after the scan.`
 
 With a depth other than 8-bit selected, the scan itself is captured
 to `<your choice>_capture8.tiff` (for example
-`densilume_scan_capture8.tiff`) and the converted deep file
+`lumenosity_scan_capture8.tiff`) and the converted deep file
 takes the name you chose. The 8-bit capture is preserved on disk,
 never modified, and the completion status names both files — `Scan
 complete: <path> (16 × 16 × 16-bit, upconverted) — 8-bit capture
@@ -353,7 +369,7 @@ agrees on lands exactly where the upconversion would put it, and
 `16-bit grayscale` averages each pass's grey value. The 8-bit average
 beside it (`*_capture8.tiff`) is exactly the file it always was. The
 deep file's TIFF description tag says what it is, with the real pass
-count: `Averaged from 4 aligned 8-bit passes (mean, Densilume Studio).
+count: `Averaged from 4 aligned 8-bit passes (mean, Lumenosity).
 Capture is 8-bit (verified V550/epkowa limit); the extra precision
 comes from averaging the passes after the scan.` Capture is still
 8-bit; nothing here is a 16-bit capture. Measured on real V550 passes
@@ -393,9 +409,9 @@ first `Start Scan` after you choose a file under `Save to…` writes
 that file (the save dialog has already asked before replacing one
 that exists). Every later `Start Scan`, and any scan to a file that
 already exists without a fresh choice in the dialog, is saved under the
-next free name beside it: `densilume_scan_002.tiff`, then
-`densilume_scan_003.tiff`, and so on. At a deeper bit depth its 8-bit
-capture takes the same number (`densilume_scan_002_capture8.tiff`), so
+next free name beside it: `lumenosity_scan_002.tiff`, then
+`lumenosity_scan_003.tiff`, and so on. At a deeper bit depth its 8-bit
+capture takes the same number (`lumenosity_scan_002_capture8.tiff`), so
 a deep file and its capture always come from the same scan. The
 completion status names the file actually written, and that file is
 the one handed to Convert. Nothing already on disk is overwritten.
@@ -408,7 +424,7 @@ different files, as before.
 With a batch name, scans are numbered inside the batch folder instead
 (see [Named batches](#named-batches)).
 
-Inside Densilume, too, only one scan runs at a time. While another
+Inside Lumenosity, too, only one scan runs at a time. While another
 scan is running, `Start Scan` and `Preview` (and Ctrl+S / Ctrl+P)
 start nothing. While the Queue pane's `Scan Jobs` is scanning, the
 status reads `The scanner is busy with another scan`; while the
@@ -450,7 +466,7 @@ output numbered inside it:
 For scanning a strip exposure by exposure, click `Preview` (next to
 `Start Scan`, or press Ctrl+P; it is enabled only when the scanner is
 healthy). This opens a separate, non-modal window titled `Preview —
-Densilume Studio` — the owner chose "kinda like SilverFast but
+Lumenosity` — the owner chose "kinda like SilverFast but
 more user friendly" (ADR-0009) — and scans the source area: the whole
 platen on `Flatbed`, the backlit Transparency Unit film area
 (68.58 × 242.316 mm) on `Transparency Unit`. The preview file is
@@ -772,7 +788,7 @@ a live render fails, the status says `Live preview failed: …` and the
 box falls back to the unadjusted preview; scanning itself is
 unaffected.
 
-- `Negative conversion` — Densilume's own conversion of a scanned
+- `Negative conversion` — Lumenosity's own conversion of a scanned
   colour negative into a positive. Its subtitle says what it is: `In-house
   conversion of a colour negative — no film manufacturer data`. It does
   not imitate any film stock or any of the external converters on the
@@ -1342,7 +1358,7 @@ unaffected.
     Print: stronger, for printing`. Choosing one sets the rows below;
     changing a row afterwards shows `Custom`. There is no preset for
     a smaller copy for the web yet: that sharpening only shows once
-    the picture has been made smaller, and Densilume sharpens the
+    the picture has been made smaller, and Lumenosity sharpens the
     full-size scan.
   - `Sharpen radius` (`Edge width in pixels of the full-resolution
     file`, 0.1–100, default 2.0; tooltip `How wide the sharpened edges
@@ -1718,12 +1734,12 @@ The `Saved settings` row in the settings group holds the two buttons:
   example a bit depth chosen in the `Edit` pane), since this window
   has no output controls. When the settings already beside the capture
   cannot be read by this version (for example they were written by a
-  newer version of Densilume, or edited by hand), they are **kept**,
+  newer version of Lumenosity, or edited by hand), they are **kept**,
   not overwritten — see
   [Settings files this version cannot read](#settings-files-this-version-cannot-read) —
   and the confirmation says so. For settings saved by a newer version
-  of Densilume it reads
-  `— the settings file saved by a newer version of Densilume was kept as <file>`;
+  of Lumenosity it reads
+  `— the settings file saved by a newer version of Lumenosity was kept as <file>`;
   for a file that is broken it reads
   `— the settings file this version could not read was kept as <file>`.
 - `Load Settings from Capture…` — opens a file chooser for a TIFF
@@ -1762,29 +1778,29 @@ The `Saved settings` row in the settings group holds the two buttons:
   writes the profile at full strength, as the window shows it. A capture with
   no sidecar falls back to defaults with
   `No saved settings for <name> — using defaults`. Settings saved by a
-  newer version of Densilume give `Saved settings for <name> were saved
-  by a newer version of Densilume — using defaults`; a broken settings
+  newer version of Lumenosity give `Saved settings for <name> were saved
+  by a newer version of Lumenosity — using defaults`; a broken settings
   file gives `Saved settings for <name> could not be read — using
   defaults`. Nothing crashes and the capture is only ever read.
 
 ##### Settings files this version cannot read
 
 A settings file can hold a tool, or a newer version of a tool, that
-this version of Densilume does not have — for example one saved by a
+this version of Lumenosity does not have — for example one saved by a
 newer version on another computer — or it may have been edited by
 hand. This version cannot read it, so it opens the capture with
 default settings.
 
-Densilume tells the two cases apart (GitHub #159), so you know whether
+Lumenosity tells the two cases apart (GitHub #159), so you know whether
 to update it or to repair the file:
 
 - **Saved by a newer version.** The file is fine; its only problem is a
   tool, or a version of a tool, this version does not have. The messages
-  say `were saved by a newer version of Densilume`: updating Densilume
+  say `were saved by a newer version of Lumenosity`: updating Lumenosity
   brings the settings back. The Edit pane says `Saved settings for
-  <file> were saved by a newer version of Densilume — starting from
+  <file> were saved by a newer version of Lumenosity — starting from
   defaults`; the Preview window and the Convert pane say `Saved settings
-  for <file> were saved by a newer version of Densilume — using
+  for <file> were saved by a newer version of Lumenosity — using
   defaults`. The Convert pane's `Saved settings` row reads `Saved by a
   newer version — defaults`, and the Library's status line reads
   `saved settings are from a newer version — defaults`.
@@ -1799,13 +1815,13 @@ A file with a newer tool is called "saved by a newer version" only when
 that is the only thing wrong with it; if it also has a broken value, it
 is reported as unreadable.
 
-Either way, Densilume never throws that file away (GitHub #144): when
+Either way, Lumenosity never throws that file away (GitHub #144): when
 a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
 `Apply Preset to All Files…` or a scan), the file is kept, byte for
 byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
 (`-1`, or the next free number: an earlier kept file is never
 replaced), and the save's confirmation names the kept file: `the settings
-file saved by a newer version of Densilume was kept as <file>` for the
+file saved by a newer version of Lumenosity was kept as <file>` for the
 first case, `the settings file this version could not read was kept as
 <file>` for the second. The old
 file is only replaced once the new settings have been written; if the
@@ -1900,7 +1916,7 @@ beside the input capture (its `<capture>.densilume.json` sidecar,
 issue #74): `None saved — defaults` when there is none, the saved
 steps with a short recipe hash when there is one,
 `Saved by a newer version — defaults` (with the toast `Saved settings for
-<file> were saved by a newer version of Densilume — using defaults`) when
+<file> were saved by a newer version of Lumenosity — using defaults`) when
 a newer version wrote it, or `Unreadable — defaults` (with a toast) when
 the sidecar cannot be read. The settings are **shown, not applied** — adapters always
 receive the untouched file. The row behaves the same whether the file
@@ -1973,7 +1989,7 @@ folder can be written, then try again.` An adapter whose own folder
 can't be made gets an error row under "Results", and the others still
 run. Anything else that stops a run from starting reads
 `Conversion not started — <reason>` with `Try again; if it keeps
-failing, restart Densilume.`
+failing, restart Lumenosity.`
 
 ### Recovery options
 
@@ -2069,9 +2085,9 @@ different things:
   opens the `Choose a settings file` dialog (`Recipe files` filter)
   and applies the picked recipe file as a whole: its ops **replace**
   the file's entire saved set, dropping the ops the file did not
-  carry. If the file was saved by a newer version of Densilume, the
+  carry. If the file was saved by a newer version of Lumenosity, the
   banner at the top of the pane says `{file} was saved by a newer
-  version of Densilume — nothing was applied` (GitHub #304); a file
+  version of Lumenosity — nothing was applied` (GitHub #304); a file
   that is really broken still shows the reason it could not be read.
   Either way the banner adds `Choose another preset or settings
   file.`, as it does for a preset that cannot be read.
@@ -2230,8 +2246,8 @@ at a time to see why, and what to do about each.` When a
 file's saved settings exist but cannot be read, the pane
 toasts `Saved settings for {file} could not be read — starting from
 defaults` and shows the file with default settings. When they were saved
-by a newer version of Densilume, it toasts `Saved settings for {file}
-were saved by a newer version of Densilume — starting from defaults`
+by a newer version of Lumenosity, it toasts `Saved settings for {file}
+were saved by a newer version of Lumenosity — starting from defaults`
 instead.
 
 A file opens looking exactly as it does on disk. The pane loads only
@@ -2317,7 +2333,7 @@ that succeeded with something to tell you adds it after a dash:
 `Saved {render_name} and its settings — {message}`. The message is,
 for example, `the settings file this version could not read was kept
 as <file>` (or `the settings file saved by a newer version of
-Densilume was kept as <file>`), the note that a deeper render was not
+Lumenosity was kept as <file>`), the note that a deeper render was not
 available and the 8-bit file was written instead, `Local contrast: PIL
 fallback — CLAHE in the filmscan venv did not run.` when local contrast
 had to run as the fallback, `Noise reduction: median-filter fallback —
@@ -2507,19 +2523,19 @@ store.
   and `B/W punchy`) would share one file; saving the second is refused
   with `A preset with a similar name already exists: "{name}"`, and
   the existing preset is left as it was. Pick a different name.
-- A preset **saved by a newer version of Densilume** — one that uses a
+- A preset **saved by a newer version of Lumenosity** — one that uses a
   tool, a version of a tool, or an extra setting on a tool this version
   does not have — is not hidden (GitHub #304, #358). The `Presets` menu, the `Apply Preset to All
   Files…` list, the `Delete Preset…` list and the Queue's preset
   dropdown list it as `{name} (saved by a newer version)`. This
   version cannot apply it: choosing it says `Preset "{name}" was saved
-  by a newer version of Densilume — it is kept, but this version cannot
-  apply it`, and nothing changes. Updating Densilume makes it work
+  by a newer version of Lumenosity — it is kept, but this version cannot
+  apply it`, and nothing changes. Updating Lumenosity makes it work
   again. If you save a preset under the same name, the newer file is
   kept first, byte for byte, as `<file>.newer-<n>.json.bak` in the
   presets folder (`-1`, or the next free number: an earlier kept file
   is never replaced), and the confirmation names it: `Saved preset
-  "{name}" — the preset saved by a newer version of Densilume was kept
+  "{name}" — the preset saved by a newer version of Lumenosity was kept
   as <file>`. To get it back, rename the kept file to end in `.json`.
   If the copy cannot be kept, nothing is saved. A preset file that is
   really broken is still left out of the lists, as before: that
@@ -2532,7 +2548,7 @@ store.
 
 A film profile is a file that holds one of two things: a **negative
 conversion** with its curves, for one film on one scanner, or a **film
-look**. The eight looks that come with Densilume are such files too. The
+look**. The eight looks that come with Lumenosity are such files too. The
 `Saved profiles` row sits right above `Film profile` in the Adjustments
 panel, in the `Edit` pane and in the Preview window. It shows in Expert
 mode only, because a profile can set curves and a look, which Beginner
@@ -2557,10 +2573,10 @@ which version it is and where its values come from.
   from` may not be empty: it starts as `my own settings — not
   manufacturer data`, and the honest answer is what makes a shared
   profile worth trusting. When you already have a profile of that kind
-  with that name, Densilume asks `Replace profile "{name}"?` first:
+  with that name, Lumenosity asks `Replace profile "{name}"?` first:
   `Replace` puts the new one in its place and raises its version by one,
   `Cancel` changes nothing. Capitals make no difference: "Moody" and
-  "moody" are one name. A name that one of Densilume's own profiles has
+  "moody" are one name. A name that one of Lumenosity's own profiles has
   is refused.
 - `Import Profile…` copies a profile file someone gave you into your own
   profiles. It never replaces one you have: if the name is taken, the new
@@ -2657,7 +2673,7 @@ The "Ready for Export" row confirms it: `Selected: <file>
 (<size> MiB) from <original>`.
 
 1. **`Choose destination…`** — the archive is a new subfolder
-   `densilume_<YYYYMMDD_HHMMSS>` inside the destination you
+   `lumenosity_<YYYYMMDD_HHMMSS>` inside the destination you
    pick (remembered), so repeated exports never overwrite each other.
 2. **`Embedded profile`** — the ICC profile assigned to the archived
    positive. The `Color Profile` group says: `The ICC profile to embed
@@ -2709,7 +2725,7 @@ The "Ready for Export" row confirms it: `Selected: <file>
 ### What the archive contains
 
 ```
-densilume_<timestamp>/
+lumenosity_<timestamp>/
 ├── <original scan>.tiff     # byte-identical copy, checksum-verified
 ├── <original scan>.tiff.densilume.json
 │                            # the capture's recipe sidecar, when it
@@ -2743,7 +2759,7 @@ such as a 16-bit or JPEG positive, or a colour-space mismatch — or
 adapters** (status, duration, warnings); the **recipe** (issue #74 —
 `status` (`archived`, or `unreadable` for a sidecar that could not be
 read — its `note` says `The settings sidecar was saved by a newer
-version of Densilume (<reason>); it was not archived.` when a newer
+version of Lumenosity (<reason>); it was not archived.` when a newer
 version wrote it, or `The settings sidecar could not be read (<reason>);
 it was not archived.` otherwise), `schema`, `sha256` (the canonical recipe hash), `steps`,
 `archived_as`, `file_sha256`; `null` when the capture has no sidecar,
@@ -2756,7 +2772,7 @@ quality).
 
 ### Metadata: what the picture shows and when it was scanned
 
-Densilume can record, for each picture: `title`, `description`,
+Lumenosity can record, for each picture: `title`, `description`,
 `date_taken` (when the photo was taken, not when it was scanned),
 `film_stock`, `camera`, `lens`, `roll_frame`, `photographer`,
 `copyright` and `notes`. They live in a small file beside the capture,
@@ -2840,7 +2856,7 @@ settings that say how to develop it later — and **no rendered
 positive**, so the frame can be re-derived whenever it is needed:
 
 ```
-densilume_<timestamp>/
+lumenosity_<timestamp>/
 ├── <original scan>.tiff     # byte-identical copy, checksum-verified
 ├── <original scan>.tiff.densilume.json
 │                            # the capture's settings sidecar, when it
@@ -2926,17 +2942,17 @@ An archive with no archived settings opens with default settings,
 exactly like a TIFF without a sidecar.
 
 An archive whose settings were **saved by a newer version of
-Densilume** is not damaged (GitHub #304). It opens the untouched capture
+Lumenosity** is not damaged (GitHub #304). It opens the untouched capture
 with default settings and says what the Edit pane says for any file
 saved by a newer version: `Saved settings for {folder} were saved by a
-newer version of Densilume — starting from defaults`. The archive is
+newer version of Lumenosity — starting from defaults`. The archive is
 not changed; saving renders a new copy beside it, as always.
 
 **The checksum check.** Before an archive opens, every file listed in
 the manifest's `checksums` is re-hashed: every archived file must
 exist and match its recorded SHA-256, the manifest must name the
 archived capture, and the archived settings (when present) must still
-load. (Settings saved by a newer version of Densilume are not a
+load. (Settings saved by a newer version of Lumenosity are not a
 failure; see above.) An archive that fails any of this does not open; the banner
 at the top of the pane says what is wrong with:
 
