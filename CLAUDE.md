@@ -302,6 +302,8 @@ Full rules: `AGENTS.md` → Issues, branches and PRs. In short:
   co-owner, and never under a persona name such as `Dmax` or `Big Pickle`, which carry no
   provenance. Each commit carries a
   `Model: <provider>/<model>` trailer naming the agent that wrote it (and `Effort: <level>`
-  when known), so the work is traceable. See `AGENTS.md` → Git conventions.
+  when known), so the work is traceable. **The PR body ends with the same `Model:` line**,
+  after any "Generated with" line: a squash merge keeps the PR body and drops the branch
+  commits' messages (#250). See `AGENTS.md` → Git conventions.
 - Test files open with a docstring naming the issue and the command to run them. Follow
   that convention.
