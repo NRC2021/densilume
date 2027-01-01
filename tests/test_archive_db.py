@@ -375,13 +375,14 @@ class IngestTwiceTests(_ArchiveCase):
         db.ingest_folder(tagged)
         frame = db.frames()[0]
         self.assertEqual(frame["device"], "EPSON Perfection V550")
-        self.assertEqual(frame["capture_time"], "2026:12:01 09:30:00")
+        # Stored in the store's one form, ISO 8601 in UTC (#314).
+        self.assertEqual(frame["capture_time"], "2026-12-01T09:30:00+00:00")
         self.assertEqual(json.loads(frame["scan_settings"])["dpi"], [2400.0, 2400.0])
         db.record_capture(frame["id"], device="Epson V550 (epkowa)", scan_settings={"passes": 2})
         frame = db.frame(frame["id"], verify=False)
         self.assertEqual(frame["device"], "Epson V550 (epkowa)")
         self.assertEqual(json.loads(frame["scan_settings"]), {"passes": 2})
-        self.assertEqual(frame["capture_time"], "2026:12:01 09:30:00")
+        self.assertEqual(frame["capture_time"], "2026-12-01T09:30:00+00:00")
 
     def test_an_unreadable_image_file_is_reported_not_indexed(self):
         broken = self.roll / "broken.tiff"

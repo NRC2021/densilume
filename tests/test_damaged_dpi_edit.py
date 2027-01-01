@@ -200,7 +200,7 @@ class ArchiveCatalogueTests(_Scratch):
                     self.assertEqual(report["added"], [str(scan)])
                     self.assertEqual(len(frames), 1)
                     frame = frames[0]
-                    self.assertEqual(frame["capture_time"], "2026:12:01 09:30:00")
+                    self.assertEqual(frame["capture_time"], "2026-12-01T09:30:00+00:00")
                     self.assertEqual(frame["device"], "EPSON Perfection V550")
                     self.assertEqual(
                         json.loads(frame["scan_settings"]),

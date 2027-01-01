@@ -141,8 +141,21 @@ to install nothing).
 ### First run
 
 The window opens (about 1200 × 800) with the eight panes in the
-sidebar; Scan is selected. The header-bar menu (top right) has
+sidebar; Scan is selected. When the window is too short for a pane, the
+pane scrolls and its heading stays in place. The header-bar menu (top right) has
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
+
+On a smaller screen, such as a 1366 × 768 laptop, the window and the
+Preview window open smaller, so they fit inside the screen. The window
+can be made as small as the pane you are looking at allows; a pane
+that isn't showing doesn't hold it open. Switching to a pane that needs
+more room makes the window grow to fit it. The Edit pane, with a
+picture open, and the Preview window fit the width of a 1366-pixel-wide
+screen too: when the window is too narrow for a row of buttons, the
+row goes on to a second line, and no button is hidden. A long file
+name in the Edit pane's file list goes on to more lines as well. The
+settings column beside the picture is never wider than 520 pixels; the
+picture gets the rest of the width.
 
 #### The loading screen
 
@@ -1222,11 +1235,15 @@ unaffected.
   the grey mix. In the Edit pane a greyscale file is already black and
   white, so every row is greyed out and the switch's tooltip reads
   `This file has one grey channel: it is already black and white`.
+- `Saved profiles` (`Your own negative conversions and film looks, as
+  files you can share`), in Expert mode — use, save and share your own
+  film profiles. See [Saved profiles](#saved-profiles).
 - `Film profile` — one of eight looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
-  400). The honest limit is the row's subtitle: `Inspired by stock
+  400), followed by the looks you saved or imported yourself. The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
-  after stocks, not measured manufacturer curves. In Expert mode,
+  after stocks, not measured manufacturer curves. For a look of your own
+  it is `A photographer's own look — not manufacturer data`. In Expert mode,
   `Profile strength` (`1.00 = the full look; lower blends it out`,
   0–1) sets how much of the look applies; it can be changed once a
   profile is chosen. The row is in the Edit pane only. A look saved at
@@ -2521,20 +2538,78 @@ store.
   setting name looks the same as a newer one, so it is listed and
   kept the same way.
 
+### Saved profiles
+
+A film profile is a file that holds one of two things: a **negative
+conversion** with its curves, for one film on one scanner, or a **film
+look**. The eight looks that come with Lumenosity are such files too. The
+`Saved profiles` row sits right above `Film profile` in the Adjustments
+panel, in the `Edit` pane and in the Preview window. It shows in Expert
+mode only, because a profile can set curves and a look, which Beginner
+mode does not show. The row's own text says what the last click did.
+
+The `Profiles` menu (`Use, save, import, export or delete a film
+profile`) lists your profiles, each with its kind behind its name
+(`negative conversion` or `film look`); its tooltip says who made it,
+which version it is and where its values come from.
+
+- **Use one** by clicking it. It sets the tools it covers, where you can
+  see and change every value, and it is one step for `Undo`. Like a
+  preset it only adds or replaces: a conversion saved without curves
+  leaves the picture's own curves alone. A negative conversion needs a
+  colour scan, so a file with one grey channel is refused. Your film
+  looks are also in the `Film profile` list.
+- `Save as Profile…` saves what the panel shows now. `What to save`
+  offers `Negative conversion` and `Film look`, as far as they are on: `A
+  negative conversion is saved with its curves, a film look with its
+  strength.` Give it a `Profile name`; `Made by (optional)` is for
+  sharing and stays empty unless you fill it in. `Where the values come
+  from` may not be empty: it starts as `my own settings — not
+  manufacturer data`, and the honest answer is what makes a shared
+  profile worth trusting. When you already have a profile of that kind
+  with that name, Lumenosity asks `Replace profile "{name}"?` first:
+  `Replace` puts the new one in its place and raises its version by one,
+  `Cancel` changes nothing. Capitals make no difference: "Moody" and
+  "moody" are one name. A name that one of Lumenosity's own profiles has
+  is refused.
+- `Import Profile…` copies a profile file someone gave you into your own
+  profiles. It never replaces one you have: if the name is taken, the new
+  one gets a number behind its name. A profile you already have is not
+  added again: the row says `You already have "{name}"`. A file that is not a sound profile
+  is refused and the row says why.
+- `Export Profile…` writes any profile, also one of the eight looks, to a
+  file you choose. To make a look of your own by the numbers, export
+  one, change its `contrast`, `warmth` or `base_rgb` in a text editor,
+  and import it again.
+- `Delete Profile…` asks first. `Pictures already edited with it keep
+  their settings.`
+
+Your profiles are in `~/.config/densilume/profiles/`, one JSON file each.
+A finished edit never needs them: a picture's settings hold the values
+themselves, also for a film look. So a look from another computer, or one
+you changed or deleted since, still shows in the `Film profile` list, as
+`{name} (from this file)`, and the picture looks as it did.
+
 ### Apply a preset to every open file
 
 `Apply Preset to All Files…` asks which preset to use, then applies it
 to every file open in the pane, saving a new edited copy and sidecar
 for each. The preset is added to the settings the pane shows for each
 file, unsaved changes included, so each saved copy matches what the
-pane shows afterwards. The status line counts the work as
-`Preset "{name}": {ok} of {total} files saved`. `Stop` ends the batch
-honestly — the file already running finishes — with `Stopped — {ok} of
-{total} files saved; the file already running finished`. Either
-summary ends with `; {kept} settings file(s) this version could not
-read kept` when some files had settings this version could not read,
-and with `; {kept} settings file(s) saved by a newer version kept` when
-some had settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+pane shows afterwards. The status line counts the work with the same
+sentence as the Queue's `Apply Preset` mode: `2 of 3 files saved` while
+it runs (with "…") and `Done — 3 of 3 files saved` when it's finished,
+with `1 failed` added after a comma when a file could not be saved. `Stop`
+ends the batch honestly, after the file already running, with
+`Stopped — 1 of 3 files saved. The file already running finished first.`
+
+The finished sentence ends with `; {skipped} archive(s) skipped` when raw
+archives are open too, because the batch only saves files. It ends with
+`; {kept} settings file(s) this version could not read kept` when some
+files had settings this version could not read, and with
+`; {kept} settings file(s) saved by a newer version kept` when some had
+settings saved by a newer version (see [Settings files this version cannot read](#settings-files-this-version-cannot-read)).
+After a stop, the same parts follow as their own sentence.
 
 ### The guided workflow (`Guide`)
 

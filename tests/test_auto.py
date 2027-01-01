@@ -47,6 +47,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from studio import auto  # noqa: E402
 from studio import ops  # noqa: E402
 from studio.ops import curves, levels  # noqa: E402
@@ -956,6 +958,10 @@ class AutoToneEditPaneTests(unittest.TestCase):
         )
         patch.start()
         self.addCleanup(patch.stop)
+        # The real load open_files starts, the histogram count, the live
+        # render and an edit's debounce land here, never in a later test
+        # (#403).
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         self.page = EditPage(presets_dir=tmp / "presets")
         self.page.open_files([str(self.src)])
         with Image.open(self.src) as handle:

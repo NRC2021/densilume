@@ -34,3 +34,6 @@ Closes #<issue>
 - [ ] All unit tests and required CI checks passed as expected. `xvfb-run -a python3 -m unittest discover -s tests` (or, on a desktop session without `xvfb-run`, `GTK_A11Y=none python3 -m unittest discover -s tests`): <n> tests OK; `scripts/lint.sh` clean; `timeout 5 python3 -m studio` exited 124 with no `GLib-GIO-CRITICAL`.
 
 <!-- Not verified: anything only a hands-on check can confirm that wasn't checked (the real V550, a real roll of film, the installed app). River's QA pass picks these up. Delete if none. -->
+
+<!-- Which model wrote the change. Keep this as the very last line, after any "Generated with" line: a squash merge turns this text into the commit message on main, and git only reads the last paragraph as trailers. One "Model:" line per model that wrote part of it. Delete the line if no model did. -->
+Model: <provider>/<model>

@@ -378,6 +378,7 @@ class EditPaneTests(_PageCase):
         patches_image().transpose(Image.Transpose.FLIP_LEFT_RIGHT).save(self.other)
         patches_image().convert("L").save(self.grey)
         self.bytes_before = self.scan.read_bytes()
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         page = EditPage(presets_dir=folder / "presets")
         self.use_page(page, page.canvas)
         self.open(self.scan)
@@ -546,6 +547,7 @@ class PreviewWindowTests(_PageCase):
         image.save(path)
         window = PreviewWindow(settings=Settings(path=folder / "settings.json"))
         self.addCleanup(window.destroy)
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         with mock.patch("studio.framedetect.detect_frames", return_value={"frames": []}):
             window.show_preview({
                 "width": image.width, "height": image.height,
