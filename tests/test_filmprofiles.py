@@ -311,14 +311,14 @@ KODACHROME_NOTE = f"{filmprofiles.NOTE}. {CALIBRATION_LINE}"
 
 #: The eight look files exactly as PR #400 (lr91-dsl 9cc55d4) ships them.
 FROZEN_FILE_SHA256 = {
-    "01-portra-400.json": "bdd49d6b03b598d18e2c00c2fa7a1204a62a258486c897e7424748c9bd453eaf",
-    "02-portra-800.json": "bd3d14473c8becc80eefa43bfdb7f34808d7aa79f30ccf72485b482f7b46c317",
-    "03-ektar-100.json": "0554ca1cb3967dcfef175c96d3283bd9aab0484ca45bcaa03318d2060a69a4ea",
-    "04-gold-200.json": "a6bc54d8dabf745b3d41938b35804a854b47eff6a694043ec3fba37ca84fe298",
-    "05-ultramax-400.json": "6af0d6a7a76ad699b3bfd8561d468157a6e27af1435941f9bc7c609f8f4c2c9c",
-    "06-hp5-plus.json": "6bbd7edd7f66b9e83d99fce84adb808ee5d7b201e127b632deabe26dae74e940",
-    "07-tri-x-400.json": "c691fb8975102d8120c3c8d41369465e82836c05e01fe0174ab259abfc35abdb",
-    "08-delta-400.json": "a32e7f5bd002a5baa248d29591ba9335bf8a3af7fb6466da81c59dd8e346fc66",
+    "01-portra-400.json": "1aa1cd8ae813dab59d25df7102690355c9b8fff04c6d84998dcc13894e407546",
+    "02-portra-800.json": "9b646c1a4527005cd4c710716153916879dc2fe499e796fa70790c1981884a2b",
+    "03-ektar-100.json": "4e00c07a3c7cf879a9972188aa705bce96d673c5f41ac6045d174a9a40bc5383",
+    "04-gold-200.json": "1ef88148e22c5849ad66244679c2193f282af41d9522c6e5cc2ee0c44aed33a7",
+    "05-ultramax-400.json": "3bb64409a4a504891ebf6d6c87a06d91a81ca40089dddd582c536f195139f9e3",
+    "06-hp5-plus.json": "797dd9a18cae1446ba642005be736b05db9e3e2bc90093e496aba54f0cadbe1a",
+    "07-tri-x-400.json": "955040f9b9ea3f29840496708b798dbbd8484de8d55a92230183adc00da4fdaa",
+    "08-delta-400.json": "28abfea78a6a7508bf2f093f6b29222121b4b7d54f75398a5d1086392fe2a019",
 }
 KODACHROME_FILE = "09-kodachrome.json"
 
@@ -343,7 +343,7 @@ class KodachromeLookTests(unittest.TestCase):
         profile = self.shipped()[KODACHROME]
         self.assertEqual(profile["kind"], profile_schema.KIND_LOOK)
         self.assertEqual(profile["name"], "Kodachrome")
-        self.assertEqual(profile["contributor"], "Densilume Studio")
+        self.assertEqual(profile["contributor"], "Lumenosity")
         # In the Film profile list, after the eight.
         self.assertEqual(filmprofiles.PROFILES[-1]["id"], KODACHROME)
         self.assertEqual(filmprofiles.get_profile(KODACHROME)["kind"], "color")

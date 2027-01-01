@@ -1,4 +1,4 @@
-# Densilume Governance
+# Lumenosity Governance
 
 ## 1. Authority
 

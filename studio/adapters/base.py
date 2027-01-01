@@ -1,4 +1,4 @@
-"""Adapter contract for Densilume Studio.
+"""Adapter contract for Lumenosity.
 
 Every converter adapter implements this uniform interface. Adapters are
 black-box wrappers around existing tools — they invoke the tool via subprocess,

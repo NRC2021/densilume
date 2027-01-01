@@ -219,7 +219,7 @@ class KeptNoteWordingTests(unittest.TestCase):
         backup = self.kept(UNKNOWN_OP)
         self.assertEqual(
             recipe_module.kept_note(backup),
-            "the settings file saved by a newer version of Densilume was kept "
+            "the settings file saved by a newer version of Lumenosity was kept "
             f"as {backup.name}",
         )
 
@@ -279,7 +279,7 @@ class EditPaneWordingTests(unittest.TestCase):
                 self.assertEqual(
                     note,
                     "Saved settings for scan.tiff were saved by a newer version "
-                    "of Densilume — starting from defaults",
+                    "of Lumenosity — starting from defaults",
                 )
 
     def test_opening_a_broken_file_still_says_it_could_not_be_read(self):
@@ -318,7 +318,7 @@ class EditPaneWordingTests(unittest.TestCase):
         self.assertEqual(
             note,
             "Saved settings for wedding_01.tiff were saved by a newer version "
-            "of Densilume — starting from defaults",
+            "of Lumenosity — starting from defaults",
         )
         self.assertEqual(sidecar.read_bytes(), data)
         self.assertEqual(renamed.read_bytes(), self.src_bytes)
@@ -349,7 +349,7 @@ class EditPaneWordingTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
             result["message"],
-            f"the settings file saved by a newer version of Densilume was kept as {backup.name}",
+            f"the settings file saved by a newer version of Lumenosity was kept as {backup.name}",
         )
 
     def test_saving_over_a_broken_file_keeps_it_and_keeps_the_old_wording(self):
@@ -383,7 +383,7 @@ class ExportNoteTests(unittest.TestCase):
         sidecar, data = write_raw_sidecar(self.scan, UNKNOWN_OP)
         entry = self.manifest()["recipe"]
         self.assertEqual(entry["status"], "unreadable")
-        self.assertIn("saved by a newer version of Densilume", entry["note"])
+        self.assertIn("saved by a newer version of Lumenosity", entry["note"])
         self.assertIn("not archived", entry["note"])
         self.assertEqual(list(self.out.glob("*.densilume.json")), [])
         self.assertEqual(sidecar.read_bytes(), data)
@@ -414,7 +414,7 @@ class PreviewWindowWordingTests(_SidecarWindowCase):
                     toasts,
                     [
                         f"Saved settings for {capture.name} were saved by a newer "
-                        "version of Densilume — using defaults"
+                        "version of Lumenosity — using defaults"
                     ],
                 )
 
@@ -453,7 +453,7 @@ class PreviewWindowWordingTests(_SidecarWindowCase):
             toasts,
             [
                 "Settings saved beside roll.tiff — the settings file saved by a "
-                "newer version of Densilume was kept as "
+                "newer version of Lumenosity was kept as "
                 "roll.tiff.densilume.unreadable-1.json"
             ],
         )
@@ -512,7 +512,7 @@ class ConvertAndLibraryWordingTests(unittest.TestCase):
         self.assertEqual(
             notify.call_args[0][1],
             "Saved settings for scan.tiff were saved by a newer version of "
-            "Densilume — using defaults",
+            "Lumenosity — using defaults",
         )
 
     def test_convert_row_still_says_unreadable_for_a_broken_file(self):
@@ -562,14 +562,14 @@ class ManualTests(unittest.TestCase):
     """Every message this issue adds or changes is in the user manual."""
 
     STRINGS = (
-        "Saved settings for <file> were saved by a newer version of Densilume — starting from",
-        "Saved settings for <file> were saved by a newer version of Densilume — using",
-        "Saved settings for <name> were saved by a newer version of Densilume — using defaults",
+        "Saved settings for <file> were saved by a newer version of Lumenosity — starting from",
+        "Saved settings for <file> were saved by a newer version of Lumenosity — using",
+        "Saved settings for <name> were saved by a newer version of Lumenosity — using defaults",
         "Saved by a newer version — defaults",
         "saved settings are from a newer version — defaults",
-        "the settings file saved by a newer version of Densilume was kept as <file>",
+        "the settings file saved by a newer version of Lumenosity was kept as <file>",
         "; {kept} settings file(s) saved by a newer version kept",
-        "The settings sidecar was saved by a newer version of Densilume (<reason>); it was not archived.",
+        "The settings sidecar was saved by a newer version of Lumenosity (<reason>); it was not archived.",
     )
 
     def test_the_manual_quotes_each_new_message(self):
@@ -583,11 +583,11 @@ class ManualTests(unittest.TestCase):
     def test_the_new_messages_are_the_ones_the_app_shows(self):
         """The strings above, with the placeholders filled, are what the code says."""
         self.assertIn(
-            "were saved by a newer version of Densilume — starting from defaults",
+            "were saved by a newer version of Lumenosity — starting from defaults",
             recipe_module.unreadable_note("newer", "x"),
         )
         self.assertIn(
-            "were saved by a newer version of Densilume — using defaults",
+            "were saved by a newer version of Lumenosity — using defaults",
             recipe_module.unreadable_note("newer", "x", then="using"),
         )
         self.assertEqual(

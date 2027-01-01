@@ -34,7 +34,7 @@ MEASURE_FAILED_NEXT_STEP = (
     "then measure again."
 )
 TEMPLATE_MISSING_NEXT_STEP = (
-    "Reinstall Densilume's converter tools to get it back, then save again."
+    "Reinstall Lumenosity's converter tools to get it back, then save again."
 )
 SAVE_FAILED_NEXT_STEP = (
     "Check that the preset folder can be written and has free space, then "

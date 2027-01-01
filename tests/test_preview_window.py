@@ -543,7 +543,7 @@ class PreviewWindowTests(_DisplayTestCase):
         # window opens at its full size (issue #406).
         with mock.patch.object(screen_fit, "screen_size", return_value=(2560, 1440)):
             window = self.make_window()
-        self.assertEqual(window.get_title(), "Preview — Densilume Studio")
+        self.assertEqual(window.get_title(), "Preview — Lumenosity")
         self.assertEqual(window.get_default_size(), (1280, 800))
 
         # The canvas lives inside a ScrolledWindow — the preview can
