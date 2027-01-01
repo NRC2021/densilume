@@ -16,9 +16,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: manual-test-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No "concurrency" block on purpose: opening a PR with labels fires several
+# events at once, and a cancelled run shows on the PR as a failed check. Each
+# run takes seconds, so they all run.
 
 jobs:
   written:

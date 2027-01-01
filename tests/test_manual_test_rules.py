@@ -373,6 +373,9 @@ class InStepTests(unittest.TestCase):
         self.assertRegex(workflow, r"types: \[[^\]]*\bedited\b[^\]]*\bsynchronize\b")
         # The body never reaches a shell command line.
         self.assertNotRegex(workflow, r"run:.*github\.event\.pull_request\.body")
+        # A cancelled run shows as a failed check on the PR (seen on PR #448,
+        # where opening it with three labels cancelled three runs).
+        self.assertNotIn("cancel-in-progress", workflow)
 
     def test_the_skill_is_shared_and_points_at_the_template(self):
         skill = (REPO_ROOT / ".claude" / "skills" / "idiot-test" / "SKILL.md").read_text(encoding="utf-8")
