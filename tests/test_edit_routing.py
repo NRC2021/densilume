@@ -131,11 +131,9 @@ class EditRoutingTests(unittest.TestCase):
         """open_in_edit([tiff]) returns 1 and shows the Edit pane."""
         count = self.window.open_in_edit([str(self.tiff)])
         self.assertEqual(count, 1)
-        self.assertIs(
-            self.window._list_box.get_selected_row(),
-            self.window._nav_rows["edit"],
-        )
-        self.assertEqual(self.window._stack.get_visible_child_name(), "edit")
+        # Develop is shown on its Edit view (issue #257).
+        self.assertEqual(self.window.visible_workspace(), "develop")
+        self.assertEqual(self.window.get_workspace("develop").visible_view(), "edit")
         edit = self.window._pages["edit"]
         self.assertEqual(edit.get_current_path(), str(self.tiff))
 
@@ -161,7 +159,8 @@ class EditRoutingTests(unittest.TestCase):
         """Decision E7: "Open With" still routes a single TIFF to Convert."""
         count = self.window.handle_opened_files([str(self.tiff)])
         self.assertEqual(count, 1)
-        self.assertEqual(self.window._stack.get_visible_child_name(), "convert")
+        self.assertEqual(self.window.visible_workspace(), "develop")
+        self.assertEqual(self.window.get_workspace("develop").visible_view(), "convert")
 
     # --- the four buttons ------------------------------------------------
 

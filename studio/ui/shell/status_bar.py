@@ -37,7 +37,6 @@ class StatusBar(Gtk.Box):
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
         self.add_css_class("main-status-bar")
-        self.add_css_class("toolbar")
         self._scanner = kit.StatusLight(SCANNER_SUBJECT, kit.LIGHT_IDLE, "Checking…")
         self._scanner.set_hexpand(False)
         self.append(self._scanner)

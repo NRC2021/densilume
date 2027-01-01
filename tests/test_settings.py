@@ -47,6 +47,7 @@ if str(REPO_ROOT) not in sys.path:
 from studio.settings import DEFAULTS, SETTINGS_PATH, Settings  # noqa: E402
 from tests import file_dialog_support  # noqa: E402
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -320,11 +321,9 @@ class SettingsGuiWiringTests(unittest.TestCase):
         """The pane of class ``cls`` in ``window`` (issue #254: no ``_pages``)."""
         return harness.find_instance(window, cls)
 
-    def show_pane(self, window, position, cls):
-        """Switch to pane ``position`` with its Ctrl+<n> action, as a person would."""
-        window.activate_action(f"win.page-{position}", None)
-        harness.wait_idle()
-        return self.page(window, cls)
+    def show_pane(self, window, cls):
+        """Show the pane of class ``cls`` where the window keeps it (issue #257)."""
+        return window_support.show_home(window, cls)
 
     def test_scan_preferences_survive_a_restart(self):
         """Change resolution + source, 'restart', values are restored."""
@@ -354,9 +353,9 @@ class SettingsGuiWiringTests(unittest.TestCase):
         from studio.ui.queue_page import QueuePage
 
         first = self.make_window()
-        convert = self.show_pane(first, 3, ConvertPage)
+        convert = self.show_pane(first, ConvertPage)
         harness.toggle(harness.find(convert, "checkbox", "stub negpy"), False)
-        queue = self.show_pane(first, 6, QueuePage)
+        queue = self.show_pane(first, QueuePage)
         harness.toggle(harness.find(queue, "checkbox", "stub negpy"), False)
         harness.toggle(harness.find(queue, "checkbox", "stub minilab"), True)
 
@@ -366,10 +365,10 @@ class SettingsGuiWiringTests(unittest.TestCase):
         self.assertEqual(disk["queue_adapters"]["minilab"], True)
 
         second = self.make_window()
-        convert2 = self.show_pane(second, 3, ConvertPage)
+        convert2 = self.show_pane(second, ConvertPage)
         self.assertFalse(harness.value(harness.find(convert2, "checkbox", "stub negpy")))
         self.assertTrue(harness.value(harness.find(convert2, "checkbox", "stub darktable")))
-        queue2 = self.show_pane(second, 6, QueuePage)
+        queue2 = self.show_pane(second, QueuePage)
         self.assertFalse(harness.value(harness.find(queue2, "checkbox", "stub negpy")))
         self.assertTrue(harness.value(harness.find(queue2, "checkbox", "stub minilab")))
 
@@ -378,7 +377,7 @@ class SettingsGuiWiringTests(unittest.TestCase):
         from studio.ui.export_page import ExportPage
 
         first = self.make_window()
-        export = self.show_pane(first, 5, ExportPage)
+        export = self.show_pane(first, ExportPage)
         sheet = harness.find(export, "checkbox", "Generate contact sheet")
         quality = harness.find(export, "spin-button", "JPEG quality for the contact sheet")
         self.assertTrue(harness.value(sheet))
@@ -390,7 +389,7 @@ class SettingsGuiWiringTests(unittest.TestCase):
         self.assertEqual(disk["jpeg_quality"], 80)
 
         second = self.make_window()
-        export2 = self.show_pane(second, 5, ExportPage)
+        export2 = self.show_pane(second, ExportPage)
         self.assertFalse(harness.value(harness.find(export2, "checkbox", "Generate contact sheet")))
         quality2 = harness.find(export2, "spin-button", "JPEG quality for the contact sheet")
         self.assertEqual(int(harness.value(quality2)), 80)
@@ -425,7 +424,7 @@ class SettingsGuiWiringTests(unittest.TestCase):
         Settings(path=self.path).set("last_output_dir", str(destination))
 
         window = self.make_window()
-        export = self.show_pane(window, 5, ExportPage)
+        export = self.show_pane(window, ExportPage)
         self.assertTrue(harness.shows_text(export, str(destination)))
         self.assertFalse(harness.shows_text(export, "Not selected"))
 
@@ -464,7 +463,7 @@ class SettingsGuiWiringTests(unittest.TestCase):
         Settings(path=self.path).set("library_dir", str(browsed))
 
         window = self.make_window()
-        library = self.show_pane(window, 2, LibraryPage)
+        library = self.show_pane(window, LibraryPage)
         self.assertIsNotNone(harness.find(library, "list-item", str(browsed)))
 
     def test_stale_directories_are_not_restored(self):
@@ -475,10 +474,10 @@ class SettingsGuiWiringTests(unittest.TestCase):
         gone = str(self.tmp / "gone")
         Settings(path=self.path).update({"last_output_dir": gone, "library_dir": gone})
         window = self.make_window()
-        export = self.show_pane(window, 5, ExportPage)
+        export = self.show_pane(window, ExportPage)
         self.assertTrue(harness.shows_text(export, "Not selected"))
         self.assertFalse(harness.shows_text(export, gone))
-        library = self.show_pane(window, 2, LibraryPage)
+        library = self.show_pane(window, LibraryPage)
         self.assertEqual(harness.find_all(library, "list-item", gone), [])
         self.assertFalse(harness.shows_text(library, gone))
 

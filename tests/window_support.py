@@ -175,24 +175,26 @@ def home_classes():
 
 
 def show_home(window, pane_class):
-    """Show the pane ``pane_class`` in ``window`` as a person would; return it.
+    """Show the pane ``pane_class`` in ``window``; return it.
 
-    Today's shell has a sidebar: the pane's ``Ctrl+<n>`` action
-    (``win.page-<n>``) shows it. Raises ``AssertionError`` when no
-    action does.
+    The window's ``reveal`` shows the workspace and view that hold the
+    pane, or opens the Jobs drawer for the pane it hosts (issue #257).
+    A pane in a workspace is shown with the drawer closed, so exactly
+    one pane is in view. Raises ``AssertionError`` when the pane is not
+    shown afterwards.
     """
+    from studio.ui.shell.workspace import Workspace
+
     harness.wait_idle()
     page = harness.find_instance(window, pane_class)
-    names = sorted(
-        (name for name in window.list_actions() if name.startswith("page-")),
-        key=lambda name: int(name.rsplit("-", 1)[1]),
-    )
-    for name in names:
-        window.activate_action(f"win.{name}", None)
-        harness.wait_idle()
-        if harness.is_reachable(page):
-            return page
-    raise AssertionError(f"no page action shows {pane_class.__name__}")
+    if not window.reveal(page):
+        raise AssertionError(f"the window has no home for {pane_class.__name__}")
+    if harness.owner(page, Workspace) is not None:
+        window.close_jobs()
+    harness.wait_idle()
+    if not harness.is_reachable(page):
+        raise AssertionError(f"{pane_class.__name__} is not shown after reveal")
+    return page
 
 
 def write_tiff(folder, name, size=(96, 64)):

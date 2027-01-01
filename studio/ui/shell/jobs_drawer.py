@@ -60,6 +60,10 @@ class JobsDrawer(Adw.Bin):
         self._split.set_max_sidebar_width(MAX_WIDTH)
         self._split.set_sidebar_width_fraction(WIDTH_FRACTION)
         self._split.set_show_sidebar(False)
+        # Only a person opens or closes Jobs: unpinned, the split view
+        # would close the drawer when the window narrows past 1,500 px
+        # and open it when the window widens again.
+        self._split.set_pin_sidebar(True)
         self._split.set_enable_show_gesture(False)
         self.set_child(self._split)
 

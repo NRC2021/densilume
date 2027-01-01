@@ -38,6 +38,8 @@ REQUIRED_CLASSES = (
     ".preview-toolbar",
     ".preview-sidebar",
     ".status-bar",
+    ".main-status-bar",
+    ".workspace-switcher-bottom",
     ".levels-card",
     ".compare-card-selected",
     ".loading-scrim",

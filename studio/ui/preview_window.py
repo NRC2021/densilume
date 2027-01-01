@@ -95,6 +95,7 @@ from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
 from .pipette_controller import STALE_TEXT, PipetteController
 from .recipe_toolbar import RecipeToolbar
+from .shell import shortcuts
 from .preview_canvas import (
     MM_PER_INCH,
     PREVIEW_DIR,
@@ -920,6 +921,18 @@ class PreviewWindow(Adw.Window):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._on_key_pressed)
         self.add_controller(keys)
+
+        # Ctrl+W closes (hides) this window: it has no ``win.`` actions,
+        # so it binds the key itself until #261 brings the preview into
+        # Capture (Luz, 2027-01-01; ``shortcuts.PREVIEW_CLOSE_KEY``).
+        close_keys = Gtk.ShortcutController()
+        close_keys.add_shortcut(
+            Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string(shortcuts.PREVIEW_CLOSE_KEY),
+                Gtk.NamedAction.new("window.close"),
+            )
+        )
+        self.add_controller(close_keys)
 
         # Closing hides, never destroys: the window is created once by
         # the Scan page and reused (exposures survive).

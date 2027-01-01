@@ -11,7 +11,14 @@ screen, because their toolbars never went on to a second line.
   height below the tallest hidden pane's (both failed before the fix),
   and it fits a 1366×768 screen. The tallest pane is Calibration or
   Convert on today's main and Edit once the long panes scroll (#407),
-  so the height check compares with whichever is tallest.
+  so the height check compares with whichever is tallest. Since #257
+  the window has breakpoints, so its smallest size is libadwaita's
+  360×200 whichever pane shows, and each pane is laid out whole inside
+  its own two-way scroller (Luz, 2027-01-01).
+- ``BreakpointTests`` (issue #257) — laid out 1,600 px wide the Jobs
+  drawer sits beside the workspace; 1,200 px wide it lies over it;
+  800 px wide it does too and the switcher moves to the bottom bar.
+  Jobs stays open or closed as the person left it.
 - ``OpeningSizeTests`` — acceptance box 2: on a 1366×768 screen
   (stubbed) the main window and the Preview window open no wider and no
   taller than the screen; on a 2560×1440 screen (stubbed) they open at
@@ -24,8 +31,9 @@ screen, because their toolbars never went on to a second line.
   picture gets the rest; laid out 1366 px wide, every control on their
   toolbars shows, inside the window, and none covers another.
 - ``PanesStillShowTests`` — acceptance box 4: each of the eight panes
-  shows when its sidebar shortcut is used, and the loading overlay still
-  covers every pane while the app starts.
+  shows where the window keeps it (its workspace and view, or the Jobs
+  drawer; issue #257), and the loading overlay still covers every pane
+  while the app starts.
 - ``ScreenSizeTests`` — how ``studio.ui.screen_fit`` reads the screens
   (the smallest width and height across them) and caps a size.
 
@@ -47,6 +55,7 @@ process, so the class sorts last in the last test module), adds
 stylesheet and the font back afterwards.
 
 Issue: https://github.com/NRC2021/densilume/issues/406
+Issue: https://github.com/NRC2021/densilume/issues/257
 
 Run from the repo root:
 
@@ -85,6 +94,9 @@ SETTINGS_COLUMN_MAX = 520
 #: interface font, at the size GNOME uses. Where it is not installed,
 #: fontconfig puts another sans font of the same size in its place.
 APP_FONT = "Ubuntu Sans 11"
+
+#: libadwaita's smallest size for a window with breakpoints (issue #257).
+WINDOW_MINIMUM = (360, 200)
 
 #: Two controls may overlap by this much: linked buttons share a border.
 SHARED_BORDER = 1.0
@@ -257,19 +269,100 @@ class HiddenPaneTests(_WindowCase):
         self.assertLessEqual(window_width, LAPTOP[0])
         self.assertLessEqual(window_height, LAPTOP[1])
 
-    def test_switching_back_to_a_small_pane_lowers_the_minimum_again(self):
-        """Edit makes the window wide; back on Library it may be narrow again."""
-        from studio.ui.edit_page import EditPage
-        from studio.ui.library_page import LibraryPage
+    def test_no_pane_sets_the_window_minimum_and_each_is_laid_out_whole(self):
+        """Whichever pane shows, the window may be 360×200; the pane scrolls inside it.
+
+        Since #257 the window has breakpoints, so libadwaita gives it a
+        smallest size of its own (Luz, 2027-01-01). Each pane sits in a
+        scroller that scrolls both ways: laid out on a laptop screen, the
+        pane gets at least its own smallest size and the scroller scrolls
+        the rest.
+        """
+        from gi.repository import Gdk
 
         self.stub_screen(LARGE)
         window = self.build_main_window()
-        self.show_pane(window, EditPage)
-        edit_width, _height = self.minimum(harness.find_instance(window, EditPage))
-        self.assertGreaterEqual(self.minimum(window)[0], edit_width)
+        content = window.get_content()
+        for cls in window_support.home_classes()[:-1]:  # every pane; not the Preview window
+            with self.subTest(pane=cls.__name__):
+                page = self.show_pane(window, cls)
+                self.assertEqual(self.minimum(window), WINDOW_MINIMUM)
+                scroller = harness.owner(page, self.Gtk.ScrolledWindow)
+                self.assertEqual(
+                    scroller.get_policy(),
+                    (self.Gtk.PolicyType.AUTOMATIC, self.Gtk.PolicyType.AUTOMATIC),
+                )
+                rect = Gdk.Rectangle()
+                rect.x = rect.y = 0
+                rect.width, rect.height = LAPTOP
+                content.size_allocate(rect, -1)
+                least_width = page.measure(self.Gtk.Orientation.HORIZONTAL, -1)[0]
+                self.assertGreaterEqual(page.get_width(), least_width)
+                least_height = page.measure(self.Gtk.Orientation.VERTICAL, page.get_width())[0]
+                self.assertGreaterEqual(page.get_height(), least_height)
 
-        self.show_pane(window, LibraryPage)
-        self.assertLess(self.minimum(window)[0], edit_width)
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class BreakpointTests(_WindowCase):
+    """Issue #257: the drawer lies over the workspace below 1,500 px; the switcher moves below 900 px."""
+
+    def lay_out(self, window, width, height=700):
+        """Lay the window out ``width`` px wide, as resizing it does.
+
+        The breakpoints are checked where the window keeps them: on the
+        box that holds its content.
+        """
+        from gi.repository import Gdk
+
+        rect = Gdk.Rectangle()
+        rect.x = rect.y = 0
+        rect.width, rect.height = width, height
+        window.get_content().get_parent().size_allocate(rect, -1)
+
+    def rows(self, window):
+        """``(header row, bottom bar)``: the two rows of workspace buttons."""
+        from gi.repository import Adw
+
+        header = bottom = None
+        for button in harness.find_all(window, "toggle-button", "Capture"):
+            if harness.owner(button, Adw.HeaderBar) is not None:
+                header = button.get_parent()
+            else:
+                bottom = button.get_parent()
+        return header, bottom
+
+    def test_the_drawer_and_the_switcher_follow_the_width(self):
+        from studio.ui.shell.jobs_drawer import JobsDrawer
+
+        self.stub_screen(LARGE)
+        window = self.build_main_window()
+        drawer = harness.find_instance(window, JobsDrawer)
+        header, bottom = self.rows(window)
+        cases = (
+            (1600, True, True),  # beside; switcher in the header
+            (1200, False, True),  # over the workspace; switcher in the header
+            (800, False, False),  # over the workspace; switcher at the bottom
+            (1600, True, True),  # and back
+        )
+        for width, beside, in_header in cases:
+            with self.subTest(width=width):
+                self.lay_out(window, width)
+                self.assertIs(drawer.is_beside(), beside)
+                self.assertIs(header.get_visible(), in_header)
+                self.assertIs(bottom.get_visible(), not in_header)
+
+    def test_jobs_stays_as_the_person_left_it(self):
+        self.stub_screen(LARGE)
+        window = self.build_main_window()
+        self.lay_out(window, 1600)
+        window.open_jobs()
+        for width in (1200, 800, 1600):
+            self.lay_out(window, width)
+            self.assertTrue(window.is_jobs_open(), f"{width} px wide closed Jobs")
+        window.close_jobs()
+        for width in (1200, 1600):
+            self.lay_out(window, width)
+            self.assertFalse(window.is_jobs_open(), f"{width} px wide opened Jobs")
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
@@ -322,7 +415,7 @@ class PanesStillShowTests(_WindowCase):
         from studio.ui.queue_page import QueuePage
         from studio.ui.scan_page import ScanPage
 
-        # In sidebar order: Ctrl+1 is Scan, ... Ctrl+8 is Edit.
+        # The eight panes, in the order the old sidebar listed them.
         return (
             ScanPage,
             LibraryPage,
@@ -335,23 +428,27 @@ class PanesStillShowTests(_WindowCase):
         )
 
     def test_every_pane_shows_when_selected(self):
-        from studio.ui.window import PAGES
+        """Each pane shows in its workspace and view, or in the Jobs drawer (issue #257)."""
+        from studio.ui.shell import registry
 
         self.stub_screen(LAPTOP)
         window = self.build_main_window()
         classes = self.page_classes()
-        self.assertEqual(len(classes), len(PAGES))
+        homes = sum(len(spec.views) for spec in registry.WORKSPACES) + 1  # and Jobs
+        self.assertEqual(len(classes), homes)
         pages = [harness.find_instance(window, cls) for cls in classes]
-        for position, page in enumerate(pages, start=1):
-            with self.subTest(pane=PAGES[position - 1][1]):
+        for page in pages:
+            with self.subTest(pane=type(page).__name__):
                 self.show_pane(window, type(page))
                 self.assertTrue(harness.is_reachable(page), f"{type(page).__name__} is hidden")
                 self.assertTrue(harness.is_usable(page))
-                others = [other for other in pages if other is not page]
-                self.assertFalse(
-                    any(harness.is_reachable(other) for other in others),
-                    "another pane shows at the same time",
-                )
+                in_view = [other for other in pages if harness.is_reachable(other)]
+                if window.is_jobs_open():
+                    # Jobs sits beside or over the one workspace pane in view.
+                    self.assertEqual(len(in_view), 2, "more than one workspace pane shows")
+                    self.assertIn(page, in_view)
+                else:
+                    self.assertEqual(in_view, [page], "another pane shows at the same time")
 
     def test_the_loading_overlay_covers_every_pane_while_starting(self):
         from studio.ui.loading_overlay import LoadingOverlay
@@ -610,12 +707,15 @@ class WidthOnALaptopTests(_WindowCase):
         window, edit = self.edit_with_a_picture()
         window_width, _height = self.minimum(window)
         edit_width, _height = self.minimum(edit)
-        self.assertLessEqual(
-            window_width,
-            LAPTOP[0],
-            f"on Edit the window needs {window_width} px of width (the Edit pane "
-            f"{edit_width} px); a laptop screen is {LAPTOP[0]} px wide",
-        )
+        # The window may be narrower (#257: the pane scrolls inside it), but
+        # on a laptop screen the Edit pane must show whole, with no scrolling.
+        for which, width in (("the window", window_width), ("the Edit pane", edit_width)):
+            self.assertLessEqual(
+                width,
+                LAPTOP[0],
+                f"on Edit {which} needs {width} px of width; a laptop screen is "
+                f"{LAPTOP[0]} px wide",
+            )
 
     def test_the_preview_window_fits_a_laptop_screen(self):
         window = self.preview_window()

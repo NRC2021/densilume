@@ -43,9 +43,12 @@ backticks appear exactly as shown.
 
 1. **Launch the app.** Run `python3 -m studio` from the repository
    root, or the launcher `~/.local/bin/lumenosity` created
-   by `./install.sh`. The window "Lumenosity" opens with
-   eight panes in the sidebar: **Scan**, **Library**, **Convert**,
-   **Compare**, **Export**, **Queue**, **Calibration**, **Edit**.
+   by `./install.sh`. The window "Lumenosity" opens on the
+   **Capture** workspace. The buttons along the top switch between the
+   four workspaces: **Capture** (the Scan and Calibration panes),
+   **Library** (the Library and Compare panes), **Develop** (the Edit and
+   Convert panes) and **Export**. The `Jobs` button opens the Queue pane
+   in a drawer at the right edge.
 2. **Verify the scanner is ready.** On the Scan pane, "Scanner Status"
    should read `Epson Perfection V550 — Ready`. If not, click
    `Refresh` (see Troubleshooting if it does not recover).
@@ -140,18 +143,46 @@ to install nothing).
 
 ### First run
 
-The window opens (about 1200 × 800) with the eight panes in the
-sidebar; Scan is selected. When the window is too short for a pane, the
-pane scrolls and its heading stays in place. The header-bar menu (top right) has
-**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
+The window opens (about 1200 × 800) on the **Capture** workspace, on
+its Scan pane. It has three parts:
+
+- **Along the top**, four workspace buttons: `Capture`, `Library`,
+  `Develop` and `Export` (`Ctrl+1` to `Ctrl+4`; each button's tooltip
+  names its key, such as `Switch to Capture (Ctrl+1)`). At the right
+  end are the `Jobs` button (tooltip `Show or hide Jobs (Ctrl+J)`) and
+  the `Menu` button (tooltip `Main menu`), which has **About** and
+  **Quit**.
+- **In the middle**, the workspace. Each one holds the panes of the
+  earlier window unchanged, as views, with a small switch over them:
+  Capture has `Scan` and `Calibration`, Library has `Browse` (the
+  Library pane) and `Compare`, and Develop has `Edit` and `Convert`.
+  Export holds the Export pane. A workspace keeps the view you picked
+  last while the app runs.
+- **Along the bottom**, the status bar: the scanner's light, and the
+  job that is running, or `No jobs running` when none is.
+
+The `Jobs` button, or `Ctrl+J`, opens the Jobs drawer at the right edge.
+It holds the Queue pane with its three modes, under the title `Jobs`,
+and closes with the same button, `Ctrl+J` or its own close button
+(`Close Jobs`). It opens from every workspace. When the window is at
+least 1,500 pixels wide the drawer sits beside the workspace; when it
+is narrower, the drawer lies over the workspace, and picking another
+workspace closes it. Below 900 pixels wide, the workspace buttons move
+to a bar along the bottom of the window.
+
+`Ctrl+Q` quits. `Ctrl+W` closes the window; as it is the app's only
+window, that ends the app too. In the Preview window, `Ctrl+W` closes
+the Preview window and keeps its exposures. `F1` or `Ctrl+?` lists
+every shortcut.
+
+When the window is smaller than a pane, the pane scrolls both ways and
+its heading stays in place.
 
 On a smaller screen, such as a 1366 × 768 laptop, the window and the
 Preview window open smaller, so they fit inside the screen. The window
-can be made as small as the pane you are looking at allows; a pane
-that isn't showing doesn't hold it open. Switching to a pane that needs
-more room makes the window grow to fit it. The Edit pane, with a
-picture open, and the Preview window fit the width of a 1366-pixel-wide
-screen too: when the window is too narrow for a row of buttons, the
+can be made much smaller than any pane; the pane then scrolls. The
+Edit pane, with a picture open, and the Preview window fit the width of
+a 1366-pixel-wide screen without scrolling: when the window is too narrow for a row of buttons, the
 row goes on to a second line, and no button is hidden. A long file
 name in the Edit pane's file list goes on to more lines as well. The
 settings column beside the picture is never wider than 520 pixels; the
@@ -159,7 +190,8 @@ picture gets the rest of the width.
 
 #### The loading screen
 
-While the app starts, a dark overlay covers the sidebar and the panes.
+While the app starts, a dark overlay covers the workspace and the
+Jobs drawer.
 In front of it, a card shows a spinner, the heading `Starting
 Lumenosity…` and a list of what the app is checking. The five
 checks run at the same time, and each adds a line when it starts and
@@ -177,9 +209,12 @@ A check that goes wrong adds a warning line instead, such as
 `Scanner check failed: no answer after 45 s`, and the app carries on
 without that answer. The overlay disappears once all five checks have
 finished, usually within a few seconds; the slowest case is about 30
-seconds, when the scanner does not answer. Until then the panes and
-the keyboard shortcuts do not respond. The header bar stays usable, so
-you can still close the window.
+seconds, when the scanner does not answer. Until then the panes, and
+the shortcuts that act on them (`Ctrl+O`, `Ctrl+S`, `Ctrl+P`, `Ctrl+E`,
+`Ctrl+Z`, `Ctrl+Shift+Z` and `Escape`), do not respond. The header, the
+status bar and the navigation keys stay usable: you can switch
+workspaces (`Ctrl+1` to `Ctrl+4`), open or close Jobs (`Ctrl+J`), show
+the shortcut list and close the window.
 
 The checks no longer hold up the window, so the desktop no longer
 reports the app as "not responding" while it starts.
@@ -205,10 +240,11 @@ demand with `Save Settings to Capture`); see
 ### Opening scans from the file manager ("Open With")
 
 Right-click a scan and choose **Open With → Lumenosity**:
-a single TIFF (`.tif`/`.tiff`) opens on the Convert pane as
+a single TIFF (`.tif`/`.tiff`) opens on the Convert pane (the
+**Develop** workspace's `Convert` view) as
 the input — and as the "original" Export will archive alongside the
 positive; multiple TIFFs load onto the Queue pane for batch
-processing; files that are not TIFFs are skipped with a toast
+processing, and the Jobs drawer opens to show them; files that are not TIFFs are skipped with a toast
 explaining why (`Not a TIFF scan — only .tif/.tiff files can be
 opened`, or `N files skipped — only .tif/.tiff scans can be opened`
 for several). This routing is unchanged by the Edit pane: to edit the
@@ -2209,7 +2245,7 @@ export: <file> (<adapter>)`.
 
 *Screenshot: Edit pane — TODO (to be captured on a desktop session)*
 
-The **Edit** pane (the eighth sidebar pane, `Ctrl+8`) edits TIFFs you
+The **Edit** pane (the **Develop** workspace's `Edit` view, `Ctrl+3`) edits TIFFs you
 already have — converted outputs, older scans, anything — with **no
 scanner attached**. Its one rule: the original file is never changed.
 Saving always writes a new file beside it. With no file open the pane
@@ -2339,17 +2375,16 @@ the archived render.
 ### Undo and redo
 
 `Ctrl+Z` undoes the last settings change in the Edit pane and
-`Ctrl+Shift+Z` redoes it. The two toolbar buttons do the same and
+`Ctrl+Shift+Z` redoes it, while Develop shows its Edit view. The two toolbar buttons do the same and
 carry the tooltips `Undo (Ctrl+Z)` / `Redo (Ctrl+Shift+Z)`. Each open
 file has its own history of the last 100 settings states, and an undo
 restores a state exactly — the preview re-renders from it. Opening a
 file, switching files and `Save Edited Copy` are not settings changes:
 they never add an undo step, and saving an unchanged file keeps every
-setting exactly as it was opened. The three
-keys this pane adds to the `F1` shortcut list are
-`Ctrl+8 — Switch to the Edit pane`,
-`Ctrl+Z — Undo the last settings change in the Edit pane` and
-`Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane`.
+setting exactly as it was opened. In the `F1` shortcut list, under
+`Editing`, `Ctrl+Z` reads `Undo the last settings change in Develop`
+and `Ctrl+Shift+Z` reads `Redo the settings change you undid in
+Develop`.
 
 ### Descreening a printed original
 

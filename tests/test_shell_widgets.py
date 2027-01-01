@@ -197,6 +197,16 @@ class JobsDrawerTests(_GuiCase):
         split.set_collapsed(True)  # what the window's breakpoint does below 1,500 px
         self.assertFalse(drawer.is_beside())
 
+    def test_only_a_person_opens_or_closes_it_not_the_window_width(self):
+        drawer, _content, _pane, _inside = self.make()
+        split = drawer.get_split_view()
+        split.set_collapsed(True)
+        split.set_collapsed(False)  # the window widened past 1,500 px
+        self.assertFalse(drawer.is_open(), "widening the window opened Jobs")
+        drawer.open()
+        split.set_collapsed(True)  # the window narrowed below 1,500 px
+        self.assertTrue(drawer.is_open(), "narrowing the window closed Jobs")
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class StatusLightTests(_GuiCase):

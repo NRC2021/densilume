@@ -50,10 +50,6 @@
       "reason": "composed"
     },
     {
-      "label": "\\",
-      "reason": "not-ui"
-    },
-    {
       "label": "D = −log10 T",
       "reason": "not-ui"
     },

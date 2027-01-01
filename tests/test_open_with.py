@@ -173,7 +173,9 @@ class OpenWithToastTests(unittest.TestCase):
 
         self.assertEqual(routed, 1)
         self.assertEqual(window._pages["convert"]._input_path, tiff)
-        self.assertIs(window._list_box.get_selected_row(), window._nav_rows["convert"])
+        # Develop is shown on its Convert view (issue #257).
+        self.assertEqual(window.visible_workspace(), "develop")
+        self.assertEqual(window.get_workspace("develop").visible_view(), "convert")
         self.assertEqual(self.toast_titles(), [], "TIFFs must not raise a toast")
 
     def test_multiple_tiffs_feed_the_queue_with_no_toast(self):
@@ -185,7 +187,8 @@ class OpenWithToastTests(unittest.TestCase):
         self.assertEqual(
             [entry["path"] for entry in window._pages["queue"]._queue], tiffs
         )
-        self.assertIs(window._list_box.get_selected_row(), window._nav_rows["queue"])
+        # They wait in the Jobs drawer, which opens (issue #257).
+        self.assertTrue(window.is_jobs_open())
         self.assertEqual(self.toast_titles(), [])
 
     def test_open_with_after_startup_enables_run_queue(self):

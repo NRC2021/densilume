@@ -618,7 +618,7 @@ class ExportProfileGuiTests(unittest.TestCase):
 
         first = self.make_window()
         export = first._pages["export"]
-        first.activate_action("win.page-5", None)  # show the Export pane
+        first.reveal(export)  # show the Export workspace
         # The profile is picked in a stand-in Gtk.FileDialog (issue #255).
         with file_dialog_support.fake_file_dialogs() as dialogs:
             harness.click(harness.find(export, "list-item", "Custom profile file"))

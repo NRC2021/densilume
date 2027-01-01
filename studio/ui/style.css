@@ -91,6 +91,20 @@ box.status-bar {
   padding-top: 6px;
 }
 
+/* --- Main window (issue #257) ----------------------------------- */
+
+/* The status bar along the bottom: the scanner light and the jobs line. */
+box.main-status-bar {
+  border-top: 1px solid alpha(@window_fg_color, 0.12);
+  padding: 4px 12px;
+}
+
+/* The workspace switcher as a bottom bar, below 900 px. */
+box.workspace-switcher-bottom {
+  border-top: 1px solid alpha(@window_fg_color, 0.12);
+  padding: 6px;
+}
+
 /* --- Compare pane ---------------------------------------------- */
 
 /* Visual state for the output card selected for export. */
