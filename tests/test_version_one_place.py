@@ -123,10 +123,10 @@ class InstallerVersionTests(unittest.TestCase):
             capture_output=True, text=True, timeout=300,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        entry = self.home / ".local" / "share" / "applications" / "densilume.desktop"
+        entry = self.home / ".local" / "share" / "applications" / "io.github.nrc2021.Lumenosity.desktop"
         self.assertTrue(entry.is_file(), result.stdout)
         self.assertIn(
-            f"X-Densilume-Version={_version()}\n", entry.read_text(encoding="utf-8")
+            f"X-Lumenosity-Version={_version()}\n", entry.read_text(encoding="utf-8")
         )
 
 
@@ -150,7 +150,7 @@ class VersionTypedOnceTests(unittest.TestCase):
 
     def test_no_hard_coded_version_value_in_the_desktop_entry_or_about(self):
         install = (REPO_ROOT / "install.sh").read_text(encoding="utf-8")
-        self.assertIsNone(re.search(r"X-Densilume-Version=\d", install))
+        self.assertIsNone(re.search(r"X-Lumenosity-Version=\d", install))
         main = (REPO_ROOT / "studio" / "main.py").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"version\s*=\s*[\"']", main))
 

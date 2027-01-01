@@ -291,7 +291,7 @@ def save_profile(directory, recipe, kind, name, contributor="", note=DEFAULT_NOT
     )
     display = draft["name"]
     if schema.get_name_key(display) in _list_shipped_names():
-        raise ValueError(f'"{display}" comes with Densilume — choose another name')
+        raise ValueError(f'"{display}" comes with Lumenosity — choose another name')
     entries = list_profiles(directory)
     existing = _find_entry(entries, display)
     if existing is not None:

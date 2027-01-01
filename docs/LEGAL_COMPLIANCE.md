@@ -1,4 +1,4 @@
-# Legal Compliance Analysis — Densilume Studio
+# Legal Compliance Analysis — Lumenosity
 
 **Date:** 2026-11-29  
 **Prepared by:** Bulk Loader  
@@ -9,7 +9,7 @@
 
 ## Summary
 
-Densilume Studio is a **subprocess orchestrator**. It invokes
+Lumenosity is a **subprocess orchestrator**. It invokes
 external converter tools via their command-line interfaces, captures
 output, and manages files. It does not link against, embed, modify,
 or redistribute any third-party tool's source code or binaries.
@@ -69,7 +69,7 @@ clearly separate programs.
 
 ### Our license
 
-We license Densilume Studio under **GPL-3.0** as a
+We license Lumenosity under **GPL-3.0** as a
 conservative choice. This is not legally required (subprocess
 orchestration does not make us a derivative work), but it:
 1. Eliminates any argument about "integration" with GPL tools.
@@ -95,7 +95,7 @@ model (`models/inpainting_lama.onnx`, from OpenCV Zoo's
 `opencv/inpainting_lama`), stays under its upstream **Apache-2.0**
 license, recorded in FilmScanKit's `THIRD_PARTY.md`. Apache-2.0 is
 one-way compatible with GPL-3.0; attribution and license text are
-preserved. No dependency of Densilume Studio remains
+preserved. No dependency of Lumenosity remains
 unlicensed.
 
 ---
@@ -134,7 +134,7 @@ below comes from the upstream pages and licence texts listed under *Sources*, fe
 2026-12-20; the conclusions are this audit's reading of them. The one secondary source,
 Debian's copyright file, is marked as such.
 
-**The question (ADR-0011 D5).** May Densilume Studio (GPL-3.0) offer IT8 scanner
+**The question (ADR-0011 D5).** May Lumenosity (GPL-3.0) offer IT8 scanner
 profiling by running ArgyllCMS's `scanin` and `colprof`? Issue #110 notes that ArgyllCMS
 has AGPL and GPL components, and asks for a no-sudo, user-local install under
 `~/.local/opt/densilume/`.
@@ -143,11 +143,11 @@ has AGPL and GPL components, and asks for a no-sudo, user-local install under
 
 - **Yes, under conditions.** Running the tools as separate programs that the user installs
   from upstream, with nothing bundled, is allowed, and it needs **no change to
-  Densilume's licence**.
+  Lumenosity's licence**.
 - **Why no change is needed.** Upstream's own terms say a front end that uses ArgyllCMS
-  must be "available under a GPL compatible license". Densilume is GPL-3.0, which is one.
+  must be "available under a GPL compatible license". Lumenosity is GPL-3.0, which is one.
   GPL-3.0 §13 and AGPL-3.0 §13 both allow the two to be combined.
-- **What the answer depends on.** It holds while Densilume stays GPL-3.0 (or another
+- **What the answer depends on.** It holds while Lumenosity stays GPL-3.0 (or another
   GPL-compatible licence), and while ArgyllCMS is neither bundled nor modified. Either of
   those changing needs a new audit, or a commercial licence from the author.
 
@@ -212,7 +212,7 @@ upstream warns that distribution builds can differ from its own.
 **Legally, yes.** AGPL-3.0 §2 "explicitly affirms your unlimited permission to run the
 unmodified Program", and lets you "make, run and propagate covered works that you do not
 convey, without conditions". A user who downloads upstream's own archive and runs it
-unmodified on their own machine is covered. Densilume would not be conveying a copy.
+unmodified on their own machine is covered. Lumenosity would not be conveying a copy.
 The obligation to offer source (AGPL §6) falls on whoever conveys the binary, which is
 upstream, who publishes the source archive beside the binaries.
 
@@ -233,7 +233,7 @@ upstream, who publishes the source archive beside the binaries.
    a network.
 4. **Record the tool.** Add ArgyllCMS to `tools_manifest.json` (name, version, upstream
    URL, SHA-256, licence AGPL-3.0), as for the other tools. A hand install has no installer
-   to write that entry, so Densilume writes it itself the first time it finds the tools:
+   to write that entry, so Lumenosity writes it itself the first time it finds the tools:
    the version they report, their install path, and the SHA-256 of the `scanin` and
    `colprof` it found. Step 2 confirms this.
 5. **Write a manifest for every run.** The wrapper follows the adapter pattern
@@ -248,14 +248,14 @@ upstream, who publishes the source archive beside the binaries.
    (its section is headed "Copyright, Licensing & Trade Mark"). Copies that are materially
    unchanged may be referred to as ArgyllCMS. Versions that are "materially changed or have
    missing functionality must be clearly marked as such", and separately, in its
-   moral-rights paragraph, "should be renamed". Densilume runs the unchanged upstream
+   moral-rights paragraph, "should be renamed". Lumenosity runs the unchanged upstream
    build, so it may use the name.
 8. **Optional by design.** Detect the tools at runtime and hide the feature when they are
-   missing, as unavailable converter adapters are hidden. Densilume must keep working
+   missing, as unavailable converter adapters are hidden. Lumenosity must keep working
    with no ArgyllCMS present.
 9. **User-supplied reference data.** IT8 target reference files belong to their
    publishers. Do not ship them. The user points the app at theirs.
-10. **Keep Densilume GPL-compatible.** See the next section.
+10. **Keep Lumenosity GPL-compatible.** See the next section.
 
 The profiles produced may be stored, embedded in exports and archived without restriction
 (upstream's statement above).
@@ -264,21 +264,21 @@ The profiles produced may be stored, embedded in exports and archived without re
 
 **No.**
 
-- Densilume is already GPL-3.0. GPL-3.0 §13 gives "permission to link or combine any
+- Lumenosity is already GPL-3.0. GPL-3.0 §13 gives "permission to link or combine any
   covered work with a work licensed under version 3 of the GNU Affero General Public
   License into a single combined work, and to convey the resulting work", and AGPL-3.0
   §13 says the same in the other direction. Each part keeps its own terms.
 - Upstream takes a stricter view than the GPL FAQ reasoning used for the five converters
   above. It says front ends and GUIs "are derived works … irrespective of whether
   ArgyllCMS code is packaged with them or not", and that distributing them needs "all the
-  elements … also made available under a GPL compatible license". Densilume's source is
+  elements … also made available under a GPL compatible license". Lumenosity's source is
   public under GPL-3.0, so that condition is met. This audit does not need to settle which
   view is right, because the project satisfies both.
 - AGPL §13 (source for network users) applies only to a **modified** version that users
-  reach **remotely**. Densilume is a local desktop app that runs an unmodified tool.
+  reach **remotely**. Lumenosity is a local desktop app that runs an unmodified tool.
 - The GPL-2.0-or-later, MIT, ISC and BSD parts raise no compatibility question.
 
-**What would change the answer:** relicensing Densilume to a licence that is not
+**What would change the answer:** relicensing Lumenosity to a licence that is not
 GPL-compatible; bundling ArgyllCMS in a closed or non-GPL distribution; linking its
 libraries; modifying it and offering it to remote users. Each would need a commercial
 licence from the author (`commercialuse.html`), or the feature would have to go.
@@ -293,7 +293,7 @@ This needs a decision from River and Luz. Either may decide, and the issue keeps
 - #110's code step can start once its blocker, #108, is closed: the wrapper in
   `studio/it8.py`, the target-scan UI, and storing and applying the profile through #108's
   input-profile slot.
-- Densilume's licence stays GPL-3.0. ArgyllCMS stays a separate, optional, user-installed
+- Lumenosity's licence stays GPL-3.0. ArgyllCMS stays a separate, optional, user-installed
   AGPL-3.0 tool.
 - The user installs ArgyllCMS themselves, from upstream, once. The feature stays hidden
   until they do. Whether `install.sh` should help with that is a smaller choice for step 2:
@@ -308,9 +308,9 @@ This needs a decision from River and Luz. Either may decide, and the issue keeps
 
 - Nothing in the app or its licence changes. The IT8 row of the parity plan (PAR-62)
   stays MISSING, and the input-profile slot that #108 adds for #110 stays unused.
-- Scanner-specific input profiles remain impossible in Densilume. Output profiles on
+- Scanner-specific input profiles remain impossible in Lumenosity. Output profiles on
   export (#4, and #108 when it lands) are not affected.
-- The only alternative route is Densilume building its own IT8 profile maker. ADR-0011
+- The only alternative route is Lumenosity building its own IT8 profile maker. ADR-0011
   allows in-house colour code, but this is much bigger than a wrapper and would be a new
   issue.
 - D5 would be recorded as "not adopted".
@@ -340,7 +340,7 @@ folders, so its file gives no licence for them.
 
 ## Conclusion
 
-Densilume Studio is **legally compliant**. It is a thin
+Lumenosity is **legally compliant**. It is a thin
 orchestration layer over freely-available open-source tools,
 invoked via standard CLI subprocess calls. Our GPL-3.0 license is
 a conservative choice that simplifies compliance.

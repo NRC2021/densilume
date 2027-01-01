@@ -147,7 +147,7 @@ def open_for_edit(src) -> tuple:
       defaults"`` (``{file}`` is the file's name);
     - sidecar saved by a newer version (issue #159): the default recipe
       plus ``"Saved settings for {file} were saved by a newer version of
-      Densilume — starting from defaults"``.
+      Lumenosity — starting from defaults"``.
 
     Never modifies ``src`` or the sidecar; both are only read.
     """

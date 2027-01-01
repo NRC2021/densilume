@@ -1,1 +1,1 @@
-# Densilume Studio
+# Lumenosity
