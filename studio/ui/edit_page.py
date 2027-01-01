@@ -1,6 +1,7 @@
 """The Edit pane: edit existing TIFFs without a scanner (issue #75, PAR-05).
 
-The eighth page (Ctrl+8, window wiring is issue #75 block B6). It opens
+Develop's Edit view in the main window (Ctrl+3; issue #257, it was the
+eighth page, Ctrl+8, until then). It opens
 files from Library, Convert, Compare and its own ``Open Files…`` button,
 shows a live preview on a pan/zoom canvas and saves **new** files:
 
@@ -132,7 +133,7 @@ FULL_RES_RENDERING_TEXT = "Rendering at full resolution…"
 FULL_RES_SHOWN_TEXT = "Full resolution"
 FULL_RES_FAILED_TEXT = "Full-resolution view failed: {message}"
 NO_PRESETS_TEXT = "No presets saved yet"
-NO_FILE_TEXT = "No file is open in the Edit pane"
+NO_FILE_TEXT = "No file is open in Develop"
 BATCH_DIALOG_HEADING = "Apply Preset to All Files…"
 APPLY_LABEL = "Apply"
 

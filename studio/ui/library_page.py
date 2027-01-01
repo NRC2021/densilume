@@ -74,11 +74,12 @@ class LibraryPage(Gtk.Box):
         refresh_button.connect("clicked", lambda *_: self._refresh_listing())
         header_box.append(refresh_button)
 
-        # "Open in Edit" (issue #75): beside Refresh, sensitive only
-        # while a file is selected. Double-click still goes to Convert.
-        self._open_edit_button = Gtk.Button(label="Open in Edit")
+        # "Open in Develop" (issue #75; named for its new home in #257,
+        # River R1): beside Refresh, sensitive only while a file is
+        # selected. Double-click still goes to Convert.
+        self._open_edit_button = Gtk.Button(label=kit.OPEN_IN_DEVELOP_LABEL)
         self._open_edit_button.set_tooltip_text(
-            "Edit the selected file in the Edit pane"
+            "Open the selected file in Develop to edit it"
         )
         self._open_edit_button.set_sensitive(False)
         self._open_edit_button.connect("clicked", self._on_open_in_edit)
@@ -119,7 +120,7 @@ class LibraryPage(Gtk.Box):
             title="No scans here yet",
             description=(
                 "Choose a folder above — thumbnails of your scans "
-                "appear here, ready for the Convert pane."
+                "appear here, ready to convert in Develop."
             ),
         )
         self._stack.add_named(self._empty_page, "empty")

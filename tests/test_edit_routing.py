@@ -167,7 +167,7 @@ class EditRoutingTests(unittest.TestCase):
     # --- the four buttons ------------------------------------------------
 
     def test_library_button_calls_open_in_edit(self):
-        """The Library "Open in Edit" button sends the selected file."""
+        """The Library "Open in Develop" button sends the selected file."""
         library = self.window._pages["library"]
         library._visible_files = [str(self.tiff)]
         child = self.Gtk.FlowBoxChild()
@@ -182,7 +182,7 @@ class EditRoutingTests(unittest.TestCase):
         open_edit.assert_called_once_with([str(self.tiff)])
 
     def test_compare_button_calls_open_in_edit(self):
-        """The Compare "Edit Selected Output" button sends the selection."""
+        """The Compare "Open in Develop" button sends the selection."""
         compare = self.window._pages["compare"]
         self.assertFalse(compare._edit_output_button.get_sensitive())
         compare.set_results(
@@ -203,7 +203,7 @@ class EditRoutingTests(unittest.TestCase):
         open_edit.assert_called_once_with([str(self.tiff)])
 
     def test_convert_input_button_calls_open_in_edit(self):
-        """The Convert input row's "Open in Edit" sends the input path."""
+        """The Convert input row's "Open in Develop" sends the input path."""
         convert = self.window._pages["convert"]
         self.assertFalse(convert._input_edit.get_sensitive())
         convert.set_input_path(str(self.tiff))
@@ -215,7 +215,7 @@ class EditRoutingTests(unittest.TestCase):
         self.assertFalse(convert._input_edit.get_sensitive())
 
     def test_convert_result_edit_button_calls_open_in_edit(self):
-        """A passing result row's "Edit" button sends its TIFF outputs."""
+        """A passing result row's "Open in Develop" button sends its TIFF outputs."""
         convert = self.window._pages["convert"]
         convert._add_result_row(
             "negpy",
@@ -227,19 +227,19 @@ class EditRoutingTests(unittest.TestCase):
                 "duration": 0.1,
             },
         )
-        button = find_button(convert._result_rows[-1], "Edit")
-        self.assertIsNotNone(button, "pass row with TIFF output has no Edit button")
+        button = find_button(convert._result_rows[-1], "Open in Develop")
+        self.assertIsNotNone(button, "pass row with TIFF output has no Open in Develop button")
         with mock.patch.object(self.window, "open_in_edit") as open_edit:
             button.emit("clicked")
         open_edit.assert_called_once_with([str(self.tiff)])
 
     def test_result_rows_without_tiff_outputs_have_no_edit_button(self):
-        """Fail rows and non-TIFF outputs get no Edit button."""
+        """Fail rows and non-TIFF outputs get no "Open in Develop" button."""
         convert = self.window._pages["convert"]
         convert._add_result_row(
             "negpy", {"status": "fail", "outputs": [], "warnings": ["nope"]}
         )
-        self.assertIsNone(find_button(convert._result_rows[-1], "Edit"))
+        self.assertIsNone(find_button(convert._result_rows[-1], "Open in Develop"))
         convert._add_result_row(
             "minilab",
             {
@@ -250,7 +250,7 @@ class EditRoutingTests(unittest.TestCase):
                 "duration": 0.1,
             },
         )
-        self.assertIsNone(find_button(convert._result_rows[-1], "Edit"))
+        self.assertIsNone(find_button(convert._result_rows[-1], "Open in Develop"))
 
 
 if __name__ == "__main__":

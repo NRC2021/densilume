@@ -252,7 +252,7 @@ TOAST_PROBLEM_LIMIT = 120
 #: The most names a problem lists before "and N more".
 NAMES_LIMIT = 6
 #: The toast for an error in a pane that is not in view.
-ERROR_ELSEWHERE_TOAST = "{problem} — see the {pane} pane"
+ERROR_ELSEWHERE_TOAST = "{problem} — see {place}"
 
 
 def shorten(text, limit):
@@ -301,6 +301,11 @@ def is_out_of_view(widget):
     return False
 
 
+#: The button that opens a file in Develop's Edit view, the same words in
+#: Library, Compare and Convert (#257, River R1).
+OPEN_IN_DEVELOP_LABEL = "Open in Develop"
+
+
 def place_name(widget):
     """The name of the workspace or drawer ``widget`` is in, or None.
 
@@ -332,9 +337,12 @@ class ErrorBanner(Adw.Bin):
     one action never removes the error of another. The newest error is
     shown; closing or clearing it brings back the one before.
 
-    ``pane`` is the pane's title in the sidebar. An error that arrives
-    while another pane is in view also raises a toast that names it.
-    Plain text: a file name with ``&`` or ``<`` shows exactly as written.
+    ``pane`` is the pane's name. When it is set, an error that arrives
+    while the pane is out of view also raises a toast that says where to
+    look: the workspace or drawer the pane is in (:func:`place_name`,
+    e.g. "see Develop", "see Jobs"; #257), or ``pane`` itself for a pane
+    that is in none. Plain text: a file name with ``&`` or ``<`` shows
+    exactly as written.
     """
 
     def __init__(self, pane=None, **kwargs):
@@ -368,9 +376,8 @@ class ErrorBanner(Adw.Bin):
         self._show_newest()
         if announce and self._pane and is_out_of_view(self):
             problem = shorten(problem, TOAST_PROBLEM_LIMIT).rstrip(".")
-            show_toast(
-                self, ERROR_ELSEWHERE_TOAST.format(problem=problem, pane=self._pane)
-            )
+            place = place_name(self) or self._pane
+            show_toast(self, ERROR_ELSEWHERE_TOAST.format(problem=problem, place=place))
 
     def clear(self, action=""):
         """Drop the error of ``action`` (it is being tried again, or fixed)."""

@@ -431,7 +431,7 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         window.activate_action("win.scan", None)
         harness.wait_idle()
         self.assertTrue(
-            harness.shows_text(window, "The scanner isn't ready yet — check the Scan pane"),
+            harness.shows_text(window, "The scanner isn't ready yet — check Capture"),
             "a blocked Ctrl+S must explain itself",
         )
 
@@ -460,7 +460,7 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         window.activate_action("win.preview", None)
         harness.wait_idle()
         self.assertTrue(
-            harness.shows_text(window, "Preview needs a ready scanner — check the Scan pane"),
+            harness.shows_text(window, "Preview needs a ready scanner — check Capture"),
             "a blocked Ctrl+P must explain itself",
         )
         self.assertEqual(harness.toplevels(PreviewWindow), [], "gate was bypassed")

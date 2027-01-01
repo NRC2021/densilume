@@ -49,8 +49,9 @@ backticks appear exactly as shown.
    **Library** (the Library and Compare panes), **Develop** (the Edit and
    Convert panes) and **Export**. The `Jobs` button opens the Queue pane
    in a drawer at the right edge.
-2. **Verify the scanner is ready.** On the Scan pane, "Scanner Status"
-   should read `Epson Perfection V550 — Ready`. If not, click
+2. **Verify the scanner is ready.** On Capture's `Scan` view, "Scanner
+   Status" (and the light in the status bar) should read `Epson
+   Perfection V550 — Ready`. If not, click
    `Refresh` (see Troubleshooting if it does not recover).
 3. **Set resolution and source.** Under "Scan Settings", pick a
    `Resolution` (400 dpi to start) and a `Source`: `Flatbed` for
@@ -62,7 +63,7 @@ backticks appear exactly as shown.
    the TIFF goes (the last folder is remembered), then `Start Scan`;
    the status ends at `Scan complete: <path> (<size> MiB in
    <seconds>s)`.
-5. **The Convert pane has your scan.** A finished scan is handed to
+5. **Develop's Convert view has your scan.** A finished scan is handed to
    Convert automatically — the "Input Scan" row shows the file, in the
    **Develop** workspace's `Convert` view. (Library double-clicks land
    here too; a file opened with the file manager's "Open With" opens in
@@ -228,7 +229,7 @@ another when it finishes:
 
 | Check | While it runs | When it finishes |
 |---|---|---|
-| The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see the Scan pane` or `No scanner detected` |
+| The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see Capture` or `No scanner detected` |
 | The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
 | 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
 | Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
@@ -300,13 +301,15 @@ Every pane tells you things the same way:
   several things went wrong, the newest is shown, and closing it brings
   back the one before. A very long reason is shortened on screen: rest
   the pointer on the banner to read all of it. If it happens in a pane
-  you are not looking at, a notification names the problem and the
-  pane: `{problem} — see the {pane} pane`. The preview window has the
+  you are not looking at, a notification names the problem and where
+  to look: `{problem} — see {place}`, where the place is the pane's
+  workspace or the Jobs drawer, such as "Export failed: disk full —
+  see Export" or "darktable failed — see Develop". The preview window has the
   same banner at its top. Smaller notes, such as a click outside the
   picture or a live preview that could not be drawn, stay in the
   status line.
 - **Before something that cannot be undone** — deleting a saved layout
-  in the preview window, and `Clear Queue` on the Queue pane — the app
+  in the preview window, and `Clear Queue` in the Jobs drawer — the app
   asks first. `Cancel` is the default answer and changes nothing.
 - **File choosers** are the desktop's own file dialog. Closing it
   without choosing changes nothing; in the rare case the dialog itself
@@ -484,7 +487,7 @@ With a batch name, scans are numbered inside the batch folder instead
 
 Inside Lumenosity, too, only one scan runs at a time. While another
 scan is running, `Start Scan` and `Preview` (and Ctrl+S / Ctrl+P)
-start nothing. While the Queue pane's `Scan Jobs` is scanning, the
+start nothing. While the Jobs drawer's `Scan Jobs` is scanning, the
 status reads `The scanner is busy with another scan`; while the
 preview window is scanning, it reads `The preview window is scanning —
 stop it first.` Click again once that scan has finished.
@@ -1589,7 +1592,7 @@ file (the status narrates `Scanning exposure 2 of 4…`); one
 exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
 boxes by hand) before scanning.` Only one scan uses the scanner at a
-time: while the Queue pane's `Scan Jobs` is scanning, `Test Scan`
+time: while the Jobs drawer's `Scan Jobs` is scanning, `Test Scan`
 starts nothing and the status reads `The scanner is busy with another
 scan`, and `Scan Selected Exposures…` and `Scan & Archive` (with
 `Scan once, split into exposures` on or off) scan nothing and report
@@ -1686,7 +1689,7 @@ label is `Add to Scan Jobs`; the button is enabled only while at
 least one exposure is ticked. Queuing takes a SNAPSHOT: the boxes
 and settings are copied into the job, so later edits here never
 change what was queued. The confirmation is the toast `Added
-"{name}" to Scan Jobs`, and the jobs run later in the Queue pane's
+"{name}" to Scan Jobs`, and the jobs run later in the Jobs drawer's
 `Scan Jobs` mode (see [Queued scan jobs (the job
 manager)](#queued-scan-jobs-the-job-manager)). Nothing is scanned at
 queue time, and the original scans are never modified.
@@ -1719,7 +1722,7 @@ settings used per exposure, `multi-pass exposures were
 brightness-shifted, auto-aligned and merged in software (pass files
 kept)` when multi-pass ran, and `noise reduction: averaged 4 passes`
 when multi-sampling ran). Results route by count: **one** result
-is handed to the Convert pane exactly like a completed `Start Scan`;
+is handed to Develop's Convert view exactly like a completed `Start Scan`;
 **several** results load onto the Queue pane (the Jobs drawer) for
 batch processing — the right home for a batch of exposures. The main
 window stays on **Capture** and the Jobs drawer stays closed; a toast
@@ -1925,13 +1928,13 @@ The same honesty as everywhere else in the app:
 
 ### Finding scans with the Library pane
 
-The Library pane browses a folder of scans: click the "Scan Directory"
+The Library pane, Library's `Browse` view, browses a folder of scans: click the "Scan Directory"
 row to choose one (default `~/Pictures`; your choice is remembered),
 or `Refresh` to rescan it. If the chosen folder is gone or cannot be
 read, a banner says so with `Choose another folder below, or connect
 the drive it is on and click Refresh.` Every image file (`.tiff`, `.tif`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`) appears as a thumbnail card with its name and
-size. Double-click a file to send it to the Convert pane — exactly as
+size. Double-click a file to send it to Develop's Convert view — exactly as
 if you had just scanned it, so Export will treat it as the original.
 The status line then reads `Selected: <path> — ` and what is saved
 beside the file: `saved settings: <steps>`, `no saved settings`,
@@ -2070,6 +2073,9 @@ fast with an actionable suggestion instead.
 ### Batch conversion with the Queue pane
 
 *Screenshot: Queue pane with files listed — TODO (to be captured on a desktop session)*
+
+The Queue pane is in the Jobs drawer: click `Jobs` in the header, or
+press `Ctrl+J`, from any workspace.
 
 Click `Add Files…` to select multiple scans (`.tif`, `.tiff`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`), check the adapters (NegPy and darktable are
@@ -2236,7 +2242,7 @@ cannot be created, read or written (its drive was unplugged, or the
 folder or its parent is read-only) counts each of its exposures as
 failed without scanning them, and the run carries on with the next
 job. When another scan already owns the scanner (including a `Start
-Scan` or `Preview` from the Scan pane, or a `Test Scan`, `Scan
+Scan` or `Preview` from Capture, or a `Test Scan`, `Scan
 Selected Exposures…` or `Scan & Archive` from the preview window),
 nothing is scanned and the summary says `The scanner is busy with
 another scan` — one scanner, one session at a time.
@@ -2290,10 +2296,14 @@ Four routes lead in:
 - `Open Files…` at the top of the file list, or under the message while
   no file is open (TIFFs, and raw archives —
   see [Raw archive mode](#raw-archive-mode));
-- **Library**: select a file and click `Open in Edit`;
-- **Convert**: `Open in Edit` on the input row, or `Edit` on a result
+- **Library**: select a file and click `Open in Develop`;
+- **Convert**: `Open in Develop` on the input row, or on a result
   row to edit that run's TIFF outputs;
-- **Compare**: select an output and click `Edit Selected Output`.
+- **Compare**: select an output and click `Open in Develop`.
+
+(Before the four workspaces these buttons read "Open in Edit", "Edit"
+and "Edit Selected Output".) Each one shows Develop's `Edit` view with
+the file open.
 
 "Open With" from the file manager opens one TIFF here too (and makes
 it the Convert pane's input). A file that cannot be opened at all raises a banner at the top
@@ -3069,7 +3079,7 @@ using a measured Dmin was dramatically more neutral than the built-in
 preset. You need a scan containing **unexposed film base** — the
 leader or the gap between frames.
 
-1. Open the Calibration pane and click the "Scan File" row
+1. Open Capture, pick its `Calibration` view and click the "Scan File" row
    (`No file selected`) to choose the scan TIFF.
 2. A reduced preview appears, and the region spinners are ranged to
    the actual image dimensions.
@@ -3095,9 +3105,9 @@ leader or the gap between frames.
    (`The preset template is missing: <path>`) each raise a banner with
    the next step too.
 
-**Using the preset:** the saved-preset label ends with `The Convert
-pane still converts with darktable's standard colour preset, not this
-one.` The Convert pane runs adapters with default options; the
+**Using the preset:** the saved-preset label ends with `Develop ›
+Convert still converts with darktable's standard colour preset, not
+this one.` The Convert pane runs adapters with default options; the
 darktable adapter accepts a custom XMP only through its `xmp_path`
 option, when driving adapters from code or scripts.
 
@@ -3170,13 +3180,13 @@ original scan, and a destination. The original is the file the
 Convert pane converted, and Export gets it together with the result
 Compare selects first, so a destination is usually all that is
 missing. If the row reads `Original scan unknown`, the positive
-arrived without the file it came from: convert its scan again in the
-Convert pane, and the row changes to `Ready to export`.
+arrived without the file it came from: convert its scan again in
+Develop › Convert, and the row changes to `Ready to export`.
 
 If the last conversion produced no output — every converter failed —
 Compare shows `The conversion produced no output files to compare.`
-and Export shows `No positive selected` (`Select an output in the
-Compare pane first`), even if an earlier conversion had a positive:
+and Export shows `No positive selected` (`Select an output in
+Library › Compare first`), even if an earlier conversion had a positive:
 Export never archives a positive from a conversion other than the
 last one. With `Raw archive` on, Export archives the scan that last
 conversion read. Fix the converter (see its message in the Convert

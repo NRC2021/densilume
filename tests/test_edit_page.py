@@ -424,7 +424,7 @@ class EditPageTests(unittest.TestCase):
         presets.save_preset(self.preset_dir, "Warm", [LEVELS])
         self.assertEqual(self.page.apply_preset_to_all("Warm", run_sync=True), [])
         self.assertEqual(
-            self.page._status_label.get_text(), "No file is open in the Edit pane"
+            self.page._status_label.get_text(), "No file is open in Develop"
         )
 
     # --- issue #202: a partial-strength film look is kept --------------

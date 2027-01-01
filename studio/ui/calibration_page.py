@@ -23,7 +23,7 @@ from ..negadoctor_xmp import save_measured_preset
 #: The last line after a preset is saved: what the file is for, in words
 #: for a photographer (issue #255; it replaced a line of adapter code).
 PRESET_SAVED_NOTE = (
-    "The Convert pane still converts with darktable's standard colour "
+    "Develop › Convert still converts with darktable's standard colour "
     "preset, not this one."
 )
 

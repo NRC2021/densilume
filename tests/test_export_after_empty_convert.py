@@ -173,7 +173,7 @@ class ExportAfterEmptyConversionTests(unittest.TestCase):
         self.assertIsNone(export._selected_output)
         self.assertEqual(export._summary_row.get_title(), "No positive selected")
         self.assertEqual(
-            export._summary_row.get_subtitle(), "Select an output in the Compare pane first"
+            export._summary_row.get_subtitle(), "Select an output in Library › Compare first"
         )
         self.assertFalse(export._export_button.get_sensitive())
 

@@ -575,7 +575,7 @@ class StudioWindow(Adw.ApplicationWindow):
         if scan_page.can_scan():
             scan_page.start_scan()
         else:
-            self.show_toast("The scanner isn't ready yet — check the Scan pane")
+            self.show_toast("The scanner isn't ready yet — check Capture")
 
     def _on_action_preview(self, action, param):
         """Ctrl+P — preview the scan, only when the preview is ready.
@@ -588,7 +588,7 @@ class StudioWindow(Adw.ApplicationWindow):
         if scan_page.can_preview():
             scan_page.start_preview()
         else:
-            self.show_toast("Preview needs a ready scanner — check the Scan pane")
+            self.show_toast("Preview needs a ready scanner — check Capture")
 
     def _on_action_export(self, action, param):
         """Ctrl+E — export, only when the export button is ready."""

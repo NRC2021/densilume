@@ -158,7 +158,7 @@ class ConvertPage(Gtk.Box):
 
         self._input_row = kit.plain_row(
             title="No file selected",
-            subtitle="Click to choose a TIFF scan, or scan from the Scan pane first",
+            subtitle="Click to choose a TIFF scan, or scan one in Capture first",
         )
         self._input_row.set_activatable(True)
         self._input_row.set_tooltip_text("Choose the input TIFF scan (Ctrl+O)")
@@ -183,11 +183,11 @@ class ConvertPage(Gtk.Box):
         self._input_clear.connect("clicked", self._on_clear_input)
         self._input_row.add_suffix(self._input_clear)
 
-        # "Open in Edit" (issue #75): moves the input file to the Edit
-        # pane. "Open With" keeps routing to Convert (decision E7).
-        self._input_edit = Gtk.Button(label="Open in Edit")
+        # "Open in Develop" (issue #75; named for its new home in #257,
+        # River R1): moves the input file to Develop's Edit view.
+        self._input_edit = Gtk.Button(label=kit.OPEN_IN_DEVELOP_LABEL)
         self._input_edit.set_valign(Gtk.Align.CENTER)
-        self._input_edit.set_tooltip_text("Edit this scan in the Edit pane")
+        self._input_edit.set_tooltip_text("Open this scan in Develop to edit it")
         self._input_edit.set_sensitive(False)
         self._input_edit.connect("clicked", self._on_open_in_edit_input)
         self._input_row.add_suffix(self._input_edit)
@@ -406,7 +406,7 @@ class ConvertPage(Gtk.Box):
         self._input_path = None
         self._input_row.set_title("No file selected")
         self._input_row.set_subtitle(
-            "Click to choose a TIFF scan, or scan from the Scan pane first"
+            "Click to choose a TIFF scan, or scan one in Capture first"
         )
         self._input_edit.set_sensitive(False)
         self._recipe_row.set_subtitle("None saved — defaults")
@@ -1073,17 +1073,17 @@ class ConvertPage(Gtk.Box):
         status_icon = Gtk.Image.new_from_icon_name(icon)
         row.add_prefix(status_icon)
         if status == "pass":
-            # "Edit" (issue #75): TIFF outputs of a passing run can go
-            # straight to the Edit pane.
+            # "Open in Develop" (issue #75; #257, River R1): TIFF outputs
+            # of a passing run can go straight to Develop's Edit view.
             tiff_outputs = [
                 output
                 for output in info.get("outputs", [])
                 if Path(str(output)).suffix.lower() in (".tif", ".tiff")
             ]
             if tiff_outputs:
-                edit_button = Gtk.Button(label="Edit")
+                edit_button = Gtk.Button(label=kit.OPEN_IN_DEVELOP_LABEL)
                 edit_button.set_valign(Gtk.Align.CENTER)
-                edit_button.set_tooltip_text("Edit these outputs in the Edit pane")
+                edit_button.set_tooltip_text("Open these outputs in Develop to edit them")
                 edit_button.connect("clicked", self._on_edit_outputs, tiff_outputs)
                 row.add_suffix(edit_button)
         self._results_frame.add(row)

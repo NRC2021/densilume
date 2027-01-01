@@ -111,8 +111,8 @@ class ExportPage(Gtk.Box):
         self._summary_row = kit.plain_row(
             title="Nothing to export yet",
             subtitle=(
-                "Convert a scan, then pick a positive in the Compare "
-                "pane — it shows up here."
+                "Convert a scan, then pick a positive in Library › "
+                "Compare — it shows up here."
             ),
         )
         self._summary_row.set_activatable(False)
@@ -295,12 +295,12 @@ class ExportPage(Gtk.Box):
             self._summary_row.set_title("Original scan unknown")
             self._summary_row.set_subtitle(
                 f"Selected: {Path(selected_output).name} — convert its "
-                "scan again in the Convert pane to export it"
+                "scan again in Develop › Convert to export it"
             )
         else:
             self._summary_row.set_title("No positive selected")
             self._summary_row.set_subtitle(
-                "Select an output in the Compare pane first"
+                "Select an output in Library › Compare first"
             )
         self._update_export_state()
 

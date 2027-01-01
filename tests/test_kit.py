@@ -280,7 +280,28 @@ class KitControlTests(unittest.TestCase):
         banner.show("Export failed: disk full.", "Export again.", announce=False)
         self.assertEqual(toasts, [])
         banner.show("Export failed: disk full.", "Export again.")
-        self.assertEqual(toasts, ["Export failed: disk full — see the Export pane"])
+        self.assertEqual(toasts, ["Export failed: disk full — see Export"])
+
+    def test_the_toast_names_the_workspace_the_pane_is_in(self):
+        """#257: the toast names the pane's workspace or drawer
+        (``kit.place_name``), never a pane of the old sidebar."""
+
+        class Place(self.Gtk.Box):
+            place_name = "Develop"
+
+        stack = self.Gtk.Stack()
+        banner = self.kit.ErrorBanner(pane="Convert")
+        page = self.Gtk.Box()
+        page.append(banner)
+        stack.add_named(page, "convert")
+        stack.add_named(self.Gtk.Label(label="Edit"), "edit")
+        stack.set_visible_child_name("edit")
+        place = Place()
+        place.append(stack)
+        self.box.append(place)
+        toasts = harness.collect_toasts(self.window)
+        banner.show("darktable failed.", "Convert again.")
+        self.assertEqual(toasts, ["darktable failed — see Develop"])
 
     def test_a_long_problem_never_hides_the_next_step(self):
         """Every line is laid out, also in a narrow window; the tooltip

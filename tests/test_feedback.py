@@ -961,7 +961,7 @@ class ErrorsAreNotLostTests(_WindowTestCase):
         self.choose_in_dialog(
             harness.find(export, "list-item", "Choose destination…"), self.tmp / "archives"
         )
-        text = "Export failed: No space left on device — see the Export pane"
+        text = "Export failed: No space left on device — see Export"
         with mock.patch("studio.export.export_scan", side_effect=slow_failure):
             harness.click(harness.find_labelled(export, "button", "Export Archive"))
             self.assertTrue(harness.wait_until(started.is_set))
