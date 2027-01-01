@@ -737,7 +737,7 @@ def _is_unreadable(target):
 #: message and label about a newer file is built from these two, so the
 #: sentence never exists in two copies.
 NEWER_MARK = "saved by a newer version"
-NEWER_VERSION = NEWER_MARK + " of Densilume"
+NEWER_VERSION = NEWER_MARK + " of Lumenosity"
 
 #: What the app says when a capture's settings cannot be used, by
 #: :func:`load_sidecar` status. ``{then}`` is the follow-on ("starting
@@ -976,6 +976,6 @@ def describe(recipe):
 def image_description(recipe):
     """TIFF ImageDescription (tag 270) text naming the recipe hash."""
     return (
-        f"Densilume Studio adjusted output; recipe {SCHEMA} "
+        f"Lumenosity adjusted output; recipe {SCHEMA} "
         f"sha256:{recipe_hash(recipe)}"
     )

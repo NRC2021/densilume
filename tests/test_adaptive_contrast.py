@@ -1046,7 +1046,7 @@ class EngineRecordTests(unittest.TestCase):
         back says so in its ``_adjusted`` file, as ``render_file`` does."""
         with _failing_worker():
             description = self._scanned_description(LOCAL)
-        self.assertTrue(description.startswith("Densilume Studio adjusted output"))
+        self.assertTrue(description.startswith("Lumenosity adjusted output"))
         self.assertTrue(description.endswith("; engines adaptive_contrast=pil-usm"))
 
     def test_a_scanned_adjusted_file_names_clahe_when_it_ran(self):

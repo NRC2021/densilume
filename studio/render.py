@@ -532,7 +532,7 @@ def render_file(src, recipe, out, depth="8"):
         if parent:
             os.makedirs(parent, exist_ok=True)
 
-        short = f"Densilume Studio adjusted output; recipe {SCHEMA} sha256:{digest}"
+        short = f"Lumenosity adjusted output; recipe {SCHEMA} sha256:{digest}"
         if depth == "8":
             write_8bit(short)
             return result

@@ -145,8 +145,8 @@ DEEP_ROW_BLOCK = 256
 #: labelling (ADR-0006): averaged from N 8-bit passes, never a 16-bit
 #: capture.
 AVERAGED_DEEP_DESCRIPTION = (
-    "Averaged from {count} aligned 8-bit passes (mean, Densilume "
-    "Studio). Capture is 8-bit (verified V550/epkowa limit); the extra "
+    "Averaged from {count} aligned 8-bit passes (mean, Lumenosity). "
+    "Capture is 8-bit (verified V550/epkowa limit); the extra "
     "precision comes from averaging the passes after the scan."
 )
 
@@ -502,7 +502,7 @@ def cmd_merge(output_path, ref_index, input_paths):
         merged,
         description=(
             f"Merged from {len(passes)} aligned passes "
-            f"(Densilume Studio)"
+            f"(Lumenosity)"
         ),
         metadata=None,
         **_resolution_of(input_paths[ref_index]),
@@ -574,7 +574,7 @@ def cmd_average(output_path, ref_index, input_paths, mode):
         merged,
         description=(
             f"Averaged from {len(passes)} aligned passes "
-            f"({mode}, Densilume Studio)"
+            f"({mode}, Lumenosity)"
         ),
         metadata=None,
         **_resolution_of(input_paths[ref_index]),

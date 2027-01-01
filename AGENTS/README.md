@@ -1,4 +1,4 @@
-# Densilume Agent Directory
+# Lumenosity Agent Directory
 
 | File | Agent | Role |
 |------|-------|------|

@@ -487,7 +487,7 @@ class ExportPage(Gtk.Box):
 
         # Create a timestamped subdirectory
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        archive_dir = os.path.join(output_dir, f"densilume_{timestamp}")
+        archive_dir = os.path.join(output_dir, f"lumenosity_{timestamp}")
 
         if raw_archive:
             # The untouched capture and its settings — no positive to

@@ -148,7 +148,7 @@ def open_for_edit(src, working_space="srgb") -> tuple:
       defaults"`` (``{file}`` is the file's name);
     - sidecar saved by a newer version (issue #159): the default recipe
       plus ``"Saved settings for {file} were saved by a newer version of
-      Densilume — starting from defaults"``.
+      Lumenosity — starting from defaults"``.
 
     A default recipe records ``working_space`` (issue #108,
     :func:`studio.recipe.create_colour`); saved settings keep their own.

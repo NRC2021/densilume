@@ -1,6 +1,6 @@
 """Edit op ``invert``: in-house negative and slide conversion (issues #88, #92).
 
-Turns a scanned colour negative into a positive inside Densilume (#88);
+Turns a scanned colour negative into a positive inside Lumenosity (#88);
 since issue #92 (PAR-34) it also converts a black-and-white negative and
 maps a slide's tones without inverting it (see "Film kinds" below). This is
 an **in-house conversion**: a per-channel density-domain inversion built

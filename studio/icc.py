@@ -1,4 +1,4 @@
-"""ICC profile handling for Densilume Studio (issues #4 and #108).
+"""ICC profile handling for Lumenosity (issues #4 and #108).
 
 Resolves the export profile choices (sRGB, Adobe RGB, ProPhoto, custom
 file) to validated ICC bytes, converts pictures from one profile to

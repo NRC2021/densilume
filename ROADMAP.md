@@ -1,12 +1,13 @@
-# Densilume Master Roadmap
+# Lumenosity Master Roadmap
 
 **Co-owners:** River and Luz (two people)  
 **Maintained by:** the co-owners  
 **Current state (2026-11-29):** Implementation is authorized (ADR-0005)
-and shipped as **Densilume Studio** — GTK4/libadwaita, five
-converter adapters, SANE `epkowa` acquisition: the "reuse existing
-software" principle of ADR-0003 in practice. Release 1.0.1 (2026-11-29)
-is live-verified on the real V550 and covers parts of Phases 2 and 6
+and shipped as **Lumenosity** (called Densilume Studio until 2026-12) —
+GTK4/libadwaita, five converter adapters, SANE `epkowa` acquisition: the
+"reuse existing software" principle of ADR-0003 in practice. Release
+1.0.1 (2026-11-29) is live-verified on the real V550 and covers parts of
+Phases 2 and 6
 (status notes below). Phase 5 remains future work; parked follow-ups
 live in `backlog/implementation_backlog.md`.
 
