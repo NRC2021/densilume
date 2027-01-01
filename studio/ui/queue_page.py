@@ -41,7 +41,7 @@ import os
 import threading
 from pathlib import Path
 
-from .. import edit_io, presets, recipe
+from .. import edit_io, icc, presets, recipe
 from ..adapters import get_all_adapters, new_output_dir
 from ..adapters.recovery import run_with_recovery
 from . import kit
@@ -705,6 +705,7 @@ class QueuePage(Gtk.Box):
         self._set_preset_summary(FILES_SAVED.running(0, total))
         self._update_preset_controls()
         landed = {"ok": 0, "failed": 0}
+        working_space = icc.get_working_space(self._settings)
 
         def progress(index, _total, result):
             # The one sentence with the running counts while it works.
@@ -724,6 +725,7 @@ class QueuePage(Gtk.Box):
                 stop_check=lambda: self._stop_requested,
                 progress=progress,
                 replace_all=replace_all,
+                working_space=working_space,
             )
             if run_sync:
                 self._finish_preset(display, results, total)

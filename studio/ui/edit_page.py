@@ -46,7 +46,7 @@ from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
 from gi.repository import Pango  # noqa: E402
 
-from .. import adjust, edit_io, presets  # noqa: E402
+from .. import adjust, edit_io, icc, presets  # noqa: E402
 from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
 from ..recipe_edit import RecipeHistory, merge_transferable_ops  # noqa: E402
 from . import kit  # noqa: E402
@@ -565,10 +565,14 @@ class EditPage(Gtk.Box):
         if item.suffix.lower() not in _TIFF_SUFFIXES:
             return None
         try:
-            return edit_io.file_target(item)
+            return edit_io.file_target(item, self.get_working_space())
         except (OSError, ValueError) as exc:
             self._open_failed(item.name, exc)
             return None
+
+    def get_working_space(self):
+        """The working space of an edit started now (issue #108)."""
+        return icc.get_working_space(self._settings)
 
     def _on_open_files_clicked(self, _button):
         """``Open Files…`` — one ``TIFF scans`` filter plus one filter per

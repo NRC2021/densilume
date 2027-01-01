@@ -40,6 +40,8 @@ DEFAULTS = {
     "contact_sheet": True,    # generate a contact sheet on export
     "export_profile": "srgb",  # ICC profile choice (issue #4)
     "custom_profile_path": None,  # ICC file for the "custom" choice
+    "export_intent": "relative_bpc",  # one of icc.INTENTS (issue #108)
+    "working_space": "srgb",  # of new edits and scans, icc.WORKING_SPACES (#108)
     # Named batches (issue #105): the batch-name field and the
     # per-batch output counter (name -> last reserved index). The
     # counter is persisted so numbering continues across app sessions.

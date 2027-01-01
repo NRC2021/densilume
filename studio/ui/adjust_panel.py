@@ -78,7 +78,7 @@ from gi.repository import Adw, GObject, Gtk  # noqa: E402
 
 from .. import auto, ops  # noqa: E402
 from ..ops import adaptive_contrast  # noqa: E402
-from ..recipe import DEFAULT_OUTPUT, Recipe  # noqa: E402
+from ..recipe import DEFAULT_COLOUR, DEFAULT_OUTPUT, Recipe  # noqa: E402
 from .auto_runner import AutoToneRunner  # noqa: E402
 from .profiles_row import ProfilesRow  # noqa: E402
 from .stage_histograms import StageHistograms  # noqa: E402
@@ -239,6 +239,7 @@ class AdjustmentPanel(Gtk.Box):
         #: the capture does).
         self._source = None
         self._output = dict(DEFAULT_OUTPUT)
+        self._colour = dict(DEFAULT_COLOUR)
         #: Registered ops with no panel tool, kept by set_recipe and
         #: put back by get_recipe (issue #75 seam). Deep copies in,
         #: deep copies out.
@@ -433,6 +434,7 @@ class AdjustmentPanel(Gtk.Box):
             if callable(set_kind):
                 set_kind(kind)
         self._output = dict(recipe.output)
+        self._colour = dict(recipe.colour)
         self._passthrough = passthrough
         present = {op["op"]: op for op in recipe.ops}
         for op_id, tool in self.tools.items():
@@ -464,7 +466,9 @@ class AdjustmentPanel(Gtk.Box):
         ]
         ops_list.extend(copy.deepcopy(op) for op in self._passthrough)
         ops_list.sort(key=lambda op: ops.CANONICAL_ORDER.index(op["op"]))
-        return Recipe(ops=ops_list, source=self._source, output=self._output)
+        return Recipe(
+            ops=ops_list, source=self._source, output=self._output, colour=self._colour
+        )
 
     def apply_profile_ops(self, steps):
         """Set the tools a film profile covers, as ONE "changed" (issue #91).

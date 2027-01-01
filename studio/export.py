@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from .adapters.base import image_stats, sha256_file
-from .icc import embed_icc_profile
+from .icc import INTENTS, convert_icc_profile, describe_profile, embed_icc_profile
 from . import metadata as metadata_module
 from . import recipe as recipes
 
@@ -270,6 +270,7 @@ def export_scan(
     metadata: Optional[dict] = None,
     *,
     recipe_sidecar=_FIND_SIDECAR,
+    convert_intent: Optional[str] = None,
 ) -> dict:
     """Archive a scan and its chosen converted positive.
 
@@ -313,6 +314,14 @@ def export_scan(
             :func:`studio.recipe.load_sidecar` does; the raw archive
             passes the one it chose (issue #195), so a fallback
             candidate is never archived with the wrong capture.
+        convert_intent: One of ``studio.icc.INTENTS`` (issue #108): the
+            archived positive's colours are converted to the profile
+            with this rendering intent, and the manifest's
+            ``icc_profile`` entry records ``intent``,
+            ``source_profile``, ``target_profile``, ``converted``,
+            ``convert_skip_reason`` and ``source_sha256`` (the
+            positive's hash before the conversion). ``None`` only
+            attaches the profile, without converting.
 
     Returns:
         dict with keys: success, manifest_path, original_path,
@@ -347,6 +356,8 @@ def export_scan(
         errors.append(f"Selected positive not found: {selected_output_path}")
     if not output_dir:
         errors.append(f"No output directory given: {output_dir}")
+    if convert_intent is not None and convert_intent not in INTENTS:
+        errors.append(f"Unknown rendering intent: {convert_intent!r}")
     if errors:
         return result
 
@@ -429,7 +440,23 @@ def export_scan(
         icc_entry = dict(options["icc_profile"])
     if icc_entry is not None:
         if icc_profile_bytes:
-            embed = embed_icc_profile(str(positive_dest), icc_profile_bytes)
+            if convert_intent is None:
+                embed = embed_icc_profile(str(positive_dest), icc_profile_bytes)
+            else:
+                embed = convert_icc_profile(
+                    str(positive_dest), icc_profile_bytes, convert_intent
+                )
+                icc_entry.update(
+                    intent=convert_intent,
+                    source_profile=embed["source_profile"],
+                    target_profile={
+                        "choice": icc_entry.get("choice"),
+                        **describe_profile(icc_profile_bytes),
+                    },
+                    converted=embed["converted"],
+                    convert_skip_reason=embed["skip_reason"] or embed["error"],
+                    source_sha256=positive_hash,
+                )
             if embed["success"]:
                 icc_entry["embedded"] = True
                 # The archived file changed — re-hash the final bytes.

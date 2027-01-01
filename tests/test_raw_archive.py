@@ -299,7 +299,7 @@ class RawArchiveAcceptanceTests(unittest.TestCase):
 
 
 class _StubEditPage:
-    """The two hooks ``attach_to_edit_page`` uses; no GTK."""
+    """The hooks ``attach_to_edit_page`` uses; no GTK."""
 
     def __init__(self):
         self.openers = []
@@ -307,6 +307,9 @@ class _StubEditPage:
 
     def register_opener(self, opener, _patterns, _label):
         self.openers.append(opener)
+
+    def get_working_space(self):
+        return "srgb"
 
     def _toast(self, message):
         self.toasts.append(message)

@@ -72,11 +72,11 @@ backticks appear exactly as shown.
    appear; the first output is auto-selected. Click the card you like
    best — the label confirms `Selected for export: …`.
 9. **Export.** Open Export. Click `Choose destination…`, leave the
-   `Embedded profile` on sRGB (always available) and
+   `Output profile` on sRGB (always available) and
    `Generate contact sheet` checked, then click `Export Archive`.
 10. **Done — the archive.** Everything lands in
     `<destination>/lumenosity_<YYYYMMDD_HHMMSS>/`: a copy of the
-    original scan, the chosen positive (ICC profile embedded),
+    original scan, the chosen positive (in the output profile's colours),
     `export_manifest.json` (checksums, adapter provenance, settings),
     and `contact_sheet.jpg` when the run produced more than one
     output. Your original scan file is never modified.
@@ -192,7 +192,9 @@ from (switch off, extra-pass brightness offset −40), the adapter
 checkboxes on Convert and Queue (NegPy and
 darktable pre-checked on Queue), the contact-sheet toggle and its
 JPEG quality (on, 95), the export color profile and custom profile
-path (sRGB, none), and your last-used folders (scan output, export
+path (sRGB, none), the rendering intent and the working space
+(`Relative colorimetric + black-point compensation`, sRGB), and your
+last-used folders (scan output, export
 destination, Library, input). The file is plain JSON and safe to
 delete — see Troubleshooting for a reset. Per-exposure settings
 (brightness, contrast, multi-pass, levels, film profile, sharpening,
@@ -2669,13 +2671,14 @@ The "Ready for Export" row confirms it: `Selected: <file>
 1. **`Choose destination…`** — the archive is a new subfolder
    `lumenosity_<YYYYMMDD_HHMMSS>` inside the destination you
    pick (remembered), so repeated exports never overwrite each other.
-2. **`Embedded profile`** — the ICC profile assigned to the archived
-   positive. The `Color Profile` group says: `The ICC profile to embed
-   in the archived positive. Only an 8-bit TIFF can take one without
-   changing; a JPEG, a 16-bit file or a profile that does not match the
-   picture is archived without it, and the export says so.` The row's
-   tooltip reads `ICC profile to embed in the exported positive, when it
-   can be added without changing the file`.
+2. **`Output profile`** — the colour profile the archived positive is
+   converted to. The `Color Profile` group says: `The archived
+   positive's colours are converted to the output profile, which is
+   embedded in the file. Only an 8-bit TIFF can be converted; a JPEG, a
+   16-bit file or a picture the profile does not match is archived
+   without it, unchanged, and the export says so.` The row's subtitle
+   reads `Keep sRGB unless you know you need another`, and its tooltip
+   `ICC profile the exported positive's colours are converted to`.
    - **sRGB** — always available; if no sRGB file exists on the
      system, the app synthesizes a built-in sRGB profile.
    - **Adobe RGB (1998)** / **ProPhoto (ROMM RGB)** — listed only when
@@ -2685,15 +2688,22 @@ The "Ready for Export" row confirms it: `Selected: <file>
    - **Custom profile file** — click the row to pick any `.icc`/
      `.icm` file; remembered.
 
-   The profile is **embedded into the archived positive copy only** —
-   the archived original stays byte-identical — and the assignment is
-   recorded in the manifest. If the profile cannot be loaded, the
-   export still completes with `ICC profile not assigned: <reason>`.
+   Converting keeps the picture looking the same: the numbers in the
+   file change, and the embedded profile tells other programs how to
+   read them. The conversion starts from the positive's own profile, or
+   from sRGB when it has none. A positive that is already in the output
+   profile keeps its pixels, so exporting an ordinary positive as sRGB
+   changes nothing in the picture.
 
-   The profile is embedded only when the positive can take it without
-   losing anything: an 8-bit RGB (or RGBA) TIFF with an RGB profile,
-   or an 8-bit greyscale TIFF with a grey profile. The rewritten TIFF
-   keeps its pixels, compression and description. Any other positive —
+   Only the **archived positive copy** is converted — the archived
+   original stays byte-identical — and the manifest records both
+   profiles. If the output profile cannot be loaded, the export still
+   completes with `ICC profile not assigned: <reason>`.
+
+   The conversion is done only when the rest of the file survives it: an
+   8-bit RGB (or RGBA) TIFF with an RGB profile, or an 8-bit greyscale
+   TIFF with a grey profile. The rewritten TIFF
+   keeps its compression and description. Any other positive —
    a 16-bit TIFF (NegPy's default), a JPEG, or a greyscale positive
    with an RGB profile (all three built-in profiles are RGB) — is
    archived byte-identical **without** the profile, and the manifest
@@ -2704,6 +2714,31 @@ The "Ready for Export" row confirms it: `Selected: <file>
    the positive was archived unchanged, without the profile.` — and the
    notification reads `Export complete — no ICC profile embedded`
    instead of `Export complete`.
+
+   **`Rendering intent`** decides what happens to colours that do not
+   fit the output profile: `Perceptual`, `Relative colorimetric +
+   black-point compensation` (the default), `Saturation` or `Absolute
+   colorimetric`. The row says `Usually matters only with a custom
+   profile: between sRGB, Adobe RGB and ProPhoto all four give the same
+   colours`. A printer profile is a typical custom profile where the
+   choice does show.
+
+   **`Working space`** is the colour space new edits and scans are made
+   in: sRGB (the default), or Adobe RGB (1998) when its file is on the
+   computer. The row says `For new edits and scans. Saved edits, and
+   files with their own profile, keep theirs`. It decides what the
+   numbers in a file without a profile mean:
+   - it never changes the scan itself;
+   - with Adobe RGB, the edited copy and a scan's `_adjusted` file carry
+     the Adobe RGB profile, and the settings beside the file record it;
+   - the picture on screen looks the same with either choice, because
+     the preview does not convert colours for the display. Another
+     program that does will show the saved file with stronger colours
+     than the preview;
+   - files with more than 8 bits per channel cannot carry the profile
+     yet: a 48-bit edited copy is saved with 8 bits instead, and says so,
+     and a scan's 16-, 48- or 64-bit file is written without a profile.
+     Keep sRGB for those.
 3. **Options** — `Generate contact sheet` (default on) writes
    `contact_sheet.jpg`, a labeled 3-column grid of every output — but
    only when the run produced **more than one** output.
@@ -2746,7 +2781,10 @@ lumenosity_<timestamp>/
 name); the **selected positive** (source path, SHA-256, dimensions,
 format, pixel mode, mean RGB, archived name, the producing adapter's
 name, tool version, exact command and exit code, and the ICC entry —
-choice, label, source, availability, embedded yes/no, and, when the
+choice, label, source, availability, embedded yes/no, the rendering
+intent, the profile the positive had (or sRGB, assumed) and the one it
+was converted to, whether its pixels were converted, its SHA-256 before
+that, and, when the
 profile was not embedded, `embed_skip_reason`: a plain-language reason
 such as a 16-bit or JPEG positive, or a colour-space mismatch — or
 `embed_error` if the rewrite itself failed); the **other

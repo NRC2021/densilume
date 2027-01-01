@@ -15,13 +15,22 @@ JSON shape::
                  "kind": "unknown" | "positive" | "negative-color" | "negative-bw"},
       "ops": [{"op": "levels", "v": 1, "black": 10, "mid": 1.4, "white": 240}],
       "output": {"depth": "8", "icc": null, "size": null},
-      "app": "optional free text (the app that wrote it)"
+      "app": "optional free text (the app that wrote it)",
+      "colour": {"working": "adobe_rgb", "intent": "perceptual"}
     }
 
 ``source`` may be null: an exposure's recipe exists before its capture
 does. ``output.depth`` uses ``studio.depth.OUTPUT_DEPTHS``; ``output.icc``
-is null or a ``studio.icc.NAMED_PROFILES`` key. Nothing applies the
-output block yet.
+is null or a ``studio.icc.NAMED_PROFILES`` key: ``render.render_file``
+converts the finished picture to that profile (issue #108). Nothing
+applies ``output.size`` yet.
+
+``colour`` (issue #108) is optional and holds only what differs from
+:data:`DEFAULT_COLOUR`: the working space (``studio.icc.WORKING_SPACES``)
+and the rendering intent (``studio.icc.INTENTS``). A recipe without it is
+written and hashed as before that issue. ProPhoto as working space, and a
+non-null ``input``, are kept for a later version and raise
+:data:`NewerRecipeError`.
 
 Validation is strict, and every failure raises ValueError: an unknown
 schema, an unknown key at any level, an unknown or reserved op, an op
@@ -37,7 +46,7 @@ import hashlib
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from PIL import Image
@@ -59,7 +68,13 @@ FILM_TYPE_KINDS = {"Negative Film": "negative-color", "Positive Film": "positive
 #: Output settings when a recipe does not give them.
 DEFAULT_OUTPUT = {"depth": "8", "icc": None, "size": None}
 
-_TOP_KEYS = ("schema", "source", "ops", "output", "app")
+#: Colour settings when a recipe does not give them (issue #108):
+#: ``working`` is the profile its numbers are in while the ops run,
+#: ``intent`` how every conversion treats colours the target can't hold,
+#: and ``input`` the scanner's own profile (reserved; always null so far).
+DEFAULT_COLOUR = {"working": "srgb", "intent": icc.DEFAULT_INTENT, "input": None}
+
+_TOP_KEYS = ("schema", "source", "ops", "output", "app", "colour")
 _SOURCE_KEYS = ("path", "sha256", "size", "kind")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _NO_LEVELS = (0, 1.0, 255)
@@ -156,10 +171,31 @@ def _check_output(output):
 
 
 #: Raised, in place of a plain ``ValueError``, when the ONLY problem with a
-#: recipe is an op id or op version this build does not implement: the file
-#: is valid and was saved by a newer version (issue #159). A ``ValueError``,
-#: so ``except ValueError`` callers keep working.
+#: recipe is an op id or op version this build does not implement, or a
+#: colour setting reserved for a later one (issue #108): the file is valid
+#: and was saved by a newer version (issue #159). A ``ValueError``, so
+#: ``except ValueError`` callers keep working.
 NewerRecipeError = oplib.NewerOpError
+
+
+def _check_colour(colour):
+    _check_keys("colour", colour, tuple(DEFAULT_COLOUR))
+    merged = {**DEFAULT_COLOUR, **colour}
+    working, intent = merged["working"], merged["intent"]
+    if not isinstance(working, str) or working not in icc.NAMED_PROFILES:
+        raise ValueError(
+            f"colour.working must be one of {', '.join(icc.WORKING_SPACES)}; "
+            f"got {working!r}"
+        )
+    if not isinstance(intent, str) or intent not in icc.INTENTS:
+        raise ValueError(
+            f"colour.intent must be one of {', '.join(icc.INTENTS)}; got {intent!r}"
+        )
+    if working not in icc.WORKING_SPACES:
+        raise NewerRecipeError(f"colour.working {working!r} is not supported yet")
+    if merged["input"] is not None:
+        raise NewerRecipeError("colour.input is not supported yet")
+    return merged
 
 
 @dataclass
@@ -170,6 +206,7 @@ class Recipe:
     source: dict = None
     output: dict = field(default_factory=lambda: dict(DEFAULT_OUTPUT))
     app: str = None
+    colour: dict = field(default_factory=lambda: dict(DEFAULT_COLOUR))
 
     def __post_init__(self):
         # A newer op is reported only once everything else has checked
@@ -181,6 +218,10 @@ class Recipe:
             newer = exc
         self.source = _check_source(self.source)
         self.output = _check_output(self.output)
+        try:
+            self.colour = _check_colour(self.colour)
+        except NewerRecipeError as exc:
+            newer = newer or exc
         if self.app is not None and not isinstance(self.app, str):
             raise ValueError(f"app must be a string, got {self.app!r}")
         if newer is not None:
@@ -199,10 +240,20 @@ class Recipe:
             source=data.get("source"),
             output=data.get("output", DEFAULT_OUTPUT),
             app=data.get("app"),
+            colour=data.get("colour", DEFAULT_COLOUR),
         )
 
+    def with_ops(self, ops):
+        """A NEW Recipe with these ``ops`` and everything else of this one."""
+        return replace(self, ops=ops)
+
     def to_dict(self):
-        """A JSON-ready dict (a deep copy); ``app`` only when set."""
+        """A JSON-ready dict (a deep copy); ``app`` only when set.
+
+        ``colour`` holds only what differs from :data:`DEFAULT_COLOUR` and
+        is left out when nothing does, so a recipe without colour settings
+        is written, and hashed, as it was before issue #108.
+        """
         data = {
             "schema": SCHEMA,
             "source": copy.deepcopy(self.source),
@@ -211,6 +262,13 @@ class Recipe:
         }
         if self.app is not None:
             data["app"] = self.app
+        colour = {
+            key: value
+            for key, value in self.colour.items()
+            if value != DEFAULT_COLOUR[key]
+        }
+        if colour:
+            data["colour"] = colour
         return data
 
 
@@ -296,6 +354,28 @@ def _points_box(mm):
         return list(oplib.neutral.check_box(mm, "mm"))
     except ValueError:
         return None
+
+
+def create_colour(path, working_space="srgb"):
+    """The ``colour`` block of a NEW recipe for the picture ``path`` (#108).
+
+    ``working_space`` says what the numbers mean in a file that doesn't say
+    so itself. A file with its own colour profile keeps that one, and a
+    grey picture has no working space, so both get the default. Never
+    raises: a file that can't be read here counts as one without a profile.
+    """
+    colour = dict(DEFAULT_COLOUR)
+    if working_space == DEFAULT_COLOUR["working"]:
+        return colour
+    try:
+        with Image.open(path) as image:
+            has_own = icc.matches_mode(image.mode, image.info.get("icc_profile"))
+            is_grey = len(image.getbands()) < 3
+    except Exception:  # unreadable here: the caller reports it where it matters
+        has_own = is_grey = False
+    if not has_own and not is_grey:
+        colour["working"] = working_space
+    return colour
 
 
 def _exposure_look(op):
@@ -539,7 +619,7 @@ def with_extra_ops(base, extra_ops):
         else:
             ops_list.append(op)
     ops_list.sort(key=lambda op: oplib.CANONICAL_ORDER.index(op["op"]))
-    return Recipe(ops=ops_list, source=base.source, output=base.output, app=base.app)
+    return base.with_ops(ops_list)
 
 
 def exposure_full_recipe(exposure, source=None):

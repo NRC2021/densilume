@@ -73,8 +73,8 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 
 from PIL import Image
 
-from .. import acquire, adjust, depth, framedetect, jobs, layouts, metadata, pipettes
-from .. import filmprofiles, presets, recipe, recipe_edit
+from .. import acquire, adjust, depth, framedetect, icc, jobs, layouts, metadata
+from .. import filmprofiles, pipettes, presets, recipe, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import film_look as film_look_op
@@ -387,14 +387,11 @@ def _full_strength_film_look(source_recipe):
     The exposure dict has no film-look strength (issue #202): the
     Preview window shows and scans a look at full strength only.
     """
-    return recipe.Recipe(
-        ops=[
+    return source_recipe.with_ops(
+        [
             dict(op, strength=1.0) if op["op"] == "film_look" else op
             for op in source_recipe.ops
-        ],
-        source=source_recipe.source,
-        output=source_recipe.output,
-        app=source_recipe.app,
+        ]
     )
 
 
@@ -459,11 +456,8 @@ def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
 
 def _with_film_look(source_recipe, look):
     """A NEW Recipe: ``source_recipe`` with its film-look op replaced by ``look``."""
-    return recipe.Recipe(
-        ops=[dict(look) if op["op"] == "film_look" else op for op in source_recipe.ops],
-        source=source_recipe.source,
-        output=source_recipe.output,
-        app=source_recipe.app,
+    return source_recipe.with_ops(
+        [dict(look) if op["op"] == "film_look" else op for op in source_recipe.ops]
     )
 
 
@@ -569,11 +563,8 @@ def _with_overrides(ops_list, overrides, fill_only):
 
 def _sorted_recipe(ops_list, like):
     """A NEW Recipe of ``ops_list`` in canonical order; source etc. from ``like``."""
-    return recipe.Recipe(
-        ops=sorted(ops_list, key=lambda op: CANONICAL_ORDER.index(op["op"])),
-        source=like.source,
-        output=like.output,
-        app=like.app,
+    return like.with_ops(
+        sorted(ops_list, key=lambda op: CANONICAL_ORDER.index(op["op"]))
     )
 
 
@@ -769,6 +760,7 @@ def _with_kept_ops(new_recipe, existing_recipe, shown):
         source=merged.source,
         output=existing_recipe.output,
         app=merged.app,
+        colour=existing_recipe.colour,
     )
 
 
@@ -1585,6 +1577,7 @@ class PreviewWindow(Adw.Window):
                 ),
                 "source": self._scan_config.get("source") or "Flatbed",
                 "film_type": self._scan_config.get("film_type"),
+                "working_space": icc.get_working_space(self._settings),
             },
         )
         root = self.get_transient_for()
@@ -2571,6 +2564,11 @@ class PreviewWindow(Adw.Window):
                 exposure, source=recipe.source_from_file(capture, kind=kind)
             )
             rec = _with_panel_ops(rec, self._adjust_panel.get_recipe())
+            # New settings start in the chosen working space; saved ones
+            # keep their own (_with_kept_ops, issue #108).
+            rec.colour = recipe.create_colour(
+                capture, icc.get_working_space(self._settings)
+            )
             if existing is not None:
                 shown = set(exposure.get("shown_ops") or ()) | _shown_keys(rec)
                 kept = _kept_labels(rec, existing, shown)
@@ -3156,14 +3154,14 @@ class PreviewWindow(Adw.Window):
             args=(
                 selected, out_dir, stem, depth_id,
                 resolution, source, film_type, _source_bounds(source),
-                batch_name, post,
+                batch_name, post, icc.get_working_space(self._settings),
             ),
             daemon=True,
         ).start()
 
     def _exposure_worker(
         self, selected, out_dir, stem, depth_id, resolution, source,
-        film_type, bounds, batch_name="", post=None,
+        film_type, bounds, batch_name="", post=None, working_space="srgb",
     ):
         """Background thread: one ``studio.jobs.run_exposure`` per item.
 
@@ -3239,6 +3237,7 @@ class PreviewWindow(Adw.Window):
                             "resolution": resolution,
                             "source": source,
                             "film_type": film_type,
+                            "working_space": working_space,
                             "index": nn,
                             "total": total,
                         },
@@ -3321,7 +3320,7 @@ class PreviewWindow(Adw.Window):
 
     def _split_exposure_worker(
         self, selected, out_dir, stem, depth_id, resolution, source,
-        film_type, bounds, batch_name="", post=None,
+        film_type, bounds, batch_name="", post=None, working_space="srgb",
     ):
         """Background thread: ONE capture, cropped per exposure (#107).
 
@@ -3522,6 +3521,7 @@ class PreviewWindow(Adw.Window):
                                 source_kind=recipe.source_kind_for_film_type(
                                     film_type
                                 ),
+                                working_space=working_space,
                             )
                             if sidecar_error:
                                 errors.append((nn, sidecar_error))
