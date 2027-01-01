@@ -418,6 +418,9 @@ class EditPage(Gtk.Box):
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_vexpand(True)
         scroll.set_child(self._panel)
+        # The wheel over a slider or number field scrolls the settings
+        # and changes nothing (issue #426).
+        kit.leave_wheel_to_column(scroll)
         column.append(scroll)
 
         self._status_label = Gtk.Label()

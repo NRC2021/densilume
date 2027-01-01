@@ -145,6 +145,12 @@ sidebar; Scan is selected. When the window is too short for a pane, the
 pane scrolls and its heading stays in place. The header-bar menu (top right) has
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
 
+Wherever settings scroll (a pane, and the settings column of the Edit
+pane and of the Preview window), the mouse wheel over a slider or a
+number field scrolls them and never changes a value, even when the
+field is selected. To change a value, drag the slider, type a number,
+or use the field's - and + buttons or the arrow keys.
+
 On a smaller screen, such as a 1366 × 768 laptop, the window and the
 Preview window open smaller, so they fit inside the screen. The window
 can be made as small as the pane you are looking at allows; a pane

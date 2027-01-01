@@ -1518,6 +1518,11 @@ class PreviewWindow(Adw.Window):
         self._canvas.on_exposures_changed = exposures_changed_with_scan_jobs
         self._sync_add_to_scan_jobs_button()
 
+        # Last, once the column holds every control: the wheel over a
+        # slider or number field scrolls the settings and changes
+        # nothing (issue #426).
+        kit.leave_wheel_to_column(sidebar_scroll)
+
     def _sync_add_to_scan_jobs_button(self):
         """Keep "Add to Scan Jobs" sensitive only while a box is ticked.
 
