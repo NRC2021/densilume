@@ -125,7 +125,8 @@ to install nothing).
 ### First run
 
 The window opens (about 1200 × 800) with the eight panes in the
-sidebar; Scan is selected. The header-bar menu (top right) has
+sidebar; Scan is selected. When the window is too short for a pane, the
+pane scrolls and its heading stays in place. The header-bar menu (top right) has
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
 
 #### The loading screen

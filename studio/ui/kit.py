@@ -32,8 +32,10 @@ because every pane uses these controls instead of its own copy:
   4.10+) with one place for its asynchronous answer, a cancel that does
   nothing, and filters and a starting folder.
 - **Scaffolding** — :class:`ScrollingSection` and :class:`ActionBar`:
-  a scrolling pane body and a row of primary actions. Panes adopt them
-  in the later layout work (#251); this issue only adds them.
+  a scrolling pane body and a row of primary actions. The panes that are
+  one long column scroll through :func:`create_pane_body`, under the
+  heading :func:`add_pane_heading` keeps in place (#407). The rest is
+  adopted in the later layout work (#251).
 
 **Toast hosts.** :func:`show_toast` gives the toast to the nearest
 widget, from the caller's widget up through its parents and then its
@@ -595,6 +597,46 @@ class ScrollingSection(Gtk.ScrolledWindow):
     def get_body(self):
         """The inner vertical box."""
         return self._box
+
+
+#: Room between a pane's edge and what it shows.
+PANE_MARGIN = 24
+
+
+def add_pane_heading(pane, header, banner):
+    """Put the heading and the error banner at the top of ``pane``.
+
+    They stay there while the body under them scrolls, so an error is
+    seen however far down the pane is scrolled.
+    """
+    header.set_margin_top(PANE_MARGIN)
+    for widget in (header, banner):
+        widget.set_margin_start(PANE_MARGIN)
+        widget.set_margin_end(PANE_MARGIN)
+        pane.append(widget)
+
+
+def create_pane_body():
+    """The scrolling part of a pane, under its heading."""
+    body = ScrollingSection(spacing=16, margin=PANE_MARGIN)
+    # The pane's own spacing already separates the body from the heading.
+    body.get_body().set_margin_top(0)
+    return body
+
+
+def leave_wheel_to_pane(number_field):
+    """Let the mouse wheel over ``number_field`` scroll the pane.
+
+    A ``Gtk.SpinButton`` takes the wheel even without the keyboard focus,
+    so scrolling past one would change its number unnoticed. Typing, the
+    arrow keys and the - and + buttons work as before. Returns the field.
+    """
+    controllers = number_field.observe_controllers()
+    for index in range(controllers.get_n_items()):
+        controller = controllers.get_item(index)
+        if isinstance(controller, Gtk.EventControllerScroll):
+            controller.set_propagation_phase(Gtk.PropagationPhase.NONE)
+    return number_field
 
 
 class ActionBar(Gtk.Box):
