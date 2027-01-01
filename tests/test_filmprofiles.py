@@ -1,7 +1,7 @@
-"""Issues #52 and #91 — film stock profiles (studio/filmprofiles).
+"""Issues #52, #91 and #93 — film stock profiles (studio/filmprofiles).
 
-Headless and scanner-free. Covers the Block A contract: exactly 8
-profiles with unique ids and the honest "not manufacturer data" note
+Headless and scanner-free. Covers the Block A contract: the 8
+creative profiles with unique ids and the honest "not manufacturer data" note
 on every entry, deep-copy isolation for list_profiles/get_profile,
 KeyError on unknown ids, and apply_profile semantics — strength 0.0
 is a plain copy, strength 1.0 visibly changes pixels, partial
@@ -12,14 +12,23 @@ Issue #91 moved the eight looks from code to files:
 ``MigrationGoldenTests`` compares every one, at several strengths, with a
 frozen copy of the table and the drawing code they came from.
 
+Issue #93 adds a ninth look, ``Kodachrome``, for slides:
+``KodachromeLookTests`` checks that it loads as a look (it works on the
+positive picture, never as a negative conversion), carries the honesty
+note and the calibration-target line, brings a blue-cast grey back to
+neutral, is in the user manual, and leaves the eight other files
+byte-for-byte as they were.
+
 Issue: https://github.com/NRC2021/densilume/issues/52
 Issue: https://github.com/NRC2021/densilume/issues/91
+Issue: https://github.com/NRC2021/densilume/issues/93
 
 Run from the repo root:
 
     python3 -m unittest tests.test_filmprofiles -v
 """
 
+import hashlib
 import os
 import sys
 import tempfile
@@ -33,7 +42,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import studio.filmprofiles as filmprofiles
-from studio import adjust
+from studio import adjust, ops, profile_files, profile_schema
+from studio.recipe import Recipe
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -66,11 +76,11 @@ def make_test_image(size=(32, 24)):
 
 
 class ProfileCatalogTests(unittest.TestCase):
-    def test_eight_unique_expected_ids(self):
+    def test_unique_expected_ids(self):
         ids = [profile["id"] for profile in filmprofiles.PROFILES]
-        self.assertEqual(len(ids), 8)
-        self.assertEqual(len(set(ids)), 8)
-        self.assertEqual(set(ids), EXPECTED_IDS)
+        self.assertEqual(len(ids), 9)
+        self.assertEqual(len(set(ids)), 9)
+        self.assertEqual(set(ids), EXPECTED_IDS | {KODACHROME})
 
     def test_profile_fields_in_range(self):
         for profile in filmprofiles.PROFILES:
@@ -88,11 +98,14 @@ class ProfileCatalogTests(unittest.TestCase):
             self.assertNotEqual(base, (0, 0, 0))
             self.assertGreaterEqual(profile["contrast"], 0.5)
             self.assertLessEqual(profile["contrast"], 2.0)
-            self.assertNotEqual(profile["contrast"], 1.0)
             self.assertGreaterEqual(profile["warmth"], -1.0)
             self.assertLessEqual(profile["warmth"], 1.0)
             self.assertIn("not manufacturer data", profile["note"])
-            self.assertEqual(profile["note"], filmprofiles.NOTE)
+            self.assertTrue(profile["note"].startswith(filmprofiles.NOTE))
+            if profile["id"] in EXPECTED_IDS:
+                # A creative look; the #93 slide look adds no contrast.
+                self.assertNotEqual(profile["contrast"], 1.0)
+                self.assertEqual(profile["note"], filmprofiles.NOTE)
 
     def test_list_profiles_returns_deep_copies(self):
         copies = filmprofiles.list_profiles()
@@ -243,8 +256,9 @@ class MigrationGoldenTests(unittest.TestCase):
     """#91: the looks read from files are the looks that were in code."""
 
     def test_the_catalogue_is_unchanged_and_in_the_same_order(self):
+        # The eight come first and are unchanged; #93's look follows them.
         self.assertEqual(
-            filmprofiles.list_profiles(),
+            filmprofiles.list_profiles()[: len(FROZEN_LOOKS)],
             [
                 {
                     "id": profile_id, "name": name, "kind": kind, "base_rgb": base,
@@ -269,6 +283,158 @@ class MigrationGoldenTests(unittest.TestCase):
                         want = frozen_apply(image, look, strength)
                         self.assertEqual(got.mode, want.mode)
                         self.assertEqual(got.tobytes(), want.tobytes())
+
+
+# --- issue #93: the Kodachrome slide look ----------------------------------
+
+KODACHROME = "kodachrome"
+
+#: The typical cast: what a grey that should read (206, 206, 206) reads on a
+#: Kodachrome slide scan, blue about 12 % high and red about 5 % low. Neither
+#: the issue nor its question notes give numbers and no real slide was
+#: measured, so these are set by hand from the published description (a
+#: blue cast; the parity plan's section 2.2). The look is their inverse.
+TYPICAL_CAST = (196, 206, 230)
+
+#: How far apart the channels of a corrected grey may be: 8-bit rounding of
+#: the cast and of the correction, one level each.
+NEUTRAL_TOLERANCE = 2
+
+#: How far a corrected grey's brightness (Rec. 601 luma) may move: the look
+#: adds no brightness and no contrast.
+LUMA_TOLERANCE = 1.0
+
+#: The calibration-target line River asked for (2026-12-28), and the
+#: whole note: the honesty note every look carries, then that line.
+CALIBRATION_LINE = "A calibration target is the measured route."
+KODACHROME_NOTE = f"{filmprofiles.NOTE}. {CALIBRATION_LINE}"
+
+#: The eight look files exactly as PR #400 (lr91-dsl 9cc55d4) ships them.
+FROZEN_FILE_SHA256 = {
+    "01-portra-400.json": "bdd49d6b03b598d18e2c00c2fa7a1204a62a258486c897e7424748c9bd453eaf",
+    "02-portra-800.json": "bd3d14473c8becc80eefa43bfdb7f34808d7aa79f30ccf72485b482f7b46c317",
+    "03-ektar-100.json": "0554ca1cb3967dcfef175c96d3283bd9aab0484ca45bcaa03318d2060a69a4ea",
+    "04-gold-200.json": "a6bc54d8dabf745b3d41938b35804a854b47eff6a694043ec3fba37ca84fe298",
+    "05-ultramax-400.json": "6af0d6a7a76ad699b3bfd8561d468157a6e27af1435941f9bc7c609f8f4c2c9c",
+    "06-hp5-plus.json": "6bbd7edd7f66b9e83d99fce84adb808ee5d7b201e127b632deabe26dae74e940",
+    "07-tri-x-400.json": "c691fb8975102d8120c3c8d41369465e82836c05e01fe0174ab259abfc35abdb",
+    "08-delta-400.json": "a32e7f5bd002a5baa248d29591ba9335bf8a3af7fb6466da81c59dd8e346fc66",
+}
+KODACHROME_FILE = "09-kodachrome.json"
+
+
+def luma(pixel):
+    red, green, blue = pixel
+    return 0.299 * red + 0.587 * green + 0.114 * blue
+
+
+def cast_grey(level):
+    """A grey of ``level`` as a Kodachrome scan shows it (:data:`TYPICAL_CAST`)."""
+    return tuple(int(round(level * channel / TYPICAL_CAST[1])) for channel in TYPICAL_CAST)
+
+
+class KodachromeLookTests(unittest.TestCase):
+    """#93: one look for Kodachrome slides that only takes out the blue cast."""
+
+    def shipped(self):
+        return {profile["id"]: profile for profile in profile_files.load_shipped_profiles()}
+
+    def test_it_loads_as_a_look_on_the_positive_picture(self):
+        profile = self.shipped()[KODACHROME]
+        self.assertEqual(profile["kind"], profile_schema.KIND_LOOK)
+        self.assertEqual(profile["name"], "Kodachrome")
+        self.assertEqual(profile["contributor"], "Densilume Studio")
+        # In the Film profile list, after the eight.
+        self.assertEqual(filmprofiles.PROFILES[-1]["id"], KODACHROME)
+        self.assertEqual(filmprofiles.get_profile(KODACHROME)["kind"], "color")
+        # Using it sets the film look, never the negative conversion ...
+        (step,) = profile_files.get_profile_ops(profile)
+        self.assertEqual(step["op"], "film_look")
+        # ... so a slide's recipe (no conversion) takes it and renders it.
+        slide = Recipe(
+            ops=[step],
+            source={
+                "path": "slide.tif", "sha256": "0" * 64, "size": [4, 4],
+                "kind": "positive",
+            },
+        )
+        self.assertEqual(slide.ops[0]["profile"], KODACHROME)  # validated
+        image = Image.new("RGB", (4, 4), cast_grey(120))
+        out, _steps = ops.apply_ops(image, slide.ops)
+        red, green, blue = out.getpixel((0, 0))
+        self.assertLessEqual(max(red, green, blue) - min(red, green, blue), NEUTRAL_TOLERANCE)
+
+    def test_it_carries_the_honesty_note_and_the_calibration_line(self):
+        note = self.shipped()[KODACHROME]["note"]
+        self.assertEqual(note, KODACHROME_NOTE)
+        self.assertTrue(note.startswith(filmprofiles.NOTE), note)
+        self.assertTrue(note.endswith(CALIBRATION_LINE), note)
+        self.assertEqual(filmprofiles.get_profile(KODACHROME)["note"], note)
+        text = (profile_schema.shipped_profiles_dir() / KODACHROME_FILE).read_text(
+            encoding="utf-8"
+        ).casefold()
+        for word in ("mode", "official", "measured from", "accurate"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, text)
+
+    def test_a_blue_cast_grey_comes_back_to_neutral_at_its_own_brightness(self):
+        look = filmprofiles.get_profile(KODACHROME)
+        # No extra character: no added contrast and no warmth shift.
+        self.assertEqual((look["contrast"], look["warmth"]), (1.0, 0.0))
+        for level in range(30, 221, 10):  # dark to light; no cast channel clips
+            patch = cast_grey(level)
+            with self.subTest(level=level, patch=patch):
+                self.assertGreater(patch[2] - patch[0], NEUTRAL_TOLERANCE)  # really cast
+                image = Image.new("RGB", (3, 3), patch)
+                out = filmprofiles.apply_profile(image, KODACHROME, 1.0)
+                pixel = out.getpixel((1, 1))
+                self.assertLessEqual(max(pixel) - min(pixel), NEUTRAL_TOLERANCE)
+                self.assertLessEqual(abs(luma(pixel) - luma(patch)), LUMA_TOLERANCE)
+                self.assertEqual(image.getpixel((1, 1)), patch)  # input untouched
+
+    def test_a_corrected_grey_stays_neutral_and_a_grey_without_the_cast_turns_warm(self):
+        # Once neutral, a grey stays neutral: after taking out the cast, the
+        # look's own contrast and warmth leave every grey level as it is.
+        look = filmprofiles.get_profile(KODACHROME)
+        grey = Image.new("RGB", (256, 1))
+        grey.putdata([(v, v, v) for v in range(256)])
+        without_cast = {**look, "base_rgb": (206, 206, 206)}
+        self.assertEqual(filmprofiles.apply_look(grey, without_cast).tobytes(), grey.tobytes())
+        # A grey that never had the cast is pushed warm, as the manual says:
+        # no single correction can neutralise the cast and leave it alone.
+        red, green, blue = filmprofiles.apply_profile(
+            Image.new("RGB", (1, 1), (128, 128, 128)), KODACHROME, 1.0
+        ).getpixel((0, 0))
+        self.assertGreater(red, green)
+        self.assertGreater(green, blue)
+
+    def test_the_manual_documents_it(self):
+        manual = " ".join(
+            (REPO_ROOT / "docs" / "USER_MANUAL.md").read_text(encoding="utf-8").split()
+        )
+        for quote in (
+            "one of nine looks (`None`, Portra 400, Portra 800, Ektar 100, Gold 200, "
+            "UltraMax 400, HP5 Plus, Tri-X 400, Delta 400, Kodachrome)",
+            "Kodachrome is a starting point for scans of Kodachrome slides.",
+            f'"{KODACHROME_NOTE}"',
+            "values were set by hand, not measured from real slides",
+            "a calibration target made for Kodachrome",
+            "it turns the picture warm",
+        ):
+            with self.subTest(quote=quote):
+                self.assertTrue(quote in manual, f"docs/USER_MANUAL.md does not quote {quote!r}")
+
+    def test_the_eight_other_look_files_are_byte_for_byte_unchanged(self):
+        folder = profile_schema.shipped_profiles_dir()
+        self.assertEqual(
+            sorted(path.name for path in folder.glob("*.json")),
+            sorted(FROZEN_FILE_SHA256) + [KODACHROME_FILE],
+        )
+        for name, digest in FROZEN_FILE_SHA256.items():
+            with self.subTest(file=name):
+                self.assertEqual(
+                    hashlib.sha256((folder / name).read_bytes()).hexdigest(), digest
+                )
 
 
 if __name__ == "__main__":
