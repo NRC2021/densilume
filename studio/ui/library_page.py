@@ -289,7 +289,7 @@ class LibraryPage(Gtk.Box):
         try:
             from PIL import Image
 
-            fd, temp_path = tempfile.mkstemp(prefix="densilume-thumb-", suffix=".png")
+            fd, temp_path = tempfile.mkstemp(prefix="lumenosity-thumb-", suffix=".png")
             os.close(fd)
             with Image.open(path) as im:
                 im.thumbnail((THUMB_WIDTH, THUMB_HEIGHT))

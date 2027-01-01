@@ -5,8 +5,12 @@
 # this fetches Ruff's standalone release binary instead, checks it
 # against a pinned SHA-256, and installs it under ~/.local only:
 #
-#   ~/.local/opt/densilume-dev/ruff-<version>/ruff   (the binary)
+#   ~/.local/opt/lumenosity-dev/ruff-<version>/ruff  (the binary)
 #   ~/.local/bin/ruff                                 (a symlink to it)
+#
+# Before the app was renamed (#420) the binary went to
+# ~/.local/opt/densilume-dev/ instead. A pinned binary already there keeps
+# working: it is used as it is and nothing is downloaded or moved.
 #
 # Idempotent: re-running with the pinned version already installed does
 # nothing. A download whose checksum does not match is refused and
@@ -29,7 +33,9 @@ ASSET="ruff-x86_64-unknown-linux-gnu.tar.gz"
 ASSET_SHA256="94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3"
 URL="https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/${ASSET}"
 
-PREFIX="${HOME}/.local/opt/densilume-dev/ruff-${RUFF_VERSION}"
+PREFIX="${HOME}/.local/opt/lumenosity-dev/ruff-${RUFF_VERSION}"
+# Where the binary went before the rename (#420): still used when present.
+OLD_PREFIX="${HOME}/.local/opt/densilume-dev/ruff-${RUFF_VERSION}"
 BIN_DIR="${HOME}/.local/bin"
 LINK="${BIN_DIR}/ruff"
 
@@ -38,11 +44,14 @@ if [[ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]]; then
     exit 1
 fi
 
-if [[ -x "${PREFIX}/ruff" ]] && "${PREFIX}/ruff" --version | grep -qx "ruff ${RUFF_VERSION}"; then
-    ln -sfn "${PREFIX}/ruff" "${LINK}"
-    echo "ruff ${RUFF_VERSION} is already installed at ${LINK}"
-    exit 0
-fi
+for installed in "${PREFIX}" "${OLD_PREFIX}"; do
+    if [[ -x "${installed}/ruff" ]] && "${installed}/ruff" --version | grep -qx "ruff ${RUFF_VERSION}"; then
+        mkdir -p "${BIN_DIR}"
+        ln -sfn "${installed}/ruff" "${LINK}"
+        echo "ruff ${RUFF_VERSION} is already installed at ${LINK} (-> ${installed}/ruff)"
+        exit 0
+    fi
+done
 
 workdir="$(mktemp -d)"
 trap 'rm -rf "${workdir}"' EXIT

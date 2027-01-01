@@ -14,7 +14,12 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 from .ui.window import StudioWindow
 from .version import VERSION
 
-APP_ID = "org.densilume.Studio"
+#: The application id (GApplication, D-Bus and the Wayland app id; issue
+#: #420). Its form follows Flathub's rules for an app hosted on GitHub:
+#: everything before the last part lowercase (Luz, 2026-12-30; ADR-0013).
+#: The menu entry ``install.sh`` writes is named after it, and its
+#: ``StartupWMClass`` is this id.
+APP_ID = "io.github.nrc2021.Lumenosity"
 
 #: The shared stylesheet (issue #56 — one design language for every
 #: pane: rounded cards, accent color, generous spacing, consistent

@@ -4133,7 +4133,7 @@ class LayoutsWiringTests(_DisplayTestCase):
             settings=Settings(path=self.tmp / "settings.json")
         )
         # The tests' seam: layouts live in a throwaway dir, never the
-        # real ~/.config/densilume/layouts.
+        # real ~/.config/lumenosity/layouts.
         window._layout_dir = self.layout_dir
         window._refresh_layouts_dropdown()
         self._windows.append(window)
@@ -4451,7 +4451,7 @@ class RecipeSidecarScanTests(_DisplayTestCase):
     def test_scan_with_adjustments_leaves_sidecar_that_reloads_equal(self):
         window = self.scan_with_adjustments()
         capture = self.tmp / "roll_exposure01.tiff"
-        self.assertTrue((self.tmp / "roll_exposure01.tiff.densilume.json").is_file())
+        self.assertTrue((self.tmp / "roll_exposure01.tiff.lumenosity.json").is_file())
         got = recipe_module.load_sidecar(capture)
         expected = recipe_module.exposure_to_recipe(
             window._canvas.exposures[0],
@@ -4481,7 +4481,10 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         window = self.make_window()
         self.add_exposure(window, (0, 0, 100, 100))
         self.run_session(window)
-        self.assertEqual(list(self.tmp.glob("*.densilume.json")), [])
+        # No settings file under either name (issue #420).
+        self.assertEqual(
+            list(self.tmp.glob("*.lumenosity.json")) + list(self.tmp.glob("*.densilume.json")), []
+        )
 
     def test_stale_sidecar_left_alone_and_scan_takes_next_name(self):
         """Issue #193: a leftover sidecar owns its name, so the session
@@ -4541,7 +4544,7 @@ class RecipeSidecarScanTests(_DisplayTestCase):
         self.add_exposure(window, (0, 0, 100, 100), sharpen=1.0)
         self.run_session(window)
         self.assertTrue(
-            (self.tmp / "roll_exposure01_capture8.tiff.densilume.json").is_file()
+            (self.tmp / "roll_exposure01_capture8.tiff.lumenosity.json").is_file()
         )
         self.assertEqual(
             recipe_module.load_sidecar(self.tmp / "roll_exposure01.tiff")["status"],

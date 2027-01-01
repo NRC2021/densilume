@@ -30,7 +30,7 @@ from gi.repository import Gtk  # noqa: E402
 
 #: The widget attribute that holds the recorded name. Read it only
 #: through :func:`accessible_label`.
-_LABEL_ATTR = "_densilume_accessible_label"
+_LABEL_ATTR = "_lumenosity_accessible_label"
 
 
 def set_accessible_label(widget, label):

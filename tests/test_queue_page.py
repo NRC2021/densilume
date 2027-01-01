@@ -294,7 +294,7 @@ class ApplyPresetTests(_QueuePageTestCase):
             "Done — 2 of 2 files saved; 1 settings file(s) this "
             "version could not read kept",
         )
-        kept = self.tmp / f"{self.src.name}.densilume.unreadable-1.json"
+        kept = self.tmp / f"{self.src.name}.lumenosity.unreadable-1.json"
         self.assertEqual(kept.read_text(encoding="utf-8"), "{not json")
 
     def test_n_files_give_n_renders_and_n_sidecars(self):

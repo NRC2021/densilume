@@ -2,7 +2,8 @@
 
 A tiny stdlib-only key/value store (issue #3): settings load at startup
 and every change is written back immediately. The file lives at
-``~/.config/densilume/settings.json`` and is written atomically
+``~/.config/lumenosity/settings.json`` (:func:`default_settings_path`,
+issue #420) and is written atomically
 (dump to a sibling temp file, then rename over the target) so a crash
 can never leave a half-written file behind.
 
@@ -14,8 +15,17 @@ import json
 import os
 from pathlib import Path
 
-#: Where the settings file lives.
-SETTINGS_PATH = Path.home() / ".config" / "densilume" / "settings.json"
+from . import app_dirs
+
+#: The settings file's name inside the settings folder.
+SETTINGS_NAME = "settings.json"
+
+
+def default_settings_path():
+    """Where the settings file lives: ``settings.json`` in the settings
+    folder (:func:`studio.app_dirs.config_dir`), worked out when asked."""
+    return app_dirs.config_dir() / SETTINGS_NAME
+
 
 #: Every persisted setting and its default. UI pages read and write only
 #: keys listed here; unknown keys found in an existing file are preserved.
@@ -92,7 +102,7 @@ class Settings:
     """
 
     def __init__(self, path=None):
-        self.path = Path(path) if path else SETTINGS_PATH
+        self.path = Path(path) if path else default_settings_path()
         self._data = {}
         self._listeners = []
         self.load()

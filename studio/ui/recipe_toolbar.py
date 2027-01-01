@@ -7,7 +7,7 @@ and the Preview window (issue #73's AdjustmentPanel neighbourhood):
   the recipe clipboard (:data:`studio.recipe_edit.CLIPBOARD`, decision
   E5: no Ctrl+C/V, toolbar buttons only);
 - ``Presets`` — apply, save and delete named partial recipes under
-  ``~/.config/densilume/presets/`` (:mod:`studio.presets`, backlog APP-006).
+  ``~/.config/lumenosity/presets/`` (:mod:`studio.presets`, backlog APP-006).
 
 The host passes ``get_recipe``/``set_recipe`` callables and a ``notify``
 sink; the widget never raises into GTK. Every ``ValueError`` from

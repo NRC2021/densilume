@@ -3,7 +3,8 @@
 **Canonical project name:** Lumenosity, chosen by River on 2026-12-24 (#172; decision
 record ADR-0013, #418). It was called Densilume before (ADR-0004, 2026-11-29).
 The internal names (the app id, the settings folders, the file formats) say
-`densilume` until #420, and the repository is still `NRC2021/densilume`.  
+`lumenosity` too since #420; files saved under the old names still open. The
+repository is still `NRC2021/densilume`.  
 **Former project codename:** retired after a name collision with an
 existing package (BLK-003)  
 **Project co-owners (human):** River (CEO and QA tester) and Luz (CSE, Chief Software Engineer), two people  

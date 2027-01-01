@@ -285,7 +285,7 @@ def _render_high_bit(source, target, recipe, depth, description, dpi=None):
             )
             mode = "RGB"
         handle, staging_name = tempfile.mkstemp(
-            suffix=".tif", prefix="densilume-render-"
+            suffix=".tif", prefix="lumenosity-render-"
         )
         os.close(handle)
         staging = Path(staging_name)

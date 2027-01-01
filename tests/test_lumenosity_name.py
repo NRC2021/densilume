@@ -3,13 +3,14 @@
 River chose the name Lumenosity (#172; decision record #418). This
 issue renames what people see or type; the internal names (the app id,
 the settings, cache and data folders, the settings file beside each
-scan, the format ids) are #420's and keep the old name here.
+scan, the format ids) are #420's, and ``tests/test_internal_names.py``
+checks them.
 
 - The main window's title and the About window say Lumenosity.
 - ``install.sh`` writes the launcher ``~/.local/bin/lumenosity`` and one
-  ``io.github.nrc2021.Lumenosity.desktop`` entry named Lumenosity (named after the app id to
-  come, as Flatpak requires; its ``StartupWMClass`` is the app's current
-  id: ADR-0013); a repeat install still leaves one entry, not two.
+  ``io.github.nrc2021.Lumenosity.desktop`` entry named Lumenosity (named after the app id,
+  as Flatpak requires; its ``StartupWMClass`` is the app's id: ADR-0013);
+  a repeat install still leaves one entry, not two.
 - Installing over an earlier install removes the old ``densilume``
   command, ``densilume.desktop`` and ``densilume.png``, and keeps the
   settings and the archive byte-identical.
@@ -455,8 +456,8 @@ class InstallTests(unittest.TestCase):
         launcher = self.path(".local/bin/lumenosity")
         self.assertTrue(launcher.is_file(), f"{launcher} was not written")
         self.assertTrue(os.access(launcher, os.X_OK), "the launcher is not executable")
-        # It still starts the installed copy, which stays where it was (#420).
-        self.assertIn('APP_ROOT="$HOME/.local/share/densilume"', launcher.read_text())
+        # It starts the installed copy, in the app's own data folder (#420).
+        self.assertIn('APP_ROOT="$HOME/.local/share/lumenosity"', launcher.read_text())
         self.assertIn('exec python3 -m studio "$@"', launcher.read_text())
 
         entry = read_desktop_entry(self.path(".local/share/applications/io.github.nrc2021.Lumenosity.desktop"))
@@ -464,9 +465,10 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(entry["Exec"], f"{launcher} %F")
         self.assertEqual(entry["Icon"], "lumenosity")
         self.assertEqual(entry["X-Lumenosity-Version"], "1.1.2")
-        # ADR-0013 (Luz, 2026-12-30): the window class is the app's current id,
-        # so the dock groups the window under this entry; #420 changes both.
+        # ADR-0013 (Luz, 2026-12-30): the window class is the app's id, so
+        # the dock groups the window under this entry (#420).
         self.assertEqual(entry["StartupWMClass"], app_id())
+        self.assertEqual(entry["StartupWMClass"], "io.github.nrc2021.Lumenosity")
         self.assertTrue(self.path(".local/share/icons/hicolor/256x256/apps/lumenosity.png").is_file())
         self.assertEqual(desktop_entries(self.home), [ENTRY])
         self.assertIn("or by running: lumenosity", output)
@@ -507,6 +509,7 @@ class InstallTests(unittest.TestCase):
             self.assertFalse(os.path.lexists(self.path(rel)), f"{rel} was left behind")
             self.assertIn(str(self.path(rel)), output)
         self.assertEqual(desktop_entries(self.home), [])
+        self.assertFalse(self.path(".local/share/lumenosity/studio").exists())
         self.assertFalse(self.path(".local/share/densilume/studio").exists())
         self.assertEqual(user_data_digest(self.home), before)
 
@@ -533,7 +536,7 @@ class NoOldNameShownTests(WindowCase):
             with self.subTest(where):
                 self.assertNotIn(OLD_NAME.lower(), text.lower())
         # Not even a hidden key of the entry carries the old name in capitals;
-        # StartupWMClass is the app's current id, which #420 changes.
+        # StartupWMClass is the app's id (#420).
         self.assertNotIn(OLD_NAME, entry_path.read_text(encoding="utf-8"))
 
 
@@ -542,14 +545,17 @@ class OldFilesStillLoadTests(unittest.TestCase):
 
     The app is started in a child process whose HOME is a temporary
     folder, so every path it reads is resolved there, as at a real start.
+    The files are read where the app saved them before the rename; how
+    they reach the new folders is #420's (``tests/test_internal_names.py``).
     """
 
     PROBE = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from studio import presets, recipe, settings\n"
-        "s = settings.Settings()\n"
-        "p = presets.load_preset(presets.default_presets_dir(), 'Warm print')\n"
+        "from studio import app_dirs, presets, recipe, settings\n"
+        "old = app_dirs.legacy_config_dir()\n"
+        "s = settings.Settings(path=old / 'settings.json')\n"
+        "p = presets.load_preset(old / 'presets', 'Warm print')\n"
         "r = recipe.load_sidecar(Path(sys.argv[1]))\n"
         "print(json.dumps({\n"
         "    'settings_path': str(s.path),\n"

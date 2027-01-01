@@ -64,7 +64,7 @@ FUTURE_OP = {"op": "film_grain_v9", "v": 1, "amount": 3}
 NEW_SETTING = {"a_new_setting": 2.0}
 NEWER_TEXT = "saved by a newer version"
 
-_REAL_PRESETS_DIR = Path.home() / ".config" / "densilume" / "presets"
+_REAL_PRESETS_DIR = Path.home() / ".config" / "lumenosity" / "presets"
 _ENV_PATCH = None
 _HOME = None
 
@@ -78,7 +78,7 @@ def setUpModule():
     )
     _ENV_PATCH.start()
     # The default folder now resolves inside the scratch HOME, never the real one.
-    if presets.default_presets_dir() != _HOME / ".config" / "densilume" / "presets":
+    if presets.default_presets_dir() != _HOME / ".config" / "lumenosity" / "presets":
         raise RuntimeError("the presets folder is not isolated from the real HOME")
 
 
@@ -130,7 +130,7 @@ class IsolationTests(unittest.TestCase):
 
     def test_default_presets_dir_is_the_scratch_home(self):
         default = presets.default_presets_dir()
-        self.assertEqual(default, _HOME / ".config" / "densilume" / "presets")
+        self.assertEqual(default, _HOME / ".config" / "lumenosity" / "presets")
         self.assertNotEqual(default, _REAL_PRESETS_DIR)
 
 
@@ -689,7 +689,7 @@ class QueueNewerTests(_GuiMixin, unittest.TestCase):
         newer.write_text(
             json.dumps(
                 {
-                    "schema": "densilume.recipe/1",
+                    "schema": "lumenosity.recipe/1",
                     "source": None,
                     "ops": [LEVELS, FUTURE_OP],
                     "output": {"depth": "8", "icc": None, "size": None},
@@ -786,7 +786,7 @@ class NewerArchiveTests(unittest.TestCase):
 
     def test_a_damaged_recipe_still_fails_the_check(self):
         """Assumption 2: damage keeps today's wording."""
-        sidecar = next(self.archive.glob("*.densilume.json"))
+        sidecar = next(self.archive.glob("*.lumenosity.json"))
         sidecar.write_text("{not json", encoding="utf-8")
         manifest_path = self.archive / MANIFEST_NAME
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

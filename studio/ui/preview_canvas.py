@@ -10,7 +10,7 @@ is the canvas widget plus its pure geometry helpers only.
 
 Honesty rules (ADR-0006/0007/0008, same as every other pane):
 
-- The preview file (``~/.cache/densilume/preview.tiff``) is a
+- The preview file (``~/.cache/lumenosity/preview.tiff``) is a
   DISPOSABLE preview, not an original scan; it is rewritten on every
   Preview click. Exposure scans and every pass/merge/depth product are
   NEW files; nothing captured is ever modified in place.
@@ -56,8 +56,6 @@ Run from the repo root:
     python3 -m unittest tests.test_preview_canvas_seams -v
 """
 
-from pathlib import Path
-
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -67,9 +65,11 @@ gi.require_version("Gsk", "4.0")
 
 from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk
 
+from .. import app_dirs
+
 #: Disposable preview cache location. The preview is NOT an original
 #: scan; it is rewritten on every Preview click.
-PREVIEW_DIR = Path.home() / ".cache" / "densilume"
+PREVIEW_DIR = app_dirs.cache_dir()
 PREVIEW_FILE = PREVIEW_DIR / "preview.tiff"
 
 #: mm per inch — the px<->mm conversions below.

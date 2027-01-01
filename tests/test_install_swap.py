@@ -43,7 +43,7 @@ REAL_MV = shutil.which("mv") or "/usr/bin/mv"
 CP_SHIM = f"""#!/bin/bash
 last="${{@: -1}}"
 case "$last" in
-  */.studio.new|*/densilume/studio)
+  */.studio.new|*/lumenosity/studio)
     case "$SHIM_MODE" in
       cp_partial)   # copies one file, then dies like a full disk
         mkdir -p "$last"; echo "half" > "$last/__main__.py"
@@ -86,7 +86,7 @@ class ScratchHomeCase(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="densilume-home-", dir=_scratch_parent()))
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.root = self.home / ".local" / "share" / "densilume"
+        self.root = self.home / ".local" / "share" / "lumenosity"
         self.studio = self.root / "studio"
         self.launcher = self.home / ".local" / "bin" / "lumenosity"
         self.shims = self.home / "shims"
@@ -125,12 +125,12 @@ class ScratchHomeCase(unittest.TestCase):
         (self.root / "archive.db").write_bytes(b"archive bytes \x00\x01")
         (self.root / "archive.db-wal").write_bytes(b"wal bytes")
         (self.root / "archive.db-shm").write_bytes(b"shm bytes")
-        cfg = self.home / ".config" / "densilume"
+        cfg = self.home / ".config" / "lumenosity"
         cfg.mkdir(parents=True, exist_ok=True)
         (cfg / "settings.json").write_text('{"theme": "dark"}\n')
 
     def user_data(self):
-        cfg = self.home / ".config" / "densilume" / "settings.json"
+        cfg = self.home / ".config" / "lumenosity" / "settings.json"
         return (
             [(self.root / n).read_bytes() for n in
              ("archive.db", "archive.db-wal", "archive.db-shm")],

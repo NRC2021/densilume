@@ -614,12 +614,12 @@ class ValueErrorContractTests(_ArchiveCase):
     def test_the_default_path_is_in_the_user_data_folder(self):
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": "/somewhere/data"}):
             self.assertEqual(
-                archive_db.default_path(), Path("/somewhere/data/densilume/archive.db")
+                archive_db.default_path(), Path("/somewhere/data/lumenosity/archive.db")
             )
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": ""}):
             self.assertEqual(
                 archive_db.default_path(),
-                Path.home() / ".local" / "share" / "densilume" / "archive.db",
+                Path.home() / ".local" / "share" / "lumenosity" / "archive.db",
             )
 
 

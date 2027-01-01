@@ -23,8 +23,8 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
+from .. import app_dirs
 from ._common import (
-    TOOLS_ROOT,
     command_to_str,
     package_result,
     snapshot_files,
@@ -44,10 +44,13 @@ XMP_PRESETS = {
     "bw": "negadoctor_bw.xmp",
 }
 
+#: The negadoctor presets' folder below a converter-tools folder.
+XMP_SUBDIR = Path("share") / "xmp"
+
 #: The snap-private home is the only spot under $HOME that is writable from
 #: outside the snap and readable inside it (the snap's `home` interface
 #: blocks /tmp and hidden directories like ~/.cache or ~/.local).
-STAGING_ROOT = Path.home() / "snap" / "darktable" / "current" / "densilume-staging"
+STAGING_ROOT = app_dirs.darktable_staging_dir()
 
 
 class DarktableAdapter(BaseAdapter):
@@ -58,8 +61,27 @@ class DarktableAdapter(BaseAdapter):
 
     def __init__(self, xmp_dir=None, staging_root=None):
         self.tool_path = DARKTABLE_CLI
-        self.xmp_dir = str(xmp_dir or TOOLS_ROOT / "share" / "xmp")
+        # The presets are looked up one by one: in the given folder, or in
+        # the new tools folder first and then the old one (issue #420).
+        if xmp_dir:
+            self.xmp_dirs = [str(xmp_dir)]
+        else:
+            self.xmp_dirs = [str(folder / XMP_SUBDIR) for folder in app_dirs.tools_dirs()]
+        self.xmp_dir = self.xmp_dirs[0]
         self.staging_root = str(staging_root or STAGING_ROOT)
+
+    def preset_path(self, preset):
+        """The negadoctor preset ``preset`` (a key of :data:`XMP_PRESETS`).
+
+        The first of :attr:`xmp_dirs` that holds the file, else the file in
+        the first folder (which a "not found" warning then names).
+        """
+        name = XMP_PRESETS[preset]
+        for folder in self.xmp_dirs:
+            candidate = Path(folder) / name
+            if candidate.exists():
+                return candidate
+        return Path(self.xmp_dirs[0]) / name
 
     def is_available(self) -> bool:
         """True if the snap binary and the negadoctor presets are present."""
@@ -67,7 +89,7 @@ class DarktableAdapter(BaseAdapter):
             return False
         if not Path(DARKTABLE_CLI).exists():
             return False
-        return (Path(self.xmp_dir) / XMP_PRESETS["color"]).exists()
+        return self.preset_path("color").exists()
 
     def _tool_version(self) -> str:
         """Parse the version from the snap metadata; safe if missing."""
@@ -131,7 +153,7 @@ class DarktableAdapter(BaseAdapter):
             if preset not in XMP_PRESETS:
                 warnings.append(f"unknown preset {preset!r}, falling back to 'color'")
                 preset = "color"
-            xmp_path = str(Path(self.xmp_dir) / XMP_PRESETS[preset])
+            xmp_path = str(self.preset_path(preset))
         xmp_path = str(xmp_path)
         if not Path(xmp_path).exists():
             warnings.append(f"XMP preset not found: {xmp_path}")

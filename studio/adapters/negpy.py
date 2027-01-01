@@ -12,8 +12,8 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional
 
+from .. import app_dirs
 from ._common import (
-    TOOLS_ROOT,
     command_to_str,
     manifest_tool_version,
     package_result,
@@ -29,10 +29,16 @@ class NegPyAdapter(BaseAdapter):
     description = "NegPy negative-inversion renderer (AppImage, offscreen Qt)."
 
     def __init__(self, appimage_path=None, squashfs_dir=None):
+        # Each tool file is looked up in the new tools folder first, then
+        # in the old one (issue #420). An unpack made under the old name
+        # is used as it is; with none anywhere, a fresh one goes to the
+        # new folder.
         self.tool_path = str(
-            appimage_path or TOOLS_ROOT / "bin" / "NegPy-0.71.1-x86_64.AppImage"
+            appimage_path or app_dirs.find_tool("bin/NegPy-0.71.1-x86_64.AppImage")
         )
-        self.squashfs_dir = str(squashfs_dir or TOOLS_ROOT / "negpy-squashfs")
+        self.squashfs_dir = str(
+            squashfs_dir or app_dirs.find_tool("negpy-squashfs/AppRun").parent
+        )
 
     def is_available(self) -> bool:
         """True if the extracted AppRun or the AppImage itself is present."""
@@ -59,6 +65,11 @@ class NegPyAdapter(BaseAdapter):
             return None
         # --appimage-extract always writes ./squashfs-root relative to cwd.
         extract_parent = Path(self.squashfs_dir).parent
+        try:
+            extract_parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            warnings.append(f"cannot create the folder for NegPy's unpack: {exc}")
+            return None
         exit_code, _, stderr, _ = run_tool(
             [self.tool_path, "--appimage-extract"],
             timeout=900,

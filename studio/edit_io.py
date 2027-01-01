@@ -38,8 +38,8 @@ from .recipe import (
     Recipe,
     kept_note,
     load,
+    own_sidecar,
     save_sidecar_with_backup,
-    sidecar_path,
     source_from_file,
     unreadable_note,
 )
@@ -125,8 +125,9 @@ def edited_output_path(src) -> Path:
 def open_for_edit(src) -> tuple:
     """``(recipe, note_or_None)`` for opening ``src`` in the Edit pane.
 
-    Only ``src``'s OWN sidecar (``recipe.sidecar_path(src)``) is read,
-    never :func:`studio.recipe.find_sidecar`'s fallbacks (issue #194):
+    Only ``src``'s OWN sidecar (``recipe.own_sidecar(src)``: the new name,
+    else the one from before the rename, issue #420) is read, never
+    :func:`studio.recipe.find_sidecar`'s fallbacks (issue #194):
     an ``_adjusted`` or deep output already has its capture's settings
     baked into its pixels, so loading them would apply them twice.
 
@@ -174,8 +175,8 @@ def _own_sidecar(src) -> tuple:
     block (and the renamed-capture sha check) is never consulted.
     """
     try:
-        path = sidecar_path(src)
-        if not path.is_file():
+        path = own_sidecar(src)
+        if path is None:
             return "missing", None
         return "loaded", load(path)
     except NewerRecipeError:
@@ -225,7 +226,7 @@ def save_edit(src, recipe, render_file=None) -> dict:
     3. ``render_file(src, saved, out, depth=saved.output["depth"])``;
     4. only when the render succeeded, write the sidecar
        (``recipe.save_sidecar_with_backup``). A sidecar this build
-       cannot read is kept as ``<src>.densilume.unreadable-<n>.json``
+       cannot read is kept as ``<src>.lumenosity.unreadable-<n>.json``
        once the new one is written (issue #144), and ``message`` says
        so; if the write fails, the old sidecar stays where it was.
 

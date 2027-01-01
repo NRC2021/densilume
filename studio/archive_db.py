@@ -126,6 +126,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import app_dirs
 from .depth import usable_dpi
 
 #: ``PRAGMA application_id`` of a Lumenosity archive ("DSLM").
@@ -175,9 +176,9 @@ def _rollback(conn):
 
 
 def default_path():
-    """``$XDG_DATA_HOME/densilume/archive.db`` (``~/.local/share`` by default)."""
-    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(base) / "densilume" / "archive.db"
+    """``$XDG_DATA_HOME/lumenosity/archive.db`` (``~/.local/share`` by default;
+    :func:`studio.app_dirs.archive_path`, issue #420)."""
+    return app_dirs.archive_path()
 
 
 def _now():

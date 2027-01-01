@@ -17,8 +17,12 @@ from pathlib import Path
 from datetime import datetime
 
 from . import kit
+from .. import app_dirs
 from ..negadoctor_xmp import save_measured_preset
 
+
+#: The presets' folder below a converter-tools folder.
+XMP_FOLDER = Path("share") / "xmp"
 
 #: The last line after a preset is saved: what the file is for, in words
 #: for a photographer (issue #255; it replaced a line of adapter code).
@@ -238,7 +242,7 @@ class CalibrationPage(Gtk.Box):
             im = Image.open(path)
             width, height = im.size
             im.thumbnail((400, 300))
-            temp_path = "/tmp/densilume_preview.png"
+            temp_path = "/tmp/lumenosity_preview.png"
             im.save(temp_path, "PNG")
             im.close()
 
@@ -349,9 +353,9 @@ class CalibrationPage(Gtk.Box):
 
         lin_r, lin_g, lin_b = self._measured_dmin
 
-        # Read the base XMP template
-        xmp_dir = Path.home() / ".local" / "opt" / "densilume" / "share" / "xmp"
-        template_path = xmp_dir / "negadoctor_color_base.xmp"
+        # Read the base XMP template: the converter tools' own, in the new
+        # tools folder or else the old one (issue #420).
+        template_path = app_dirs.find_tool(XMP_FOLDER / "negadoctor_color_base.xmp")
 
         if not template_path.exists():
             self._banner.show(
@@ -361,9 +365,12 @@ class CalibrationPage(Gtk.Box):
             )
             return
 
+        # The measured preset is a new file, so it goes to the NEW tools
+        # folder, whichever folder the template came from (issue #420).
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        output_path = xmp_dir / f"negadoctor_measured_{timestamp}.xmp"
+        output_path = app_dirs.tools_dir() / XMP_FOLDER / f"negadoctor_measured_{timestamp}.xmp"
         try:
+            output_path.parent.mkdir(parents=True, exist_ok=True)
             # Splice the measured Dmin into negadoctor's darktable:params
             # (#218); success only once the written file reads back with it.
             r, g, b = save_measured_preset(

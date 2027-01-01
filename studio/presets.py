@@ -1,7 +1,7 @@
 """Named setting presets for the Edit pane (issue #75, PAR-05).
 
 A preset is a *named partial recipe*: its validated ops only, one JSON
-file per preset under ``~/.config/densilume/presets/`` (backlog APP-006).
+file per preset under ``~/.config/lumenosity/presets/`` (backlog APP-006).
 Applying one merges its ops into the current recipe — plan decision E4:
 a partial paste or preset can add or replace settings, never remove one.
 
@@ -9,6 +9,10 @@ A preset saved by a NEWER version (an op id or op version this build lacks,
 or a setting this build does not know on a tool it has, issue #358) is kept,
 listed and marked, never applied, and never replaced without a backup
 (issue #304).
+
+New presets carry ``lumenosity.preset/1``; a preset saved before the app
+was renamed carries the old id (:mod:`studio.legacy_names`), which is still
+read (issue #420). The format is the same.
 
 Pure stdlib + :mod:`studio.ops` + :mod:`studio.export` (name sanitising)
 — no GTK, no ``studio.ui``. The directory is always passed in first so
@@ -26,20 +30,26 @@ import json
 import os
 from pathlib import Path
 
+from . import app_dirs, legacy_names
 from . import ops as oplib
 from . import recipe as recipes
 from .export import sanitize_batch_name
 
-#: Preset file schema id.
-SCHEMA = "densilume.preset/1"
+#: Preset file schema id, the one every save writes (issue #420).
+SCHEMA = "lumenosity.preset/1"
+
+#: Every preset schema id that is read: the current one, then the one
+#: presets carried before the rename.
+READ_SCHEMAS = (SCHEMA, legacy_names.PRESET_SCHEMA)
 
 #: Longest accepted display name.
 NAME_MAX = 64
 
 
 def default_presets_dir() -> Path:
-    """The one place the home path appears: ``~/.config/densilume/presets``."""
-    return Path.home() / ".config" / "densilume" / "presets"
+    """``presets`` in the settings folder (:func:`studio.app_dirs.config_dir`):
+    ``~/.config/lumenosity/presets``."""
+    return app_dirs.config_dir() / "presets"
 
 
 def preset_filename(name) -> str:
@@ -105,9 +115,10 @@ def _read_payload(payload):
     if not isinstance(payload, dict):
         raise ValueError("preset payload must be a JSON object")
     schema = payload.get("schema")
-    if schema != SCHEMA:
+    if schema not in READ_SCHEMAS:
         raise ValueError(
-            f"unsupported preset schema {schema!r} (expected {SCHEMA!r})"
+            f"unsupported preset schema {schema!r} (expected "
+            f"{' or '.join(repr(known) for known in READ_SCHEMAS)})"
         )
     name = _validate_name(payload.get("name"))
     try:

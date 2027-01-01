@@ -2,10 +2,12 @@
 # Lumenosity — user-local uninstaller (GitHub issue #6).
 #
 # Removes exactly what install.sh created — nothing else:
-#   - ~/.local/share/densilume/studio/    (installed application; the
+#   - ~/.local/share/lumenosity/studio/   (installed application; the
 #     folder itself goes too once nothing else is left in it)
-#   - ~/.local/share/densilume/.studio.new and .studio.old, which an
+#   - ~/.local/share/lumenosity/.studio.new and .studio.old, which an
 #     update that did not finish can leave beside studio/ (#390)
+#   - the same under ~/.local/share/densilume/, where installs from
+#     before #420 put the program
 #   - ~/.local/bin/lumenosity      (launcher)
 #   - ~/.local/share/applications/io.github.nrc2021.Lumenosity.desktop
 #   - ~/.local/share/icons/hicolor/256x256/apps/lumenosity.png
@@ -20,11 +22,13 @@
 # Deliberately NOT touched:
 #   - the repository checkout (this script never writes outside $HOME
 #     user-local paths, and never touches the source tree)
-#   - ~/.config/densilume/ (user settings — preserved on purpose,
-#     see the note printed at the end)
-#   - the archive in ~/.local/share/densilume/ (archive.db and its
-#     -wal/-shm files: projects, rolls, ratings and tags, issue #114),
-#     or anything else there that install.sh did not put there
+#   - ~/.config/lumenosity/ and ~/.config/densilume/ (user settings,
+#     under the new name and the one from before #420 — preserved on
+#     purpose, see the note printed at the end)
+#   - the archive in ~/.local/share/lumenosity/ or ~/.local/share/densilume/
+#     (archive.db and the files SQLite keeps beside it: projects, rolls,
+#     ratings and tags, issue #114), or anything else there that
+#     install.sh did not put there
 #
 # Safe to re-run: already-removed items are reported and skipped.
 #
@@ -36,8 +40,9 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_ICON="$REPO_DIR/docs/icon.png"
 
 PREFIX="$HOME/.local"
-INSTALL_ROOT="$PREFIX/share/densilume"
-INSTALL_STUDIO="$INSTALL_ROOT/studio"
+INSTALL_ROOT="$PREFIX/share/lumenosity"
+# Where installs from before #420 put the program (and the archive).
+OLD_INSTALL_ROOT="$PREFIX/share/densilume"
 LAUNCHER="$PREFIX/bin/lumenosity"
 DESKTOP_ENTRY="$PREFIX/share/applications/io.github.nrc2021.Lumenosity.desktop"
 ICON_FILE="$PREFIX/share/icons/hicolor/256x256/apps/lumenosity.png"
@@ -45,7 +50,8 @@ ICON_FILE="$PREFIX/share/icons/hicolor/256x256/apps/lumenosity.png"
 OLD_LAUNCHER="$PREFIX/bin/densilume"
 OLD_DESKTOP_ENTRY="$PREFIX/share/applications/densilume.desktop"
 OLD_ICON_FILE="$PREFIX/share/icons/hicolor/256x256/apps/densilume.png"
-SETTINGS_DIR="$HOME/.config/densilume"
+# The settings folder, and the one from before #420.
+SETTINGS_DIRS=("$HOME/.config/lumenosity" "$HOME/.config/densilume")
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
@@ -53,40 +59,45 @@ warn() { printf 'WARNING: %s\n' "$*" >&2; }
 say "Lumenosity — uninstall"
 say ""
 
-# Installed application files: only studio/. The archive beside it is kept.
-if [ -e "$INSTALL_STUDIO" ] || [ -L "$INSTALL_STUDIO" ]; then
-    rm -rf "$INSTALL_STUDIO"
-    say "Removed:   $INSTALL_STUDIO"
-else
-    say "Not present (already clean): $INSTALL_STUDIO"
-fi
-# What an update that did not finish can leave beside studio/ (#390):
-# .studio.new, the new copy being made, and .studio.old, the previous
-# version moved aside. Both are program files, never the archive: they
-# go too, and are only mentioned when present. The test includes -L for
-# a link whose target has gone: when the installed studio was such a
-# link, install.sh moved it to .studio.old and, testing it with -e, never
-# removed it. rm removes a link, never what it points to (here nothing),
-# so it goes like any other leftover and the line says where it pointed.
-# A leftover that cannot be removed is a warning, not a failure.
-for leftover in "$INSTALL_ROOT/.studio.new" "$INSTALL_ROOT/.studio.old"; do
-    if [ -L "$leftover" ] && [ ! -e "$leftover" ]; then
-        what="a link to $(readlink "$leftover" || echo '?'), which does not exist; an earlier update left it"
-    elif [ -e "$leftover" ]; then
-        what="left by an earlier update that did not finish"
-    else
-        continue
+# Installed application files: only studio/, in the install folder and in
+# the one installs from before #420 used. The archive beside it is kept.
+# The old folder is only mentioned when an earlier install left it.
+for root in "$INSTALL_ROOT" "$OLD_INSTALL_ROOT"; do
+    studio="$root/studio"
+    if [ -e "$studio" ] || [ -L "$studio" ]; then
+        rm -rf "$studio"
+        say "Removed:   $studio"
+    elif [ "$root" = "$INSTALL_ROOT" ]; then
+        say "Not present (already clean): $studio"
     fi
-    if rm -rf "$leftover"; then
-        say "Removed:   $leftover ($what)"
-    else
-        warn "could not remove $leftover ($what; delete it by hand)"
+    # What an update that did not finish can leave beside studio/ (#390):
+    # .studio.new, the new copy being made, and .studio.old, the previous
+    # version moved aside. Both are program files, never the archive: they
+    # go too, and are only mentioned when present. The test includes -L for
+    # a link whose target has gone: when the installed studio was such a
+    # link, install.sh moved it to .studio.old and, testing it with -e, never
+    # removed it. rm removes a link, never what it points to (here nothing),
+    # so it goes like any other leftover and the line says where it pointed.
+    # A leftover that cannot be removed is a warning, not a failure.
+    for leftover in "$root/.studio.new" "$root/.studio.old"; do
+        if [ -L "$leftover" ] && [ ! -e "$leftover" ]; then
+            what="a link to $(readlink "$leftover" || echo '?'), which does not exist; an earlier update left it"
+        elif [ -e "$leftover" ]; then
+            what="left by an earlier update that did not finish"
+        else
+            continue
+        fi
+        if rm -rf "$leftover"; then
+            say "Removed:   $leftover ($what)"
+        else
+            warn "could not remove $leftover ($what; delete it by hand)"
+        fi
+    done
+    # The folder goes too, but only when nothing else is left in it.
+    if [ -d "$root" ]; then
+        rmdir "$root" 2>/dev/null && say "Removed:   $root" || true
     fi
 done
-# The folder goes too, but only when nothing else is left in it.
-if [ -d "$INSTALL_ROOT" ]; then
-    rmdir "$INSTALL_ROOT" 2>/dev/null && say "Removed:   $INSTALL_ROOT" || true
-fi
 
 # Single files: launcher, desktop entry, icon.
 for artifact in "$LAUNCHER" "$DESKTOP_ENTRY" "$ICON_FILE"; do
@@ -149,20 +160,28 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -d "$PREFIX/share/icons
     gtk-update-icon-cache --force --ignore-theme-index --quiet "$PREFIX/share/icons/hicolor" || true
 fi
 
-# User settings are intentionally preserved.
+# User settings are intentionally preserved, under both names: the
+# first start after #420 copies the old folder, and never deletes it.
 say ""
-if [ -d "$SETTINGS_DIR" ]; then
-    say "Note: user settings were left in place at $SETTINGS_DIR"
-    say "      (delete that directory manually if you want a full reset)."
-else
-    say "No user settings found at $SETTINGS_DIR — nothing to preserve."
+settings_found=0
+for settings_dir in "${SETTINGS_DIRS[@]}"; do
+    if [ -d "$settings_dir" ]; then
+        say "Note: user settings were left in place at $settings_dir"
+        say "      (delete that directory manually if you want a full reset)."
+        settings_found=1
+    fi
+done
+if [ "$settings_found" -eq 0 ]; then
+    say "No user settings found at ${SETTINGS_DIRS[0]} or ${SETTINGS_DIRS[1]} — nothing to preserve."
 fi
-# What is left in the folder is the user's (the archive), except a
+# What is left in either folder is the user's (the archive), except a
 # leftover that could not be removed: its warning above named it.
-if [ -d "$INSTALL_ROOT" ] && [ -n "$(find "$INSTALL_ROOT" -mindepth 1 -maxdepth 1 \
-        ! -name studio ! -name .studio.new ! -name .studio.old -print -quit 2>/dev/null)" ]; then
-    say "Note: your archive (projects, rolls, ratings and tags) was left in place at"
-    say "      $INSTALL_ROOT (delete that directory manually if you want a full reset)."
-fi
+for root in "$INSTALL_ROOT" "$OLD_INSTALL_ROOT"; do
+    if [ -d "$root" ] && [ -n "$(find "$root" -mindepth 1 -maxdepth 1 \
+            ! -name studio ! -name .studio.new ! -name .studio.old -print -quit 2>/dev/null)" ]; then
+        say "Note: your archive (projects, rolls, ratings and tags) was left in place at"
+        say "      $root (delete that directory manually if you want a full reset)."
+    fi
+done
 say "The repository checkout and your scans were not touched."
 say "Uninstall complete."

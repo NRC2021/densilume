@@ -87,7 +87,7 @@ TOOL_RESET_TOOLTIP = "Reset every {label} setting to its default"
 #: holds a strong reference back to its canvas, so a weak-keyed map kept
 #: discarded canvases alive (Luz, PR #164 review). On the canvas itself the
 #: entry lives exactly as long as the canvas does.
-_OWNER_ATTR = "_densilume_tool_owner"
+_OWNER_ATTR = "_lumenosity_tool_owner"
 
 
 def claim_canvas(canvas, owner):
@@ -152,7 +152,7 @@ def spin_row(title, subtitle, value, lower, upper, step, page):
 
 
 #: The attribute a number field carries while it holds a loaded value.
-_LOADED = "_densilume_loaded"
+_LOADED = "_lumenosity_loaded"
 
 #: Slack for comparing a value GTK parsed from the box's text.
 _SHOWN_TOLERANCE = 1e-9
@@ -439,9 +439,9 @@ class Tool:
         this and sets sensitivity itself.
         """
         for row in self.rows:
-            if not hasattr(row, "_densilume_tooltip"):
-                row._densilume_tooltip = row.get_tooltip_text()
-            row.set_tooltip_text(tooltip if locked else row._densilume_tooltip)
+            if not hasattr(row, "_lumenosity_tooltip"):
+                row._lumenosity_tooltip = row.get_tooltip_text()
+            row.set_tooltip_text(tooltip if locked else row._lumenosity_tooltip)
 
     def _emit_view_changed(self):
         """Tell the page to redraw the live result: a view-only change.

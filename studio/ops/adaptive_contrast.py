@@ -372,7 +372,7 @@ def _venv_apply(image, p):
     from .. import venv_worker
 
     try:
-        with tempfile.TemporaryDirectory(prefix="densilume-adaptive-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="lumenosity-adaptive-") as tmp:
             source = Path(tmp) / "in.tiff"
             target = Path(tmp) / "out.tiff"
             image.save(str(source), format="TIFF")

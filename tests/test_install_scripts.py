@@ -1,7 +1,7 @@
 """Issue #114 — install.sh and uninstall.sh keep the archive.
 
 The archive (``archive.db`` and its ``-wal``/``-shm`` files) lives in
-``~/.local/share/densilume/``, the folder that also holds the installed
+``~/.local/share/lumenosity/`` (issue #420), the folder that also holds the installed
 ``studio/`` package. An update replaces only ``studio/``; an uninstall
 removes only ``studio/`` (and the folder once nothing else is in it), and
 keeps the archive the way it keeps user settings.
@@ -61,7 +61,7 @@ class InstallKeepsArchiveTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="densilume-home-", dir=_scratch_parent()))
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.root = self.home / ".local" / "share" / "densilume"
+        self.root = self.home / ".local" / "share" / "lumenosity"
         self.env = dict(os.environ)
         self.env.update({
             "HOME": str(self.home),

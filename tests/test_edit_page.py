@@ -287,7 +287,7 @@ class EditPageTests(unittest.TestCase):
             'Preset "Warm": 2 of 2 files saved; 1 settings file(s) this '
             "version could not read kept",
         )
-        kept = self.tmp / f"{self.src.name}.densilume.unreadable-1.json"
+        kept = self.tmp / f"{self.src.name}.lumenosity.unreadable-1.json"
         self.assertEqual(kept.read_text(encoding="utf-8"), "{not json")
 
     def test_apply_preset_to_all_saves_every_file(self):

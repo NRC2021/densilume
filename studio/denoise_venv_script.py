@@ -126,7 +126,7 @@ def _probe(cv2, numpy, tifffile):
     ramp = numpy.tile(numpy.arange(0, 256, 8, dtype=numpy.uint8), (32, 1))
     rgb = numpy.stack([ramp, ramp[::-1], ramp.T], axis=2)
     for array in (ramp, rgb):
-        handle, path = tempfile.mkstemp(suffix=".tiff", prefix="densilume-denoise-probe-")
+        handle, path = tempfile.mkstemp(suffix=".tiff", prefix="lumenosity-denoise-probe-")
         os.close(handle)
         try:
             photometric = "rgb" if array.ndim == 3 else "minisblack"

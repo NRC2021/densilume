@@ -351,8 +351,9 @@ def _capture_for(original_path):
         else:
             candidates = _plain_capture_candidates(path)
         for capture in candidates:
-            sidecar = recipes.sidecar_path(capture)
-            if not sidecar.is_file():
+            # The new name, else the one from before the rename (#420).
+            sidecar = recipes.own_sidecar(capture)
+            if sidecar is None:
                 continue
             if capture == path or capture.is_file():
                 return capture, sidecar, None

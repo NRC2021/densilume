@@ -12,13 +12,13 @@ import shlex
 from pathlib import Path
 from typing import Iterable, List
 
+from .. import app_dirs
 from .base import ConversionResult, image_stats, sha256_file
 
-#: Root of the persisted converter tool installation.
-TOOLS_ROOT = Path.home() / ".local" / "opt" / "densilume"
-
-#: JSON manifest written when the tools were installed.
-TOOLS_MANIFEST = TOOLS_ROOT / "tools_manifest.json"
+#: JSON manifest written when the tools were installed, below the tools
+#: folder. It is looked up like every tool file: the new folder first, then
+#: the old one (:func:`studio.app_dirs.find_tool`, issue #420).
+TOOLS_MANIFEST_NAME = "tools_manifest.json"
 
 
 def new_output_dir(parent, name: str) -> str:
@@ -116,7 +116,7 @@ def package_result(
 def manifest_tool_version(tool_key: str) -> str:
     """Look up a tool's version string in the persisted tools manifest."""
     try:
-        data = json.loads(TOOLS_MANIFEST.read_text())
+        data = json.loads(app_dirs.find_tool(TOOLS_MANIFEST_NAME).read_text())
         return str(data["tools"][tool_key]["version"])
     except (OSError, KeyError, ValueError):
         return "unknown"

@@ -129,7 +129,7 @@ class RawArchiveAcceptanceTests(unittest.TestCase):
         self.assertEqual(manifest["mode"], "raw-archive")
         self.assertEqual(manifest["options"], {"mode": "raw-archive"})
         self.assertEqual(
-            set(manifest["checksums"]), {"scan.tiff", "scan.tiff.densilume.json"}
+            set(manifest["checksums"]), {"scan.tiff", "scan.tiff.lumenosity.json"}
         )
         self.assertNotIn(MANIFEST_NAME, manifest["checksums"])
         self.assertEqual(
@@ -238,12 +238,12 @@ class RawArchiveAcceptanceTests(unittest.TestCase):
             manifest["recipe"]["sha256"], recipes.recipe_hash(self.recipe)
         )
         archived = json.loads(
-            (self.out / "scan.tiff.densilume.json").read_text()
+            (self.out / "scan.tiff.lumenosity.json").read_text()
         )
         self.assertEqual(archived["source"]["path"], str(self.scan))
         self.assertEqual(
-            self.out.joinpath("scan.tiff.densilume.json").read_bytes(),
-            self.tmp.joinpath("scan.tiff.densilume.json").read_bytes(),
+            self.out.joinpath("scan.tiff.lumenosity.json").read_bytes(),
+            self.tmp.joinpath("scan.tiff.lumenosity.json").read_bytes(),
         )
 
     # -- acceptance: failures are reported, never raised ----------------
@@ -431,13 +431,13 @@ class ScanOutputArchiveTests(unittest.TestCase):
         self.assertTrue(result["ok"], result["message"])
         self.assertEqual(
             self.archived_names(),
-            sorted(["scan.tiff", "scan.tiff.densilume.json", MANIFEST_NAME]),
+            sorted(["scan.tiff", "scan.tiff.lumenosity.json", MANIFEST_NAME]),
         )
         self.assertEqual(Path(result["capture_path"]), self.out / "scan.tiff")
         self.assertEqual((self.out / "scan.tiff").read_bytes(), capture.read_bytes())
         manifest = json.loads((self.out / MANIFEST_NAME).read_text())
         self.assertEqual(
-            set(manifest["checksums"]), {"scan.tiff", "scan.tiff.densilume.json"}
+            set(manifest["checksums"]), {"scan.tiff", "scan.tiff.lumenosity.json"}
         )
         self.assertEqual(manifest["original_scan"]["archived_as"], "scan.tiff")
         self.assertEqual(snapshot_tree(self.scans), before)
@@ -477,7 +477,7 @@ class ScanOutputArchiveTests(unittest.TestCase):
         self.assertEqual(
             self.archived_names(),
             sorted(
-                ["scan_capture8.tiff", "scan_capture8.tiff.densilume.json", MANIFEST_NAME]
+                ["scan_capture8.tiff", "scan_capture8.tiff.lumenosity.json", MANIFEST_NAME]
             ),
         )
         self.assertEqual(
@@ -553,11 +553,11 @@ class ScanOutputArchiveTests(unittest.TestCase):
         self.assertTrue(result["ok"], result["message"])
         self.assertEqual(
             self.archived_names(),
-            sorted(["scan.tiff", "scan.tiff.densilume.json", MANIFEST_NAME]),
+            sorted(["scan.tiff", "scan.tiff.lumenosity.json", MANIFEST_NAME]),
         )
         self.assertEqual((self.out / "scan.tiff").read_bytes(), capture.read_bytes())
         self.assertEqual(
-            (self.out / "scan.tiff.densilume.json").read_bytes(),
+            (self.out / "scan.tiff.lumenosity.json").read_bytes(),
             recipes.sidecar_path(capture).read_bytes(),
         )
         settings = recipes.load_sidecar(str(capture))["recipe"]

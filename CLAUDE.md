@@ -11,10 +11,11 @@ negative converters (NegPy, darktable `negadoctor`, Negative Vibes, minilab, Fil
 as swappable adapters, and (since ADR-0009) has its own adjustment engine in a
 SilverFast-style preview window. It was called Densilume Studio until River renamed it
 (2026-12-24, #172; decision record ADR-0013, #418). The name you see is Lumenosity and the
-command you type is `lumenosity` (#419). The internal names keep `densilume` until #420:
-the app id `org.densilume.Studio`, the `~/.config/densilume/`, `~/.cache/densilume/` and
-`~/.local/share/densilume/` folders, the `.densilume.json` sidecars and the
-`densilume.…/1` format ids. The repository `NRC2021/densilume` keeps its name for now.
+command you type is `lumenosity` (#419). The internal names are Lumenosity too (#420): the
+app id `io.github.nrc2021.Lumenosity`, the `~/.config/lumenosity/`, `~/.cache/lumenosity/`
+and `~/.local/share/lumenosity/` folders, the `.lumenosity.json` sidecars and the
+`lumenosity.…/1` format ids. Files saved under the old names are read forever and never
+written (`studio/legacy_names.py`). The repository `NRC2021/densilume` keeps its name for now.
 
 - Current release **1.1.2** (2026-11-30). The next release has no number yet: it is cut
   only when every open GitHub Issue is closed. A release means a CHANGELOG entry, a git tag,
@@ -95,7 +96,8 @@ Code runs at three levels, and the boundaries between them are hard rules:
    scripts never import `studio`, and `studio` never imports venv packages. They exchange
    TIFF files plus argv/stdout. New numeric features should follow this pattern.
 3. **External converters** (`studio/adapters/`): black-box CLI tools under
-   `~/.local/opt/densilume/`, called through `BaseAdapter.convert()` (contract in
+   `~/.local/opt/lumenosity/` or, from before #420, `~/.local/opt/densilume/` (looked up
+   path by path, new folder first), called through `BaseAdapter.convert()` (contract in
    `adapters/base.py`; do not change it without review). Each returns a `ConversionResult`
    and writes `<adapter>_manifest.json` (tool version, command, exit code, output hashes,
    stats). That manifest is required by ADR-0005. `adapters/recovery.py:run_with_recovery`
@@ -125,21 +127,23 @@ already running always finishes. Keep that "honest stop" wording.
 | `adjust.py` / `filmprofiles.py` | Pure-PIL primitives (histogram, levels, USM, median grain, Smart Heal, WB gains) and 8 creative film looks |
 | `inpaint.py` | Telea inpainting via venv for substantial Smart Heal masks |
 | `denoise.py` / `denoise_venv_script.py` | `noise_reduction` op engine: OpenCV non-local means in the venv with an edge-detail blend; cached, off-GTK-thread `check()` probe that runs the real calls (a fourth startup check); labelled median-filter fallback with a reason (#97) |
-| `recipe.py` | Edit recipe schema `densilume.recipe/1`: `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
+| `recipe.py` | Edit recipe schema `lumenosity.recipe/1` (also reads `densilume.recipe/1`; the hash is still worked out with the old id, #420): `Recipe`, `load`/`save` (`.json` only, atomic), `source_from_file`, `exposure_to_recipe` (#71) |
 | `ops/` | Op registry: `CANONICAL_ORDER`, `REGISTRY`, `validate_op`, `apply_ops`; one module per versioned op wrapping `adjust`/`filmprofiles` |
 | `ops/retouch.py` | The `retouch` op: clone/heal brush strokes stored in the recipe and replayed byte-identically; native op with a custom `validate` (#96) |
 | `recipe_edit.py` | Recipe history/clipboard + op merge for the Edit pane: `pick_ops`, `merge_ops`, `RecipeHistory`, `RecipeClipboard` (#75) |
-| `presets.py` | Named partial recipes — one atomic JSON file each under `~/.config/densilume/presets/` (#75) |
+| `presets.py` | Named partial recipes — one atomic JSON file each under `~/.config/lumenosity/presets/` (#75) |
 | `edit_io.py` | Edit-pane file I/O: `edited_output_path`, `open_for_edit`, never-raise `save_edit`/`apply_preset_to_files`; originals are never modified (#75) |
 | `guide_steps.py` | Guided-edit step model: `STEPS` (ten steps in the op registry's canonical order) and `GuideState` navigation (#104) |
 | `icc.py` | Resolves and validates profiles and **embeds** them. No transforms happen anywhere yet |
 | `export.py` | Archive folder: byte-identical original + selected positive + `export_manifest.json` + contact sheet + SHA-256 |
 | `raw_archive.py` | Raw archive export: `render_fingerprint`, never-raise `export_raw_archive`/`verify_archive`, `open_archive` + the Edit-pane opener; the archive is never written to — a re-edit renders to `<archive>_renders/` beside it (#112) |
 | `metadata.py` | Per-picture metadata (title, date taken, film stock, camera, …): the record beside a capture, `captured_at` (taken when the scan starts; a fresh record per scan) written by `acquire.scan_8bit`, or by `jobs`/the split worker on the merged file or each crop, and on export an XMP sidecar plus EXIF in the archived positive (only when no pixel changes; ASCII-only EXIF text). Never writes the original (#116) |
-| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/densilume/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags, `relink_roll` for a renamed or moved roll folder (#316), and `fold_roll` to fold a renamed folder already ingested as a second roll back into the original, keeping a record of the retired roll in `folded_rolls` (#335). It indexes files and never writes one (#114) |
-| `settings.py` | `~/.config/densilume/settings.json`; only keys listed in `DEFAULTS` are managed |
+| `archive_db.py` | The project, roll and frame store (stdlib `sqlite3`, `~/.local/share/lumenosity/archive.db`): schema migrations on open, idempotent folder ingest, checksum verification on read, ratings/labels/tags, `relink_roll` for a renamed or moved roll folder (#316), and `fold_roll` to fold a renamed folder already ingested as a second roll back into the original, keeping a record of the retired roll in `folded_rolls` (#335). It indexes files and never writes one (#114) |
+| `app_dirs.py` | The only module that names the app's folders: config, cache, data (the archive), converter tools (`find_tool`: new folder, then old) and `display_dir` for messages; worked out from `HOME`/`XDG_DATA_HOME` when asked (#420) |
+| `legacy_names.py` | Every name from before the rename (folder name, app id, `.densilume.json`, `densilume.recipe/1`, `densilume.preset/1`): read forever, never written; the only file under `studio/` that spells the old name (#420) |
+| `settings.py` | `~/.config/lumenosity/settings.json`; only keys listed in `DEFAULTS` are managed |
 | `ui/preview_window.py` | The SilverFast-style window: exposure list, per-exposure settings, Test Scan, Scan Selected Exposures |
-| `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/densilume/` |
+| `ui/preview_canvas.py` | mm-space canvas, Draw/Pan/Pick tools; preview cache in `~/.cache/lumenosity/` |
 | `ui/edit_page.py` | The `Edit` pane (Ctrl+8): file list, live-preview canvas, AdjustmentPanel, undo/redo (#75) |
 | `ui/stage_histograms.py` | Levels/Curves histograms of a converted negative: `count_stages` renders the preview copy up to each tool, `StageHistograms` runs it debounced on a worker and drops stale counts; used by `AdjustmentPanel` only while `invert` is on (#177) |
 | `ui/recipe_toolbar.py` | Copy/paste/presets toolbar, shared by the Edit pane and the Preview window (#75) |
@@ -159,7 +163,8 @@ software settings `levels`, `profile`, `sharpen`, `grain`, `heal`, `heal_sensiti
 `apply_exposure_adjustments()`, which turns the dict into an edit recipe
 (`recipe.exposure_to_recipe`) and runs its ops (`ops.apply_ops`) in the canonical order:
 smart heal → white balance → film profile → levels → grain → sharpen (#71). The
-recipe is persisted beside the capture as its `.densilume.json` sidecar (#74), and the
+recipe is persisted beside the capture as its `.lumenosity.json` sidecar (#74; an old
+`.densilume.json` one is still read, #420), and the
 same settings can be re-applied by editing the file in the `Edit` pane (#75). The
 work is 8-bit PIL, and the result is written to
 `<stem>_exposureNN_adjusted.tiff` beside the untouched capture.
@@ -235,7 +240,8 @@ derives its invalid cases from `PARAMS`).
 
 - No sudo, no pip, no VueScan, no reverse engineering of proprietary binaries. Everything
   is user-local.
-- Converter tools are in `~/.local/opt/densilume/` (`tools_manifest.json` records SHA-256).
+- Converter tools are in `~/.local/opt/densilume/` on the project host (`tools_manifest.json`
+  records SHA-256); the app looks in `~/.local/opt/lumenosity/` first and never moves them (#420).
   FilmScanKit is in `~/Applications/FilmScanKit/`. darktable is a snap (5.4).
 - Scanner: only one app may use it at a time (close `iscan`). After a failure, power-cycle
   it and wait for a solid green light. Don't hammer an unresponsive device.

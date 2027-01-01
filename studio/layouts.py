@@ -1,7 +1,7 @@
 """Saved frame layouts — named exposure-box sets (issue #102 / PAR-52).
 
 The owner can save the current exposure boxes as a named layout under
-``~/.config/densilume/layouts/`` and load them back in one click,
+``~/.config/lumenosity/layouts/`` and load them back in one click,
 instead of drawing or detecting them for every holder. One JSON file
 per layout, written atomically (temp file + rename, the
 ``studio/settings.py`` convention); layouts persist GEOMETRY only —
@@ -30,6 +30,8 @@ import os
 import re
 from pathlib import Path
 
+from . import app_dirs
+
 #: Layout file format version — the payload's ``"schema"`` value.
 SCHEMA_VERSION = 1
 
@@ -49,8 +51,9 @@ FILENAME_MAX = 64
 
 
 def default_layouts_dir() -> Path:
-    """The one place the home path appears: ``~/.config/densilume/layouts``."""
-    return Path.home() / ".config" / "densilume" / "layouts"
+    """``layouts`` in the settings folder (:func:`studio.app_dirs.config_dir`):
+    ``~/.config/lumenosity/layouts``."""
+    return app_dirs.config_dir() / "layouts"
 
 
 # --- name sanitising (same rules as export.sanitize_batch_name) ----------

@@ -30,7 +30,7 @@ worker threads at startup and hands the answers to
 ``apply_scanner_result`` and ``apply_output_depths``; ``Refresh`` runs
 the same scanner probe on its own worker thread.
 
-The preview TIFF (``~/.cache/densilume/preview.tiff``) is a
+The preview TIFF (``~/.cache/lumenosity/preview.tiff``) is a
 DISPOSABLE preview, not an original scan; it is rewritten on every
 Preview click. Exposure scans and every pass/merge/adjust/depth
 product are NEW files; nothing captured is ever modified in place.

@@ -48,7 +48,7 @@ SHARPEN = {"op": "sharpen", "v": 1, "radius": 1.0, "amount": 100, "threshold": 0
 
 def sidecar_data(ops, **extra):
     data = {
-        "schema": "densilume.recipe/1",
+        "schema": "lumenosity.recipe/1",
         "source": None,
         "ops": ops,
         "output": {"depth": "8", "icc": None, "size": None},
@@ -86,7 +86,7 @@ BROKEN = {
     "an op that is not an object": sidecar_data(["levels"]),
     "ops that are not a list": sidecar_data("levels"),
     "an unknown top-level key": sidecar_data([LEVELS], mystery=1),
-    "a missing ops key": {"schema": "densilume.recipe/1"},
+    "a missing ops key": {"schema": "lumenosity.recipe/1"},
     "known ops out of order": sidecar_data([SHARPEN, LEVELS]),
     "a known op twice": sidecar_data([LEVELS, LEVELS]),
     "not an object": "[1, 2]",
@@ -344,7 +344,7 @@ class EditPaneWordingTests(unittest.TestCase):
         result = edit_io.save_edit(
             self.src, Recipe(ops=[LEVELS]), render_file=stub_render()
         )
-        backup = self.tmp / "scan.tiff.densilume.unreadable-1.json"
+        backup = self.tmp / "scan.tiff.lumenosity.unreadable-1.json"
         self.assertTrue(result["ok"], result)
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
@@ -357,7 +357,7 @@ class EditPaneWordingTests(unittest.TestCase):
         result = edit_io.save_edit(
             self.src, Recipe(ops=[LEVELS]), render_file=stub_render()
         )
-        backup = self.tmp / "scan.tiff.densilume.unreadable-1.json"
+        backup = self.tmp / "scan.tiff.lumenosity.unreadable-1.json"
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
             result["message"], edit_io.UNREADABLE_KEPT_NOTE.format(backup=backup.name)
@@ -385,7 +385,7 @@ class ExportNoteTests(unittest.TestCase):
         self.assertEqual(entry["status"], "unreadable")
         self.assertIn("saved by a newer version of Lumenosity", entry["note"])
         self.assertIn("not archived", entry["note"])
-        self.assertEqual(list(self.out.glob("*.densilume.json")), [])
+        self.assertEqual(list(self.out.glob("*.lumenosity.json")), [])
         self.assertEqual(sidecar.read_bytes(), data)
 
     def test_a_broken_sidecar_keeps_its_note(self):
@@ -447,14 +447,14 @@ class PreviewWindowWordingTests(_SidecarWindowCase):
 
         toasts = self.save(window, capture)
 
-        backup = self.tmp / "roll.tiff.densilume.unreadable-1.json"
+        backup = self.tmp / "roll.tiff.lumenosity.unreadable-1.json"
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
             toasts,
             [
                 "Settings saved beside roll.tiff — the settings file saved by a "
                 "newer version of Lumenosity was kept as "
-                "roll.tiff.densilume.unreadable-1.json"
+                "roll.tiff.lumenosity.unreadable-1.json"
             ],
         )
         self.assertEqual(capture.read_bytes(), before)
@@ -466,13 +466,13 @@ class PreviewWindowWordingTests(_SidecarWindowCase):
 
         toasts = self.save(window, capture)
 
-        backup = self.tmp / "roll.tiff.densilume.unreadable-1.json"
+        backup = self.tmp / "roll.tiff.lumenosity.unreadable-1.json"
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
             toasts,
             [
                 "Settings saved beside roll.tiff — the settings file this version "
-                "could not read was kept as roll.tiff.densilume.unreadable-1.json"
+                "could not read was kept as roll.tiff.lumenosity.unreadable-1.json"
             ],
         )
 

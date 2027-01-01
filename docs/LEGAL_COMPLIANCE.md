@@ -205,7 +205,8 @@ user unpacks the `.tgz` in a location of their choosing (the notes suggest `/usr
 or `$HOME/bin/`) and puts `Argyll_V3.5.0/bin` on `PATH`. The `udev` and group changes in
 the notes (which normally need root) are for colour-measurement instruments only. We have none,
 and `scanin` and `colprof` do not use one. A copy under
-`~/.local/opt/densilume/argyll/` therefore fits the "no sudo, no pip" rule. The
+`~/.local/opt/lumenosity/argyll/` (the converter-tools folder, `~/.local/opt/densilume/`
+before #420) therefore fits the "no sudo, no pip" rule. The
 distribution package (`apt install argyll`) needs sudo, so it is out of bounds, and
 upstream warns that distribution builds can differ from its own.
 
