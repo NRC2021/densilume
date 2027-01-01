@@ -6,7 +6,8 @@ check the harness itself on small widget trees: how it names controls,
 which words it says a control shows (``ShownTextTests``, issue #384),
 that an ambiguous or empty search raises, that it refuses a control a
 person could not use (hidden or insensitive), how it sets and reads
-values, and that its main-loop waits return. ``StartScanTests`` builds
+values, and that its main-loop waits return, including the wait for a
+page's worker threads (``WorkerWaitTests``, issue #403). ``StartScanTests`` builds
 the real main window, as the shortcut and settings tests do, and finds
 the Start Scan button by its role and name.
 
@@ -16,6 +17,7 @@ no installed converter is touched.
 
 Issue: https://github.com/NRC2021/densilume/issues/254
 Issue: https://github.com/NRC2021/densilume/issues/384
+Issue: https://github.com/NRC2021/densilume/issues/403
 
 Run from the repo root:
 
@@ -28,6 +30,8 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -473,6 +477,78 @@ class MainLoopTests(_GtkCase):
 
     def test_wait_until_gives_up_at_its_deadline(self):
         self.assertFalse(harness.wait_until(lambda: False, timeout=0.05))
+
+
+@unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
+class WorkerWaitTests(_GtkCase):
+    """:func:`wait_for_workers` lets a page's background work land (issue #403)."""
+
+    def start(self, target):
+        thread = threading.Thread(target=target, name="harness-test-worker", daemon=True)
+        thread.start()
+        return thread
+
+    def start_blocked(self):
+        """A worker that runs until the test ends."""
+        release = threading.Event()
+        thread = self.start(lambda: release.wait(5))
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(release.set)  # runs first: cleanups are last in, first out
+
+    def test_it_waits_for_a_worker_and_the_work_it_hands_back(self):
+        """A load that hands back a result which starts a second worker."""
+        landed = []
+
+        def second():
+            self.GLib.idle_add(lambda: landed.append("second") and False)
+
+        def first_landed():
+            landed.append("first")
+            self.start(second)
+            return False
+
+        def first():
+            time.sleep(0.05)  # still working when the wait begins
+            self.GLib.idle_add(first_landed)
+
+        before = harness.running_threads()
+        self.start(first)
+        self.assertTrue(harness.wait_for_workers(before))
+        self.assertEqual(landed, ["first", "second"])
+        self.assertEqual(harness.running_threads() - before, set())
+
+    def test_threads_already_running_are_not_waited_for(self):
+        self.start_blocked()
+        self.assertTrue(harness.wait_for_workers(harness.running_threads(), timeout=1))
+
+    def test_it_gives_up_at_its_deadline(self):
+        before = harness.running_threads()
+        self.start_blocked()
+        self.assertFalse(harness.wait_for_workers(before, timeout=0.05))
+
+    def test_debounce_waits_out_a_timer_armed_before_it(self):
+        fired = []
+        before = harness.running_threads()
+        self.GLib.timeout_add(120, lambda: fired.append(1) and False)
+        self.assertTrue(harness.wait_for_workers(before, debounce=True))
+        self.assertEqual(fired, [1])
+
+    def test_debounce_wait_outlasts_every_page_debounce(self):
+        from studio.ui import edit_page, live_preview, stage_histograms
+
+        longest = max(
+            live_preview.DEBOUNCE_MS,
+            edit_page.EDIT_DEBOUNCE_MS,
+            stage_histograms.DEBOUNCE_MS,
+        )
+        self.assertGreater(harness.DEBOUNCE_WAIT * 1000, longest)
+
+    def test_finish_work_fails_and_names_the_thread_still_running(self):
+        before = harness.running_threads()
+        self.start_blocked()
+        with self.assertRaises(AssertionError) as raised:
+            harness.finish_work(self, before, timeout=0.05)
+        self.assertIn("harness-test-worker", str(raised.exception))
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

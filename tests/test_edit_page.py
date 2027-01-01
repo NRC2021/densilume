@@ -26,6 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
@@ -84,11 +86,13 @@ class EditPageTests(unittest.TestCase):
         ]
         for patch in self.patches:
             patch.start()
+            self.addCleanup(patch.stop)
+        # Opening a file loads it on a worker thread, and an edit arms a
+        # debounce timer: let that land here, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         self.page = EditPage(presets_dir=self.preset_dir)
 
     def tearDown(self):
-        for patch in self.patches:
-            patch.stop()
         for path, data in self.bytes_before.items():
             self.assertEqual(path.read_bytes(), data, f"{path.name} was modified")
 

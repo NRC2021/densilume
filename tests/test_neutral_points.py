@@ -68,6 +68,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from PIL import Image  # noqa: E402
 
 from studio import adjust, pipettes  # noqa: E402
@@ -764,6 +766,7 @@ class EditPanePipetteTests(_DisplayTestCase):
             "studio.render.render_proxy", side_effect=lambda image, recipe: image
         )
         self.patch.start()
+        self.threads_before = gui_harness.running_threads()
         self.page = EditPage(presets_dir=self.tmp / "presets")
         self.page.open_files([str(self.src)])
         with Image.open(self.src) as handle:
@@ -777,14 +780,14 @@ class EditPanePipetteTests(_DisplayTestCase):
         self.panel.connect("changed", lambda _p: self.changes.append(1))
 
     def tearDown(self):
-        # Never let a timer outlive the test: the edit debounce would
-        # request a render later, inside another test's mock.
-        self.page._flush_pending_edit()
-        self.page._live.cancel()
-        # The real background load open_files started is still queued
-        # on the main loop; a newer generation makes it a no-op.
-        self.page._load_generation += 1
-        self.patch.stop()
+        try:
+            # Never let work outlive the test: the edit debounce, the live
+            # render, the background load open_files started and the
+            # histogram count all land here, while render_proxy is still
+            # stubbed, never inside another test's mock (#403).
+            gui_harness.finish_work(self, self.threads_before, debounce=True)
+        finally:
+            self.patch.stop()
         self.assertEqual(self.src.read_bytes(), self.before, "the original was modified")
         shutil.rmtree(self.tmp, ignore_errors=True)
 

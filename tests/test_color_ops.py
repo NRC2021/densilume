@@ -54,6 +54,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 import studio.ops as ops  # noqa: E402
 import studio.render as render_module  # noqa: E402
 from studio.ops import color_balance, saturation  # noqa: E402
@@ -1088,6 +1090,11 @@ class SaturationFormulaTests(unittest.TestCase):
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class SingleBandLockTests(_DisplayTestCase):
     """A grey (L) file greys out both colour tools, which cannot act on it."""
+
+    def setUp(self):
+        # An opened file's histogram count and live render land here,
+        # never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
 
     def test_tools_lock_and_unlock_without_emitting(self):
         changes = []
