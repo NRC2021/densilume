@@ -29,6 +29,7 @@ from .queue_page import QueuePage
 from .compare_page import ComparePage
 from .edit_page import EditPage
 from .. import denoise, jobs, startup, venv_worker
+from ..session import AppSession
 from ..settings import Settings
 
 
@@ -106,18 +107,23 @@ class StudioWindow(Adw.ApplicationWindow):
         self.settings = settings if settings is not None else Settings()
 
         self._pages = {}
-        self._last_scan_path = None
-        self._last_convert_results = None
-        #: The file the last conversion read: Export's original (#206).
-        self._last_convert_input = None
-        #: One shared queue of scan jobs (issue #103): the Preview
-        #: window's "Add to Scan Jobs" lands here and the Queue pane
-        #: runs it through ``studio.jobs.run_jobs``.
-        self.scan_jobs = jobs.JobQueue()
+        #: What the panes share (issue #257): the last original, the
+        #: conversion's input and results, the chosen positive and the
+        #: one shared queue of scan jobs (issue #103: the Preview
+        #: window's "Add to Scan Jobs" lands there and the Queue pane
+        #: runs it through ``studio.jobs.run_jobs``). The routes below
+        #: only write it; its listeners feed the panes.
+        self.session = AppSession(scan_jobs=jobs.JobQueue())
         self._is_destroyed = False
         self.connect("destroy", self._on_destroy)
         self._build_ui()
+        self._listen_to_session()
         self._start_startup_checks()
+
+    @property
+    def scan_jobs(self):
+        """The shared queue of scan jobs (``session.scan_jobs``, issue #103)."""
+        return self.session.scan_jobs
 
     def _build_ui(self):
         """Construct the window layout."""
@@ -568,13 +574,46 @@ class StudioWindow(Adw.ApplicationWindow):
             self._pages["edit"].redo()
 
     # --- Cross-page communication ---
+    #
+    # The panes call these routes through ``get_ancestor(Gtk.Window)``
+    # (duck-typed, so their names never change). Each only writes the
+    # session; the listeners in ``_listen_to_session`` feed the panes,
+    # exactly as the routes used to (issue #257).
+
+    def _listen_to_session(self):
+        """Feed the panes from the session, as the routes did before #257."""
+        self.session.listen("original", self._feed_convert_input)
+        self.session.listen("convert_results", self._feed_compare)
+        self.session.listen("selected_positive", self._feed_export)
+
+    def _feed_convert_input(self, path):
+        """A new original (a scan, or a file opened) is Convert's input."""
+        convert_page = self._pages.get("convert")
+        if path and isinstance(convert_page, ConvertPage):
+            convert_page.set_input_path(path)
+
+    def _feed_compare(self, results):
+        """A conversion's results go to Compare."""
+        compare_page = self._pages.get("compare")
+        if compare_page and hasattr(compare_page, "set_results"):
+            # Register the selection callback BEFORE set_results, so the
+            # output Compare auto-selects reaches Export too (#206).
+            compare_page.selection_callback = self.on_compare_selection_changed
+            compare_page.set_results(results)
+
+    def _feed_export(self, selected_path):
+        """The chosen positive goes to Export, with the file it came from."""
+        export_page = self._pages.get("export")
+        if isinstance(export_page, ExportPage):
+            export_page.set_export_data(
+                original_path=self.session.convert_input,
+                selected_output=selected_path,
+                adapter_results=self.session.convert_results,
+            )
 
     def on_scan_complete(self, scan_path):
-        """Called by ScanPage — feeds the Convert page and remembers the path."""
-        self._last_scan_path = scan_path
-        convert_page = self._pages.get("convert")
-        if convert_page and isinstance(convert_page, ConvertPage):
-            convert_page.set_input_path(scan_path)
+        """Called by ScanPage — remembers the path; Convert gets it as input."""
+        self.session.set("original", scan_path)
 
     def add_scan_job(self, job):
         """Queue one scan job from the Preview window (issue #103).
@@ -585,7 +624,7 @@ class StudioWindow(Adw.ApplicationWindow):
         confirmation is a toast on the main overlay, like every other
         cross-pane notice (issue #56).
         """
-        self.scan_jobs.add(job)
+        self.session.scan_jobs.add(job)
         self.show_toast(f'Added "{job.name}" to Scan Jobs')
 
     def on_convert_complete(self, results, input_path=None):
@@ -596,24 +635,13 @@ class StudioWindow(Adw.ApplicationWindow):
         file scanned or opened, which may be a different frame
         (issue #206).
         """
-        self._last_convert_results = results
-        self._last_convert_input = input_path
-        compare_page = self._pages.get("compare")
-        if compare_page and hasattr(compare_page, "set_results"):
-            # Register the selection callback BEFORE set_results, so the
-            # output Compare auto-selects reaches Export too (#206).
-            compare_page.selection_callback = self.on_compare_selection_changed
-            compare_page.set_results(results)
+        # The input first: Compare's auto-selection reads it for Export.
+        self.session.set("convert_input", input_path)
+        self.session.set("convert_results", results)
 
     def on_compare_selection_changed(self, selected_path):
         """Called by ComparePage when the user picks an output — feeds Export."""
-        export_page = self._pages.get("export")
-        if export_page and isinstance(export_page, ExportPage):
-            export_page.set_export_data(
-                original_path=self._last_convert_input,
-                selected_output=selected_path,
-                adapter_results=self._last_convert_results,
-            )
+        self.session.set("selected_positive", selected_path)
 
     def handle_opened_files(self, paths):
         """Route files opened via the file manager ("Open With").
@@ -641,8 +669,7 @@ class StudioWindow(Adw.ApplicationWindow):
 
         if len(tiffs) == 1:
             path = tiffs[0]
-            self._last_scan_path = path
-            self._pages["convert"].set_input_path(path)
+            self.session.set("original", path)
             self._list_box.select_row(self._nav_rows["convert"])
         else:
             for path in tiffs:
