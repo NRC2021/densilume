@@ -34,7 +34,7 @@ Done when the PR's code has been reviewed and is as airtight as we can get it wi
 
 ## Tests
 
-<!-- The regression test the PR should add: it fails today and passes after the fix. If it can only be seen on the real scanner, say so and add the needs-scanner label. -->
+<!-- The regression test the PR should add: it fails today and passes after the fix. If it can only be seen on the real scanner, say so and add the needs-scanner label. Add one "(by hand)" box for what a person must see in the running app: the PR turns it into its manual test, docs/manual-tests/<issue>.md, written with /idiot-test (docs/manual-tests/README.md). -->
 - [ ] 
 
 Done when all unit tests (`xvfb-run -a python3 -m unittest discover -s tests`, or `GTK_A11Y=none python3 -m unittest discover -s tests` without `xvfb-run`), `scripts/lint.sh` and the required CI checks pass as expected.

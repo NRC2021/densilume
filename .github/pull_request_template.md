@@ -35,5 +35,16 @@ Closes #<issue>
 
 <!-- Not verified: anything only a hands-on check can confirm that wasn't checked (the real V550, a real roll of film, the installed app). River's QA pass picks these up. Delete if none. -->
 
+## Manual test
+
+<!-- Feature and bug PRs only; delete this section for docs, chore and performance PRs. Two checks read it (docs/manual-tests/README.md, issue #447).
+Write the test with /idiot-test: docs/manual-tests/<issue>.md, committed on this branch. The box stays empty until the person who ran the test ticks it and fills in their name and the date (YYYY-MM-DD). An agent ticks it only from that person's written reply with every step PASS, never on its own run.
+When nothing in the app can show this change, replace the Steps line with "Not applicable: <one sentence on why>" and the box with:
+- [ ] No manual test needed — agreed by <name> on <YYYY-MM-DD>.
+-->
+Steps: `docs/manual-tests/<issue>.md`
+
+- [ ] Manual test passed — run by <name> on <YYYY-MM-DD>. Every step matched.
+
 <!-- Which model wrote the change. Keep this as the very last line, after any "Generated with" line: a squash merge turns this text into the commit message on main, and git only reads the last paragraph as trailers. One "Model:" line per model that wrote part of it. Delete the line if no model did. -->
 Model: <provider>/<model>
