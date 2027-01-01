@@ -480,6 +480,6 @@ above still hold for everything else, and so does River's release of the work on
 2026-12-30. The amendment needs both signatures, each with the date:
 
 - **River (product and look):** ____________________  Date: __________
-- **Luz (architecture):** ____________________  Date: __________
+- **Luz (architecture):** Luz (LRobles917)  Date: 2027-01-01
 
 Filling these two lines is #441's by-hand check.
