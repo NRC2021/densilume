@@ -20,8 +20,9 @@ accessible name.
    exporting and opening a file each show a banner with its next step,
    found through ``tests/gui_harness.py``; ``Close`` hides it.
 4. ``ProgressWordingTests`` — Convert, the Queue (Convert and Apply
-   Preset) and Scan Jobs say the same sentence while running, when
-   done and when stopped.
+   Preset), Scan Jobs and the Edit pane's Apply Preset to All Files
+   (issue #401) say the same sentence while running, when done and when
+   stopped.
 5. ``ConfirmationTests`` — ``Clear Queue`` (both modes) and deleting a
    saved layout ask first and ``Cancel`` changes nothing; removing a
    scan job still does not ask.
@@ -618,6 +619,44 @@ class ProgressWordingTests(_WindowTestCase):
         queue.apply_preset("Warm")
         self.wait_for_text(queue, "Done — 2 of 2 files saved")
         self.assertIn("Done — 2 of 2 files saved", toasts)
+
+    def test_the_edit_pane_counts_files_saved_like_the_queue(self):
+        """Issue #401: ``Apply Preset to All Files…`` had its own wording."""
+        from studio import edit_io, presets
+
+        presets.save_preset(presets.default_presets_dir(), "Warm", [LEVELS])
+        broken = self.original("b.tiff", (10, 20, 30))
+        failing = [False]
+
+        def save(source, *args, **kwargs):
+            if failing[0] and Path(source) == broken:
+                return {"ok": False, "message": "disk full", "path": str(source)}
+            return real_save(source, *args, **kwargs)
+
+        real_save = edit_io.save_edit
+        held = HeldRuns(save)
+        self.addCleanup(held.let_all)
+        patcher = mock.patch("studio.edit_io.save_edit", side_effect=held)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        window = self.make_window()
+        edit = self.show(window, "edit")
+        edit.open_files([str(self.original("a.tiff")), str(broken)])
+
+        edit.apply_preset_to_all("Warm")
+        self.wait_for_text(edit, "0 of 2 files saved…")
+        self.assertTrue(harness.wait_until(lambda: held.started))
+        harness.click(harness.find_labelled(edit, "button", "Stop"))
+        held.let(1)
+        self.wait_for_text(
+            edit,
+            "Stopped — 1 of 2 files saved. The file already running finished first.",
+        )
+
+        held.let_all()
+        failing[0] = True
+        edit.apply_preset_to_all("Warm")
+        self.wait_for_text(edit, "Done — 1 of 2 files saved, 1 failed")
 
     def test_scan_jobs_count_exposures_scanned(self):
         import studio.acquire as acquire_module

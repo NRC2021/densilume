@@ -1,6 +1,6 @@
 # ADR-0010 — Name Change: Canonical Name Densilume Studio
 
-**Status:** APPROVED — owner-directed (River / Luz), recorded by Dmax — 2026-11-30  
+**Status:** SUPERSEDED by [ADR-0013](ADR-0013-name-change-lumenosity.md) on 2026-12-27 (the name Lumenosity, #172). Was: APPROVED — owner-directed (River / Luz), recorded by Dmax — 2026-11-30  
 **Date:** 2026-11-30  
 **Deciders:** River / Luz (owner), Dmax (recorder)  
 **Supersedes:** ADR-0004 (project name) and all prior naming decisions

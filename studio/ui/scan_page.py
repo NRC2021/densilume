@@ -129,10 +129,6 @@ class ScanPage(Gtk.Box):
 
     def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
-        self.set_margin_top(24)
-        self.set_margin_bottom(24)
-        self.set_margin_start(24)
-        self.set_margin_end(24)
 
         self._settings = settings
         self._loading = False  # suppress save-on-restore
@@ -166,11 +162,14 @@ class ScanPage(Gtk.Box):
         title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
         header.append(title)
-        self.append(header)
 
         # --- Errors (issue #255): top of the pane, under the header ---
         self._banner = kit.ErrorBanner(pane="Scan")
-        self.append(self._banner)
+        kit.add_pane_heading(self, header, self._banner)
+
+        # --- Everything below the heading scrolls (issue #407) ---
+        body = kit.create_pane_body()
+        self.append(body)
 
         # --- Scanner status: a light with its words (issue #255) ---
         status_frame = Adw.PreferencesGroup(
@@ -185,14 +184,14 @@ class ScanPage(Gtk.Box):
         self._refresh_button.connect("clicked", self._on_refresh)
         self._refresh_button.set_tooltip_text("Check again for a connected scanner")
         self._status_row.add_suffix(self._refresh_button)
-        self.append(status_frame)
+        body.append(status_frame)
 
         # --- Scan settings ---
         settings_frame = Adw.PreferencesGroup(
             title="Scan Settings",
             description=SCAN_SETTINGS_DESCRIPTION,
         )
-        self.append(settings_frame)
+        body.append(settings_frame)
 
         # Resolution
         self._res_row = Adw.ComboRow(title="Resolution")
@@ -279,7 +278,7 @@ class ScanPage(Gtk.Box):
             title="Output",
             description="Where the scan file is written — originals are never modified.",
         )
-        self.append(output_frame)
+        body.append(output_frame)
 
         self._output_row = Adw.ActionRow(
             title="Save to…",
@@ -312,7 +311,7 @@ class ScanPage(Gtk.Box):
         # --- Scan + Preview buttons ---
         button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         button_box.set_halign(Gtk.Align.CENTER)
-        self.append(button_box)
+        body.append(button_box)
 
         self._scan_button = Gtk.Button(label="Start Scan")
         self._scan_button.add_css_class("suggested-action")
@@ -338,11 +337,11 @@ class ScanPage(Gtk.Box):
         # --- Status area ---
         self._status_label = Gtk.Label()
         self._status_label.set_wrap(True)
-        self.append(self._status_label)
+        body.append(self._status_label)
 
         self._progress_bar = Gtk.ProgressBar()
         self._progress_bar.set_visible(False)
-        self.append(self._progress_bar)
+        body.append(self._progress_bar)
 
         # No device check here (issue #176): ``scanimage -L`` can take
         # up to 30 s, so the window runs it on a worker thread during

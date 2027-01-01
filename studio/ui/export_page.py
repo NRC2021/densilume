@@ -90,10 +90,6 @@ class ExportPage(Gtk.Box):
 
     def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
-        self.set_margin_top(24)
-        self.set_margin_bottom(24)
-        self.set_margin_start(24)
-        self.set_margin_end(24)
 
         self._settings = settings
         self._original_path = None
@@ -119,18 +115,21 @@ class ExportPage(Gtk.Box):
         title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
         header.append(title)
-        self.append(header)
 
         # --- Errors (issue #255): top of the pane, under the header ---
         self._banner = kit.ErrorBanner(pane="Export")
-        self.append(self._banner)
+        kit.add_pane_heading(self, header, self._banner)
+
+        # --- Everything below the heading scrolls (issue #407) ---
+        body = kit.create_pane_body()
+        self.append(body)
 
         # --- Export summary (with a friendly empty state) ---
         summary_frame = Adw.PreferencesGroup(
             title="Ready for Export",
             description="The chosen positive and its original scan, ready to archive.",
         )
-        self.append(summary_frame)
+        body.append(summary_frame)
         self._summary_frame = summary_frame
 
         self._summary_row = kit.plain_row(
@@ -151,7 +150,7 @@ class ExportPage(Gtk.Box):
             title="Output Directory",
             description="A timestamped archive folder is written inside it.",
         )
-        self.append(output_frame)
+        body.append(output_frame)
 
         self._output_row = Adw.ActionRow(
             title="Choose destination…",
@@ -171,7 +170,7 @@ class ExportPage(Gtk.Box):
             title="Color Profile",
             description=PROFILE_GROUP_DESCRIPTION,
         )
-        self.append(profile_frame)
+        body.append(profile_frame)
 
         # Restored state first, then signal connections (same pattern
         # as the Options group) so programmatic selection is not a
@@ -250,7 +249,7 @@ class ExportPage(Gtk.Box):
             title="Options",
             description="Extras written alongside the archived files.",
         )
-        self.append(options_frame)
+        body.append(options_frame)
 
         # Raw archive (issue #112): an untouched capture and its
         # settings, no rendered positive. Not restored — it is a
@@ -280,7 +279,9 @@ class ExportPage(Gtk.Box):
         self._contact_sheet_check.connect("toggled", self._on_contact_sheet_toggled)
 
         # JPEG quality for the contact sheet (issue #3).
-        self._quality_spin = Gtk.SpinButton.new_with_range(1, 100, 1)
+        self._quality_spin = kit.leave_wheel_to_pane(
+            Gtk.SpinButton.new_with_range(1, 100, 1)
+        )
         self._quality_spin.set_value(
             int(self._settings.get("jpeg_quality", 95)) if self._settings else 95
         )
@@ -300,7 +301,7 @@ class ExportPage(Gtk.Box):
         button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         button_box.set_halign(Gtk.Align.CENTER)
         button_box.set_margin_top(8)
-        self.append(button_box)
+        body.append(button_box)
 
         self._export_button = Gtk.Button(label="Export Archive")
         self._export_button.add_css_class("suggested-action")
@@ -315,11 +316,11 @@ class ExportPage(Gtk.Box):
         # --- Status ---
         self._status_label = Gtk.Label()
         self._status_label.set_wrap(True)
-        self.append(self._status_label)
+        body.append(self._status_label)
 
         self._progress_bar = Gtk.ProgressBar()
         self._progress_bar.set_visible(False)
-        self.append(self._progress_bar)
+        body.append(self._progress_bar)
 
     def set_export_data(self, original_path, selected_output, adapter_results):
         """Called from the window when conversion results are available.

@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "portra-400",
+  "name": "Portra 400",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Densilume Studio",
+  "note": "inspired by stock characteristics — not manufacturer data",
+  "settings": {
+    "film": "color",
+    "base_rgb": [
+      232,
+      206,
+      190
+    ],
+    "contrast": 0.9,
+    "warmth": 0.35
+  }
+}

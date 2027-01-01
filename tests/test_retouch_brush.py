@@ -26,6 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 NO_SOURCE_TEXT = "Ctrl+click to set the clone source first"
@@ -85,6 +87,9 @@ class RetouchBrushTests(unittest.TestCase):
         notify_patcher = mock.patch("studio.ui.kit.show_toast")  # issue #255
         self.notify = notify_patcher.start()
         self.addCleanup(notify_patcher.stop)
+        # A stroke or a file switch leaves a render or a load running:
+        # let it land here, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.page = self._new_page()
         self.page.open_files([str(self.src)])
         self._wait_for_base(self.page)

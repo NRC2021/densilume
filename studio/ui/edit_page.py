@@ -44,6 +44,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
+from gi.repository import Pango  # noqa: E402
 
 from .. import adjust, edit_io, icc, presets  # noqa: E402
 from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
@@ -55,6 +56,7 @@ from .live_preview import LivePreviewController  # noqa: E402
 from .pipette_controller import PipetteController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
+from .tools._common import ToolbarRow, settings_column  # noqa: E402
 
 # --- fixed UI strings (plan §3 — copy these into the manual verbatim) ---
 
@@ -78,13 +80,9 @@ SAVE_FAILED_NEXT_STEP = (
     "Check that the file's folder can be written and has free space, then "
     "click Save Edited Copy again."
 )
-BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
-BATCH_SKIPPED_TEXT = (
-    'Preset "{name}": {ok} of {total} files saved; {skipped} archive(s) skipped'
-)
-BATCH_STOPPED_TEXT = (
-    "Stopped — {ok} of {total} files saved; the file already running finished"
-)
+#: Added to the shared progress sentence (``kit.FILES_SAVED``, issue #401)
+#: when archives are open: a batch only saves files.
+BATCH_SKIPPED_TEXT = "; {skipped} archive(s) skipped"
 
 # --- wording shared with the Preview window (issue #73) -----------------
 
@@ -207,7 +205,7 @@ class EditPage(Gtk.Box):
     switching files keeps each file's unsaved settings for the session.
     """
 
-    def __init__(self, settings=None, presets_dir=None, **kwargs):
+    def __init__(self, settings=None, presets_dir=None, profiles_dir=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=12, **kwargs)
         self.set_margin_top(8)
         self.set_margin_bottom(8)
@@ -267,7 +265,7 @@ class EditPage(Gtk.Box):
         self._canvas.add_zoom_listener(
             lambda _zoom: GLib.idle_add(self._on_zoom_changed)
         )
-        self._panel = AdjustmentPanel(settings=settings)
+        self._panel = AdjustmentPanel(settings=settings, profiles_dir=profiles_dir)
         self._panel.connect("changed", self._on_panel_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current file and recipe.
@@ -359,7 +357,8 @@ class EditPage(Gtk.Box):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         column.set_hexpand(True)
 
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        # Goes on to a second line when the window is narrow (#406).
+        toolbar = ToolbarRow()
         for icon, tooltip, handler in (
             ("zoom-fit-best-symbolic", ZOOM_FIT_TOOLTIP, self._on_zoom_fit),
             ("zoom-original-symbolic", ZOOM_100_TOOLTIP, self._on_zoom_100),
@@ -427,7 +426,7 @@ class EditPage(Gtk.Box):
         self._status_label.add_css_class("dim-label")
         column.append(self._status_label)
 
-        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        buttons = ToolbarRow()  # a second line when the column is narrow
 
         self._undo_button = Gtk.Button(icon_name="edit-undo-symbolic")
         self._undo_button.set_tooltip_text(UNDO_TOOLTIP)
@@ -460,7 +459,8 @@ class EditPage(Gtk.Box):
         buttons.append(self._stop_button)
 
         column.append(buttons)
-        return column
+        # At most 520 px wide; the picture gets the rest (issue #406).
+        return settings_column(column)
 
     # --- documents -------------------------------------------------------
 
@@ -599,6 +599,12 @@ class EditPage(Gtk.Box):
     def _add_file_row(self, name, key):
         row = Gtk.ListBoxRow()
         label = Gtk.Label(label=name, halign=Gtk.Align.START)
+        # A long name goes on to more lines, between words or letters,
+        # instead of widening the file column (issue #406). The row's
+        # tooltip still shows the whole path.
+        label.set_wrap(True)
+        label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_xalign(0.0)
         label.set_margin_top(4)
         label.set_margin_bottom(4)
         label.set_margin_start(6)
@@ -1363,13 +1369,15 @@ class EditPage(Gtk.Box):
         self._stop_requested = False
         self._batch_running = True
         self._update_batch_controls()
-        display = str(name).strip()
+        self._set_status(kit.FILES_SAVED.running(0, total))
+        landed = {"ok": 0, "failed": 0}
 
-        def progress(index, _total, _result):
-            # Same §3 wording with the running counts while it works.
+        def progress(_index, _total, result):
+            # The shared sentence with the running counts (issue #401).
+            landed["ok" if result.get("ok") else "failed"] += 1
             GLib.idle_add(
                 self._set_status,
-                BATCH_STATUS_TEXT.format(name=display, ok=index, total=total),
+                kit.FILES_SAVED.running(landed["ok"], total, landed["failed"]),
             )
 
         def run():
@@ -1378,9 +1386,9 @@ class EditPage(Gtk.Box):
                 progress=progress, recipes=recipes,
             )
             if run_sync:
-                self._finish_batch(display, results, total, ops, skipped)
+                self._finish_batch(results, total, ops, skipped)
                 return results
-            GLib.idle_add(self._finish_batch, display, results, total, ops, skipped)
+            GLib.idle_add(self._finish_batch, results, total, ops, skipped)
             return None
 
         if run_sync:
@@ -1388,19 +1396,18 @@ class EditPage(Gtk.Box):
         threading.Thread(target=run, daemon=True).start()
         return []
 
-    def _finish_batch(self, name, results, total, ops, skipped=0):
+    def _finish_batch(self, results, total, ops, skipped=0):
+        """The batch ended: the Queue's Apply Preset sentence (issue #401)."""
         ok = sum(1 for item in results if item.get("ok"))
-        stopped = self._stop_requested and len(results) < total
-        if stopped:
-            text = BATCH_STOPPED_TEXT.format(ok=ok, total=total)
-        elif skipped:
-            text = BATCH_SKIPPED_TEXT.format(
-                name=name, ok=ok, total=total, skipped=skipped
-            )
+        failed = len(results) - ok
+        if self._stop_requested and len(results) < total:
+            text = kit.FILES_SAVED.stopped(ok, total, failed)
         else:
-            text = BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total)
+            text = kit.FILES_SAVED.finished(ok, total, failed)
+        notes = BATCH_SKIPPED_TEXT.format(skipped=skipped) if skipped else ""
         # Settings files this version could not read were kept (#144).
-        self._set_status(text + edit_io.batch_kept_part(results))
+        notes += edit_io.batch_kept_part(results)
+        self._set_status(kit.FILES_SAVED.add_notes(text, notes))
         self._batch_running = False
         self._stop_requested = False
         self._update_batch_controls()

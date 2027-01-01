@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "delta-400",
+  "name": "Delta 400",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Densilume Studio",
+  "note": "inspired by stock characteristics — not manufacturer data",
+  "settings": {
+    "film": "bw",
+    "base_rgb": [
+      222,
+      223,
+      225
+    ],
+    "contrast": 1.1,
+    "warmth": -0.1
+  }
+}

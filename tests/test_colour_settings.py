@@ -316,6 +316,7 @@ class PaneTests(PaneCase):
     def test_the_edit_pane_starts_a_new_edit_in_the_working_space(self):
         from studio.ui.edit_page import EditPage
 
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         page = EditPage(
             settings=self.make_settings(working_space="adobe_rgb"),
             presets_dir=self.tmp / "presets",
@@ -355,6 +356,7 @@ class PaneTests(PaneCase):
             settings=self.make_settings(**settings), on_scan_completed=routed.append
         )
         self.addCleanup(window.destroy)
+        gui_harness.finish_work_before_cleanup(self, debounce=True)
         window.set_scan_config(
             {
                 "resolution": 400, "source": "Flatbed", "film_type": None,
