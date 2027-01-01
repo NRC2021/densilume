@@ -287,7 +287,7 @@ class SaveAndUseTests(ProfilesCase):
 
     def test_a_refused_save_is_explained_and_changes_nothing(self):
         panel = self.make_panel(INVERT)
-        for name, reason in (("", "must not be empty"), ("Portra 400", "comes with Densilume")):
+        for name, reason in (("", "must not be empty"), ("Portra 400", "comes with Lumenosity")):
             with self.subTest(name=name):
                 self.assertFalse(panel.profiles_row.save_profile("inversion", name))
                 self.assertIn(reason, self.says(panel))

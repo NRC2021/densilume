@@ -1,4 +1,4 @@
-"""Issue #389 — Densilume tells you when a new version is available.
+"""Issue #389 — Lumenosity tells you when a new version is available.
 
 ADR-0014 lets the app make one network request: once per start it asks
 GitHub for the latest release and, when that release is newer, shows one
@@ -353,7 +353,7 @@ class CheckServiceTests(unittest.TestCase):
         self.assertIsNone(request.data)
         self.assertEqual(
             dict(request.header_items()),
-            {"User-agent": "Densilume", "Accept": "application/vnd.github+json"},
+            {"User-agent": "Lumenosity", "Accept": "application/vnd.github+json"},
         )
         self.assertEqual(request.unredirected_hdrs, {})
         sent = " ".join([request.full_url] + [f"{k}: {v}" for k, v in request.header_items()])
@@ -519,7 +519,7 @@ class WireTests(unittest.TestCase):
     EXPECTED_HEADERS = {
         "Host": "api.github.com",
         "Accept-Encoding": "identity",
-        "User-Agent": "Densilume",
+        "User-Agent": "Lumenosity",
         "Accept": "application/vnd.github+json",
         "Connection": "close",
     }

@@ -53,9 +53,9 @@ from dataclasses import dataclass
 
 from . import version
 
-#: The app's name, and the whole User-Agent. The rename (#419) changes
-#: this one line.
-APP_NAME = "Densilume"
+#: The app's name, and the whole User-Agent (ADR-0014 point 4), typed
+#: here and nowhere else.
+APP_NAME = "Lumenosity"
 #: The repository on GitHub, ``owner/name``, typed here and nowhere else.
 #: The repository rename (ADR-0013) changes this one line; copies built
 #: before it keep working through GitHub's redirect.

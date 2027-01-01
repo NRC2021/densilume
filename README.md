@@ -1,10 +1,13 @@
-# Densilume
+# Lumenosity
 
-**Canonical project name:** Densilume (ADR-0004, 2026-11-29)  
+**Canonical project name:** Lumenosity, chosen by River on 2026-12-24 (#172; decision
+record ADR-0013, #418). It was called Densilume before (ADR-0004, 2026-11-29).
+The internal names (the app id, the settings folders, the file formats) say
+`densilume` until #420, and the repository is still `NRC2021/densilume`.  
 **Former project codename:** retired after a name collision with an
 existing package (BLK-003)  
 **Project co-owners (human):** River (CEO and QA tester) and Luz (CSE, Chief Software Engineer), two people  
-**Current phase:** **Implementation** — Densilume Studio (GTK4/libadwaita)  
+**Current phase:** **Implementation** — Lumenosity (GTK4/libadwaita)  
 **Direction:** [ADR-0005](docs/decisions/ADR-0005-implementation-authorization.md)
 authorizes implementation; the "reuse existing software" principle from
 [ADR-0003](docs/decisions/ADR-0003-project-direction.md) remains in force.  
@@ -79,14 +82,14 @@ See [TASK_BOARD.md](TASK_BOARD.md).
 - [Research source policy](research/SOURCES.md)
 - [Agent directory](AGENTS/README.md)
 
-## Running Densilume Studio
+## Running Lumenosity
 
 ```bash
 # From the repo root:
 python3 -m studio
 
 # Or via the user-local launcher:
-~/.local/bin/densilume
+~/.local/bin/lumenosity
 ```
 
 ### The 8 panes

@@ -1,4 +1,4 @@
-"""User settings persistence for Densilume Studio.
+"""User settings persistence for Lumenosity.
 
 A tiny stdlib-only key/value store (issue #3): settings load at startup
 and every change is written back immediately. The file lives at

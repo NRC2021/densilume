@@ -235,7 +235,7 @@ class SchemaTests(ProfileFolderCase):
 
     def test_a_file_from_a_newer_version_says_so(self):
         path = self.write(changed(LOOK, schema="densilume.profile/2", extra=1))
-        with self.assertRaisesRegex(ValueError, "newer version of Densilume"):
+        with self.assertRaisesRegex(ValueError, "newer version of Lumenosity"):
             profile_files.load_profile(path)
 
 

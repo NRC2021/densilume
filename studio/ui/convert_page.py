@@ -55,7 +55,7 @@ FRAMES_FAILED_NEXT_STEP = (
     "The rows under Results say why; check that the scan's folder can be "
     "written, then try again."
 )
-RETRY_NEXT_STEP = "Try again; if it keeps failing, restart Densilume."
+RETRY_NEXT_STEP = "Try again; if it keeps failing, restart Lumenosity."
 
 #: The actions whose errors the banner keeps apart.
 CONVERT_ACTION = "convert"

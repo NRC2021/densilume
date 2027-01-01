@@ -1,4 +1,4 @@
-"""Densilume Studio — GTK4/libadwaita application entry point."""
+"""Lumenosity — GTK4/libadwaita application entry point."""
 
 import sys
 from pathlib import Path
@@ -53,7 +53,7 @@ def load_styles():
 
 
 class StudioApp(Adw.Application):
-    """Main application class for Densilume Studio."""
+    """Main application class for Lumenosity."""
 
     def __init__(self):
         super().__init__(
@@ -111,7 +111,7 @@ class StudioApp(Adw.Application):
         """Show the about dialog."""
         dialog = Adw.AboutWindow(
             transient_for=self._window,
-            application_name="Densilume Studio",
+            application_name="Lumenosity",
             application_icon="camera-photo",
             version=VERSION,
             comments="Film scanning, conversion, and archival workflow.\n"

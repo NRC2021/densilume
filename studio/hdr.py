@@ -134,11 +134,11 @@ BLUR_SIGMA = 8
 WEIGHT_FLOOR = 0.02
 
 #: TIFF ImageDescription stamped onto merged output (spec wording).
-MERGE_DESCRIPTION = "Merged from {count} aligned passes (Densilume Studio)"
+MERGE_DESCRIPTION = "Merged from {count} aligned passes (Lumenosity)"
 
 #: TIFF ImageDescription stamped onto averaged output (issue #106).
 AVERAGED_DESCRIPTION = (
-    "Averaged from {count} aligned passes ({mode}, Densilume Studio)"
+    "Averaged from {count} aligned passes ({mode}, Lumenosity)"
 )
 
 #: Averaging modes ``average_passes`` accepts (issue #106).
@@ -153,8 +153,8 @@ DEEP_DEPTHS = ("16-gray", "48-rgb", "64-rgba")
 #: from N 8-bit passes and never claims a 16-bit capture. Must stay in
 #: sync with ``hdr_venv_script.AVERAGED_DEEP_DESCRIPTION``.
 AVERAGED_DEEP_DESCRIPTION = (
-    "Averaged from {count} aligned 8-bit passes (mean, Densilume "
-    "Studio). Capture is 8-bit (verified V550/epkowa limit); the extra "
+    "Averaged from {count} aligned 8-bit passes (mean, Lumenosity). "
+    "Capture is 8-bit (verified V550/epkowa limit); the extra "
     "precision comes from averaging the passes after the scan."
 )
 
