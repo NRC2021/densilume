@@ -87,6 +87,7 @@ densilume/
 ├── studio/               # The application (Python + GTK4)
 │   ├── main.py           # GTK app entry point
 │   ├── startup.py        # GTK-free startup checks (scanner, converters, 48/64-bit output, noise reduction, local contrast) behind the loading overlay (issue #176)
+│   ├── update_check.py   # The app's one network request: once per start, is a newer release on GitHub? (issue #389, ADR-0014)
 │   ├── acquire.py        # Scanner acquisition (SANE epkowa): preview, frames, passes
 │   ├── framedetect.py    # Strip -> individual photo detection (v3, issue #63)
 │   ├── hdr.py            # Multi-pass align + merge (issue #34)

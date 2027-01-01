@@ -8,7 +8,11 @@ because every pane uses these controls instead of its own copy:
   such as "Rolls & Scans" or "Roll <3>.tif" shows exactly as written.
 - **Toasts** — :func:`show_toast`: a short note when something
   finishes. It goes to the nearest *toast host* (see below), which is
-  the main window in the app.
+  the main window in the app. :func:`make_toast` is the one place a
+  toast is made: plain text, gone after ``TOAST_TIMEOUT_SECONDS``, or
+  with one button and staying until it is closed (issue #389).
+- **Links** — :func:`open_uri`: opens a web address in the person's
+  browser.
 - **Error banners** — :class:`ErrorBanner`: an error, always with a
   next step, at the top of a pane under its header. It stays until it
   is closed or the action that failed is started again (River,
@@ -45,7 +49,9 @@ toast overlay; the Preview window has none of its own, so its toasts
 reach the main window through its transient parent. A pane built on its
 own (as tests do) has no host and its toasts are dropped;
 ``tests/gui_harness.collect_toasts`` gives such a pane a host that
-records them.
+records them. A plain toast reaches its host as ``show_toast(message)``;
+a toast with a button or another timeout adds them as the keywords
+``button_label``, ``on_button`` and ``timeout``.
 
 **Threads.** Every function here touches widgets and must run on the
 GTK main thread. Work on a worker thread reports back through
@@ -60,11 +66,15 @@ APIs are limited to GTK 4.10+ and libadwaita 1.5+, the oldest versions
 CI may run.
 
 Issue: https://github.com/NRC2021/densilume/issues/255
+Issue: https://github.com/NRC2021/densilume/issues/389 (toast button, links)
 
 Run the tests from the repo root:
 
     GTK_A11Y=none python3 -m unittest tests.test_kit tests.test_feedback -v
+    GTK_A11Y=none python3 -m unittest tests.test_update_check -v
 """
+
+import sys
 
 import gi
 
@@ -114,13 +124,24 @@ def status_line(text=""):
 
 #: How long a toast stays, in seconds.
 TOAST_TIMEOUT_SECONDS = 5
+#: The timeout of a toast that stays until it is closed (issue #389).
+TOAST_STAYS = 0
 
 
-def make_toast(message):
-    """A plain-text ``Adw.Toast`` for ``message`` (markup switched off)."""
+def make_toast(message, button_label=None, on_button=None, timeout=TOAST_TIMEOUT_SECONDS):
+    """A plain-text ``Adw.Toast`` for ``message`` (markup switched off).
+
+    ``button_label`` gives the toast one button; clicking it calls
+    ``on_button()`` and closes the toast. ``timeout`` is in seconds;
+    :data:`TOAST_STAYS` keeps the toast until it is closed (issue #389).
+    """
     toast = Adw.Toast(title=str(message))
     toast.set_use_markup(False)
-    toast.set_timeout(TOAST_TIMEOUT_SECONDS)
+    toast.set_timeout(int(timeout))
+    if button_label:
+        toast.set_button_label(str(button_label))
+        if on_button is not None:
+            toast.connect("button-clicked", lambda _toast: on_button())
     return toast
 
 
@@ -148,15 +169,49 @@ def toast_host(widget):
     return None
 
 
-def show_toast(widget, message):
+def show_toast(widget, message, button_label=None, on_button=None, timeout=TOAST_TIMEOUT_SECONDS):
     """Raise a toast for ``widget`` on its toast host (see the module doc).
 
-    A widget without a host (a pane built on its own) drops the toast.
-    Main thread only.
+    ``button_label``, ``on_button`` and ``timeout`` are as for
+    :func:`make_toast`. A widget without a host (a pane built on its own)
+    drops the toast. Main thread only.
     """
     host = toast_host(widget)
-    if host is not None:
-        host.show_toast(str(message))
+    if host is None:
+        return
+    if button_label is None and timeout == TOAST_TIMEOUT_SECONDS:
+        host.show_toast(str(message))  # every host takes a message alone
+    else:
+        host.show_toast(
+            str(message), button_label=button_label, on_button=on_button, timeout=timeout
+        )
+
+
+# --- links -------------------------------------------------------------------
+
+#: The one line on standard error when the desktop could not open a link.
+OPEN_URI_FAILED_LOG = "Could not open {uri}: {message}"
+
+
+def open_uri(widget, uri):
+    """Open the web address ``uri`` in the person's browser.
+
+    Uses ``Gtk.UriLauncher`` (GTK 4.10+, through the desktop portal when
+    there is one), over ``widget``'s window. If the desktop cannot open
+    it, one line goes to standard error. Returns the launcher.
+    """
+    launcher = Gtk.UriLauncher.new(str(uri))
+    root = widget.get_root() if widget is not None else None
+    parent = root if isinstance(root, Gtk.Window) else None
+
+    def on_finished(source, result):
+        try:
+            source.launch_finish(result)
+        except GLib.Error as error:
+            print(OPEN_URI_FAILED_LOG.format(uri=uri, message=error.message), file=sys.stderr)
+
+    launcher.launch(parent, None, on_finished)
+    return launcher
 
 
 # --- error banners -----------------------------------------------------
