@@ -594,22 +594,28 @@ class ExportProfileGuiTests(unittest.TestCase):
     def on_disk(self):
         return json.loads(self.path.read_text())
 
+    def export_pane(self, window):
+        """The window's Export pane, found by its class (issue #257)."""
+        from studio.ui.export_page import ExportPage
+
+        return harness.find_instance(window, ExportPage)
+
     def test_combo_defaults_to_srgb_and_lists_choices(self):
         window = self.make_window()
-        export = window._pages["export"]
+        export = self.export_pane(window)
         self.assertEqual(export._profile_ids[0], "srgb")
         self.assertIn("custom", export._profile_ids)
         self.assertEqual(export._selected_profile_id(), "srgb")
 
     def test_profile_choice_survives_a_restart(self):
         first = self.make_window()
-        export = first._pages["export"]
+        export = self.export_pane(first)
         # Pick the custom entry (always present, last in the list).
         export._profile_row.set_selected(len(export._profile_ids) - 1)
         self.assertEqual(self.on_disk()["export_profile"], "custom")
 
         second = self.make_window()  # fresh window, same settings file
-        export2 = second._pages["export"]
+        export2 = self.export_pane(second)
         self.assertEqual(export2._selected_profile_id(), "custom")
 
     def test_custom_profile_file_survives_a_restart(self):
@@ -617,7 +623,7 @@ class ExportProfileGuiTests(unittest.TestCase):
         profile_file.write_bytes(builtin_srgb_bytes())
 
         first = self.make_window()
-        export = first._pages["export"]
+        export = self.export_pane(first)
         first.reveal(export)  # show the Export workspace
         # The profile is picked in a stand-in Gtk.FileDialog (issue #255).
         with file_dialog_support.fake_file_dialogs() as dialogs:
@@ -630,7 +636,7 @@ class ExportProfileGuiTests(unittest.TestCase):
         self.assertEqual(self.on_disk()["custom_profile_path"], str(profile_file))
 
         second = self.make_window()
-        export2 = second._pages["export"]
+        export2 = self.export_pane(second)
         self.assertEqual(export2._custom_path, str(profile_file))
         self.assertIn("my-rgb.icc", export2._custom_row.get_subtitle())
 

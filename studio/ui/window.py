@@ -52,7 +52,7 @@ from .library_page import LibraryPage
 from .queue_page import QueuePage
 from .compare_page import ComparePage
 from .edit_page import EditPage
-from .shell import registry, shortcuts
+from .shell import registry, shortcuts, shortcuts_dialog
 from .shell.jobs_drawer import BESIDE_FROM_WIDTH, JobsDrawer
 from .shell.status_bar import StatusBar
 from .shell.switcher import WorkspaceSwitcher
@@ -556,9 +556,9 @@ class StudioWindow(Adw.ApplicationWindow):
         self.toggle_jobs()
 
     def _on_action_open_file(self, action, param):
-        """Ctrl+O — open a file into Develop's Convert view."""
-        self.reveal(self._pages["convert"])
-        self._pages["convert"].choose_input()
+        """Ctrl+O — Develop's Edit view, and its ``Open Files…`` (River R5)."""
+        self.reveal(self._pages["edit"])
+        self._pages["edit"].choose_files()
 
     def _on_action_scan(self, action, param):
         """Ctrl+S — start a scan, only when the scanner is ready.
@@ -569,8 +569,8 @@ class StudioWindow(Adw.ApplicationWindow):
         """
         scan_page = self._pages["scan"]
         self.reveal(scan_page)
-        if scan_page._scan_button.get_sensitive():
-            scan_page._on_scan(None)
+        if scan_page.can_scan():
+            scan_page.start_scan()
         else:
             self.show_toast("The scanner isn't ready yet — check the Scan pane")
 
@@ -582,8 +582,8 @@ class StudioWindow(Adw.ApplicationWindow):
         """
         scan_page = self._pages["scan"]
         self.reveal(scan_page)
-        if scan_page._preview_button.get_sensitive():
-            scan_page._on_preview(None)
+        if scan_page.can_preview():
+            scan_page.start_preview()
         else:
             self.show_toast("Preview needs a ready scanner — check the Scan pane")
 
@@ -591,8 +591,8 @@ class StudioWindow(Adw.ApplicationWindow):
         """Ctrl+E — export, only when the export button is ready."""
         export_page = self._pages["export"]
         self.reveal(export_page)
-        if export_page._export_button.get_sensitive():
-            export_page._on_export(None)
+        if export_page.can_export():
+            export_page.start_export()
         else:
             self.show_toast("Nothing to export yet — convert a scan first")
 
@@ -615,8 +615,8 @@ class StudioWindow(Adw.ApplicationWindow):
             self.show_toast("Stopping after the current conversion…")
 
     def _on_action_help(self, action, param):
-        """F1 or Ctrl+? — show the keyboard shortcut list, from the one table."""
-        kit.show_message(self, shortcuts.HEADING, shortcuts.help_text())
+        """F1 or Ctrl+? — the shortcuts dialog, built from the one table."""
+        shortcuts_dialog.present(self)
 
     def _is_edit_in_view(self):
         """True while Develop is shown on its Edit view (undo and redo work there)."""

@@ -570,6 +570,10 @@ class EditPage(Gtk.Box):
             self._open_failed(item.name, exc)
             return None
 
+    def choose_files(self):
+        """Ask for files to open, as ``Open Files…`` does (Ctrl+O; issue #257)."""
+        self._on_open_files_clicked(None)
+
     def _on_open_files_clicked(self, _button):
         """``Open Files…`` — one ``TIFF scans`` filter plus one filter per
         registered opener (issue #75), through the kit's file dialog

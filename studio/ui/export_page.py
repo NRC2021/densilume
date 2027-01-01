@@ -397,6 +397,14 @@ class ExportPage(Gtk.Box):
             has_data = self._selected_output is not None and self._original_path is not None
         self._export_button.set_sensitive(has_output and has_data and not self._exporting)
 
+    def can_export(self):
+        """True while ``Export Archive`` is enabled: the gate Ctrl+E keeps (issue #257)."""
+        return self._export_button.get_sensitive()
+
+    def start_export(self):
+        """Export exactly as ``Export Archive`` does (Ctrl+E; issue #257)."""
+        self._on_export(None)
+
     def _on_export(self, button):
         """Run the export."""
         if self._exporting:

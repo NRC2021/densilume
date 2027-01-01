@@ -172,8 +172,13 @@ to a bar along the bottom of the window.
 
 `Ctrl+Q` quits. `Ctrl+W` closes the window; as it is the app's only
 window, that ends the app too. In the Preview window, `Ctrl+W` closes
-the Preview window and keeps its exposures. `F1` or `Ctrl+?` lists
-every shortcut.
+the Preview window and keeps its exposures. `Ctrl+O` shows Develop's
+Edit view and opens its `Open Files…` chooser (it used to open the
+Convert pane's). `F1` or `Ctrl+?` opens the shortcuts dialog inside the
+window; it lists every key once, under `Workspaces`, `Scanning and
+files`, `Editing`, `Window` and `Preview window`. (With a libadwaita
+older than 1.8 the same list shows as a plain message headed `Keyboard
+Shortcuts`.) `Ctrl+5` to `Ctrl+8` do nothing any more.
 
 When the window is smaller than a pane, the pane scrolls both ways and
 its heading stays in place.

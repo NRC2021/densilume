@@ -606,6 +606,22 @@ class ScanPage(Gtk.Box):
 
     # --- single scan (Start Scan) -----------------------------------------
 
+    def can_scan(self):
+        """True while ``Start Scan`` is enabled: the readiness gate Ctrl+S keeps (issue #257)."""
+        return self._scan_button.get_sensitive()
+
+    def start_scan(self):
+        """Start a scan exactly as ``Start Scan`` does (Ctrl+S; issue #257)."""
+        self._on_scan(None)
+
+    def can_preview(self):
+        """True while ``Preview`` is enabled: the readiness gate Ctrl+P keeps (issue #257)."""
+        return self._preview_button.get_sensitive()
+
+    def start_preview(self):
+        """Preview exactly as ``Preview`` does (Ctrl+P; issue #257)."""
+        self._on_preview(None)
+
     def _on_scan(self, button):
         """Start the 8-bit scan (plus optional depth conversion)."""
         if self.is_busy():

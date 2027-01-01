@@ -1135,8 +1135,11 @@ class StatusLightAndMarkupTests(_WindowTestCase):
     def test_a_name_with_markup_characters_shows_exactly_in_a_toast(self):
         window = self.make_window()
         scan = self.original(f"{TRICKY}.tif")
+        from studio.ui.convert_page import ConvertPage
+
+        convert = window_support.show_home(window, ConvertPage)
         with file_dialog_support.fake_file_dialogs() as dialogs:
-            window.activate_action("win.open-file", None)  # Ctrl+O
+            convert.choose_input()  # the input row's chooser
         dialogs.last.choose(scan)
         harness.wait_idle()
         message = f"Opened {scan.name}"

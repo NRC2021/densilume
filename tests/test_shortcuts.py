@@ -407,18 +407,18 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         self.assertFalse(preview.get_visible(), "Ctrl+W did not close the Preview window")
         self.assertIn(preview, harness.toplevels(PreviewWindow), "closing destroyed it")
 
-    def test_open_file_action_feeds_the_convert_pane(self):
-        """Ctrl+O — nav switches to Convert and opens its file chooser."""
+    def test_open_file_action_opens_files_in_develop(self):
+        """Ctrl+O — Develop's Edit view and its ``Open Files…`` chooser (River R5)."""
         window = self.make_window()
         # A stand-in Gtk.FileDialog (issue #255): no real chooser opens.
         with file_dialog_support.fake_file_dialogs() as dialogs:
             window.activate_action("win.open-file", None)
         self.assertEqual(len(dialogs), 1)
-        self.assertEqual(dialogs.last.title, "Choose a scan TIFF")
-        self.assertEqual(dialogs.last.method, "open")
+        self.assertEqual(dialogs.last.title, "Open Files…")
+        self.assertEqual(dialogs.last.method, "open_multiple")
         self.assertIs(dialogs.last.parent, window)
         self.assertEqual(window.visible_workspace(), "develop")
-        self.assertTrue(harness.is_reachable(self.page(window, "convert")))
+        self.assertEqual(self.reachable_panes(window), ["edit"])
 
     def test_scan_action_respects_the_readiness_gate(self):
         """Ctrl+S — starts a scan only while the Start Scan button is enabled."""
@@ -546,11 +546,60 @@ class ShortcutGuiWiringTests(unittest.TestCase):
             self.assertEqual(undo.call_count, 0, f"Ctrl+Z fired on {elsewhere}")
             self.assertEqual(redo.call_count, 0, f"Ctrl+Shift+Z fired on {elsewhere}")
 
-    def test_help_action_presents_the_shortcut_dialog(self):
-        """F1 — shows a dialog with the help text, closed by Close (#255)."""
+    def test_help_action_presents_the_shortcuts_dialog(self):
+        """F1 or Ctrl+? — the shortcuts dialog inside the window, every entry shown."""
+        from studio.ui.shell import shortcuts_dialog
+
+        if not shortcuts_dialog.available():
+            self.skipTest("libadwaita before 1.8 has no Adw.ShortcutsDialog")
         window = self.make_window()
         self.assertIsNone(harness.visible_dialog(window))
         window.activate_action("win.help", None)
+        dialog = harness.visible_dialog(window)
+        self.assertIsInstance(dialog, self.Adw.ShortcutsDialog)
+        shown = {w.get_text() for w in harness.walk(dialog) if isinstance(w, self.Gtk.Label)}
+        for entry in self.shortcuts.listed():
+            self.assertIn(entry.help, shown)
+        for section in self.shortcuts.SECTIONS:
+            self.assertIn(section, shown)
+        dialog.close()
+        harness.wait_idle()
+        self.assertIsNone(harness.visible_dialog(window))
+
+    def test_the_shortcuts_dialog_lists_every_key_once(self):
+        """Each entry once, in its section; no key twice in one window (#257 Tests box 3)."""
+        from studio.ui.shell import shortcuts_dialog
+
+        if not shortcuts_dialog.available():
+            self.skipTest("libadwaita before 1.8 has no Adw.ShortcutsDialog")
+        listed = []
+        for section in shortcuts_dialog.build_sections():
+            keys = []
+            for index in range(section.get_n_items()):
+                item = section.get_item(index)
+                listed.append((section.get_title(), item.get_title()))
+                keys.extend(item.get_accelerator().split())
+            with self.subTest(section=section.get_title()):
+                self.assertEqual(len(keys), len(set(keys)), "a key is listed twice")
+        expected = [(entry.section, entry.help) for entry in self.shortcuts.listed()]
+        self.assertEqual(listed, expected)
+        bound = [key for keys in self.shortcuts.accels_for_actions().values() for key in keys]
+        main_keys = [
+            key
+            for section in shortcuts_dialog.build_sections()
+            if section.get_title() != self.shortcuts.SECTION_PREVIEW
+            for index in range(section.get_n_items())
+            for key in section.get_item(index).get_accelerator().split()
+        ]
+        self.assertEqual(sorted(main_keys), sorted(bound), "the dialog and the bindings differ")
+
+    def test_without_the_shortcuts_dialog_the_list_is_a_message(self):
+        """Older libadwaita (CI's image may be): the same lines in a plain message."""
+        from studio.ui.shell import shortcuts_dialog
+
+        window = self.make_window()
+        with mock.patch.object(shortcuts_dialog, "available", return_value=False):
+            window.activate_action("win.help", None)
         dialog = harness.visible_dialog(window)
         self.assertIsInstance(dialog, self.Adw.AlertDialog)
         self.assertEqual(dialog.get_heading(), "Keyboard Shortcuts")
@@ -558,6 +607,15 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         self.assertFalse(dialog.get_body_use_markup())
         harness.respond(dialog, "Close")
         self.assertIsNone(harness.visible_dialog(window))
+
+    def test_ctrl_q_stays_quit_and_ctrl_w_leaves_it(self):
+        """The app binds Ctrl+Q to Quit, and Ctrl+W no longer (it is the window's close)."""
+        from studio.main import StudioApp
+
+        app = StudioApp()
+        with mock.patch.object(app, "set_accels_for_action") as bind:
+            app._setup_actions()
+        self.assertEqual([c.args for c in bind.call_args_list], [("app.quit", ["<primary>q"])])
 
     def test_primary_controls_have_tooltips(self):
         """Acceptance: tooltips display on hover for interactive elements.
