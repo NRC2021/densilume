@@ -798,3 +798,20 @@ class StudioWindow(Adw.ApplicationWindow):
         and errors (#219).
         """
         self._toast_overlay.add_toast(kit.make_toast(message))
+
+    def report_scanner(self, state, words, detail=""):
+        """Store the scanner's light in the session; the status bar shows it.
+
+        The window is the host of ``kit.report_scanner``: the Scan page
+        reports each check's answer here (issue #257, River R8).
+        """
+        self.session.set_scanner(state, words, detail)
+
+    def report_activity(self, key, kind, text, running):
+        """Store a long run's start, progress or end in the session.
+
+        The window is the host of ``kit.report_activity``: each pane's
+        run reports the sentence it already shows, and the status bar
+        shows the newest run (issue #257).
+        """
+        self.session.report_activity(key, kind, text, running)

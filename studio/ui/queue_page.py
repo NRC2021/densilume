@@ -106,6 +106,9 @@ PRESET_UNREADABLE_NEXT_STEP = "Choose another preset or settings file."
 #: The actions whose errors the banner keeps apart; Scan Jobs has its own.
 CONVERT_ACTION = "convert"
 PRESET_ACTION = "preset"
+#: The pane's runs on the main window's status bar (#257).
+QUEUE_ACTIVITY = "queue"
+PRESET_ACTIVITY = "queue preset"
 
 
 def _create_mode_body():
@@ -743,8 +746,15 @@ class QueuePage(Gtk.Box):
         return GLib.SOURCE_REMOVE
 
     def _set_preset_summary(self, text):
-        """Set the summary line (idle callback and direct call)."""
+        """Set the summary line (idle callback and direct call).
+
+        While an apply runs the status bar shows the same sentence
+        (issue #257).
+        """
         self._preset_summary_label.set_text(str(text))
+        kit.report_activity(
+            self, PRESET_ACTIVITY, kit.ACTIVITY_WORK, str(text), self._running
+        )
         return GLib.SOURCE_REMOVE
 
     def _finish_preset(self, display, results, total):
@@ -775,6 +785,7 @@ class QueuePage(Gtk.Box):
                 announce=False,  # the summary toast above says it failed
             )
         self._running = False
+        kit.report_activity(self, PRESET_ACTIVITY, kit.ACTIVITY_WORK, "", False)
         self._preset_progress_bar.set_visible(False)
         self._update_preset_controls()
         return GLib.SOURCE_REMOVE
@@ -954,7 +965,7 @@ class QueuePage(Gtk.Box):
         self._stop_requested = False
         self._banner.clear(CONVERT_ACTION)  # a new try: its last error is over
         self._progress_bar.set_visible(True)
-        self._progress_label.set_text(FILES_CONVERTED.running(0, len(self._queue)))
+        self._show_run_progress(FILES_CONVERTED.running(0, len(self._queue)))
         kit.show_toast(self, "Queue started")
 
         total_files = len(self._queue)
@@ -1092,9 +1103,21 @@ class QueuePage(Gtk.Box):
 
     def _set_progress_label(self, text, fraction):
         """Update the progress label and bar (called from main thread)."""
-        self._progress_label.set_text(text)
+        self._show_run_progress(text)
         self._progress_bar.set_fraction(fraction)
         return GLib.SOURCE_REMOVE
+
+    def _show_run_progress(self, text):
+        """Show Run Queue's sentence here and on the status bar (issue #257).
+
+        While the run goes on the status bar's jobs line shows the same
+        sentence; once it has ended (``_convert_running`` is False) it
+        leaves the status bar.
+        """
+        self._progress_label.set_text(text)
+        kit.report_activity(
+            self, QUEUE_ACTIVITY, kit.ACTIVITY_WORK, text, self._convert_running
+        )
 
     def _update_entry_icon(self, entry, status):
         """Update the status icon for a queue entry."""
@@ -1121,7 +1144,7 @@ class QueuePage(Gtk.Box):
         self._update_run_state()
 
         if run_error is not None:
-            self._progress_label.set_text("")
+            self._show_run_progress("")
             self._banner.show(
                 f"The queue failed: {run_error}",
                 QUEUE_FAILED_NEXT_STEP,
@@ -1130,7 +1153,7 @@ class QueuePage(Gtk.Box):
             return GLib.SOURCE_REMOVE
 
         summary = FILES_CONVERTED.finished(*_file_counts(self._queue))
-        self._progress_label.set_text(summary)
+        self._show_run_progress(summary)
         kit.show_toast(self, summary)
         self._show_conversion_failures()
         return GLib.SOURCE_REMOVE
@@ -1163,7 +1186,7 @@ class QueuePage(Gtk.Box):
         self._progress_bar.set_visible(False)
         self._update_run_state()
         summary = FILES_CONVERTED.stopped(*_file_counts(self._queue))
-        self._progress_label.set_text(summary)
+        self._show_run_progress(summary)
         kit.show_toast(self, summary)
         self._show_conversion_failures()
         return GLib.SOURCE_REMOVE

@@ -46,6 +46,11 @@ PROFILE_ROW_TOOLTIP = (
 #: is the plain-language reason from ``studio.icc`` (issue #284).
 PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
 EXPORT_COMPLETE_TOAST = "Export complete"
+#: The status line while an export runs; the status bar's jobs line says
+#: the same (#257).
+EXPORTING_TEXT = "Exporting…"
+#: ``Export Archive`` on the main window's status bar (#257).
+EXPORT_ACTIVITY = "export"
 EXPORT_COMPLETE_NO_PROFILE_TOAST = "Export complete — no ICC profile embedded"
 #: The error banner's next step when an export fails (issue #255).
 EXPORT_FAILED_NEXT_STEP = (
@@ -419,7 +424,10 @@ class ExportPage(Gtk.Box):
         self._exporting = True
         self._banner.clear()  # a new try: the last error no longer applies
         self._export_button.set_sensitive(False)
-        self._status_label.set_text("Exporting…")
+        self._status_label.set_text(EXPORTING_TEXT)
+        kit.report_activity(
+            self, EXPORT_ACTIVITY, kit.ACTIVITY_WORK, EXPORTING_TEXT, True
+        )
         self._progress_bar.set_visible(True)
         self._progress_bar.pulse()
 
@@ -530,6 +538,7 @@ class ExportPage(Gtk.Box):
         ``_adjusted`` or deep file is not the file shown (issue #195).
         """
         self._exporting = False
+        kit.report_activity(self, EXPORT_ACTIVITY, kit.ACTIVITY_WORK, "", False)
         self._progress_bar.set_visible(False)
         self._export_button.set_sensitive(True)
 

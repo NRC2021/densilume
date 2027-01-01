@@ -60,6 +60,10 @@ RETRY_NEXT_STEP = "Try again; if it keeps failing, restart Lumenosity."
 #: The actions whose errors the banner keeps apart.
 CONVERT_ACTION = "convert"
 FRAMES_ACTION = "frames"
+#: The pane's run on the main window's status bar (#257): a Convert run
+#: or a frame batch (cutting out frames, then converting them); the two
+#: never run at once.
+RUN_ACTIVITY = "convert pane"
 
 
 def _failed_problem(names, things):
@@ -637,7 +641,7 @@ class ConvertPage(Gtk.Box):
         not_extracted = []  # names of the frames that were not cut out
         for position, entry in enumerate(checked, start=1):
             number = entry["number"]
-            self._progress_label.set_text(
+            self._show_progress(
                 FRAMES_EXTRACTED.running(
                     len(extracted), total_frames, len(not_extracted)
                 )
@@ -687,7 +691,7 @@ class ConvertPage(Gtk.Box):
         if not items:
             # Every extraction failed; restore the pane honestly.
             self._converting = False
-            self._progress_label.set_text(
+            self._show_progress(
                 FRAMES_EXTRACTED.finished(0, total_frames, len(not_extracted))
             )
             self._banner.show(
@@ -729,7 +733,7 @@ class ConvertPage(Gtk.Box):
 
         index = batch["next_index"]
         _position, frame_path, name, out_parent = batch["items"][index]
-        self._progress_label.set_text(
+        self._show_progress(
             CONVERSIONS_FINISHED.running(*_frame_counts(batch))
         )
         adapter = self._adapters[name]
@@ -808,7 +812,7 @@ class ConvertPage(Gtk.Box):
             summary = CONVERSIONS_FINISHED.stopped(*counts)
         else:
             summary = CONVERSIONS_FINISHED.finished(*counts)
-        self._progress_label.set_text(summary)
+        self._show_progress(summary)
         kit.show_toast(self, summary)
         problems = []
         if batch["not_extracted"]:
@@ -825,6 +829,18 @@ class ConvertPage(Gtk.Box):
         self._progress_bar.set_visible(False)
         self._update_convert_state()
 
+    def _show_progress(self, text):
+        """Show the run's sentence here and on the status bar (issue #257).
+
+        While a run goes on the status bar's jobs line shows the same
+        sentence; once the run has ended (``_converting`` is False) it
+        leaves the status bar.
+        """
+        self._progress_label.set_text(text)
+        kit.report_activity(
+            self, RUN_ACTIVITY, kit.ACTIVITY_WORK, text, self._converting
+        )
+
     def _make_output_folder(self, folder, not_started, action):
         """Create a run's output folder on the GTK thread (issue #211).
 
@@ -838,7 +854,7 @@ class ConvertPage(Gtk.Box):
             os.makedirs(folder, exist_ok=True)
         except OSError as e:
             reason = e.strerror or str(e)
-            self._progress_label.set_text("")
+            self._show_progress("")
             self._banner.show(
                 f"{not_started} — can't create {folder}: {reason}",
                 FOLDER_FAILED_NEXT_STEP,
@@ -904,7 +920,7 @@ class ConvertPage(Gtk.Box):
             # Nothing may leave the pane greyed out (issue #211).
             self._convert_batch = None
             self._converting = False
-            self._progress_label.set_text("")
+            self._show_progress("")
             self._banner.show(
                 f"Conversion not started — {e}", RETRY_NEXT_STEP, action=CONVERT_ACTION
             )
@@ -930,7 +946,7 @@ class ConvertPage(Gtk.Box):
         index = batch["next_index"]
         name = batch["names"][index]
         passed, failed = self._convert_counts()
-        self._progress_label.set_text(
+        self._show_progress(
             CONVERTERS_FINISHED.running(passed, batch["total"], len(failed))
         )
         adapter = self._adapters[name]
@@ -1009,7 +1025,7 @@ class ConvertPage(Gtk.Box):
             summary = CONVERTERS_FINISHED.stopped(*counts)
         else:
             summary = CONVERTERS_FINISHED.finished(*counts)
-        self._progress_label.set_text(summary)
+        self._show_progress(summary)
         kit.show_toast(self, summary)
         if failed:
             self._banner.show(

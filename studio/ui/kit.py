@@ -40,6 +40,11 @@ because every pane uses these controls instead of its own copy:
   two-way scroller every pane sits in inside the main window (#257).
 - **Places** — :func:`place_name`: the name of the workspace or drawer a
   widget is in ("Capture", "Jobs"), for "see …" texts (#257).
+- **Status reports** — :func:`report_scanner` and
+  :func:`report_activity`: what the main window's status bar shows, the
+  scanner's light and the runs going on now (#257). They find their
+  host the way toasts do (below): the main window, which writes the
+  session.
 
 **Toast hosts.** :func:`show_toast` gives the toast to the nearest
 widget, from the caller's widget up through its parents and then its
@@ -134,12 +139,14 @@ def make_toast(message):
     return toast
 
 
-def toast_host(widget):
-    """The nearest toast host for ``widget``, or None.
+def _host(widget, attribute):
+    """The nearest object with a callable public ``attribute``, or None.
 
     Looks at ``widget``, then each parent up to its window, then the
-    window's transient parents. A host is anything with a callable
-    public ``show_toast`` attribute.
+    window's transient parents (the Preview window reaches the main
+    window this way). :func:`toast_host` and the status reports
+    (:func:`report_scanner`, :func:`report_activity`) all walk the same
+    way.
     """
     # Each visited object is kept alive in ``seen``: PyGObject hands out
     # short-lived wrappers, and a freed wrapper's id() can be reused by
@@ -148,14 +155,23 @@ def toast_host(widget):
     current = widget
     while current is not None and id(current) not in seen:
         seen[id(current)] = current
-        host = getattr(current, "show_toast", None)
-        if callable(host):
+        if callable(getattr(current, attribute, None)):
             return current
         parent = current.get_parent() if isinstance(current, Gtk.Widget) else None
         if parent is None and isinstance(current, Gtk.Window):
             parent = current.get_transient_for()
         current = parent
     return None
+
+
+def toast_host(widget):
+    """The nearest toast host for ``widget``, or None.
+
+    Looks at ``widget``, then each parent up to its window, then the
+    window's transient parents. A host is anything with a callable
+    public ``show_toast`` attribute.
+    """
+    return _host(widget, "show_toast")
 
 
 def show_toast(widget, message):
@@ -167,6 +183,45 @@ def show_toast(widget, message):
     host = toast_host(widget)
     if host is not None:
         host.show_toast(str(message))
+
+
+# --- status reports (issue #257) -----------------------------------------
+
+#: A run that holds the scanner (a scan, a preview, scan jobs); the same
+#: word as ``studio.session.KIND_SCANNER``.
+ACTIVITY_SCANNER = "scanner"
+#: Any other long run (converting, applying a preset, exporting); the
+#: same word as ``studio.session.KIND_WORK``.
+ACTIVITY_WORK = "work"
+
+
+def report_scanner(widget, state, words, detail=""):
+    """Tell the status bar what the scanner's light shows.
+
+    ``state`` is one of the ``LIGHT_*`` states, ``words`` the words
+    beside the light and ``detail`` the longer line for its tooltip.
+    It goes to the nearest host with a callable public
+    ``report_scanner`` (the main window, which writes the session); a
+    pane built on its own has none, and the report is dropped. Main
+    thread only.
+    """
+    host = _host(widget, "report_scanner")
+    if host is not None:
+        host.report_scanner(state, words, detail)
+
+
+def report_activity(widget, key, kind, text, running):
+    """Tell the status bar about a long run: started, progressed or ended.
+
+    ``key`` names the run (one per pane run, e.g. ``"convert"``),
+    ``kind`` is :data:`ACTIVITY_SCANNER` or :data:`ACTIVITY_WORK`,
+    ``text`` the sentence the run already shows and ``running`` False
+    once it has ended. Same host walk as :func:`report_scanner` (the
+    host's public ``report_activity``). Main thread only.
+    """
+    host = _host(widget, "report_activity")
+    if host is not None:
+        host.report_activity(key, kind, text, running)
 
 
 # --- error banners -----------------------------------------------------

@@ -52,7 +52,8 @@ SCANNER_BUSY_NEXT_STEP = (
     "Wait for the other scan to finish, then click Run Scan Jobs again."
 )
 
-#: Its errors in the Queue pane's banner, apart from the other modes'.
+#: Its errors in the Queue pane's banner, apart from the other modes';
+#: also the key of its run on the main window's status bar (#257).
 SCAN_JOBS_ACTION = "scan jobs"
 
 
@@ -244,11 +245,23 @@ class ScanJobsView(Gtk.Box):
         self._banner.clear(SCAN_JOBS_ACTION)  # a new try: its last error is over
         self._progress_bar.set_fraction(0.0)
         self._progress_bar.set_visible(True)
-        self._summary_label.set_text(EXPOSURES_SCANNED.running(0, total))
+        self._show_summary(EXPOSURES_SCANNED.running(0, total))
         self._update_controls()
         threading.Thread(
             target=self._run_worker, args=(queued, total), daemon=True
         ).start()
+
+    def _show_summary(self, text):
+        """Show the run's sentence here and on the status bar (issue #257).
+
+        While the run goes on the status bar shows the same sentence and
+        the scanner light says it is scanning; once the run has ended
+        (``_running`` is False) it leaves the status bar.
+        """
+        self._summary_label.set_text(text)
+        kit.report_activity(
+            self, SCAN_JOBS_ACTION, kit.ACTIVITY_SCANNER, text, self._running
+        )
 
     def _run_worker(self, queued, total):
         """Daemon thread: every exposure of every job (issue #103).
@@ -279,7 +292,7 @@ class ScanJobsView(Gtk.Box):
         self._progress_bar.set_fraction(done / total if total else 1.0)
         ok = isinstance(result, dict) and bool(result.get("ok"))
         self._landed["ok" if ok else "failed"] += 1
-        self._summary_label.set_text(
+        self._show_summary(
             EXPOSURES_SCANNED.running(
                 self._landed["ok"], total, self._landed["failed"]
             )
@@ -295,7 +308,7 @@ class ScanJobsView(Gtk.Box):
         self._running = False
         self._progress_bar.set_visible(False)
         if run_error is not None:
-            self._summary_label.set_text("")
+            self._show_summary("")
             self._banner.show(
                 f"Scan jobs failed: {run_error}",
                 SCAN_JOBS_FAILED_NEXT_STEP,
@@ -307,7 +320,7 @@ class ScanJobsView(Gtk.Box):
         ):
             # The scanner belongs to another scan: nothing ran and the
             # honest sentence comes from studio.jobs, never restated.
-            self._summary_label.set_text("")
+            self._show_summary("")
             self._banner.show(
                 jobs.SCANNER_BUSY_ERROR,
                 SCANNER_BUSY_NEXT_STEP,
@@ -326,7 +339,7 @@ class ScanJobsView(Gtk.Box):
                 summary = EXPOSURES_SCANNED.stopped(ok, total, failed)
             else:
                 summary = EXPOSURES_SCANNED.finished(ok, total, failed)
-            self._summary_label.set_text(summary)
+            self._show_summary(summary)
             kit.show_toast(self, summary)
             if failed:
                 # The first failure is named with its job and exposure

@@ -161,7 +161,7 @@ its Scan pane. It has three parts:
   Export holds the Export pane. A workspace keeps the view you picked
   last while the app runs.
 - **Along the bottom**, the status bar: the scanner's light, and the
-  job that is running, or `No jobs running` when none is.
+  job that is running, or `No jobs running` when none is (more below).
 
 The `Jobs` button, or `Ctrl+J`, opens the Jobs drawer at the right edge.
 It holds the Queue pane with its three modes, under the title `Jobs`,
@@ -181,6 +181,28 @@ window; it lists every key once, under `Workspaces`, `Scanning and
 files`, `Editing`, `Window` and `Preview window`. (With a libadwaita
 older than 1.8 the same list shows as a plain message headed `Keyboard
 Shortcuts`.) `Ctrl+5` to `Ctrl+8` do nothing any more.
+
+The status bar's light says what the Scan pane's `Scanner Status` row
+says, in the same words: `Checking…` while the scanner is being looked
+for (at start and after `Refresh`), `Epson Perfection V550 — Ready`,
+`Scanner detected but not ready`, `No scanner detected` or `Scanner
+check failed`. Point at it to see the row's second line, such as the
+device name or what to do next. The light's colour is never the only
+sign: its words are always beside it. While a scan uses the scanner
+(`Start Scan`, `Preview`, the Preview window's `Test Scan`, `Scan
+Selected Exposures…` and `Scan & Archive`, or `Run Scan Jobs`) the
+light says `Scanning…`.
+
+Beside the light, the status bar shows the newest job that is running,
+in the words its pane shows, such as `2 of 5 converters finished`,
+`0 of 2 frames extracted` or `1 of 4 files saved` (each with "…" while
+it runs), or `Exporting…`. The
+jobs it shows are Convert's `Convert` and `Convert Selected Frames`
+(with cutting out the frames), the Jobs drawer's `Run Queue`, `Apply
+Preset` and `Run Scan Jobs`, the scans above, Edit's `Apply Preset to
+All Files…` and `Export Archive`. When the job ends, its pane shows the
+summary (such as `Done — 5 of 5 converters finished`) and the status
+bar goes back to `No jobs running`.
 
 When the window is smaller than a pane, the pane scrolls both ways and
 its heading stays in place.
