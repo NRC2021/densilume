@@ -1,1 +1,1 @@
-# Densilume Studio — UI components
+# Lumenosity — UI components

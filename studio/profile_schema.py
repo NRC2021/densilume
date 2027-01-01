@@ -11,7 +11,7 @@ file is one document::
       "name": "Portra 400",
       "kind": "look",
       "version": 1,
-      "contributor": "Densilume Studio",
+      "contributor": "Lumenosity",
       "note": "inspired by stock characteristics — not manufacturer data",
       "settings": { ... }
     }
@@ -215,7 +215,7 @@ def _check_schema(schema):
     if isinstance(schema, str) and schema.startswith(SCHEMA_FAMILY):
         number = schema[len(SCHEMA_FAMILY):]
         if number.isascii() and number.isdigit() and int(number[:9]) > SCHEMA_VERSION:
-            raise ValueError("it was saved by a newer version of Densilume")
+            raise ValueError("it was saved by a newer version of Lumenosity")
     raise ValueError(f"it is not a film profile (its schema is {schema!r})")
 
 

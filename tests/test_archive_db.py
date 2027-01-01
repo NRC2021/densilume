@@ -240,7 +240,7 @@ class MigrationTests(_ArchiveCase):
             archive_db.open_archive(self.db_path)
 
         self.assertIsInstance(caught.exception, ValueError)
-        self.assertIn("newer version of Densilume", str(caught.exception))
+        self.assertIn("newer version of Lumenosity", str(caught.exception))
         self.assertEqual(self.db_path.read_bytes(), data)
 
     def test_another_programs_database_is_refused_and_untouched(self):

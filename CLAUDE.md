@@ -4,12 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this project is
 
-**Densilume Studio**: a GTK4/libadwaita desktop app (Python 3 + PyGObject) for scanning,
+**Lumenosity**: a GTK4/libadwaita desktop app (Python 3 + PyGObject) for scanning,
 converting, adjusting, comparing and archiving film on Linux (Ubuntu 26.04). It drives an
 Epson Perfection V550 through SANE (`scanimage`, `epkowa` backend), wraps five external
 negative converters (NegPy, darktable `negadoctor`, Negative Vibes, minilab, FilmScanKit)
 as swappable adapters, and (since ADR-0009) has its own adjustment engine in a
-SilverFast-style preview window.
+SilverFast-style preview window. It was called Densilume Studio until River renamed it
+(2026-12-24, #172; decision record ADR-0013, #418). The name you see is Lumenosity and the
+command you type is `lumenosity` (#419). The internal names keep `densilume` until #420:
+the app id `org.densilume.Studio`, the `~/.config/densilume/`, `~/.cache/densilume/` and
+`~/.local/share/densilume/` folders, the `.densilume.json` sidecars and the
+`densilume.…/1` format ids. The repository `NRC2021/densilume` keeps its name for now.
 
 - Current release **1.1.2** (2026-11-30). The next release has no number yet: it is cut
   only when every open GitHub Issue is closed. A release means a CHANGELOG entry, a git tag,
@@ -52,7 +57,7 @@ Run from the repo root with **system `python3`**, which has PIL and PyGObject. T
 (`~/.venvs/filmscan/bin/python`) has numpy/cv2/tifffile/pytest but **no PyGObject**.
 
 ```bash
-python3 -m studio                                   # launch (or ~/.local/bin/densilume once installed)
+python3 -m studio                                   # launch (or ~/.local/bin/lumenosity once installed)
 python3 -m unittest discover -s tests -v            # full suite (~400 tests); GUI tests need a display
 xvfb-run -a python3 -m unittest discover -s tests -v   # headless, exactly as CI runs it
 python3 -m unittest tests.test_adjust -v            # one module
@@ -65,7 +70,7 @@ scripts/lint.sh                                     # CI's lint rules (ruff chec
 
 Smoke checks that count as pass/fail (from AGENTS.md):
 - `timeout 5 python3 -m studio`: exit 124 (the app stayed up) and no `GLib-GIO-CRITICAL`.
-- `timeout 8 ~/.local/bin/densilume ~/Downloads/Test.tiff`: same; this is the "Open With" regression.
+- `timeout 8 ~/.local/bin/lumenosity ~/Downloads/Test.tiff`: same; this is the "Open With" regression.
 - `python3 tests/integration_recovery.py`: adapter recovery against the shared `~/Downloads/Test.tiff`.
 
 CI (`.github/workflows/ci.yml`, ubuntu-latest): apt-installs PIL + GTK4 + Adw, checks imports,
