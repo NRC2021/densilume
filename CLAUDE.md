@@ -286,6 +286,15 @@ Full rules: `AGENTS.md` → Issues, branches and PRs. In short:
 - An issue's acceptance criteria are the checkboxes in its `## Tests` section. Don't close
   an issue without a passing test. After the merge, update `TASK_BOARD.md` and
   `CHANGELOG.md`.
+- **Every feature and bug PR carries a manual test, the "idiot test"** (#447). It lives in
+  `docs/manual-tests/<issue>.md` and gives numbered steps anyone can follow in the running
+  app, what they should see at each step, and the reply to send back. Write it with
+  `/idiot-test` (`.claude/skills/idiot-test/SKILL.md`). The PR body's `## Manual test` section
+  names it and holds the sign-off box. Two checks enforce it: "Manual test written", and
+  "Manual test signed off", which stays red until the person who ran the test ticks the box.
+  An agent ticks it only from that person's written reply with every step PASS. Use the same
+  form **every time you hand River or Luz something to try in the app**. Full rule:
+  `AGENTS.md` → Manual tests.
 
 ### Review, merge and commits
 

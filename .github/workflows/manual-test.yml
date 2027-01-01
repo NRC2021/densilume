@@ -1,0 +1,50 @@
+name: Manual test
+
+# Issue #447: every feature or bug PR carries a manual test, the "idiot test"
+# (docs/manual-tests/README.md). Two checks:
+#   "Manual test written":    the PR's "## Manual test" section and its file
+#                             docs/manual-tests/<issue>.md are complete.
+#   "Manual test signed off": the person who ran the test ticked the
+#                             "Manual test passed" box with their name and date.
+# "edited" makes ticking the box re-run the checks. The PR body reaches the
+# script only through an environment variable, never through the shell.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+# No "concurrency" block on purpose: opening a PR with labels fires several
+# events at once, and a cancelled run shows on the PR as a failed check. Each
+# run takes seconds, so they all run.
+
+jobs:
+  written:
+    name: Manual test written
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v5
+      - name: Check the manual test
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: python3 scripts/check_manual_test.py written
+
+  signed-off:
+    name: Manual test signed off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v5
+      - name: Check the sign-off
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+        run: python3 scripts/check_manual_test.py signed-off

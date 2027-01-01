@@ -427,6 +427,31 @@ closes it both start with that number, so either one leads you to the other.
   Don't close an issue without a passing test. After the merge, update `TASK_BOARD.md`
   and `CHANGELOG.md`.
 
+## Manual tests (binding)
+
+Unit tests check the code; a **manual test** checks the goal. River asked for it on 2027-01-01
+and named it the "idiot test" (issue #447). The full rule is in `docs/manual-tests/README.md`.
+
+- **Every feature and bug PR carries one:** `docs/manual-tests/<issue>.md`, committed on the
+  PR's branch, in the form of `docs/manual-tests/TEMPLATE.md`. It gives numbered steps that
+  anyone can follow in the running app, says what they should see at each step, and ends
+  with the reply to send back. Write it with the `/idiot-test` skill
+  (`.claude/skills/idiot-test/SKILL.md`). Agents without Claude Code follow the same file.
+  Docs, chore and performance PRs need none.
+- **The PR body's `## Manual test` section** names the file and holds the sign-off box.
+  When nothing in the app can show the change, it says `Not applicable:` with a one-sentence
+  reason, and a co-owner ticks "No manual test needed" instead.
+- **Two checks enforce it** (`.github/workflows/manual-test.yml`). "Manual test written"
+  fails until the section and the file are complete. "Manual test signed off" stays red
+  until the person who ran the test ticks the box with their name and the date. River
+  chose both on 2027-01-01.
+- **Who ticks the box:** the person who ran the test. An agent may tick it only from that
+  person's written reply with every step PASS, and quotes the reply in a PR comment. An
+  agent never ticks it on its own run, never turns a FAIL into a PASS, and never drops a
+  step to make a test pass.
+- **Every time you hand River or Luz something to try in the app**, with or without a PR,
+  use the same form: the steps, what they should see, and the reply box.
+
 ## Merge policy (binding — read before opening or merging a PR)
 
 **No agent merges a pull request, and no agent pushes to `main`, until a co-owner (River
@@ -444,6 +469,9 @@ documentation typo follows it exactly as a release does.
   a direct written instruction naming it (e.g. `merge #139`), or a documented standing
   answer covering a named class of PR. What does **not** count: green CI, silence, no
   reply, or approval of a *plan* — a plan authorises the work, not the merge.
+- **A feature or bug PR also needs its manual test signed off** (see Manual tests): both
+  "Manual test" checks green. An approval doesn't replace the sign-off, and the sign-off
+  doesn't replace the approval.
 - **With recorded approval** you may perform the merge yourself. The approval must be
   **visible on the PR** or in the run record, not merely in a conversation that later
   disappears.
