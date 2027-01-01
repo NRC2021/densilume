@@ -110,6 +110,7 @@ densilume/
 │   ├── icc.py            # ICC profile resolution + embedding (issue #4)
 │   ├── app_dirs.py       # The app's folders: the only module that names one (issue #420)
 │   ├── legacy_names.py   # Names from before the rename, read forever, never written (issue #420)
+│   ├── migrate_names.py  # One-time copy of the old settings + archive at start-up (issue #420)
 │   ├── settings.py       # User settings (~/.config/lumenosity/settings.json)
 │   ├── adapters/         # Converter adapter wrappers
 │   │   ├── base.py       # Abstract contract (do not modify without review)

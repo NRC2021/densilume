@@ -90,7 +90,7 @@ SHORTCUT_HELP_TEXT = (
 class StudioWindow(Adw.ApplicationWindow):
     """Main application window with sidebar navigation and content stack."""
 
-    def __init__(self, settings=None, **kwargs):
+    def __init__(self, settings=None, notes=(), **kwargs):
         super().__init__(**kwargs)
         self.set_title("Lumenosity")
         self.set_default_size(1200, 800)
@@ -110,6 +110,10 @@ class StudioWindow(Adw.ApplicationWindow):
         self._is_destroyed = False
         self.connect("destroy", self._on_destroy)
         self._build_ui()
+        # What the start-up copy to the new folders could not do (issue
+        # #420, ``studio.migrate_names``): each note is shown once.
+        for note in notes:
+            self.show_toast(note)
         self._start_startup_checks()
 
     def _build_ui(self):

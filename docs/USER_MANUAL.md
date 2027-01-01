@@ -195,6 +195,34 @@ recipe sidecar when the exposure is scanned with adjustments (and on
 demand with `Save Settings to Capture`); see
 [Saved settings (recipes)](#saved-settings-recipes).
 
+#### Settings and archive from before the rename
+
+The app was called Densilume before, and kept your settings, presets
+and layouts in `~/.config/densilume/` and your archive in
+`~/.local/share/densilume/`. The first time Lumenosity starts, it
+copies them to `~/.config/lumenosity/` and `~/.local/share/lumenosity/`,
+before its window opens, and uses the copies from then on. It copies
+only once: a later change in an old folder is not copied again. The
+old folders are only read, never changed or deleted, so an older copy
+of the app still finds everything there; delete them yourself once you
+no longer need them. The preview files in `~/.cache/densilume/` are not
+copied (the app makes new ones), and converter tools stay where they
+were installed (see [An adapter fails, or shows
+"(unavailable)"](#an-adapter-fails-or-shows-unavailable)).
+
+If a copy cannot be made (for example a folder that is read-only), the
+app never starts with empty settings. It leaves the new folder as it
+was, keeps using the old folder for that session, and says once, for
+the settings: `Couldn't copy your settings to ~/.config/lumenosity/
+(<reason>). Using ~/.config/densilume/ for now; trying again at the next
+start.`, and for the archive: `Couldn't copy your archive to
+~/.local/share/lumenosity/ (<reason>). Using ~/.local/share/densilume/
+for now; trying again at the next start.` What you change in that
+session is saved in the old folder, and the next start copies it along.
+When another Lumenosity window is still using the old folder, the reason
+is `another Lumenosity window is still using the old folder`: close it,
+and the next start makes the copy.
+
 ### Opening scans from the file manager ("Open With")
 
 Right-click a scan and choose **Open With → Lumenosity**:

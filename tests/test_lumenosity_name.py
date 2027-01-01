@@ -545,19 +545,26 @@ class OldFilesStillLoadTests(unittest.TestCase):
 
     The app is started in a child process whose HOME is a temporary
     folder, so every path it reads is resolved there, as at a real start.
-    The files are read where the app saved them before the rename; how
-    they reach the new folders is #420's (``tests/test_internal_names.py``).
+    The start copies the settings and the archive to the new folders
+    (#420, ``tests/test_carry_over.py``) and everything loads from there;
+    the old folders stay byte-identical.
     """
 
     PROBE = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from studio import app_dirs, presets, recipe, settings\n"
-        "old = app_dirs.legacy_config_dir()\n"
-        "s = settings.Settings(path=old / 'settings.json')\n"
-        "p = presets.load_preset(old / 'presets', 'Warm print')\n"
+        "from studio import archive_db, migrate_names, presets, recipe, settings\n"
+        "notes = migrate_names.carry_over()\n"
+        "s = settings.Settings()\n"
+        "p = presets.load_preset(presets.default_presets_dir(), 'Warm print')\n"
         "r = recipe.load_sidecar(Path(sys.argv[1]))\n"
+        "db = archive_db.open_archive()\n"
+        "projects = sorted(row['name'] for row in db.projects())\n"
+        "db.close()\n"
         "print(json.dumps({\n"
+        "    'notes': notes,\n"
+        "    'archive_path': str(archive_db.default_path()),\n"
+        "    'projects': projects,\n"
         "    'settings_path': str(s.path),\n"
         "    'settings': {k: s.get(k) for k in ('jpeg_quality', 'library_dir', 'adjust_mode')},\n"
         "    'preset_ops': p['ops'],\n"
@@ -570,6 +577,15 @@ class OldFilesStillLoadTests(unittest.TestCase):
     def test_settings_presets_and_a_scan_settings_file_still_load(self):
         home = make_home(self)
         put_user_data(home)
+        # A real archive this time, so it can be copied and opened.
+        from studio import archive_db
+
+        old_data = home / ".local" / "share" / "densilume"
+        for name in ("archive.db", "archive.db-wal", "archive.db-shm"):
+            (old_data / name).unlink()
+        db = archive_db.open_archive(path=old_data / "archive.db")
+        db.add_project("Roll 2026")
+        db.close()
         scan = home / "scans" / "roll01_exposure01.tiff"
         scan.parent.mkdir()
         scan.write_bytes(b"II*\x00 stand-in scan bytes")
@@ -578,21 +594,26 @@ class OldFilesStillLoadTests(unittest.TestCase):
         before = user_data_digest(home)
         sidecar_before = sidecar.read_bytes()
 
+        env = home_env(home)
+        env["XDG_RUNTIME_DIR"] = str(home / "run")  # the copy's locks stay in the home
         result = subprocess.run(
             [sys.executable, "-c", self.PROBE, str(scan)],
-            env=home_env(home), cwd=str(REPO_ROOT),
+            env=env, cwd=str(REPO_ROOT),
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         loaded = json.loads(result.stdout)
 
-        self.assertEqual(loaded["settings_path"], str(home / ".config/densilume/settings.json"))
+        self.assertEqual(loaded["notes"], [])
+        self.assertEqual(loaded["settings_path"], str(home / ".config/lumenosity/settings.json"))
+        self.assertEqual(loaded["archive_path"], str(home / ".local/share/lumenosity/archive.db"))
+        self.assertEqual(loaded["projects"], ["Roll 2026"])
         self.assertEqual(loaded["settings"], OLD_SETTINGS)
         self.assertEqual(loaded["preset_ops"], OLD_PRESET["ops"])
         self.assertEqual(loaded["sidecar_status"], "loaded")
         self.assertEqual(loaded["sidecar_path"], str(sidecar))
         self.assertEqual(loaded["sidecar_ops"], OLD_SIDECAR["ops"])
-        # Loading writes nothing.
+        # The old folders are only read: copying and loading write nothing there.
         self.assertEqual(user_data_digest(home), before)
         self.assertEqual(sidecar.read_bytes(), sidecar_before)
 

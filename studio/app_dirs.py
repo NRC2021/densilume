@@ -22,6 +22,12 @@ this module, so the folders are named in one place:
 for, from ``$HOME`` and ``$XDG_DATA_HOME`` as they are then, so a test
 that points them at a temporary home never reaches the real one.
 
+The first start after the rename copies the settings folder and the
+archive to the new folders (:mod:`studio.migrate_names`). When a part
+cannot be copied, :func:`set_fallback` makes :func:`config_dir` or
+:func:`archive_path` name the OLD folder for the rest of that run, so
+nothing is lost and the next start copies it, changes included.
+
 Stdlib only, no GTK.
 
 Issue: https://github.com/NRC2021/densilume/issues/420
@@ -40,13 +46,41 @@ APP_NAME = "lumenosity"
 ARCHIVE_NAME = "archive.db"
 
 
+#: The parts this run uses from the folder they had before the rename,
+#: because their copy could not be made (:func:`set_fallback`).
+_FALLBACK = {"config": False, "archive": False}
+
+
+def set_fallback(config=False, archive=False):
+    """Use the old settings folder (``config``) and/or the old archive
+    (``archive``) for the rest of this run; with neither, the new ones.
+
+    :func:`studio.migrate_names.carry_over` calls it at start-up, before
+    anything has read a setting or opened the archive.
+    """
+    _FALLBACK["config"] = bool(config)
+    _FALLBACK["archive"] = bool(archive)
+
+
+def fallback():
+    """``{"config": bool, "archive": bool}``: the parts this run uses from
+    the old folders (:func:`set_fallback`)."""
+    return dict(_FALLBACK)
+
+
 def _data_base():
     return Path(os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share"))
 
 
-def config_dir():
-    """``~/.config/lumenosity``: settings, presets and layouts."""
+def new_config_dir():
+    """``~/.config/lumenosity``, whatever :func:`set_fallback` says."""
     return Path.home() / ".config" / APP_NAME
+
+
+def config_dir():
+    """The settings folder this run uses: ``~/.config/lumenosity`` (settings,
+    presets and layouts), or the old one while :func:`set_fallback` says so."""
+    return legacy_config_dir() if _FALLBACK["config"] else new_config_dir()
 
 
 def legacy_config_dir():
@@ -69,9 +103,15 @@ def legacy_data_dir():
     return _data_base() / legacy_names.APP_NAME
 
 
-def archive_path():
-    """The archive database: ``archive.db`` in :func:`data_dir`."""
+def new_archive_path():
+    """``archive.db`` in :func:`data_dir`, whatever :func:`set_fallback` says."""
     return data_dir() / ARCHIVE_NAME
+
+
+def archive_path():
+    """The archive this run uses: ``archive.db`` in :func:`data_dir`, or the
+    old one while :func:`set_fallback` says so."""
+    return legacy_archive_path() if _FALLBACK["archive"] else new_archive_path()
 
 
 def legacy_archive_path():
