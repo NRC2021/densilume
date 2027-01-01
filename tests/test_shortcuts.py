@@ -10,6 +10,12 @@ Two layers (mirrors tests/test_settings.py):
    PyGObject to import the module at all and skip where it is
    missing, e.g. under the filmscan venv.)
 
+   ``ShortcutTableTests`` (issue #257) checks the one table of D10
+   keys in ``studio/ui/shell/shortcuts.py``: no key twice in one
+   window, Ctrl+5 to Ctrl+8 free, ``Ctrl+,`` kept for Preferences, a
+   help line for every key, none naming a removed pane, and honest
+   undo and Escape lines. It needs no GTK at all.
+
 2. ``ShortcutGuiWiringTests`` — automates the issue's acceptance
    criteria against the real widget tree. The window is built
    WITHOUT an application (as in test_settings), so accelerators are
@@ -24,6 +30,7 @@ Two layers (mirrors tests/test_settings.py):
 
 Issue: https://github.com/NRC2021/densilume/issues/8
 Issue: https://github.com/NRC2021/densilume/issues/254
+Issue: https://github.com/NRC2021/densilume/issues/257
 
 Run from the repo root:
 
@@ -94,6 +101,94 @@ class ShortcutHelpTextTests(unittest.TestCase):
         self.assertEqual(len(tokens), 4 + 8 + 2 + 2)
 
 
+
+
+class ShortcutTableTests(unittest.TestCase):
+    """The D10 shortcut table (issue #257): no display and no GTK needed."""
+
+    @classmethod
+    def setUpClass(cls):
+        from studio.ui.shell import shortcuts
+
+        cls.table = shortcuts
+
+    def keys_by_window(self):
+        by_window = {}
+        for shortcut in self.table.SHORTCUTS:
+            for key in shortcut.keys:
+                by_window.setdefault(shortcut.window, []).append(self.table.normalise(key))
+        return by_window
+
+    def test_no_key_is_bound_twice_in_one_window(self):
+        for window, keys in self.keys_by_window().items():
+            with self.subTest(window=window):
+                doubled = sorted({str(key) for key in keys if keys.count(key) > 1})
+                self.assertEqual(doubled, [], f"keys bound twice in the {window} window")
+
+    def test_the_main_window_binds_the_d10_keys(self):
+        accels = self.table.accels_for_actions()
+        self.assertEqual(
+            accels,
+            {
+                "win.workspace-1": ["<primary>1"],
+                "win.workspace-2": ["<primary>2"],
+                "win.workspace-3": ["<primary>3"],
+                "win.workspace-4": ["<primary>4"],
+                "win.jobs": ["<primary>j"],
+                "win.open-file": ["<primary>o"],
+                "win.scan": ["<primary>s"],
+                "win.preview": ["<primary>p"],
+                "win.export": ["<primary>e"],
+                "win.cancel": ["Escape"],
+                "win.undo": ["<primary>z"],
+                "win.redo": ["<primary><shift>z"],
+                "win.help": ["F1", "<primary>question"],
+                "win.close": ["<primary>w"],
+                "app.quit": ["<primary>q"],
+            },
+        )
+        # 4 workspaces + Jobs + Ctrl+O/S/P/E + Escape + undo/redo + F1/Ctrl+? + Ctrl+W + Ctrl+Q
+        self.assertEqual(sum(len(keys) for keys in accels.values()), 4 + 1 + 4 + 1 + 2 + 2 + 1 + 1)
+
+    def test_ctrl_5_to_ctrl_8_are_free(self):
+        bound = {self.table.normalise(key) for keys in self.table.accels_for_actions().values() for key in keys}
+        for position in range(5, 9):
+            self.assertNotIn(self.table.normalise(f"<primary>{position}"), bound)
+
+    def test_ctrl_comma_is_kept_for_preferences_neither_bound_nor_listed(self):
+        every_key = {self.table.normalise(key) for s in self.table.SHORTCUTS for key in s.keys}
+        for key in self.table.RESERVED:
+            self.assertNotIn(self.table.normalise(key), every_key)
+        self.assertNotIn("Ctrl+,", self.table.help_text())
+
+    def test_every_entry_has_a_help_line_and_a_key_label(self):
+        for shortcut in self.table.SHORTCUTS:
+            with self.subTest(action=shortcut.action, label=shortcut.label):
+                self.assertTrue(shortcut.help.strip())
+                self.assertTrue(shortcut.label.strip())
+                self.assertIn(shortcut.section, self.table.SECTIONS)
+        self.assertEqual(self.table.key_label("<primary><shift>z"), "Ctrl+Shift+Z")
+        self.assertEqual(self.table.key_label("<primary>question"), "Ctrl+?")
+        self.assertIn("F1 or Ctrl+? — Show this shortcut list", self.table.help_lines())
+
+    def test_no_help_line_names_a_removed_pane(self):
+        panes = ("Scan", "Library", "Convert", "Compare", "Export", "Queue", "Calibration", "Edit")
+        for line in self.table.help_lines():
+            for pane in panes:
+                self.assertNotIn(f"{pane} pane", line)
+
+    def test_help_lines_stay_honest(self):
+        text = self.table.help_text()
+        # Undo reaches Capture only with #409 (Luz, 2027-01-01).
+        self.assertIn("Ctrl+Z — Undo the last settings change in Develop", text)
+        self.assertNotIn("Capture and Develop", text)
+        # Escape cannot kill an in-flight subprocess.
+        self.assertIn("stops before the next conversion", text)
+        self.assertIn("finishes", text)
+
+    def test_the_preview_window_keeps_its_own_close_key(self):
+        preview_keys = self.keys_by_window()[self.table.PREVIEW_WINDOW]
+        self.assertIn(self.table.normalise(self.table.PREVIEW_CLOSE_KEY), preview_keys)
 
 
 class ShortcutGuiWiringTests(unittest.TestCase):
