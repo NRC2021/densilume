@@ -10,6 +10,10 @@
   signatures again (see Approvals). Building the redesign, the theme engine and the
   new main window (#256–#260) included, waits until River and then Luz have signed it
   and River releases the work.
+  **Amended on 2027-01-01 (#441)** with Luz's answers on #256 and #258: how theme CSS
+  names a colour (import safety rule 5), what `--safe-mode` starts with (D5), and where
+  the window switches to its narrow form (the layout options and D-scale). This amendment
+  has its own two signature lines (see Approvals).
 - Date: 2026-12-16; revised 2026-12-18 after review (theme name, shortcuts, safety rules);
   revised 2026-12-19 (theme names chosen after a recorded name search, label map completed);
   revised 2026-12-21 (Preferences inside the main window; D11 rules); accepted 2026-12-22;
@@ -17,7 +21,8 @@
   four decisions of 2026-12-21, and changes to D7 and D10); revised 2026-12-27 after Luz's
   review of #413 (which finished file a save may replace, scans rendering like Develop,
   where the settings history is kept, one undo history in Capture, and #256–#260 waiting
-  for the signatures)
+  for the signatures); amended 2027-01-01 (#441: import safety rule 5, D5, the layout
+  options and D-scale)
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: ADR-0009 decision 1 (the separate Preview window) and the single stylesheet
   from #56. It keeps ADR-0009's honesty rules.
@@ -68,7 +73,8 @@ The code inventory of `studio/ui/` backs this up:
    wins over the defaults.
 5. **D5 — Recovery.**
    - A theme that is not built in reverts after 15 seconds unless the user keeps it.
-   - `--safe-mode` starts in Native.
+   - `--safe-mode` starts in Native with the default layout. The saved layout is kept,
+     and the next normal start uses it again (#258, L5; amended 2027-01-01, #441).
    - High contrast means Native unless the theme declares support.
    - With animations turned off, every motion duration is zero.
 6. **D6 — User theme storage.** User themes live in
@@ -157,8 +163,8 @@ above and change none of the theme rules below. They rest on River's four decisi
       wider.
     - A hidden workspace never sets the window's minimum size.
     - The window never opens taller than the screen.
-    - Below about 900 px wide, the tools become a sheet (as the layout options already
-      say).
+    - Below the switch point, the tools become a sheet. That point is 900 px wide, or
+      more when the arrangement needs more room (see Layout options).
     - The layout is checked at 1366×768 (a laptop), 1920×1080 and 2560×1440 (a large
       monitor), where the picture grows to use the extra room (#258). The wireframes are
       drawn at 1366×768 and 2560×1440.
@@ -310,8 +316,14 @@ A `.densilume-theme` file is a zip; its extension follows the #172 name decision
 | `density` | regular, compact or comfortable |
 
 That gives 72 combinations. The header, Jobs button, menu, status bar and action bar are
-always present. Below 900 px wide, the switcher moves to the bottom and the tools become
-a sheet.
+always present.
+
+Below the switch point, the switcher moves to the bottom and the tools become a sheet.
+Each arrangement has one switch point: 900 px wide, or the width its parts need side by
+side if that is more. For example, a sidebar (200 px), a side filmstrip (about 180) and
+the picture (360) need about 1,020 px even with the tools at only 280. The app works the
+point out again when the layout, `Beginner`/`Expert` or the text size changes (#258;
+amended 2027-01-01, #441).
 
 ### Import safety rules
 
@@ -327,8 +339,9 @@ a sheet.
    keep working. A re-encoded image that exceeds the 4 MiB per-entry cap (or pushes the
    theme past the 16 MiB total) is refused with that reason instead of being written.
 5. **CSS restrictions:** no `@import`, `@font-face`, `@define-color` or `!important`;
-   theme CSS may use token colours only (`@ds_*` token variables, optionally inside
-   `alpha()`), never literal hex, rgb/rgba, hsl/hsla or named colours, so theme CSS
+   theme CSS may use token colours only (the `var(--lum-…)` custom properties, optionally
+   inside `alpha()`; #256, amended 2027-01-01, #441), never literal hex, rgb/rgba,
+   hsl/hsla or named colours, so theme CSS
    cannot bypass the contrast rules; `url()` only as `assets/<file>`, pointing at an
    image in the theme; only allowed properties, so opacity, font-size, transform and
    icon size cannot hide controls; GTK must report zero parse errors.
@@ -460,3 +473,13 @@ gallery later (Luz's review of #413; River, 2026-12-27). Filling the lines is #4
 by-hand check. The next-release guide
 ([`docs/plans/next-release.md`](../plans/next-release.md)) lists this redesign as
 **Step 5**, and the features that wait for a workspace as **Step 5b**.
+
+On 2027-01-01 #441 amended three rules, from Luz's answers on #256 and #258: import
+safety rule 5, D5, and the switch point in the layout options and D-scale. The signatures
+above still hold for everything else, and so does River's release of the work on
+2026-12-30. The amendment needs both signatures, each with the date:
+
+- **River (product and look):** ____________________  Date: __________
+- **Luz (architecture):** ____________________  Date: __________
+
+Filling these two lines is #441's by-hand check.
