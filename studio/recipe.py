@@ -298,6 +298,27 @@ def _points_box(mm):
         return None
 
 
+def _exposure_look(op):
+    """What an exposure's ``profile`` key holds for a ``film_look`` op.
+
+    The id of a look that comes with the app, as always. A photographer's
+    own look (issue #91) is a dict of its id and its values, so the
+    exposure, like the recipe, never depends on the profile file.
+    """
+    if oplib.film_look.LOOK_PARAM not in op:
+        return op["profile"]
+    return {
+        key: copy.deepcopy(op[key]) for key in ("profile", oplib.film_look.LOOK_PARAM)
+    }
+
+
+def _look_params(profile):
+    """The inverse of :func:`_exposure_look`: the op's params (a NEW dict)."""
+    if isinstance(profile, dict):
+        return copy.deepcopy(profile)
+    return {"profile": profile}
+
+
 def exposure_to_recipe(exposure, source=None):
     """Translate a preview-window exposure dict into a :class:`Recipe`.
 
@@ -311,7 +332,8 @@ def exposure_to_recipe(exposure, source=None):
       exposure has any — issue #80 — and the exposure's ``mm`` box they
       belong to as ``points_box_mm``, when it has one with an area —
       issue #318; neither ever changes pixels);
-    - ``profile`` truthy: ``film_look`` at strength 1.0;
+    - ``profile`` truthy: ``film_look`` at strength 1.0 (an id, or for a
+      photographer's own look its id and values, issue #91);
     - ``levels`` after ``adjust.clamp_levels``, when not ``(0, 1.0, 255)``;
     - ``int(grain) > 0``: ``grain``;
     - ``float(sharpen) > 0``: ``sharpen``.
@@ -340,7 +362,7 @@ def exposure_to_recipe(exposure, source=None):
         ops.append(neutral)
     profile = exposure.get("profile")
     if profile:
-        ops.append({"op": "film_look", "v": 1, "profile": profile, "strength": 1.0})
+        ops.append({"op": "film_look", "v": 1, **_look_params(profile), "strength": 1.0})
     black, mid, white = adjust.clamp_levels(*tuple(exposure.get("levels") or _NO_LEVELS))
     if (black, mid, white) != _NO_LEVELS:
         ops.append({"op": "levels", "v": 1, "black": black, "mid": mid, "white": white})
@@ -387,7 +409,7 @@ def exposure_settings_from_recipe(recipe):
                     f"film_look strength {strength} cannot be stored on an exposure "
                     "(only 1.0)"
                 )
-            values["profile"] = op["profile"]
+            values["profile"] = _exposure_look(op)
         elif op_id == "levels":
             values["levels"] = (op["black"], op["mid"], op["white"])
         elif op_id == "grain":
@@ -853,7 +875,7 @@ def recipe_to_exposure(recipe):
                 raise ValueError(
                     f"film look strength {op['strength']} has no Preview-window control"
                 )
-            values["profile"] = op["profile"]
+            values["profile"] = _exposure_look(op)
         elif name == "levels":
             values["levels"] = (op["black"], op["mid"], op["white"])
         elif name == "grain":
