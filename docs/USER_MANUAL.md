@@ -1738,7 +1738,9 @@ an old file's contents unchanged under the new name.
 The `Saved settings` row in the settings group holds the two buttons:
 
 - `Save Settings to Capture` — writes the selected exposure's current
-  settings beside its last capture (the button is greyed out until
+  settings beside its last capture (its tooltip: `Write this exposure's
+  settings to a .lumenosity.json file beside its last capture (the
+  capture itself is never modified)`; the button is greyed out until
   that exposure has been scanned in this session; its subtitle reads
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
@@ -1949,7 +1951,9 @@ like and compare.
 
 Below the input, the `Saved settings` row shows the recipe saved
 beside the input capture (its `<capture>.lumenosity.json` sidecar,
-issue #74): `None saved — defaults` when there is none, the saved
+issue #74; the row's tooltip reads `Settings saved beside this capture
+(.lumenosity.json); converters receive the untouched file`):
+`None saved — defaults` when there is none, the saved
 steps with a short recipe hash when there is one,
 `Saved by a newer version — defaults` (with the toast `Saved settings for
 <file> were saved by a newer version of Lumenosity — using defaults`) when
