@@ -7,7 +7,7 @@
 #   - ~/.local/share/densilume/.studio.new and .studio.old, which an
 #     update that did not finish can leave beside studio/ (#390)
 #   - ~/.local/bin/lumenosity      (launcher)
-#   - ~/.local/share/applications/lumenosity.desktop
+#   - ~/.local/share/applications/io.github.nrc2021.Lumenosity.desktop
 #   - ~/.local/share/icons/hicolor/256x256/apps/lumenosity.png
 #   - the same three under their old name (densilume, densilume.desktop,
 #     densilume.png), left by an install from before the app was
@@ -39,7 +39,7 @@ PREFIX="$HOME/.local"
 INSTALL_ROOT="$PREFIX/share/densilume"
 INSTALL_STUDIO="$INSTALL_ROOT/studio"
 LAUNCHER="$PREFIX/bin/lumenosity"
-DESKTOP_ENTRY="$PREFIX/share/applications/lumenosity.desktop"
+DESKTOP_ENTRY="$PREFIX/share/applications/io.github.nrc2021.Lumenosity.desktop"
 ICON_FILE="$PREFIX/share/icons/hicolor/256x256/apps/lumenosity.png"
 # The same three from an install made before the rename (#419).
 OLD_LAUNCHER="$PREFIX/bin/densilume"

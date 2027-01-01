@@ -7,8 +7,9 @@ scan, the format ids) are #420's and keep the old name here.
 
 - The main window's title and the About window say Lumenosity.
 - ``install.sh`` writes the launcher ``~/.local/bin/lumenosity`` and one
-  ``lumenosity.desktop`` entry named Lumenosity; a repeat install still
-  leaves one entry, not two.
+  ``io.github.nrc2021.Lumenosity.desktop`` entry named Lumenosity (named after the app id to
+  come, as Flatpak requires; its ``StartupWMClass`` is the app's current
+  id: ADR-0013); a repeat install still leaves one entry, not two.
 - Installing over an earlier install removes the old ``densilume``
   command, ``densilume.desktop`` and ``densilume.png``, and keeps the
   settings and the archive byte-identical.
@@ -26,7 +27,7 @@ scan, the format ids) are #420's and keep the old name here.
   the user's own under that name stays byte-identical and is named, by
   ``install.sh`` and by ``uninstall.sh``.
 - ``install.sh`` moves Open With defaults from ``densilume.desktop`` to
-  ``lumenosity.desktop`` in ``mimeapps.list`` (the current file and the
+  ``io.github.nrc2021.Lumenosity.desktop`` in ``mimeapps.list`` (the current file and the
   deprecated one), only in ``[Default Applications]`` and ``[Added
   Associations]`` and only whole items; a file without one is not
   written (same bytes, same modification time) and a missing one is not
@@ -52,6 +53,7 @@ Run from the repo root:
 import configparser
 import hashlib
 import json
+import ast
 import os
 import re
 import shutil
@@ -83,6 +85,20 @@ except (ImportError, ValueError):  # pragma: no cover - env dependent
     GTK_AVAILABLE = False
 
 NAME = "Lumenosity"
+#: The menu entry's file name: the app id to come plus ``.desktop``, as
+#: Flatpak requires, so it is renamed only once (ADR-0013, Luz 2026-12-30).
+ENTRY = "io.github.nrc2021.Lumenosity.desktop"
+
+
+def app_id():
+    """The app's id as ``studio/main.py`` sets it, read without importing GTK."""
+    tree = ast.parse((REPO_ROOT / "studio" / "main.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "APP_ID" for target in node.targets
+        ):
+            return node.value.value
+    raise AssertionError("studio/main.py sets no APP_ID")
 OLD_NAME = "Densilume"
 
 #: The keys of a desktop entry a person sees in a menu or a search.
@@ -128,7 +144,7 @@ OLD_FILES = (
 )
 NEW_FILES = (
     ".local/bin/lumenosity",
-    ".local/share/applications/lumenosity.desktop",
+    ".local/share/applications/io.github.nrc2021.Lumenosity.desktop",
     ".local/share/icons/hicolor/256x256/apps/lumenosity.png",
 )
 
@@ -235,11 +251,11 @@ image/x-adobe-dng=notdensilume.desktop;
 image/jpeg=densilume.desktop;
 """
 MIMEAPPS_AFTER = """[Default Applications]
-image/tiff=lumenosity.desktop
+image/tiff=io.github.nrc2021.Lumenosity.desktop
 image/png=org.gnome.Loupe.desktop;densilume.desktop.bak;
 
 [Added Associations]
-image/tiff=org.gnome.Loupe.desktop;lumenosity.desktop;
+image/tiff=org.gnome.Loupe.desktop;io.github.nrc2021.Lumenosity.desktop;
 image/x-adobe-dng=notdensilume.desktop;
 
 [Removed Associations]
@@ -443,18 +459,21 @@ class InstallTests(unittest.TestCase):
         self.assertIn('APP_ROOT="$HOME/.local/share/densilume"', launcher.read_text())
         self.assertIn('exec python3 -m studio "$@"', launcher.read_text())
 
-        entry = read_desktop_entry(self.path(".local/share/applications/lumenosity.desktop"))
+        entry = read_desktop_entry(self.path(".local/share/applications/io.github.nrc2021.Lumenosity.desktop"))
         self.assertEqual(entry["Name"], NAME)
         self.assertEqual(entry["Exec"], f"{launcher} %F")
         self.assertEqual(entry["Icon"], "lumenosity")
         self.assertEqual(entry["X-Lumenosity-Version"], "1.1.2")
+        # ADR-0013 (Luz, 2026-12-30): the window class is the app's current id,
+        # so the dock groups the window under this entry; #420 changes both.
+        self.assertEqual(entry["StartupWMClass"], app_id())
         self.assertTrue(self.path(".local/share/icons/hicolor/256x256/apps/lumenosity.png").is_file())
-        self.assertEqual(desktop_entries(self.home), ["lumenosity.desktop"])
+        self.assertEqual(desktop_entries(self.home), [ENTRY])
         self.assertIn("or by running: lumenosity", output)
 
         run_script(self, self.home, "install.sh")
 
-        self.assertEqual(desktop_entries(self.home), ["lumenosity.desktop"])
+        self.assertEqual(desktop_entries(self.home), [ENTRY])
         for rel in NEW_FILES:
             self.assertTrue(self.path(rel).is_file(), rel)
         for rel in OLD_FILES:
@@ -473,7 +492,7 @@ class InstallTests(unittest.TestCase):
             self.assertIn(str(self.path(rel)), output)
         for rel in NEW_FILES:
             self.assertTrue(self.path(rel).is_file(), rel)
-        self.assertEqual(desktop_entries(self.home), ["lumenosity.desktop"])
+        self.assertEqual(desktop_entries(self.home), [ENTRY])
         self.assertEqual(user_data_digest(self.home), before)
 
     def test_uninstall_removes_the_new_files_and_any_old_ones(self):
@@ -514,7 +533,7 @@ class NoOldNameShownTests(WindowCase):
             with self.subTest(where):
                 self.assertNotIn(OLD_NAME.lower(), text.lower())
         # Not even a hidden key of the entry carries the old name in capitals;
-        # StartupWMClass follows the app id, which is #420's.
+        # StartupWMClass is the app's current id, which #420 changes.
         self.assertNotIn(OLD_NAME, entry_path.read_text(encoding="utf-8"))
 
 

@@ -123,7 +123,7 @@ class InstallerVersionTests(unittest.TestCase):
             capture_output=True, text=True, timeout=300,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        entry = self.home / ".local" / "share" / "applications" / "lumenosity.desktop"
+        entry = self.home / ".local" / "share" / "applications" / "io.github.nrc2021.Lumenosity.desktop"
         self.assertTrue(entry.is_file(), result.stdout)
         self.assertIn(
             f"X-Lumenosity-Version={_version()}\n", entry.read_text(encoding="utf-8")

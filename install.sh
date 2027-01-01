@@ -4,14 +4,15 @@
 # Installs the application without sudo, entirely under $HOME:
 #   - studio/ package   -> ~/.local/share/densilume/studio/
 #   - desktop launcher  -> ~/.local/bin/lumenosity
-#   - .desktop entry    -> ~/.local/share/applications/lumenosity.desktop
+#   - .desktop entry    -> ~/.local/share/applications/io.github.nrc2021.Lumenosity.desktop
+#     (named after the app id to come, as Flatpak requires: ADR-0013)
 #   - hicolor icon      -> ~/.local/share/icons/hicolor/256x256/apps/lumenosity.png
 #
 # Installs from before the rename (#172, #419) wrote ~/.local/bin/densilume,
 # densilume.desktop and densilume.png. Each one is removed only when an
 # earlier install.sh wrote it; a file of the user's own under one of those
 # names is left in place and named. File-type defaults in mimeapps.list
-# that name densilume.desktop move to lumenosity.desktop. There is no
+# that name densilume.desktop move to io.github.nrc2021.Lumenosity.desktop. There is no
 # densilume alias. The install folder, the settings and the archive keep
 # their densilume folders until #420.
 #
@@ -42,7 +43,7 @@ PREFIX="$HOME/.local"
 INSTALL_ROOT="$PREFIX/share/densilume"
 INSTALL_STUDIO="$INSTALL_ROOT/studio"
 LAUNCHER="$PREFIX/bin/lumenosity"
-DESKTOP_ENTRY="$PREFIX/share/applications/lumenosity.desktop"
+DESKTOP_ENTRY="$PREFIX/share/applications/io.github.nrc2021.Lumenosity.desktop"
 ICON_DIR="$PREFIX/share/icons/hicolor/256x256/apps"
 ICON_FILE="$ICON_DIR/lumenosity.png"
 # What an install from before the rename left (#419): removed below, but
@@ -250,7 +251,7 @@ Exec=$LAUNCHER %F
 Icon=lumenosity
 Terminal=false
 StartupNotify=true
-StartupWMClass=densilume
+StartupWMClass=org.densilume.Studio
 Categories=Graphics;Photography;Scanner;
 Keywords=film;negative;scan;scanner;tiff;negpy;darktable;minilab;photography;analog;
 MimeType=image/tiff;
@@ -340,7 +341,7 @@ fi
 # mimeapps.list names the entry that opens a file type by default
 # ([Default Applications]) or offers it under Open With ([Added
 # Associations]). Every whole densilume.desktop item in those two groups
-# becomes lumenosity.desktop; nothing else changes. A file without one is
+# becomes io.github.nrc2021.Lumenosity.desktop; nothing else changes. A file without one is
 # not written at all (same bytes, same modification time) and a missing
 # file is not created. The write is atomic and keeps the file's mode.
 # Skipped while the old entry is still there (the user's own file).
@@ -356,7 +357,7 @@ import sys
 import tempfile
 
 OLD = "densilume.desktop"
-NEW = "lumenosity.desktop"
+NEW = "io.github.nrc2021.Lumenosity.desktop"
 GROUPS = ("[Default Applications]", "[Added Associations]")
 
 
