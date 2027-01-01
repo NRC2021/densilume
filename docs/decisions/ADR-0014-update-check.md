@@ -1,11 +1,11 @@
 # ADR-0014: The app checks GitHub for a new version
 
-- Status: **PROPOSED**. On 2026-12-24 River decided that the app may check for a new
-  version by itself, on by default
+- Status: **ACCEPTED** on 2026-12-31, when River and Luz had both signed it (see
+  Approvals). On 2026-12-24 River decided that the app may check for a new version by
+  itself, on by default
   (https://github.com/NRC2021/densilume/issues/389#issuecomment-8051139950). On 2026-12-30
   Luz agreed that River builds it after #402, and asked for this record
-  (https://github.com/NRC2021/densilume/issues/389#issuecomment-8228509831). It takes
-  effect when River and Luz have both signed it (see Approvals).
+  (https://github.com/NRC2021/densilume/issues/389#issuecomment-8228509831).
 - Date: 2026-12-30
 - Deciders: River (CEO, QA), Luz (CSE)
 - Supersedes: nothing. It is the first exception to the app working offline.
@@ -121,7 +121,7 @@ redirects to the new one.
 
 River signs for product and Luz for architecture, each with the date:
 
-- **River (product):** ____________________  Date: __________
+- **River (product):** River (NRC2021)  Date: 2026-12-31
 - **Luz (architecture):** Luz (LRobles917)  Date: 2026-12-31
 
 Filling them is #425's by-hand check.
