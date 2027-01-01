@@ -1257,7 +1257,11 @@ unaffected.
 
   Kodachrome is a starting point for scans of Kodachrome slides. It
   takes out the blue cast they usually scan with and brings greys back
-  to neutral; it adds no contrast, saturation or warmth of its own. Its
+  to neutral; it adds no contrast, saturation or warmth of its own. The
+  brightest areas can turn slightly cream. Above a light grey of about
+  230 (of 255), the scan's blue is already at its maximum, so too little
+  of it is left to balance: snow, white shirts and slide frames show it,
+  and pure white comes out as 255/255/228. Its
   values were set by hand, not measured from real slides, and the cast
   differs from scanner to scanner. Its profile file says so in its note:
   "inspired by stock characteristics — not manufacturer data. A

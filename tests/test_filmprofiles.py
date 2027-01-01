@@ -392,6 +392,17 @@ class KodachromeLookTests(unittest.TestCase):
                 self.assertLessEqual(abs(luma(pixel) - luma(patch)), LUMA_TOLERANCE)
                 self.assertEqual(image.getpixel((1, 1)), patch)  # input untouched
 
+    def test_the_brightest_areas_turn_slightly_cream_as_the_manual_says(self):
+        # Above a grey of about 230 the scan's blue is already at 255, so too
+        # little of it is left to balance (Luz's review of PR #436).
+        def corrected(patch):
+            image = Image.new("RGB", (1, 1), patch)
+            return filmprofiles.apply_profile(image, KODACHROME, 1.0).getpixel((0, 0))
+
+        self.assertEqual(corrected(cast_grey(230)[:2] + (255,)), (230, 230, 228))
+        self.assertEqual(corrected(cast_grey(240)[:2] + (255,)), (239, 240, 228))
+        self.assertEqual(corrected((255, 255, 255)), (255, 255, 228))
+
     def test_a_corrected_grey_stays_neutral_and_a_grey_without_the_cast_turns_warm(self):
         # Once neutral, a grey stays neutral: after taking out the cast, the
         # look's own contrast and warmth leave every grey level as it is.
@@ -420,6 +431,8 @@ class KodachromeLookTests(unittest.TestCase):
             "values were set by hand, not measured from real slides",
             "a calibration target made for Kodachrome",
             "it turns the picture warm",
+            "The brightest areas can turn slightly cream.",
+            "pure white comes out as 255/255/228",
         ):
             with self.subTest(quote=quote):
                 self.assertTrue(quote in manual, f"docs/USER_MANUAL.md does not quote {quote!r}")
