@@ -9,8 +9,8 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from .. import app_dirs
 from ._common import (
-    TOOLS_ROOT,
     command_to_str,
     manifest_tool_version,
     package_result,
@@ -26,7 +26,7 @@ class NegativeVibesAdapter(BaseAdapter):
     description = "Negative Vibes nv-cli render (inversion, auto levels, dust removal)."
 
     def __init__(self, cli_path=None):
-        self.tool_path = str(cli_path or TOOLS_ROOT / "bin" / "nv-cli")
+        self.tool_path = str(cli_path or app_dirs.find_tool("bin/nv-cli"))
 
     def is_available(self) -> bool:
         """True if the nv-cli binary exists and is executable."""

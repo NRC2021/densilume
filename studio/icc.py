@@ -5,8 +5,9 @@ file) to validated ICC bytes and embeds them into exported images.
 
 Reuse-first (ADR-0003/0005): named profiles come from ICC files already
 on this system — ``/usr/share/color/icc`` ships Adobe RGB, ProPhoto and
-sRGB profiles — with a user-local override directory searched first:
-``~/.local/opt/densilume/share/icc/``. When no sRGB file is
+sRGB profiles — with user-local override directories searched first:
+``share/icc/`` in the converter-tools folders, ``~/.local/opt/lumenosity/``
+and then the one from before the rename (issue #420). When no sRGB file is
 found anywhere, PIL's LittleCMS binding synthesizes a standard sRGB
 profile, so the default choice is always available. Adobe RGB and
 ProPhoto honestly drop out of the list on systems without their files
@@ -20,6 +21,8 @@ import io
 import os
 from pathlib import Path
 from typing import Optional
+
+from . import app_dirs
 
 #: Named profile choices and where their files may live. The first
 #: filename found (searching :func:`profile_search_dirs` in order) wins.
@@ -56,9 +59,12 @@ CUSTOM_LABEL = "Custom profile file"
 
 
 def profile_search_dirs():
-    """Directories searched for named profile files, in priority order."""
-    return [
-        Path.home() / ".local" / "opt" / "densilume" / "share" / "icc",
+    """Directories searched for named profile files, in priority order.
+
+    ``share/icc`` in each converter-tools folder, new first then old (issue
+    #420), then the system's.
+    """
+    return [folder / "share" / "icc" for folder in app_dirs.tools_dirs()] + [
         Path("/usr/share/color/icc"),
         Path("/usr/local/share/color/icc"),
     ]

@@ -286,9 +286,15 @@ class RenderFileTests(unittest.TestCase):
         self.assertEqual(result["steps"], ["white balance", "levels"])
         self.assertTrue(result["input_unchanged"])
         self.assertEqual(self.source.read_bytes(), self.source_before)
+        # The file carries the new format id, but the hash is worked out
+        # with the id recipes had before the rename, so a hash recorded
+        # then still matches (issue #420).
+        hashed = self.recipe.to_dict()
+        self.assertEqual(hashed["schema"], "lumenosity.recipe/1")
+        hashed["schema"] = "densilume.recipe/1"
         expected_hash = hashlib.sha256(
             json.dumps(
-                self.recipe.to_dict(),
+                hashed,
                 sort_keys=True,
                 separators=(",", ":"),
                 ensure_ascii=False,
@@ -384,8 +390,12 @@ class RenderFileTests(unittest.TestCase):
 
     def test_recipe_hash_uses_canonical_utf8_json_and_validates_type(self):
         recipe = Recipe(app="Densilume ☃")
+        # Hashed with the format id from before the rename (issue #420).
+        hashed = recipe.to_dict()
+        self.assertEqual(hashed["schema"], "lumenosity.recipe/1")
+        hashed["schema"] = "densilume.recipe/1"
         expected_text = json.dumps(
-            recipe.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            hashed, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         )
         self.assertIn("☃", expected_text)
         self.assertEqual(

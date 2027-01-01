@@ -4,7 +4,7 @@
 not implement, so a sidecar written by a NEWER build (or edited by hand)
 looks unreadable to an older one. Before #144 every writer then replaced
 it. Now ``recipe.save_sidecar_with_backup`` copies its bytes to the first
-free ``<capture>.densilume.unreadable-<n>.json``, and only a completed
+free ``<capture>.lumenosity.unreadable-<n>.json``, and only a completed
 write of the new sidecar replaces the original (a failed write removes
 the copy and leaves the original in place). The
 Preview window's ``Save Settings to Capture`` and the Edit pane's
@@ -49,7 +49,7 @@ LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
 
 #: A sidecar a NEWER build might write: an op id this build does not have.
 UNKNOWN_OP_SIDECAR = {
-    "schema": "densilume.recipe/1",
+    "schema": "lumenosity.recipe/1",
     "source": None,
     "ops": [LEVELS, {"op": "film_grain_v9", "v": 1, "amount": 3}],
     "output": {"depth": "8", "icc": None, "size": None},
@@ -57,7 +57,7 @@ UNKNOWN_OP_SIDECAR = {
 
 #: ... or a version of a known op this build does not implement.
 NEWER_VERSION_SIDECAR = {
-    "schema": "densilume.recipe/1",
+    "schema": "lumenosity.recipe/1",
     "source": None,
     "ops": [dict(LEVELS, v=99)],
     "output": {"depth": "8", "icc": None, "size": None},
@@ -85,7 +85,7 @@ class KeepUnreadableSidecarTests(unittest.TestCase):
         self.assertEqual(self.capture.read_bytes(), self.capture_bytes)
 
     def backup(self, n):
-        return self.tmp / f"frame.tiff.densilume.unreadable-{n}.json"
+        return self.tmp / f"frame.tiff.lumenosity.unreadable-{n}.json"
 
     def backups(self):
         return sorted(self.tmp.glob("*.unreadable-*"))
@@ -280,7 +280,7 @@ class EditPaneSaveTests(unittest.TestCase):
 
         result = self.save()
 
-        backup = self.tmp / "scan.tiff.densilume.unreadable-1.json"
+        backup = self.tmp / "scan.tiff.lumenosity.unreadable-1.json"
         self.assertTrue(result["ok"], result)
         self.assertEqual(backup.read_bytes(), data)
         self.assertEqual(
@@ -309,7 +309,7 @@ class EditPaneSaveTests(unittest.TestCase):
             result["message"],
             "deep render unavailable (x); "
             + edit_io.UNREADABLE_KEPT_NOTE.format(
-                backup="scan.tiff.densilume.unreadable-1.json"
+                backup="scan.tiff.lumenosity.unreadable-1.json"
             ),
         )
 
@@ -326,7 +326,7 @@ class EditPaneSaveTests(unittest.TestCase):
         write_raw_sidecar(self.src, UNKNOWN_OP_SIDECAR)
         result = self.save()
         self.assertEqual(
-            result["backup"], str(self.tmp / "scan.tiff.densilume.unreadable-1.json")
+            result["backup"], str(self.tmp / "scan.tiff.lumenosity.unreadable-1.json")
         )
         self.assertIsNone(self.save()["backup"])  # now readable: nothing kept
 
@@ -373,13 +373,13 @@ class EditPaneToastTests(unittest.TestCase):
         toasts = self.toasts_for(
             {"ok": True, "render": "/x/a_edited.tiff", "sidecar": "s",
              "message": "the settings file this version could not read was kept "
-                        "as a.tiff.densilume.unreadable-1.json"}
+                        "as a.tiff.lumenosity.unreadable-1.json"}
         )
         self.assertEqual(
             toasts,
             [
                 "Saved a_edited.tiff and its settings — the settings file this "
-                "version could not read was kept as a.tiff.densilume.unreadable-1.json"
+                "version could not read was kept as a.tiff.lumenosity.unreadable-1.json"
             ],
         )
 
@@ -405,7 +405,7 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
 
         toasts = self.save(window, capture, sharpen=2.0)
 
-        backup = self.tmp / "roll.tiff.densilume.unreadable-1.json"
+        backup = self.tmp / "roll.tiff.lumenosity.unreadable-1.json"
         self.assertEqual(backup.read_bytes(), data)
         saved = recipe_module.load(recipe_module.sidecar_path(capture))
         self.assertEqual([op["op"] for op in saved.ops], ["sharpen"])
@@ -414,7 +414,7 @@ class PreviewWindowSaveTests(_SidecarWindowCase):
             [
                 "Settings saved beside roll.tiff — the settings file saved by a "
                 "newer version of Lumenosity was kept as "
-                "roll.tiff.densilume.unreadable-1.json"
+                "roll.tiff.lumenosity.unreadable-1.json"
             ],
         )
         self.assertEqual(capture.read_bytes(), before)

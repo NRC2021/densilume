@@ -41,7 +41,7 @@ Honesty rules (ADR-0006/0007/0008/0009, same as every other pane):
   mode (one capture cannot be multi-sampled).
 - Saved frame layouts (issue #102) persist GEOMETRY only (the
   exposure boxes in millimetres) as small JSON records in
-  ``~/.config/densilume/layouts/`` — per-exposure scan settings are
+  ``~/.config/lumenosity/layouts/`` — per-exposure scan settings are
   never stored and no scan file is ever touched.
 
 The scan settings (resolution/source/film-type/depth/output path/
@@ -74,7 +74,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk, GLib, Pango
 from PIL import Image
 
 from .. import acquire, adjust, depth, framedetect, jobs, layouts, metadata, pipettes
-from .. import filmprofiles, presets, recipe, recipe_edit
+from .. import app_dirs, filmprofiles, presets, recipe, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
 from ..ops import film_look as film_look_op
@@ -783,7 +783,10 @@ def _is_own_sidecar(exposure, loaded):
     if not capture or found is None:
         return False
     try:
-        return Path(found).resolve() == recipe.sidecar_path(capture).resolve()
+        # Under either name: the new one, or the one from before the
+        # rename (issue #420).
+        found = Path(found).resolve()
+        return any(found == own.resolve() for own in recipe.own_sidecar_paths(capture))
     except (OSError, ValueError, TypeError):
         return False
 
@@ -814,15 +817,17 @@ def _own_points_in_box(neutral, current_mm):
 def _existing_sidecar_recipe(capture):
     """The Recipe in ``capture``'s own sidecar, or None. Never raises.
 
-    Only the exact file Save Settings to Capture would replace is read
-    (not :func:`studio.recipe.find_sidecar`'s fallbacks). A missing or
+    Only the capture's own sidecar is read (:func:`studio.recipe.own_sidecar`:
+    the file Save Settings to Capture writes, else the one from before the
+    rename, which the save then shadows; issue #420), not
+    :func:`studio.recipe.find_sidecar`'s fallbacks. A missing or
     unreadable sidecar gives None. An unreadable one is then kept as a
     backup by ``recipe.save_sidecar_with_backup``, never overwritten
     (issue #144).
     """
     try:
-        path = recipe.sidecar_path(capture)
-        return recipe.load(path) if path.is_file() else None
+        path = recipe.own_sidecar(capture)
+        return recipe.load(path) if path is not None else None
     except (OSError, ValueError, TypeError):
         return None
 
@@ -1359,7 +1364,7 @@ class PreviewWindow(Adw.Window):
         self._save_recipe_button = Gtk.Button(label="Save Settings to Capture")
         self._save_recipe_button.set_valign(Gtk.Align.CENTER)
         self._save_recipe_button.set_tooltip_text(
-            "Write this exposure's settings to a .densilume.json file beside "
+            f"Write this exposure's settings to a {recipe.SIDECAR_SUFFIX} file beside "
             "its last capture (the capture itself is never modified)"
         )
         set_accessible_label(self._save_recipe_button, "Save Settings to Capture")
@@ -3021,7 +3026,7 @@ class PreviewWindow(Adw.Window):
         note_label = Gtk.Label(
             label=(
                 "Originals are never modified — this test file is a "
-                "disposable copy in ~/.cache/densilume/."
+                f"disposable copy in {app_dirs.display_dir(PREVIEW_DIR)}."
             )
         )
         note_label.set_halign(Gtk.Align.START)

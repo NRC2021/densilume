@@ -8,8 +8,9 @@ Headless and scanner-free. Covers:
 - ``exposure_to_recipe`` mapping each preview-window setting to its op;
 - originals: ``source_from_file`` only reads, and ``save`` refuses any
   path that is not ``.json``, so it can never overwrite an image;
-- issue #74: recipe sidecars (``<capture>.densilume.json``) — paths,
-  save/load round trips, the recipe hash, and the exposure mapping.
+- issue #74: recipe sidecars (``<capture>.lumenosity.json`` since issue
+  #420) — paths, save/load round trips, the recipe hash, and the exposure
+  mapping.
 
 Issues: https://github.com/NRC2021/densilume/issues/71
         https://github.com/NRC2021/densilume/issues/74
@@ -47,7 +48,7 @@ SHA = "0123456789abcdef" * 4
 #: canonical order. The ``retouch`` op (issue #96) is not an exposure
 #: op: strokes are file-specific and never live on an exposure.
 FULL = {
-    "schema": "densilume.recipe/1",
+    "schema": "lumenosity.recipe/1",
     "source": {
         "path": "scans/roll01_exposure01.tiff",
         "sha256": SHA,
@@ -154,7 +155,7 @@ class RoundTripTests(unittest.TestCase):
         self.assertEqual(
             built.to_dict(),
             {
-                "schema": "densilume.recipe/1",
+                "schema": "lumenosity.recipe/1",
                 "source": None,
                 "ops": [],
                 "output": {"depth": "8", "icc": None, "size": None},
@@ -205,6 +206,7 @@ class MalformedTests(unittest.TestCase):
             "None": None,
             "schema missing": with_change(("schema",), DELETE),
             "schema wrong": with_change(("schema",), "densilume.recipe/2"),
+            "schema wrong version": with_change(("schema",), "lumenosity.recipe/2"),
             "schema not a string": with_change(("schema",), 1),
             "ops missing": with_change(("ops",), DELETE),
             "ops not a list": with_change(("ops",), {"op": "grain", "v": 1}),
@@ -612,11 +614,11 @@ class SidecarTests(unittest.TestCase):
 
     def test_sidecar_path_appends_suffix(self):
         self.assertEqual(
-            recipe.sidecar_path("/x/a.tiff"), Path("/x/a.tiff.densilume.json")
+            recipe.sidecar_path("/x/a.tiff"), Path("/x/a.tiff.lumenosity.json")
         )
 
     def test_sidecar_path_rejects_empty_and_sidecar(self):
-        for bad in ("", None, "a.tiff.densilume.json"):
+        for bad in ("", None, "a.tiff.lumenosity.json", "a.tiff.densilume.json"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 recipe.sidecar_path(bad)
 
@@ -625,8 +627,11 @@ class SidecarTests(unittest.TestCase):
         self.assertEqual(
             [candidate.name for candidate in candidates],
             [
+                "r_exposure01_adjusted.tiff.lumenosity.json",
                 "r_exposure01_adjusted.tiff.densilume.json",
+                "r_exposure01.tiff.lumenosity.json",
                 "r_exposure01.tiff.densilume.json",
+                "r_exposure01_capture8.tiff.lumenosity.json",
                 "r_exposure01_capture8.tiff.densilume.json",
             ],
         )

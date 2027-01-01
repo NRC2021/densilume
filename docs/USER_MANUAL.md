@@ -104,7 +104,7 @@ adapter](#choosing-the-right-converter-adapter)).
 
 From the repository root, `./install.sh` is the standard install path:
 entirely user-local — **no sudo** — installing to
-`~/.local/share/densilume`, with a launcher at
+`~/.local/share/lumenosity`, with a launcher at
 `~/.local/bin/lumenosity` and a `.desktop` entry so the
 app appears in your applications menu. Make sure `~/.local/bin` is on
 your `PATH` to use the launcher from a terminal: the command is
@@ -118,19 +118,25 @@ wrote: a file of your own under one of those names is left as it is,
 and the installer prints a line naming it. A file type that opened
 with the old menu entry by default, or listed it under Open With, now
 uses Lumenosity instead; the installer prints what it moved. A dock
-shortcut to the old entry goes with it: pin Lumenosity again. The
-program, settings and archive folders keep their old names for now.
+shortcut to the old entry goes with it: pin Lumenosity again. An
+install made before the rename put the program in
+`~/.local/share/densilume`; `./install.sh` removes that program copy
+once the new one is in place, with a line for it. It never touches your
+archive in that folder, and removes the folder itself only when nothing
+else is left in it.
 `./uninstall.sh` removes the program files, the launcher, the menu
 entry and the icon, under the new name and the old one (again, only
 the old-name files an earlier install wrote). It also removes the
 `.studio.new` and `.studio.old` folders that an update which did not
 finish can leave beside the program files, with a line for each. Both
-keep your settings (`~/.config/densilume`) and your
-archive of projects, rolls, ratings and tags (`archive.db` in
-`~/.local/share/densilume`); when your archive is in that folder, the
-uninstaller ends with "Note: your archive (projects, rolls, ratings
-and tags) was left in place at" and the folder. Delete those folders
-yourself for a full reset.
+keep your settings (`~/.config/lumenosity`, and `~/.config/densilume`
+from before the rename) and your archive of projects, rolls, ratings
+and tags (`archive.db` in `~/.local/share/lumenosity`, and in
+`~/.local/share/densilume` from before the rename); the uninstaller
+names each settings folder it left, and when your archive is in one of
+those folders it ends with "Note: your archive (projects, rolls,
+ratings and tags) was left in place at" and the folder. Delete those
+folders yourself for a full reset.
 
 ### Running from a repo checkout
 
@@ -184,7 +190,7 @@ you can still close the window.
 The checks no longer hold up the window, so the desktop no longer
 reports the app as "not responding" while it starts.
 
-Choices are remembered in `~/.config/densilume/settings.json`,
+Choices are remembered in `~/.config/lumenosity/settings.json`,
 written on every change: scan resolution and source (defaults 400 dpi,
 Flatbed), the output bit depth (8-bit), the preview quality
 (`Detailed (400 dpi)`), the multi-pass defaults new exposures start
@@ -201,6 +207,34 @@ stored in this file — but they are saved beside a capture as its
 recipe sidecar when the exposure is scanned with adjustments (and on
 demand with `Save Settings to Capture`); see
 [Saved settings (recipes)](#saved-settings-recipes).
+
+#### Settings and archive from before the rename
+
+The app was called Densilume before, and kept your settings, presets
+and layouts in `~/.config/densilume/` and your archive in
+`~/.local/share/densilume/`. The first time Lumenosity starts, it
+copies them to `~/.config/lumenosity/` and `~/.local/share/lumenosity/`,
+before its window opens, and uses the copies from then on. It copies
+only once: a later change in an old folder is not copied again. The
+old folders are only read, never changed or deleted, so an older copy
+of the app still finds everything there; delete them yourself once you
+no longer need them. The preview files in `~/.cache/densilume/` are not
+copied (the app makes new ones), and converter tools stay where they
+were installed (see [An adapter fails, or shows
+"(unavailable)"](#an-adapter-fails-or-shows-unavailable)).
+
+If a copy cannot be made (for example a folder that is read-only), the
+app never starts with empty settings. It leaves the new folder as it
+was, keeps using the old folder for that session, and says once, for
+the settings: `Couldn't copy your settings to ~/.config/lumenosity/
+(<reason>). Using ~/.config/densilume/ for now; trying again at the next
+start.`, and for the archive: `Couldn't copy your archive to
+~/.local/share/lumenosity/ (<reason>). Using ~/.local/share/densilume/
+for now; trying again at the next start.` What you change in that
+session is saved in the old folder, and the next start copies it along.
+When another Lumenosity window is still using the old folder, the reason
+is `another Lumenosity window is still using the old folder`: close it,
+and the next start makes the copy.
 
 ### Opening scans from the file manager ("Open With")
 
@@ -464,7 +498,7 @@ Lumenosity` — the owner chose "kinda like SilverFast but
 more user friendly" (ADR-0009) — and scans the source area: the whole
 platen on `Flatbed`, the backlit Transparency Unit film area
 (68.58 × 242.316 mm) on `Transparency Unit`. The preview file is
-disposable, at `~/.cache/densilume/preview.tiff`, and is
+disposable, at `~/.cache/lumenosity/preview.tiff`, and is
 rewritten on every `Preview` click. While it scans, the status reads
 `Scanning a preview of the whole platen…`. Closing the window hides
 it — your exposures and their settings survive.
@@ -537,7 +571,7 @@ Auto-detection is a helper, not the workflow.
 Frames`) save the current exposure boxes as a named layout and load
 them back in one click — handy when the same holder comes back roll
 after roll. `Save…` asks for a name and optional notes and writes one
-small JSON file per layout under `~/.config/densilume/layouts/` (the
+small JSON file per layout under `~/.config/lumenosity/layouts/` (the
 name is sanitised into a safe file name just like batch names); the
 status confirms `Layout "NAME" saved (N exposure boxes).`. `Load`
 replaces the current exposure boxes with the chosen layout and the
@@ -826,7 +860,7 @@ unaffected.
     made with `Negative Film` (or any file without a record) as `Colour
     negative`. The scanner offers no black-and-white setting, so choose
     `Black-and-white negative` yourself. A scan records its film type in
-    the settings saved beside it (`<capture>.densilume.json`), which a
+    the settings saved beside it (`<capture>.lumenosity.json`), which a
     scan writes when it has adjustments, or when you use `Save Settings
     to Capture`. Saving an edited copy keeps that record.
   - `Auto` (`Measure this frame's film base and density range`) measures
@@ -1518,7 +1552,7 @@ selected exposure's box at the Scan page's current resolution, source
 and settings, applies that exposure's software adjustments, and shows
 the result in a small window listing the settings used and the note
 `Originals are never modified — this test file is a disposable copy
-in ~/.cache/densilume/.` The result (`scan_test.tiff`) and
+in ~/.cache/lumenosity/.` The result (`scan_test.tiff`) and
 its raw capture live in that cache folder and are disposable.
 `Scan Selected Exposures…` scans every ticked exposure to its own
 file (the status narrates `Scanning exposure 2 of 4…`); one
@@ -1684,8 +1718,8 @@ your originals: every adjustment produces new files.
 Every exposure's software adjustments can be saved and restored
 (GitHub #74). When an exposure **with adjustments** is scanned, the
 settings are written to a recipe sidecar beside the capture:
-`<capture>.densilume.json` (for example
-`roll_exposure01.tiff.densilume.json`). It is always a **new file** —
+`<capture>.lumenosity.json` (for example
+`roll_exposure01.tiff.lumenosity.json`). It is always a **new file** —
 the capture itself is never modified. The sidecar records the
 adjustment steps and their values as plain JSON, and the
 `_adjusted.tiff` file's ImageDescription names the recipe's SHA-256
@@ -1693,10 +1727,20 @@ hash so an output can be matched to its settings later. A sidecar is
 also rewritten when a file of the same name already carries one, so it
 never describes a previous capture.
 
+Settings files saved before the app was renamed Lumenosity end in
+`.densilume.json` (`roll_exposure01.tiff.densilume.json`). They still
+open everywhere a `.lumenosity.json` file does, and always will. When
+both sit beside the same file, the `.lumenosity.json` one is used. The
+app never writes, renames or deletes an old file: a save writes the
+`.lumenosity.json` file beside it, and an export or raw archive keeps
+an old file's contents unchanged under the new name.
+
 The `Saved settings` row in the settings group holds the two buttons:
 
 - `Save Settings to Capture` — writes the selected exposure's current
-  settings beside its last capture (the button is greyed out until
+  settings beside its last capture (its tooltip: `Write this exposure's
+  settings to a .lumenosity.json file beside its last capture (the
+  capture itself is never modified)`; the button is greyed out until
   that exposure has been scanned in this session; its subtitle reads
   `Scan this exposure to save its settings` and then
   `Last capture: <name>`). The confirmation is
@@ -1812,7 +1856,7 @@ is reported as unreadable.
 Either way, Lumenosity never throws that file away (GitHub #144): when
 a save replaces it (`Save Settings to Capture`, `Save Edited Copy`,
 `Apply Preset to All Files…` or a scan), the file is kept, byte for
-byte, as `<capture>.densilume.unreadable-<n>.json` beside the capture
+byte, as `<capture>.lumenosity.unreadable-<n>.json` beside the capture
 (`-1`, or the next free number: an earlier kept file is never
 replaced), and the save's confirmation names the kept file: `the settings
 file saved by a newer version of Lumenosity was kept as <file>` for the
@@ -1822,7 +1866,7 @@ file is only replaced once the new settings have been written; if the
 save fails, the old file stays exactly where it was and no kept copy
 is left behind. To go back to the old settings, open
 the capture in the version that wrote them, or rename the kept file
-back to `<capture>.densilume.json`. If the old file cannot be kept
+back to `<capture>.lumenosity.json`. If the old file cannot be kept
 (for example the folder is read-only), nothing is written and the save
 reports why. `Apply Preset to All Files…` (in the `Edit` pane and in
 the Queue's `Apply Preset` mode) counts the kept files at the end of
@@ -1906,8 +1950,10 @@ original scan is only ever **read** by adapters, so run as many as you
 like and compare.
 
 Below the input, the `Saved settings` row shows the recipe saved
-beside the input capture (its `<capture>.densilume.json` sidecar,
-issue #74): `None saved — defaults` when there is none, the saved
+beside the input capture (its `<capture>.lumenosity.json` sidecar,
+issue #74; the row's tooltip reads `Settings saved beside this capture
+(.lumenosity.json); converters receive the untouched file`):
+`None saved — defaults` when there is none, the saved
 steps with a short recipe hash when there is one,
 `Saved by a newer version — defaults` (with the toast `Saved settings for
 <file> were saved by a newer version of Lumenosity — using defaults`) when
@@ -2041,7 +2087,7 @@ The `Queue` pane starts with a mode switcher under its title:
 Jobs`; its screen-reader label is the words on the button followed
 by "mode", such as "Convert mode". The mode you leave the pane
 in is remembered between sessions (in
-`~/.config/densilume/settings.json`, like the other choices);
+`~/.config/lumenosity/settings.json`, like the other choices);
 `Convert` is the fallback.
 
 - **`Convert`** is the batch conversion described above, unchanged.
@@ -2246,7 +2292,7 @@ instead.
 
 A file opens looking exactly as it does on disk. The pane loads only
 the settings saved for that file itself (its own
-`<name>.tiff.densilume.json`, recording that file's name, or that
+`<name>.tiff.lumenosity.json`, recording that file's name, or that
 file's exact contents when a capture was renamed together with its
 settings file), never the
 settings of the capture it was made from, which are already part of
@@ -2312,7 +2358,7 @@ byte-for-byte untouched:
 - `<name>_edited.tiff` — the rendered image. If that name exists, the
   next free one is used (`<name>_edited-2.tiff`, `-3`, …): a save
   never overwrites anything.
-- `<name>.tiff.densilume.json` — the settings sidecar (see
+- `<name>.tiff.lumenosity.json` — the settings sidecar (see
   [Saved settings (recipes)](#saved-settings-recipes)), replaced on
   each save so it always describes the latest settings. A settings
   file this version could not read is kept, not replaced (see
@@ -2507,7 +2553,7 @@ store.
   whole-recipe paste replaces the whole set. With an empty clipboard
   it toasts `Nothing to paste — copy settings first`.
 - Presets are named partial recipes, one JSON file per preset in
-  `~/.config/densilume/presets/`. `Save as Preset…` names the current
+  `~/.config/lumenosity/presets/`. `Save as Preset…` names the current
   settings (entry placeholder `Preset name`, then `Save`); `Delete
   Preset…` removes one after the confirmation `Delete preset "{name}"?`.
   Applying one toasts `Applied preset "{name}"`.
@@ -2584,7 +2630,10 @@ which version it is and where its values come from.
 - `Delete Profile…` asks first. `Pictures already edited with it keep
   their settings.`
 
-Your profiles are in `~/.config/densilume/profiles/`, one JSON file each.
+Your profiles are in `~/.config/lumenosity/profiles/`, one JSON file each
+(the first start after the rename copies them there from
+`~/.config/densilume/profiles/` with the rest of your settings). A
+profile file saved before the rename still imports and loads.
 A finished edit never needs them: a picture's settings hold the values
 themselves, also for a film look. So a look from another computer, or one
 you changed or deleted since, still shows in the `Film profile` list, as
@@ -2680,8 +2729,9 @@ The "Ready for Export" row confirms it: `Selected: <file>
      system, the app synthesizes a built-in sRGB profile.
    - **Adobe RGB (1998)** / **ProPhoto (ROMM RGB)** — listed only when
      their ICC files are present (searched first in
-     `~/.local/opt/densilume/share/icc/`, then
-     `/usr/share/color/icc` and `/usr/local/share/color/icc`).
+     `~/.local/opt/lumenosity/share/icc/`, then
+     `~/.local/opt/densilume/share/icc/` (the tools folder from before
+     the rename), then `/usr/share/color/icc` and `/usr/local/share/color/icc`).
    - **Custom profile file** — click the row to pick any `.icc`/
      `.icm` file; remembered.
 
@@ -2721,7 +2771,7 @@ The "Ready for Export" row confirms it: `Selected: <file>
 ```
 lumenosity_<timestamp>/
 ├── <original scan>.tiff     # byte-identical copy, checksum-verified
-├── <original scan>.tiff.densilume.json
+├── <original scan>.tiff.lumenosity.json
 │                            # the capture's recipe sidecar, when it
 │                            # has one (issue #74)
 ├── <original scan>.tiff.lumenosity.meta.json
@@ -2852,7 +2902,7 @@ positive**, so the frame can be re-derived whenever it is needed:
 ```
 lumenosity_<timestamp>/
 ├── <original scan>.tiff     # byte-identical copy, checksum-verified
-├── <original scan>.tiff.densilume.json
+├── <original scan>.tiff.lumenosity.json
 │                            # the capture's settings sidecar, when it
 │                            # has one
 └── export_manifest.json     # mode "raw-archive"
@@ -2904,7 +2954,7 @@ the originals are never modified. When you re-edit an archive and
 save, the render goes **beside** the archive — a sibling
 `<archive>_renders/` folder — as `<name>_edited.tiff` (then
 `<name>_edited-2.tiff`, `-3`, …; a save never overwrites) plus a
-`.densilume.json` sidecar beside it that records the archived capture
+`.lumenosity.json` sidecar beside it that records the archived capture
 and the settings the render was made from. Those settings are already
 part of the render, so opening the render in Edit shows it as it is,
 with default settings. The archived capture is never
@@ -3018,8 +3068,10 @@ leader or the gap between frames.
    count beneath. Larger, uniform regions give stabler numbers.
 5. Click **`Save darktable XMP preset`**. The app copies its
    measured-Dmin base template (`negadoctor_color_base.xmp`, expected
-   at `~/.local/opt/densilume/share/xmp/`) to
-   `negadoctor_measured_<timestamp>.xmp` in the same folder, with the
+   at `~/.local/opt/lumenosity/share/xmp/` or, from before the rename,
+   `~/.local/opt/densilume/share/xmp/`) to
+   `negadoctor_measured_<timestamp>.xmp` in
+   `~/.local/opt/lumenosity/share/xmp/`, with the
    template's negadoctor Dmin replaced by your measured values (all
    other negadoctor settings are kept). The file is read back before
    the pane shows the saved path and the stored values; if the template
@@ -3057,8 +3109,11 @@ option, when driving adapters from code or scripts.
 ### An adapter fails, or shows "(unavailable)"
 
 - **`(unavailable)`** means the tool was not found where expected:
-  bundled tools live under `~/.local/opt/densilume/` (NegPy
-  AppImage, `nv-cli`, `minilab`); darktable must be installed as a
+  bundled tools live under `~/.local/opt/lumenosity/` (NegPy
+  AppImage, `nv-cli`, `minilab`), or under `~/.local/opt/densilume/`
+  where they were installed before the rename: each tool is looked for
+  in the new folder first, then the old one, and the old folder is
+  never moved; darktable must be installed as a
   snap; FilmScanKit is expected at `~/Applications/FilmScanKit` with
   its venv at `~/.venvs/filmscan`. Restore the tool, or just uncheck
   the adapter — the rest are unaffected.
@@ -3122,7 +3177,7 @@ pane) and convert again; the first result is then selected as usual.
 Close the app and delete the settings file:
 
 ```bash
-rm ~/.config/densilume/settings.json
+rm ~/.config/lumenosity/settings.json
 ```
 
 The next start comes up with defaults (400 dpi, Flatbed, available

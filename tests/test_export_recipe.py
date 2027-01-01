@@ -77,10 +77,10 @@ class ExportRecipeTests(unittest.TestCase):
         self.save_sidecar()
         result, manifest = self.run_export()
         self.assertTrue(result["success"], result["errors"])
-        archived = self.out / "scan.tiff.densilume.json"
+        archived = self.out / "scan.tiff.lumenosity.json"
         self.assertTrue(archived.is_file())
         self.assertEqual(manifest["recipe"]["sha256"], recipes.recipe_hash(self.recipe))
-        self.assertEqual(manifest["recipe"]["schema"], "densilume.recipe/1")
+        self.assertEqual(manifest["recipe"]["schema"], "lumenosity.recipe/1")
         self.assertEqual(manifest["recipe"]["status"], "archived")
         self.assertEqual(
             manifest["recipe"]["file_sha256"],
@@ -104,14 +104,14 @@ class ExportRecipeTests(unittest.TestCase):
         result, manifest = self.run_export(original=adjusted)
         self.assertTrue(result["success"], result["errors"])
         self.assertEqual(manifest["recipe"]["status"], "archived")
-        self.assertTrue((self.out / "scan.tiff.densilume.json").is_file())
+        self.assertTrue((self.out / "scan.tiff.lumenosity.json").is_file())
 
     def test_no_sidecar_records_null(self):
         result, manifest = self.run_export()
         self.assertTrue(result["success"], result["errors"])
         self.assertIsNone(manifest["recipe"])
         self.assertIsNone(result["recipe_path"])
-        self.assertEqual(list(self.out.glob("*.densilume.json")), [])
+        self.assertEqual(list(self.out.glob("*.json")), [self.out / "export_manifest.json"])
 
     def test_corrupt_sidecar_noted_not_archived(self):
         sidecar = recipes.sidecar_path(self.scan)
@@ -120,7 +120,7 @@ class ExportRecipeTests(unittest.TestCase):
         result, manifest = self.run_export()
         self.assertTrue(result["success"], result["errors"])
         self.assertEqual(manifest["recipe"]["status"], "unreadable")
-        self.assertEqual(list(self.out.glob("*.densilume.json")), [])
+        self.assertEqual(list(self.out.glob("*.json")), [self.out / "export_manifest.json"])
         self.assertEqual(sidecar.read_bytes(), before)
 
 

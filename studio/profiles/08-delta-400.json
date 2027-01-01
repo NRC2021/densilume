@@ -1,5 +1,5 @@
 {
-  "schema": "densilume.profile/1",
+  "schema": "lumenosity.profile/1",
   "id": "delta-400",
   "name": "Delta 400",
   "kind": "look",

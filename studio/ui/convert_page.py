@@ -168,7 +168,7 @@ class ConvertPage(Gtk.Box):
             subtitle="None saved — defaults",
         )
         self._recipe_row.set_tooltip_text(
-            "Settings saved beside this capture (.densilume.json); "
+            f"Settings saved beside this capture ({recipe.SIDECAR_SUFFIX}); "
             "converters receive the untouched file"
         )
         input_frame.add(self._recipe_row)

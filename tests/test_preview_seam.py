@@ -863,12 +863,12 @@ class SaveSeamTests(_SidecarWindowCase):
 
     def test_saved_message_joins_its_parts(self):
         message = preview_window_module._saved_message(
-            "a.tiff", ["retouch"], backup="a.tiff.densilume.unreadable-1.json"
+            "a.tiff", ["retouch"], backup="a.tiff.lumenosity.unreadable-1.json"
         )
         self.assertEqual(
             message,
             "Settings saved beside a.tiff — the settings file this version "
-            "could not read was kept as a.tiff.densilume.unreadable-1.json — "
+            "could not read was kept as a.tiff.lumenosity.unreadable-1.json — "
             "kept from the existing settings: retouch",
         )
         self.assertEqual(
@@ -890,14 +890,14 @@ class SaveSeamTests(_SidecarWindowCase):
         toasts = self.save(window, capture, sharpen=2.0)
 
         self.assertEqual([op["op"] for op in self.saved_ops(capture)], ["sharpen"])
-        backup = self.tmp / "saved.tiff.densilume.unreadable-1.json"
+        backup = self.tmp / "saved.tiff.lumenosity.unreadable-1.json"
         self.assertEqual(backup.read_text(encoding="utf-8"), "{not json")
         self.assertEqual(
             toasts,
             [
                 "Settings saved beside saved.tiff — the settings file this "
                 "version could not read was kept as "
-                "saved.tiff.densilume.unreadable-1.json"
+                "saved.tiff.lumenosity.unreadable-1.json"
             ],
         )
 

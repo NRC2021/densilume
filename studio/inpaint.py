@@ -83,7 +83,7 @@ def heal(image: Image, mask: Image):
         return None
     before = image.tobytes()
     try:
-        with tempfile.TemporaryDirectory(prefix="densilume-heal-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="lumenosity-heal-") as tmp:
             tmp = Path(tmp)
             image_path = tmp / "image.tiff"
             mask_path = tmp / "mask.tiff"

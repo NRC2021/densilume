@@ -8,11 +8,13 @@
   It was called Densilume before (ADR-0004)
 - **Product:** Lumenosity (GTK4/libadwaita film scanning application); the command is
   `lumenosity`
-- **Internal names keep `densilume` until #420:** the app id `org.densilume.Studio`, the
-  `~/.config/densilume/`, `~/.cache/densilume/` and `~/.local/share/densilume/` folders,
-  the `.densilume.json` settings files and the `densilume.…/1` format ids. Don't rename
-  them in other work. The repository is still `NRC2021/densilume`, and the Python package
-  stays `studio`
+- **Internal names are Lumenosity too (#420):** the app id `io.github.nrc2021.Lumenosity`,
+  the `~/.config/lumenosity/`, `~/.cache/lumenosity/` and `~/.local/share/lumenosity/`
+  folders, the `.lumenosity.json` settings files and the `lumenosity.…/1` format ids.
+  `studio/app_dirs.py` is the only module that names a folder. What was saved under the old
+  names (`.densilume.json`, `densilume.…/1`, the `densilume` folders) is read forever and
+  never written; those old names live only in `studio/legacy_names.py`. The repository is
+  still `NRC2021/densilume`, and the Python package stays `studio`
 - **License:** GPL-3.0 (conservative; see `docs/LEGAL_COMPLIANCE.md`)
 - **Repository:** `/home/river/Workspace/OrganizationStation/densilume/`
 - **Current release:** 1.1.2 (2026-11-30)
@@ -94,14 +96,14 @@ densilume/
 │   ├── adjust.py         # Adjustment primitives incl. Smart Heal (issues #52/#66/#68)
 │   ├── filmprofiles.py   # Creative film looks — not manufacturer data
 │   ├── profiles/         # The 8 shipped looks, one JSON file each (issue #91)
-│   ├── profile_schema.py # Film profile file format densilume.profile/1 (issue #91)
+│   ├── profile_schema.py # Film profile file format lumenosity.profile/1; reads densilume.profile/1 (issues #91, #420)
 │   ├── profile_files.py  # Own film profiles: save, import, export (issue #91)
 │   ├── inpaint.py        # Content-aware repair via the filmscan venv (issue #68)
-│   ├── recipe.py         # Edit recipe schema densilume.recipe/1 (issue #71)
+│   ├── recipe.py         # Edit recipe schema lumenosity.recipe/1; reads densilume.recipe/1 (issues #71, #420)
 │   ├── ops/              # Edit op registry + canonical order; one module per op (issue #71)
 │   │   └── retouch.py    # Clone/heal brush strokes op, normalised geometry (issue #96)
 │   ├── recipe_edit.py    # Recipe history/clipboard + op merge for the Edit pane (issue #75)
-│   ├── presets.py        # Named setting presets (~/.config/densilume/presets; issue #75)
+│   ├── presets.py        # Named setting presets (~/.config/lumenosity/presets; issue #75)
 │   ├── edit_io.py        # Edit-pane open/save/batch; never overwrites (issue #75)
 │   ├── jobs.py           # Scan-job core: ScanJob, JobQueue, run_jobs + SCANNER_LOCK (issue #103)
 │   ├── guide_steps.py    # Guided-edit step model: STEPS + GuideState (issue #104)
@@ -109,7 +111,10 @@ densilume/
 │   ├── export.py         # Export/archive module
 │   ├── raw_archive.py    # Raw archive: untouched capture + settings, never written to (issue #112)
 │   ├── icc.py            # ICC profile resolution + embedding (issue #4)
-│   ├── settings.py       # User settings (~/.config/densilume/settings.json)
+│   ├── app_dirs.py       # The app's folders: the only module that names one (issue #420)
+│   ├── legacy_names.py   # Names from before the rename, read forever, never written (issue #420)
+│   ├── migrate_names.py  # One-time copy of the old settings + archive at start-up (issue #420)
+│   ├── settings.py       # User settings (~/.config/lumenosity/settings.json)
 │   ├── adapters/         # Converter adapter wrappers
 │   │   ├── base.py       # Abstract contract (do not modify without review)
 │   │   ├── _common.py    # Shared helpers
@@ -165,7 +170,10 @@ another. Reviews reject the copy. (Set by Luz in the PR #153 review; the first c
 
 ## Tool locations (persisted)
 
-All converter tools live at `~/.local/opt/densilume/`:
+Converter tools are looked up path by path in `~/.local/opt/lumenosity/` first, then in
+`~/.local/opt/densilume/`, where they are installed on the project host. New tool files
+(Calibration's measured preset, a fresh NegPy unpack) go to the new folder; the old folder
+is never copied or moved (#420). Its contents:
 
 ```
 bin/NegPy-0.71.1-x86_64.AppImage
@@ -275,7 +283,7 @@ scripts/lint.sh           # ruff check --select E9,F401,F821,F823 studio/ tests/
 Note: the venv lacks PyGObject, so GUI-wiring tests (GitHub #3,
 `tests/test_settings.py`) skip under venv pytest and run under system
 `python3`. User settings persist at
-`~/.config/densilume/settings.json` — delete that file to reset
+`~/.config/lumenosity/settings.json` — delete that file to reset
 the GUI to defaults.
 
 ## Git conventions

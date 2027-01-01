@@ -12,7 +12,9 @@ synthetic template in the installed file's layout (hex
 film_stock then Dmin[4] ...) and pin that layout.
 ``CalibrationSaveTests`` drive the real pane's Save button with
 ``Path.home()`` pointed at a scratch folder; they never read the
-user's installed template.
+user's installed template. The template sits in the converter-tools
+folder from before the rename, as on an existing install, and the
+measured preset goes to the new tools folder (issue #420).
 
 Issue: https://github.com/NRC2021/densilume/issues/218
 
@@ -188,8 +190,11 @@ class CalibrationSaveTests(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp(prefix="dsl218_home_",
                                           dir=_SCRATCH_BASE))
         self.addCleanup(shutil.rmtree, self.home, True)
+        # The tools folder an existing install has, from before the rename,
+        # and the new one the measured preset goes to (issue #420).
         self.xmp_dir = self.home / ".local" / "opt" / "densilume" / "share" / "xmp"
         self.xmp_dir.mkdir(parents=True)
+        self.new_xmp_dir = self.home / ".local" / "opt" / "lumenosity" / "share" / "xmp"
         self.template = self.xmp_dir / "negadoctor_color_base.xmp"
         patcher = mock.patch.object(Path, "home", return_value=self.home)
         patcher.start()
@@ -198,7 +203,7 @@ class CalibrationSaveTests(unittest.TestCase):
         self.page._measured_dmin = MEASURED
 
     def _saved(self):
-        return sorted(self.xmp_dir.glob("negadoctor_measured_*.xmp"))
+        return sorted(self.new_xmp_dir.glob("negadoctor_measured_*.xmp"))
 
     def test_save_stores_measured_dmin_and_reports_success(self):
         self.template.write_text(template_xml(), encoding="utf-8")
@@ -211,6 +216,9 @@ class CalibrationSaveTests(unittest.TestCase):
         label = self.page._preset_label.get_text()
         self.assertTrue(label.startswith(f"Saved: {saved[0]}"), label)
         self.assertIn("Dmin: (0.183421, 0.207893, 0.251178)", label)
+        # Nothing new in the old tools folder (issue #420).
+        self.assertEqual(sorted(p.name for p in self.xmp_dir.iterdir()),
+                         ["negadoctor_color_base.xmp"])
 
     def test_template_without_negadoctor_gives_error_and_no_file(self):
         self.template.write_text(template_xml(operation="exposure"),

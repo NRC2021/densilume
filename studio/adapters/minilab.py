@@ -9,8 +9,8 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from .. import app_dirs
 from ._common import (
-    TOOLS_ROOT,
     command_to_str,
     package_result,
     snapshot_files,
@@ -25,7 +25,7 @@ class MinilabAdapter(BaseAdapter):
     description = "minilab develop — 35mm negative inversion with looks."
 
     def __init__(self, cli_path=None):
-        self.tool_path = str(cli_path or TOOLS_ROOT / "bin" / "minilab")
+        self.tool_path = str(cli_path or app_dirs.find_tool("bin/minilab"))
         self._version_cache = None
 
     def is_available(self) -> bool:

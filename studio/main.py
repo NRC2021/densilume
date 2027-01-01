@@ -11,10 +11,16 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from . import migrate_names
 from .ui.window import StudioWindow
 from .version import VERSION
 
-APP_ID = "org.densilume.Studio"
+#: The application id (GApplication, D-Bus and the Wayland app id; issue
+#: #420). Its form follows Flathub's rules for an app hosted on GitHub:
+#: everything before the last part lowercase (Luz, 2026-12-30; ADR-0013).
+#: The menu entry ``install.sh`` writes is named after it, and its
+#: ``StartupWMClass`` is this id.
+APP_ID = "io.github.nrc2021.Lumenosity"
 
 #: The shared stylesheet (issue #56 — one design language for every
 #: pane: rounded cards, accent color, generous spacing, consistent
@@ -55,17 +61,20 @@ def load_styles():
 class StudioApp(Adw.Application):
     """Main application class for Lumenosity."""
 
-    def __init__(self):
+    def __init__(self, notes=()):
         super().__init__(
             application_id=APP_ID,
             flags=Gio.ApplicationFlags.HANDLES_OPEN,
         )
         self._window = None
+        #: What the window says once when it opens: the notes of
+        #: :func:`studio.migrate_names.carry_over` (issue #420).
+        self._notes = tuple(notes)
 
     def _ensure_window(self):
         """Create the window on first use. Shared by activate and open."""
         if self._window is None:
-            self._window = StudioWindow(application=self)
+            self._window = StudioWindow(application=self, notes=self._notes)
         return self._window
 
     def do_activate(self):
@@ -122,6 +131,14 @@ class StudioApp(Adw.Application):
 
 
 def main():
-    """Run the application."""
-    app = StudioApp()
+    """Run the application.
+
+    First, before the application object exists, copy the settings and
+    the archive to the folders they have since the rename, once (issue
+    #420; :mod:`studio.migrate_names`). Nothing has read a setting or
+    opened the archive yet, so a part that cannot be copied can still be
+    used from its old folder for this run; the window says so once.
+    """
+    notes = migrate_names.carry_over()
+    app = StudioApp(notes=notes)
     return app.run(sys.argv)

@@ -44,7 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from studio.settings import DEFAULTS, SETTINGS_PATH, Settings  # noqa: E402
+from studio.settings import DEFAULTS, Settings, default_settings_path  # noqa: E402
 from tests import file_dialog_support  # noqa: E402
 from tests import gui_harness as harness  # noqa: E402
 
@@ -99,7 +99,7 @@ class SettingsStoreTests(unittest.TestCase):
 
     def test_save_creates_missing_parent_dirs(self):
         """The store creates ~/.config-style parents as needed."""
-        deep = self.tmp / "config" / "densilume" / "settings.json"
+        deep = self.tmp / "config" / "lumenosity" / "settings.json"
         Settings(path=deep).set("last_input_dir", str(self.tmp))
         self.assertTrue(deep.is_file())
 
@@ -215,9 +215,9 @@ class SettingsStoreTests(unittest.TestCase):
         self.assertEqual(Settings(path=self.path).get("adjust_mode"), "beginner")
 
     def test_default_path_is_the_documented_location(self):
-        """The issue's required location: ~/.config/densilume/."""
+        """The issue's required location, ~/.config/lumenosity/ since #420."""
         self.assertEqual(
-            SETTINGS_PATH, Path.home() / ".config" / "densilume" / "settings.json"
+            default_settings_path(), Path.home() / ".config" / "lumenosity" / "settings.json"
         )
 
 

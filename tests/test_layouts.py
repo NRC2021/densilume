@@ -600,7 +600,7 @@ class DefaultDirTests(unittest.TestCase):
     def test_default_layouts_dir_is_the_documented_path(self):
         self.assertEqual(
             layouts.default_layouts_dir(),
-            Path.home() / ".config" / "densilume" / "layouts",
+            Path.home() / ".config" / "lumenosity" / "layouts",
         )
 
 

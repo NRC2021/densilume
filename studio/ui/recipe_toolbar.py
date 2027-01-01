@@ -8,7 +8,7 @@ goes on to a second line when there is no room (issue #406):
   the recipe clipboard (:data:`studio.recipe_edit.CLIPBOARD`, decision
   E5: no Ctrl+C/V, toolbar buttons only);
 - ``Presets`` — apply, save and delete named partial recipes under
-  ``~/.config/densilume/presets/`` (:mod:`studio.presets`, backlog APP-006).
+  ``~/.config/lumenosity/presets/`` (:mod:`studio.presets`, backlog APP-006).
 
 The host passes ``get_recipe``/``set_recipe`` callables and a ``notify``
 sink; the widget never raises into GTK. Every ``ValueError`` from

@@ -165,7 +165,7 @@ def run_venv(image, luminance, color, detail):
         return None, REASON_RUN_FAILED
     before = image.tobytes()
     try:
-        with tempfile.TemporaryDirectory(prefix="densilume-denoise-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="lumenosity-denoise-") as tmp:
             tmp = Path(tmp)
             input_path = tmp / "in.tiff"
             output_path = tmp / "out.tiff"

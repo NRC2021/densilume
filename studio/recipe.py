@@ -10,7 +10,7 @@ is never written: :func:`save` refuses any path that is not ``.json``.
 JSON shape::
 
     {
-      "schema": "densilume.recipe/1",
+      "schema": "lumenosity.recipe/1",
       "source": {"path": "...", "sha256": "<64 hex>", "size": [w, h],
                  "kind": "unknown" | "positive" | "negative-color" | "negative-bw"},
       "ops": [{"op": "levels", "v": 1, "black": 10, "mid": 1.4, "white": 240}],
@@ -22,6 +22,11 @@ JSON shape::
 does. ``output.depth`` uses ``studio.depth.OUTPUT_DEPTHS``; ``output.icc``
 is null or a ``studio.icc.NAMED_PROFILES`` key. Nothing applies the
 output block yet.
+
+Recipes written before the app was renamed Lumenosity (issue #420) carry
+the old format id and sit beside the capture under the old sidecar name
+(both in :mod:`studio.legacy_names`): they are still read, forever, and
+never written.
 
 Validation is strict, and every failure raises ValueError: an unknown
 schema, an unknown key at any level, an unknown or reserved op, an op
@@ -42,11 +47,21 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import adjust, depth, icc
+from . import adjust, depth, icc, legacy_names
 from . import ops as oplib
 
-#: The schema id this module reads and writes.
-SCHEMA = "densilume.recipe/1"
+#: The schema id this module writes (issue #420).
+SCHEMA = "lumenosity.recipe/1"
+
+#: Every schema id this module reads: the current one, then the one
+#: recipes carried before the rename. The format is the same.
+READ_SCHEMAS = (SCHEMA, legacy_names.RECIPE_SCHEMA)
+
+#: The schema id :func:`recipe_hash` works the hash out with, whichever id
+#: the file carries: the one recipes had before the rename, so a hash that
+#: finished pictures and manifests recorded then still matches (Luz,
+#: 2026-12-30). Never change it.
+HASH_SCHEMA = legacy_names.RECIPE_SCHEMA
 
 #: What the source image holds.
 SOURCE_KINDS = ("unknown", "positive", "negative-color", "negative-bw")
@@ -65,8 +80,13 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _NO_LEVELS = (0, 1.0, 255)
 _HASH_CHUNK = 1 << 20
 
-#: Appended to the capture's FULL file name: ``x.tiff`` -> ``x.tiff.densilume.json``.
-SIDECAR_SUFFIX = ".densilume.json"
+#: Appended to the capture's FULL file name: ``x.tiff`` -> ``x.tiff.lumenosity.json``.
+SIDECAR_SUFFIX = ".lumenosity.json"
+
+#: Every sidecar suffix that is read, best first: the current one, then
+#: the one written before the rename. Only :data:`SIDECAR_SUFFIX` is ever
+#: written (issue #420).
+READ_SIDECAR_SUFFIXES = (SIDECAR_SUFFIX, legacy_names.SIDECAR_SUFFIX)
 
 #: The preview window's software-setting defaults (an exposure with no ops).
 EXPOSURE_DEFAULTS = {
@@ -190,9 +210,10 @@ class Recipe:
     def from_dict(cls, data):
         """Build from parsed JSON; raises ValueError on anything malformed."""
         _check_keys("recipe", data, _TOP_KEYS, ("schema", "ops"))
-        if data["schema"] != SCHEMA:
+        if data["schema"] not in READ_SCHEMAS:
             raise ValueError(
-                f"unsupported recipe schema {data['schema']!r} (this build reads {SCHEMA!r})"
+                f"unsupported recipe schema {data['schema']!r} (this build reads "
+                f"{' or '.join(repr(schema) for schema in READ_SCHEMAS)})"
             )
         return cls(
             ops=data["ops"],
@@ -562,42 +583,105 @@ def recipe_hash(recipe):
 
     Stable across a save/load round trip; the export manifest and the
     ``_adjusted.tiff`` ImageDescription both name this hash (issue #74).
+    The JSON is :meth:`Recipe.to_dict` with ``"schema"`` set to
+    :data:`HASH_SCHEMA`, the id recipes carried before the rename (issue
+    #420): a recipe's hash is the same before and after the rename, and
+    the same whichever id its file carries.
     """
     if not isinstance(recipe, Recipe):
         raise ValueError(f"recipe_hash needs a Recipe, got {recipe!r}")
+    data = recipe.to_dict()
+    data["schema"] = HASH_SCHEMA
     text = json.dumps(
-        recipe.to_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        data, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def sidecar_path(capture_path):
-    """The sidecar beside ``capture_path``: its full name + SIDECAR_SUFFIX."""
+def own_sidecar_paths(capture_path):
+    """``capture_path``'s own sidecar names, in the order they are read.
+
+    ``<capture>.lumenosity.json``, the name every save writes, then the
+    name sidecars had before the rename (:data:`READ_SIDECAR_SUFFIXES`,
+    issue #420). Raises ValueError for an empty path or a path that is itself a
+    sidecar, under either name.
+    """
     text = str(capture_path) if capture_path is not None else ""
     if not text:
         raise ValueError("sidecar_path needs a capture path")
-    if text.endswith(SIDECAR_SUFFIX):
+    if text.endswith(READ_SIDECAR_SUFFIXES):
         raise ValueError(f"{text!r} is already a recipe sidecar")
-    return Path(text + SIDECAR_SUFFIX)
+    return tuple(Path(text + suffix) for suffix in READ_SIDECAR_SUFFIXES)
+
+
+def sidecar_path(capture_path):
+    """The sidecar a save writes beside ``capture_path``: its full name +
+    :data:`SIDECAR_SUFFIX`. Refuses a path that is a sidecar under either
+    name (ValueError)."""
+    return own_sidecar_paths(capture_path)[0]
+
+
+def current_sidecar_name(name):
+    """The sidecar file name ``name`` under the name a save writes now.
+
+    A name that ends in the suffix sidecars had before the rename (the
+    later entries of :data:`READ_SIDECAR_SUFFIXES`) ends in
+    :data:`SIDECAR_SUFFIX` instead; any other name is returned as it is. A copy of an old sidecar, such as the one an export
+    archives, carries the new name with its bytes unchanged (issue #420).
+    """
+    name = str(name)
+    for old in READ_SIDECAR_SUFFIXES[1:]:
+        if name.endswith(old):
+            return name[: -len(old)] + SIDECAR_SUFFIX
+    return name
+
+
+def own_sidecar(capture_path):
+    """``capture_path``'s own sidecar that exists, or None.
+
+    The new name when that file exists, else the old one (issue #420): a
+    new file shadows an old one beside the same capture. No fallback to
+    another capture's sidecar (that is :func:`find_sidecar`). Raises
+    ValueError like :func:`sidecar_path`.
+    """
+    for candidate in own_sidecar_paths(capture_path):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def sidecar_captures(image_path):
+    """The captures whose sidecar may hold ``image_path``'s recipe, best first.
+
+    1. the file itself;
+    2. for ``<base>_adjusted<ext>``, the capture ``<base><ext>``;
+    3. ``<base>_capture8<ext>`` (deep outputs keep the 8-bit capture under
+       that name).
+    """
+    path = Path(image_path)
+    stem, suffix = path.stem, path.suffix
+    base = stem[: -len("_adjusted")] if stem.endswith("_adjusted") else stem
+    captures = []
+    for name in (path.name, f"{base}{suffix}", f"{base}_capture8{suffix}"):
+        capture = path.with_name(name)
+        if capture not in captures:
+            captures.append(capture)
+    return captures
 
 
 def sidecar_candidates(image_path):
     """Sidecar paths that may hold ``image_path``'s recipe, best first.
 
-    1. the file's own sidecar;
-    2. for ``<base>_adjusted<ext>``, the capture ``<base><ext>``'s sidecar;
-    3. ``<base>_capture8<ext>``'s sidecar (deep outputs keep the 8-bit
-       capture under that name).
+    For each capture of :func:`sidecar_captures` in turn, its sidecar under
+    the new name, then under the name it had before the rename (issue
+    #420). So a new file wins over an old one beside the same capture, and
+    the file's own old sidecar still wins over its capture's new one.
     """
-    path = Path(image_path)
-    stem, suffix = path.stem, path.suffix
-    base = stem[: -len("_adjusted")] if stem.endswith("_adjusted") else stem
-    names = [path.name, f"{base}{suffix}", f"{base}_capture8{suffix}"]
     candidates = []
-    for name in names:
-        candidate = sidecar_path(path.with_name(name))
-        if candidate not in candidates:
-            candidates.append(candidate)
+    for capture in sidecar_captures(image_path):
+        for candidate in own_sidecar_paths(capture):
+            if candidate not in candidates:
+                candidates.append(candidate)
     return candidates
 
 
@@ -609,13 +693,28 @@ def find_sidecar(image_path):
     return None
 
 
+def schema_of(path):
+    """The format id the recipe file at ``path`` carries, or None. NEVER raises.
+
+    One of :data:`READ_SCHEMAS` (the export manifest records the id of the
+    file it archives, issue #420); None when the file cannot be read or
+    carries no id this build reads.
+    """
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        schema = data.get("schema") if isinstance(data, dict) else None
+    except (OSError, ValueError, TypeError):
+        return None
+    return schema if isinstance(schema, str) and schema in READ_SCHEMAS else None
+
+
 #: Where a sidecar this build cannot read is kept (issue #144):
 #: ``<capture>`` + this, with ``{n}`` the first free 1, 2, …
-UNREADABLE_SUFFIX = ".densilume.unreadable-{n}.json"
+UNREADABLE_SUFFIX = ".lumenosity.unreadable-{n}.json"
 
 
 def unreadable_backup_path(capture_path):
-    """The first free ``<capture>.densilume.unreadable-<n>.json``."""
+    """The first free ``<capture>.lumenosity.unreadable-<n>.json``."""
     sidecar_path(capture_path)  # the same ValueError for a bad capture path
     n = 1
     while True:
@@ -761,7 +860,7 @@ def save_sidecar_with_backup(recipe, capture_path):
     by hand. Replacing it would destroy those settings (issue #144), so:
 
     1. its bytes are first kept at the first free
-       ``<capture>.densilume.unreadable-<n>.json`` (``backup``, a hard
+       ``<capture>.lumenosity.unreadable-<n>.json`` (``backup``, a hard
        link or a byte copy); if they cannot be kept, including when the
        file itself cannot be read, OSError is raised and nothing is
        written;
@@ -772,7 +871,9 @@ def save_sidecar_with_backup(recipe, capture_path):
        retry does not pile up duplicate copies.
 
     ``backup`` is None when there was nothing to keep (no sidecar, or
-    a readable one). The capture itself is never opened for writing.
+    a readable one). The capture itself is never opened for writing. A
+    sidecar under the name it had before the rename (issue #420) is never
+    written, renamed or removed either: the new file shadows it.
     """
     if not isinstance(recipe, Recipe):
         raise ValueError(f"save_sidecar needs a Recipe, got {recipe!r}")

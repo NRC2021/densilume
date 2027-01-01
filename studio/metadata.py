@@ -236,19 +236,21 @@ class Record:
 
 def meta_path(image_path):
     """``<image>.lumenosity.meta.json``: where ``image_path``'s record lives."""
-    sidecar = recipe_module.sidecar_path(image_path)  # the same ValueError for a bad path
-    return sidecar.with_name(sidecar.name[: -len(recipe_module.SIDECAR_SUFFIX)] + SIDECAR_SUFFIX)
+    recipe_module.sidecar_path(image_path)  # the same ValueError for a bad path
+    return Path(str(image_path) + SIDECAR_SUFFIX)
 
 
 def meta_candidates(image_path):
     """The records that may describe ``image_path``, best first.
 
     Like the settings sidecar's: the file's own, then the capture an
-    ``_adjusted`` file came from, then ``<base>_capture8``.
+    ``_adjusted`` file came from, then ``<base>_capture8``
+    (:func:`studio.recipe.sidecar_captures`). The record has had only its
+    Lumenosity name, so there is no older name to look for.
     """
     return [
-        c.with_name(c.name[: -len(recipe_module.SIDECAR_SUFFIX)] + SIDECAR_SUFFIX)
-        for c in recipe_module.sidecar_candidates(image_path)
+        Path(str(capture) + SIDECAR_SUFFIX)
+        for capture in recipe_module.sidecar_captures(image_path)
     ]
 
 

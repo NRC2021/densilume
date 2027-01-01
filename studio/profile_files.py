@@ -3,7 +3,8 @@
 The format is :mod:`studio.profile_schema`'s; this module adds what needs
 the ops (an ``inversion`` profile's settings, turning a profile into
 recipe steps and back) and the folder
-``~/.config/densilume/profiles/``, one ``<id>.json`` per profile.
+``~/.config/lumenosity/profiles/`` (:func:`studio.app_dirs.config_dir`),
+one ``<id>.json`` per profile.
 
 Using a profile writes explicit values into the recipe, so a finished
 edit never depends on a profile file:
@@ -36,7 +37,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import filmprofiles
+from . import app_dirs, filmprofiles
 from . import profile_schema as schema
 from .ops import curves, film_look, invert
 
@@ -52,8 +53,8 @@ _NUMBERED = re.compile(r" \(([1-9][0-9]{0,5})\)$")
 
 
 def default_profiles_dir() -> Path:
-    """The one place the home path appears: ``~/.config/densilume/profiles``."""
-    return Path.home() / ".config" / "densilume" / "profiles"
+    """``profiles`` in the settings folder: ``~/.config/lumenosity/profiles``."""
+    return app_dirs.config_dir() / "profiles"
 
 
 # --- the whole document ----------------------------------------------------

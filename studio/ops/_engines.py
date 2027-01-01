@@ -20,7 +20,7 @@ import threading
 
 #: Key under which the live preview attaches the engines dict to the
 #: image it delivers (``PIL.Image.Image.info``); display code reads it.
-ENGINES_INFO_KEY = "densilume.engines"
+ENGINES_INFO_KEY = "lumenosity.engines"
 
 _LOG = threading.local()
 

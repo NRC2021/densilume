@@ -5,9 +5,11 @@ into an archive directory: both files are copied (the original scan is
 never modified — copy only), a human-readable JSON manifest records
 checksums, image statistics, and the adapter provenance, and a contact
 sheet can be generated for quick visual reference. When the original
-has a recipe sidecar (``<capture>.densilume.json``, issue #74), it is
+has a recipe sidecar (``<capture>.lumenosity.json``, issue #74), it is
 copied into the archive and the manifest's ``recipe`` entry records its
-schema and hash.
+schema and hash. A sidecar from before the rename (issue #420) is copied
+byte for byte under the new name, and the manifest records the schema id
+the file itself carries.
 
 Everything here is stdlib + PIL. Failures are reported in the result
 dict rather than raised.
@@ -321,9 +323,11 @@ def export_scan(
         out of the positive, or None (issue #284), and errors. Never
         raises on missing files — problems are reported in ``errors``.
 
-    When the original has a recipe sidecar (``<capture>.densilume.json``,
+    When the original has a recipe sidecar (``<capture>.lumenosity.json``,
     issue #74), it is copied into the archive and the manifest's
-    ``recipe`` entry records its schema and hash.
+    ``recipe`` entry records its schema and hash. A sidecar from before
+    the rename is copied with its bytes unchanged under the new name, and
+    ``schema`` is the id the file carries (issue #420).
     """
     errors: List[str] = []
     result = {
@@ -389,14 +393,16 @@ def export_scan(
     else:
         loaded = recipes.load_sidecar_at(recipe_sidecar)
     if loaded["status"] == "loaded":
-        sidecar_dest = out_dir / loaded["path"].name
+        sidecar_dest = out_dir / recipes.current_sidecar_name(loaded["path"].name)
         sidecar_file_hash = _archive_copy(loaded["path"], sidecar_dest, errors)
         if sidecar_file_hash is None:
             return result
         result["recipe_path"] = str(sidecar_dest)
         recipe_entry = {
             "status": "archived",
-            "schema": recipes.SCHEMA,
+            # The id the archived file carries: an old sidecar keeps its
+            # old id, byte for byte (issue #420).
+            "schema": recipes.schema_of(sidecar_dest),
             "sha256": loaded["hash"],
             "steps": recipes.describe(loaded["recipe"]),
             "sidecar_path": str(loaded["path"]),

@@ -3,13 +3,14 @@
 River chose the name Lumenosity (#172; decision record #418). This
 issue renames what people see or type; the internal names (the app id,
 the settings, cache and data folders, the settings file beside each
-scan, the format ids) are #420's and keep the old name here.
+scan, the format ids) are #420's, and ``tests/test_internal_names.py``
+checks them.
 
 - The main window's title and the About window say Lumenosity.
 - ``install.sh`` writes the launcher ``~/.local/bin/lumenosity`` and one
-  ``io.github.nrc2021.Lumenosity.desktop`` entry named Lumenosity (named after the app id to
-  come, as Flatpak requires; its ``StartupWMClass`` is the app's current
-  id: ADR-0013); a repeat install still leaves one entry, not two.
+  ``io.github.nrc2021.Lumenosity.desktop`` entry named Lumenosity (named after the app id,
+  as Flatpak requires; its ``StartupWMClass`` is the app's id: ADR-0013);
+  a repeat install still leaves one entry, not two.
 - Installing over an earlier install removes the old ``densilume``
   command, ``densilume.desktop`` and ``densilume.png``, and keeps the
   settings and the archive byte-identical.
@@ -455,8 +456,8 @@ class InstallTests(unittest.TestCase):
         launcher = self.path(".local/bin/lumenosity")
         self.assertTrue(launcher.is_file(), f"{launcher} was not written")
         self.assertTrue(os.access(launcher, os.X_OK), "the launcher is not executable")
-        # It still starts the installed copy, which stays where it was (#420).
-        self.assertIn('APP_ROOT="$HOME/.local/share/densilume"', launcher.read_text())
+        # It starts the installed copy, in the app's own data folder (#420).
+        self.assertIn('APP_ROOT="$HOME/.local/share/lumenosity"', launcher.read_text())
         self.assertIn('exec python3 -m studio "$@"', launcher.read_text())
 
         entry = read_desktop_entry(self.path(".local/share/applications/io.github.nrc2021.Lumenosity.desktop"))
@@ -464,9 +465,10 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(entry["Exec"], f"{launcher} %F")
         self.assertEqual(entry["Icon"], "lumenosity")
         self.assertEqual(entry["X-Lumenosity-Version"], "1.1.2")
-        # ADR-0013 (Luz, 2026-12-30): the window class is the app's current id,
-        # so the dock groups the window under this entry; #420 changes both.
+        # ADR-0013 (Luz, 2026-12-30): the window class is the app's id, so
+        # the dock groups the window under this entry (#420).
         self.assertEqual(entry["StartupWMClass"], app_id())
+        self.assertEqual(entry["StartupWMClass"], "io.github.nrc2021.Lumenosity")
         self.assertTrue(self.path(".local/share/icons/hicolor/256x256/apps/lumenosity.png").is_file())
         self.assertEqual(desktop_entries(self.home), [ENTRY])
         self.assertIn("or by running: lumenosity", output)
@@ -507,6 +509,7 @@ class InstallTests(unittest.TestCase):
             self.assertFalse(os.path.lexists(self.path(rel)), f"{rel} was left behind")
             self.assertIn(str(self.path(rel)), output)
         self.assertEqual(desktop_entries(self.home), [])
+        self.assertFalse(self.path(".local/share/lumenosity/studio").exists())
         self.assertFalse(self.path(".local/share/densilume/studio").exists())
         self.assertEqual(user_data_digest(self.home), before)
 
@@ -533,7 +536,7 @@ class NoOldNameShownTests(WindowCase):
             with self.subTest(where):
                 self.assertNotIn(OLD_NAME.lower(), text.lower())
         # Not even a hidden key of the entry carries the old name in capitals;
-        # StartupWMClass is the app's current id, which #420 changes.
+        # StartupWMClass is the app's id (#420).
         self.assertNotIn(OLD_NAME, entry_path.read_text(encoding="utf-8"))
 
 
@@ -542,16 +545,26 @@ class OldFilesStillLoadTests(unittest.TestCase):
 
     The app is started in a child process whose HOME is a temporary
     folder, so every path it reads is resolved there, as at a real start.
+    The start copies the settings and the archive to the new folders
+    (#420, ``tests/test_carry_over.py``) and everything loads from there;
+    the old folders stay byte-identical.
     """
 
     PROBE = (
         "import json, sys\n"
         "from pathlib import Path\n"
-        "from studio import presets, recipe, settings\n"
+        "from studio import archive_db, migrate_names, presets, recipe, settings\n"
+        "notes = migrate_names.carry_over()\n"
         "s = settings.Settings()\n"
         "p = presets.load_preset(presets.default_presets_dir(), 'Warm print')\n"
         "r = recipe.load_sidecar(Path(sys.argv[1]))\n"
+        "db = archive_db.open_archive()\n"
+        "projects = sorted(row['name'] for row in db.projects())\n"
+        "db.close()\n"
         "print(json.dumps({\n"
+        "    'notes': notes,\n"
+        "    'archive_path': str(archive_db.default_path()),\n"
+        "    'projects': projects,\n"
         "    'settings_path': str(s.path),\n"
         "    'settings': {k: s.get(k) for k in ('jpeg_quality', 'library_dir', 'adjust_mode')},\n"
         "    'preset_ops': p['ops'],\n"
@@ -564,6 +577,15 @@ class OldFilesStillLoadTests(unittest.TestCase):
     def test_settings_presets_and_a_scan_settings_file_still_load(self):
         home = make_home(self)
         put_user_data(home)
+        # A real archive this time, so it can be copied and opened.
+        from studio import archive_db
+
+        old_data = home / ".local" / "share" / "densilume"
+        for name in ("archive.db", "archive.db-wal", "archive.db-shm"):
+            (old_data / name).unlink()
+        db = archive_db.open_archive(path=old_data / "archive.db")
+        db.add_project("Roll 2026")
+        db.close()
         scan = home / "scans" / "roll01_exposure01.tiff"
         scan.parent.mkdir()
         scan.write_bytes(b"II*\x00 stand-in scan bytes")
@@ -572,21 +594,26 @@ class OldFilesStillLoadTests(unittest.TestCase):
         before = user_data_digest(home)
         sidecar_before = sidecar.read_bytes()
 
+        env = home_env(home)
+        env["XDG_RUNTIME_DIR"] = str(home / "run")  # the copy's locks stay in the home
         result = subprocess.run(
             [sys.executable, "-c", self.PROBE, str(scan)],
-            env=home_env(home), cwd=str(REPO_ROOT),
+            env=env, cwd=str(REPO_ROOT),
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         loaded = json.loads(result.stdout)
 
-        self.assertEqual(loaded["settings_path"], str(home / ".config/densilume/settings.json"))
+        self.assertEqual(loaded["notes"], [])
+        self.assertEqual(loaded["settings_path"], str(home / ".config/lumenosity/settings.json"))
+        self.assertEqual(loaded["archive_path"], str(home / ".local/share/lumenosity/archive.db"))
+        self.assertEqual(loaded["projects"], ["Roll 2026"])
         self.assertEqual(loaded["settings"], OLD_SETTINGS)
         self.assertEqual(loaded["preset_ops"], OLD_PRESET["ops"])
         self.assertEqual(loaded["sidecar_status"], "loaded")
         self.assertEqual(loaded["sidecar_path"], str(sidecar))
         self.assertEqual(loaded["sidecar_ops"], OLD_SIDECAR["ops"])
-        # Loading writes nothing.
+        # The old folders are only read: copying and loading write nothing there.
         self.assertEqual(user_data_digest(home), before)
         self.assertEqual(sidecar.read_bytes(), sidecar_before)
 

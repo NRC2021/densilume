@@ -45,10 +45,10 @@ class PresetPathTests(unittest.TestCase):
     """default_presets_dir and preset_filename rules."""
 
     def test_default_dir_is_under_config(self):
-        """The default is ~/.config/densilume/presets (never created here)."""
+        """The default is ~/.config/lumenosity/presets (never created here; #420)."""
         path = presets.default_presets_dir()
-        self.assertTrue(str(path).endswith(".config/densilume/presets"))
-        self.assertEqual(path, Path.home() / ".config" / "densilume" / "presets")
+        self.assertTrue(str(path).endswith(".config/lumenosity/presets"))
+        self.assertEqual(path, Path.home() / ".config" / "lumenosity" / "presets")
 
     def test_filename_sanitises(self):
         """A display name becomes one safe .json component."""

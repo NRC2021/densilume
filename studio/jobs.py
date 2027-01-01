@@ -223,12 +223,14 @@ def write_adjusted_outputs(
 ):
     """Write the capture's recipe sidecar and the ``_adjusted`` TIFF (issue #74).
 
-    The sidecar ``<capture>.densilume.json`` is a NEW file holding the
+    The sidecar ``<capture>.lumenosity.json`` is a NEW file holding the
     exposure's whole recipe (``recipe.exposure_full_recipe``, issue
     #158); the capture is only read (to hash it). It is written when
     ``steps`` is non-empty,
     or when a sidecar from an earlier capture of the same name exists
-    (rewritten so it never describes a previous capture). With steps,
+    under either name (rewritten so it never describes a previous
+    capture: one from before the rename, issue #420, is shadowed by the
+    new file and left as it is). With steps,
     ``adjusted_path`` is written with an ImageDescription naming the
     recipe hash and the capture's dpi (issue #283: the 16/48/64-bit file
     made from it then carries that dpi too; a capture with none gives a
@@ -241,8 +243,7 @@ def write_adjusted_outputs(
     ``source.kind``: the scan's Film Type
     (``recipe.source_kind_for_film_type``, issue #92).
     """
-    existing = recipe.sidecar_path(capture_path)
-    if not steps and not existing.is_file():
+    if not steps and recipe.own_sidecar(capture_path) is None:
         return None, None
     sidecar, error = None, None
     try:
