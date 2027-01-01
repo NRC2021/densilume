@@ -79,6 +79,9 @@ JOBS_BUTTON_TOOLTIP = "Show or hide Jobs (Ctrl+J)"
 MENU_BUTTON_NAME = "Menu"
 MENU_BUTTON_TOOLTIP = "Main menu"
 
+#: The toast when several finished scans wait in Jobs (River R3).
+SCANS_TO_JOBS_TOAST = "Added {count} scans to Jobs"
+
 #: The actions that reach into a pane. They wait while the app starts;
 #: the navigation actions (Ctrl+1 to Ctrl+4, Ctrl+J, help and close)
 #: stay live (River R6, 2026-12-30).
@@ -707,65 +710,84 @@ class StudioWindow(Adw.ApplicationWindow):
         """Called by ComparePage when the user picks an output — feeds Export."""
         self.session.set("selected_positive", selected_path)
 
+    def _tiffs_only(self, paths):
+        """The TIFFs among ``paths``; the rest are skipped with a toast (issue #14).
+
+        The toasts' words are quoted in the manual: keep them word for
+        word.
+        """
+        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
+        skipped = len(paths) - len(tiffs)
+        if skipped:
+            if skipped > 1:
+                title = (
+                    f"{skipped} files skipped — "
+                    "only .tif/.tiff scans can be opened"
+                )
+            else:
+                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
+            self.show_toast(title)
+        return tiffs
+
+    def _add_to_jobs(self, paths):
+        """Add ``paths`` to Jobs › Convert (today's Queue pane)."""
+        queue_page = self._pages[registry.JOBS_PANE]
+        for path in paths:
+            queue_page._add_to_queue(path)
+
     def handle_opened_files(self, paths):
         """Route files opened via the file manager ("Open With").
 
-        TIFF files only. A single TIFF feeds Develop's Convert view (same
-        path as a completed scan, so Export has the original); several
-        TIFFs feed the Jobs drawer, which opens. Files that are not TIFFs are skipped with
-        a toast explaining why (issue #14). Returns the number of files
-        routed.
+        TIFF files only (issue #14). One TIFF opens in Develop's Edit
+        view and is also the original: Convert's input, which Export
+        archives beside the positive (River R4). Several TIFFs go to Jobs
+        › Convert, and the Jobs drawer opens to show them. Files that
+        are not TIFFs are skipped with a toast explaining why. Returns
+        the number of files routed.
         """
-        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
-        skipped = len(paths) - len(tiffs)
-        if skipped:
-            if skipped > 1:
-                title = (
-                    f"{skipped} files skipped — "
-                    "only .tif/.tiff scans can be opened"
-                )
-            else:
-                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
-            self.show_toast(title)
-
-        if not tiffs:
-            return 0
-
+        tiffs = self._tiffs_only(paths)
         if len(tiffs) == 1:
-            path = tiffs[0]
-            self.session.set("original", path)
-            self.reveal(self._pages["convert"])
-        else:
-            for path in tiffs:
-                self._pages["queue"]._add_to_queue(path)
+            self.session.set("original", tiffs[0])
+            self._open_in_edit_view(tiffs)
+        elif tiffs:
+            self._add_to_jobs(tiffs)
             self.open_jobs()
         return len(tiffs)
 
-    def open_in_edit(self, paths) -> int:
-        """Send TIFFs to Develop's Edit view and show it (issue #75).
+    def route_scan_outputs(self, paths):
+        """Where finished scans go (issue #257, River R3).
+
+        One scan is Convert's input, exactly as before
+        (``on_scan_complete``). Several (a multi-exposure scan) wait in
+        Jobs › Convert, with a toast: the window stays on Capture and the
+        Jobs drawer stays closed. Returns the number of scans routed.
+        """
+        paths = [path for path in paths if path]
+        if len(paths) == 1:
+            self.on_scan_complete(paths[0])
+        elif paths:
+            self._add_to_jobs(paths)
+            self.show_toast(SCANS_TO_JOBS_TOAST.format(count=len(paths)))
+        return len(paths)
+
+    def open_in_develop(self, paths) -> int:
+        """Send TIFFs to Develop's Edit view and show it (issue #75, #257).
 
         Non-TIFFs are skipped with the same toasts
-        ``handle_opened_files`` uses (which keeps its own "Open With"
-        routing untouched — decision E7). Returns the number routed.
+        ``handle_opened_files`` uses. Returns the number routed.
         """
-        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
-        skipped = len(paths) - len(tiffs)
-        if skipped:
-            if skipped > 1:
-                title = (
-                    f"{skipped} files skipped — "
-                    "only .tif/.tiff scans can be opened"
-                )
-            else:
-                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
-            self.show_toast(title)
+        tiffs = self._tiffs_only(paths)
+        if tiffs:
+            self._open_in_edit_view(tiffs)
+        return len(tiffs)
 
-        if not tiffs:
-            return 0
+    #: The panes' older name for :meth:`open_in_develop`, kept until they
+    #: stop calling it (#264 Library and Compare, #266 Convert).
+    open_in_edit = open_in_develop
 
+    def _open_in_edit_view(self, tiffs):
         self._pages["edit"].open_files(tiffs)
         self.reveal(self._pages["edit"])
-        return len(tiffs)
 
     def show_toast(self, message):
         """Raise a brief, non-intrusive notification over the content.

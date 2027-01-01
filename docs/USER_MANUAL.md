@@ -63,8 +63,10 @@ backticks appear exactly as shown.
    the status ends at `Scan complete: <path> (<size> MiB in
    <seconds>s)`.
 5. **The Convert pane has your scan.** A finished scan is handed to
-   Convert automatically — the "Input Scan" row shows the file.
-   (Library double-clicks and file-manager "Open With" land here too.)
+   Convert automatically — the "Input Scan" row shows the file, in the
+   **Develop** workspace's `Convert` view. (Library double-clicks land
+   here too; a file opened with the file manager's "Open With" opens in
+   Develop's `Edit` view and is Convert's input as well.)
 6. **Choose adapters.** Under "Converter Adapters", check the
    converters to run — available ones are pre-checked, unavailable ones
    greyed out with `(unavailable)`. Leave "Recovery" at its defaults.
@@ -245,16 +247,15 @@ demand with `Save Settings to Capture`); see
 ### Opening scans from the file manager ("Open With")
 
 Right-click a scan and choose **Open With → Lumenosity**:
-a single TIFF (`.tif`/`.tiff`) opens on the Convert pane (the
-**Develop** workspace's `Convert` view) as
-the input — and as the "original" Export will archive alongside the
+a single TIFF (`.tif`/`.tiff`) opens in the Edit pane (the
+**Develop** workspace's `Edit` view), and it is also the Convert pane's
+input — and the "original" Export will archive alongside the
 positive; multiple TIFFs load onto the Queue pane for batch
-processing, and the Jobs drawer opens to show them; files that are not TIFFs are skipped with a toast
-explaining why (`Not a TIFF scan — only .tif/.tiff files can be
-opened`, or `N files skipped — only .tif/.tiff scans can be opened`
-for several). This routing is unchanged by the Edit pane: to edit the
-file instead, click `Open in Edit` on the Convert pane's input row
-(see [Editing existing files (the Edit pane)](#editing-existing-files-the-edit-pane)).
+processing, and the Jobs drawer opens to show them; files that are not
+TIFFs are skipped with a toast explaining why (`Not a TIFF scan — only
+.tif/.tiff files can be opened`, or `N files skipped — only .tif/.tiff
+scans can be opened` for several). See
+[Editing existing files (the Edit pane)](#editing-existing-files-the-edit-pane).
 
 ### How the app reports progress, problems and questions
 
@@ -1697,8 +1698,11 @@ brightness-shifted, auto-aligned and merged in software (pass files
 kept)` when multi-pass ran, and `noise reduction: averaged 4 passes`
 when multi-sampling ran). Results route by count: **one** result
 is handed to the Convert pane exactly like a completed `Start Scan`;
-**several** results load onto the Queue pane for batch processing —
-the right home for a batch of exposures.
+**several** results load onto the Queue pane (the Jobs drawer) for
+batch processing — the right home for a batch of exposures. The main
+window stays on **Capture** and the Jobs drawer stays closed; a toast
+says `Added {count} scans to Jobs` with the number filled in (for
+example, `Added 3 scans to Jobs`).
 
 **Stop is honest.** `Stop` (or `Escape`) ends the session after the
 exposure in progress, all its passes included when it is multi-pass or
@@ -2269,9 +2273,8 @@ Four routes lead in:
   row to edit that run's TIFF outputs;
 - **Compare**: select an output and click `Edit Selected Output`.
 
-"Open With" from the file manager still opens one TIFF in Convert —
-that routing is unchanged — and `Open in Edit` there moves it to
-Edit. A file that cannot be opened at all raises a banner at the top
+"Open With" from the file manager opens one TIFF here too (and makes
+it the Convert pane's input). A file that cannot be opened at all raises a banner at the top
 of the pane, `Could not open {file}: {message}`, followed by `Check
 that the file is a readable TIFF scan, then open it again.` Opening it
 again reads it afresh, also when it is already in the file list. When

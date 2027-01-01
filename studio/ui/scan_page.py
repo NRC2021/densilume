@@ -977,17 +977,16 @@ class ScanPage(Gtk.Box):
         window.show_preview(result)
 
     def _route_outputs(self, paths):
-        """One output -> on_scan_complete, several -> handle_opened_files."""
+        """Hand finished scans to the window (issue #257, River R3).
+
+        One scan becomes Convert's input; several wait in Jobs, and the
+        window stays on Capture (``route_scan_outputs``).
+        """
         if not paths:
             return
         root = self.get_ancestor(Gtk.Window)
-        if root is None:
-            return
-        if len(paths) == 1:
-            if hasattr(root, "on_scan_complete"):
-                root.on_scan_complete(paths[0])
-        elif hasattr(root, "handle_opened_files"):
-            root.handle_opened_files(list(paths))
+        if root is not None and hasattr(root, "route_scan_outputs"):
+            root.route_scan_outputs(list(paths))
 
     # --- progress ----------------------------------------------------------
 

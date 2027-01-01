@@ -5,11 +5,12 @@ GUI tests (skipped without a display, like
 ``tests/test_shortcuts.py::ShortcutGuiWiringTests``). The window is
 built WITHOUT an application (as in test_settings/test_shortcuts) and
 adapter discovery is stubbed with fakes, so no real converter tool and
-no scanner is ever touched. ``tests/test_open_with.py`` must keep
-passing unchanged — decision E7 keeps "Open With" routing in
-``handle_opened_files``.
+no scanner is ever touched. Since #257 (River R4) "Open With" also
+opens one TIFF in Develop's Edit view (decision E7 kept it on Convert
+before); ``open_in_edit`` is the older name of ``open_in_develop``.
 
 Issue: https://github.com/NRC2021/densilume/issues/75
+Issue: https://github.com/NRC2021/densilume/issues/257
 
 Run from the repo root:
 
@@ -155,12 +156,13 @@ class EditRoutingTests(unittest.TestCase):
             "Not a TIFF scan — only .tif/.tiff files can be opened"
         )
 
-    def test_handle_opened_files_is_untouched_by_edit_routing(self):
-        """Decision E7: "Open With" still routes a single TIFF to Convert."""
+    def test_handle_opened_files_opens_one_tiff_in_develop(self):
+        """River R4 (#257, replacing decision E7): "Open With" opens one TIFF in Develop's Edit view."""
         count = self.window.handle_opened_files([str(self.tiff)])
         self.assertEqual(count, 1)
         self.assertEqual(self.window.visible_workspace(), "develop")
-        self.assertEqual(self.window.get_workspace("develop").visible_view(), "convert")
+        self.assertEqual(self.window.get_workspace("develop").visible_view(), "edit")
+        self.assertEqual(self.window.session.original, str(self.tiff))
 
     # --- the four buttons ------------------------------------------------
 
