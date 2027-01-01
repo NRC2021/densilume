@@ -2,11 +2,11 @@
 
 A film profile is one JSON file. The app ships some in
 ``studio/profiles/``; the photographer's own live in
-``~/.config/densilume/profiles/`` (:mod:`studio.profile_files`). Every
+``~/.config/lumenosity/profiles/`` (:mod:`studio.profile_files`). Every
 file is one document::
 
     {
-      "schema": "densilume.profile/1",
+      "schema": "lumenosity.profile/1",
       "id": "portra-400",
       "name": "Portra 400",
       "kind": "look",
@@ -34,6 +34,11 @@ full-strength use applies, so a look saved at half strength looks the
 same when it is chosen again. An inversion's ``settings`` are checked in
 :mod:`studio.profile_files`, which may import the ops.
 
+Files saved before the app was renamed (issue #420) carry the old
+family, ``<old name>.profile/1`` (:mod:`studio.legacy_names`): they still
+load, forever, and come back with the current id, which is the only one
+written.
+
 This module holds what the look catalogue and the ``film_look`` op need,
 so it imports no op. Anything malformed raises ``ValueError``. Pure
 stdlib + :mod:`studio.adjust`.
@@ -50,12 +55,16 @@ import re
 import unicodedata
 from pathlib import Path
 
-from . import adjust
+from . import adjust, legacy_names
 
-#: The schema id this build reads and writes, and the family it is of.
-SCHEMA_FAMILY = "densilume.profile/"
+#: The schema id this build writes, and the family it is of (issue #420).
+SCHEMA_FAMILY = "lumenosity.profile/"
 SCHEMA_VERSION = 1
 SCHEMA = f"{SCHEMA_FAMILY}{SCHEMA_VERSION}"
+
+#: Every family this build reads, best first: the current one, then the
+#: one files carried before the rename. The format is the same.
+READ_FAMILIES = (SCHEMA_FAMILY, legacy_names.PROFILE_SCHEMA_FAMILY)
 
 KIND_LOOK = "look"
 KIND_INVERSION = "inversion"
@@ -210,10 +219,12 @@ def check_embedded_look(where, look) -> dict:
 
 
 def _check_schema(schema):
-    if schema == SCHEMA:
-        return
-    if isinstance(schema, str) and schema.startswith(SCHEMA_FAMILY):
-        number = schema[len(SCHEMA_FAMILY):]
+    for family in READ_FAMILIES:
+        if not (isinstance(schema, str) and schema.startswith(family)):
+            continue
+        number = schema[len(family):]
+        if number == str(SCHEMA_VERSION):
+            return
         if number.isascii() and number.isdigit() and int(number[:9]) > SCHEMA_VERSION:
             raise ValueError("it was saved by a newer version of Lumenosity")
     raise ValueError(f"it is not a film profile (its schema is {schema!r})")

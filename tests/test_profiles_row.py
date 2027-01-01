@@ -63,7 +63,7 @@ GTK_AVAILABLE = _gtk_available()
 
 def look_document(name="Evening", **settings):
     return {
-        "schema": "densilume.profile/1", "id": "user-shared", "name": name,
+        "schema": "lumenosity.profile/1", "id": "user-shared", "name": name,
         "kind": "look", "version": 2, "contributor": "A. Photographer",
         "note": "matched by eye — not manufacturer data",
         "settings": {**SETTINGS, **settings},

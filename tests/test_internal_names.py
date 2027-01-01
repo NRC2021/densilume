@@ -16,6 +16,10 @@ wrote before the rename still opens, forever, and is never written:
   ``lumenosity.preset/1``; the old ids still load. A recipe's hash is
   still worked out with the old id, so it is the value the build before
   the rename gave (pinned below);
+- film profiles (issue #91) live in ``~/.config/lumenosity/profiles/`` and
+  are written as ``lumenosity.profile/1``, the eight looks that come with
+  the app included; a ``densilume.profile/1`` file, built in or the
+  photographer's own, still loads;
 - an export archives an old settings file under the new name with its
   bytes unchanged, and the manifest records the id the file carries; a
   raw archive made before the rename still verifies, opens and renders
@@ -561,6 +565,89 @@ class FormatIdTests(unittest.TestCase):
         self.assertEqual(recipes.recipe_hash(new), PINNED_HASH)
         saved = recipes.load(recipes.save(new, self.tmp / "saved.json"))
         self.assertEqual(recipes.recipe_hash(saved), PINNED_HASH)
+
+
+class ProfileNameTests(unittest.TestCase):
+    """Film profiles (issue #91, merged after the rename began): the folder,
+    the format id and the eight looks that come with the app say Lumenosity;
+    a profile saved before still loads, built in or the photographer's own."""
+
+    LOOK = {
+        "schema": "lumenosity.profile/1",
+        "id": "user-evening",
+        "name": "Evening",
+        "kind": "look",
+        "version": 3,
+        "contributor": "A. Photographer",
+        "note": "matched by eye to one roll — not manufacturer data",
+        "settings": {
+            "film": "color", "base_rgb": [240, 210, 180], "contrast": 1.2, "warmth": 0.6,
+        },
+    }
+
+    def setUp(self):
+        self.tmp = make_scratch(self)
+
+    def write(self, name, data):
+        path = self.tmp / name
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        return path
+
+    def test_the_profiles_folder_is_in_the_new_config_folder(self):
+        from studio import profile_files
+
+        home = use_home(self, make_home(self))
+        self.assertEqual(
+            profile_files.default_profiles_dir(), home / ".config" / "lumenosity" / "profiles"
+        )
+
+    def test_the_looks_that_come_with_the_app_carry_the_new_id(self):
+        from studio import profile_schema
+
+        files = sorted(profile_schema.shipped_profiles_dir().glob("*.json"))
+        self.assertEqual(len(files), 8)
+        for path in files:
+            with self.subTest(file=path.name):
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(raw["schema"], "lumenosity.profile/1")
+
+    def test_a_profile_saved_before_the_rename_still_loads(self):
+        from studio import profile_files
+
+        old = self.write("evening.json", dict(self.LOOK, schema="densilume.profile/1"))
+        old_bytes = old.read_bytes()
+        self.assertEqual(profile_files.load_profile(old), self.LOOK)
+        self.assertEqual(old.read_bytes(), old_bytes)
+
+    def test_a_built_in_look_with_the_old_id_still_loads(self):
+        from studio import profile_files, profile_schema
+
+        shipped = sorted(profile_schema.shipped_profiles_dir().glob("*.json"))[0]
+        raw = json.loads(shipped.read_text(encoding="utf-8"))
+        old = self.write(shipped.name, dict(raw, schema="densilume.profile/1"))
+        loaded = profile_files.load_profile(old)
+        self.assertEqual(loaded, profile_files.load_profile(shipped))
+        self.assertEqual(loaded["schema"], "lumenosity.profile/1")
+
+    def test_a_profile_from_a_newer_version_says_so_under_either_name(self):
+        from studio import profile_files
+
+        for schema in ("lumenosity.profile/2", "densilume.profile/2"):
+            with self.subTest(schema=schema):
+                newer = self.write("newer.json", dict(self.LOOK, schema=schema))
+                with self.assertRaisesRegex(ValueError, "newer version of Lumenosity"):
+                    profile_files.load_profile(newer)
+
+    def test_a_profile_is_saved_and_imported_with_the_new_id(self):
+        from studio import profile_files
+
+        folder = self.tmp / "profiles"
+        old = self.write("evening.json", dict(self.LOOK, schema="densilume.profile/1"))
+        profile, added = profile_files.import_profile(folder, old)
+        self.assertTrue(added)
+        [stored] = sorted(folder.glob("*.json"))
+        self.assertEqual(json.loads(stored.read_text(encoding="utf-8"))["schema"], "lumenosity.profile/1")
+        self.assertEqual(profile["schema"], "lumenosity.profile/1")
 
 
 # ---------------------------------------------------------------------------

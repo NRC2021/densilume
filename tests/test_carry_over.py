@@ -185,6 +185,10 @@ class CarryOverCase(unittest.TestCase):
         (self.old_config / "settings.json").write_text(json.dumps(SETTINGS, indent=2) + "\n")
         (self.old_config / "presets" / "Warm.json").write_text(json.dumps(PRESET) + "\n")
         (self.old_config / "layouts" / "strip.json").write_text('{"name": "strip"}\n')
+        (self.old_config / "profiles").mkdir()
+        (self.old_config / "profiles" / "user-evening.json").write_text(
+            '{"schema": "densilume.profile/1", "id": "user-evening"}\n'
+        )
         os.symlink("presets/Warm.json", self.old_config / "favourite.json")
 
     def put_old_archive(self, projects=("Roll one",)):
@@ -239,7 +243,8 @@ class FirstStartTests(CarryOverCase):
 
         self.assertEqual(notes, [])
         self.assertEqual(app_dirs.fallback(), {"config": False, "archive": False})
-        for rel in ("settings.json", "presets/Warm.json", "layouts/strip.json"):
+        for rel in ("settings.json", "presets/Warm.json", "layouts/strip.json",
+                    "profiles/user-evening.json"):
             self.assertEqual(
                 (self.new_config / rel).read_bytes(), (self.old_config / rel).read_bytes(), rel
             )
@@ -442,7 +447,8 @@ class TwoStartsTests(CarryOverCase):
         self.assertEqual([r["notes"] for r in reports], [[], []])
         self.assertEqual(
             sorted(p.name for p in self.new_config.iterdir()),
-            sorted([migrate_names.MARKER_NAME, "favourite.json", "layouts", "presets", "settings.json"]),
+            sorted([migrate_names.MARKER_NAME, "favourite.json", "layouts", "presets", "profiles",
+                    "settings.json"]),
         )
         self.assertEqual(sorted(p.name for p in (self.home / ".config").iterdir()), ["densilume", "lumenosity"])
         self.assertEqual(archive_projects(self.new_data / "archive.db"), ["Roll one"])

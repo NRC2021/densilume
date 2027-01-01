@@ -96,7 +96,7 @@ densilume/
 │   ├── adjust.py         # Adjustment primitives incl. Smart Heal (issues #52/#66/#68)
 │   ├── filmprofiles.py   # Creative film looks — not manufacturer data
 │   ├── profiles/         # The 8 shipped looks, one JSON file each (issue #91)
-│   ├── profile_schema.py # Film profile file format densilume.profile/1 (issue #91)
+│   ├── profile_schema.py # Film profile file format lumenosity.profile/1; reads densilume.profile/1 (issues #91, #420)
 │   ├── profile_files.py  # Own film profiles: save, import, export (issue #91)
 │   ├── inpaint.py        # Content-aware repair via the filmscan venv (issue #68)
 │   ├── recipe.py         # Edit recipe schema lumenosity.recipe/1; reads densilume.recipe/1 (issues #71, #420)

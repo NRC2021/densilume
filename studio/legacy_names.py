@@ -35,3 +35,6 @@ RECIPE_SCHEMA = "densilume.recipe/1"
 
 #: The old preset format id.
 PRESET_SCHEMA = "densilume.preset/1"
+
+#: The old film profile format family (issue #91): ``densilume.profile/1``.
+PROFILE_SCHEMA_FAMILY = "densilume.profile/"

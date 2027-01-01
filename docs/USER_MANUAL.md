@@ -2626,7 +2626,10 @@ which version it is and where its values come from.
 - `Delete Profile…` asks first. `Pictures already edited with it keep
   their settings.`
 
-Your profiles are in `~/.config/densilume/profiles/`, one JSON file each.
+Your profiles are in `~/.config/lumenosity/profiles/`, one JSON file each
+(the first start after the rename copies them there from
+`~/.config/densilume/profiles/` with the rest of your settings). A
+profile file saved before the rename still imports and loads.
 A finished edit never needs them: a picture's settings hold the values
 themselves, also for a film look. So a look from another computer, or one
 you changed or deleted since, still shows in the `Film profile` list, as

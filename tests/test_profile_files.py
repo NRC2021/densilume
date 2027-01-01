@@ -38,7 +38,7 @@ from studio.render import render  # noqa: E402
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LOOK = {
-    "schema": "densilume.profile/1",
+    "schema": "lumenosity.profile/1",
     "id": "user-evening",
     "name": "Evening",
     "kind": "look",
@@ -50,7 +50,7 @@ LOOK = {
     },
 }
 INVERSION = {
-    "schema": "densilume.profile/1",
+    "schema": "lumenosity.profile/1",
     "id": "user-lab-roll",
     "name": "Lab roll",
     "kind": "inversion",
@@ -174,7 +174,8 @@ class SchemaTests(ProfileFolderCase):
             "not an object": [],
             "no schema": without(look, "schema"),
             "another schema": changed(look, schema="densilume.preset/1"),
-            "an odd schema version": changed(look, schema="densilume.profile/x"),
+            "an odd schema version": changed(look, schema="lumenosity.profile/x"),
+            "an odd old schema version": changed(look, schema="densilume.profile/x"),
             "a schema that is no string": changed(look, schema=1),
             "an unknown key": changed(look, stock="Portra"),
             "an unknown kind": changed(look, kind="film"),
@@ -234,7 +235,7 @@ class SchemaTests(ProfileFolderCase):
                     profile_files.load_profile(self.tmp / name)
 
     def test_a_file_from_a_newer_version_says_so(self):
-        path = self.write(changed(LOOK, schema="densilume.profile/2", extra=1))
+        path = self.write(changed(LOOK, schema="lumenosity.profile/2", extra=1))
         with self.assertRaisesRegex(ValueError, "newer version of Lumenosity"):
             profile_files.load_profile(path)
 
