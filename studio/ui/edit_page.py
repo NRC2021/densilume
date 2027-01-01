@@ -78,13 +78,9 @@ SAVE_FAILED_NEXT_STEP = (
     "Check that the file's folder can be written and has free space, then "
     "click Save Edited Copy again."
 )
-BATCH_STATUS_TEXT = 'Preset "{name}": {ok} of {total} files saved'
-BATCH_SKIPPED_TEXT = (
-    'Preset "{name}": {ok} of {total} files saved; {skipped} archive(s) skipped'
-)
-BATCH_STOPPED_TEXT = (
-    "Stopped — {ok} of {total} files saved; the file already running finished"
-)
+#: Added to the shared progress sentence (``kit.FILES_SAVED``, issue #401)
+#: when archives are open: a batch only saves files.
+BATCH_SKIPPED_TEXT = "; {skipped} archive(s) skipped"
 
 # --- wording shared with the Preview window (issue #73) -----------------
 
@@ -1359,13 +1355,15 @@ class EditPage(Gtk.Box):
         self._stop_requested = False
         self._batch_running = True
         self._update_batch_controls()
-        display = str(name).strip()
+        self._set_status(kit.FILES_SAVED.running(0, total))
+        landed = {"ok": 0, "failed": 0}
 
-        def progress(index, _total, _result):
-            # Same §3 wording with the running counts while it works.
+        def progress(_index, _total, result):
+            # The shared sentence with the running counts (issue #401).
+            landed["ok" if result.get("ok") else "failed"] += 1
             GLib.idle_add(
                 self._set_status,
-                BATCH_STATUS_TEXT.format(name=display, ok=index, total=total),
+                kit.FILES_SAVED.running(landed["ok"], total, landed["failed"]),
             )
 
         def run():
@@ -1374,9 +1372,9 @@ class EditPage(Gtk.Box):
                 progress=progress, recipes=recipes,
             )
             if run_sync:
-                self._finish_batch(display, results, total, ops, skipped)
+                self._finish_batch(results, total, ops, skipped)
                 return results
-            GLib.idle_add(self._finish_batch, display, results, total, ops, skipped)
+            GLib.idle_add(self._finish_batch, results, total, ops, skipped)
             return None
 
         if run_sync:
@@ -1384,19 +1382,18 @@ class EditPage(Gtk.Box):
         threading.Thread(target=run, daemon=True).start()
         return []
 
-    def _finish_batch(self, name, results, total, ops, skipped=0):
+    def _finish_batch(self, results, total, ops, skipped=0):
+        """The batch ended: the Queue's Apply Preset sentence (issue #401)."""
         ok = sum(1 for item in results if item.get("ok"))
-        stopped = self._stop_requested and len(results) < total
-        if stopped:
-            text = BATCH_STOPPED_TEXT.format(ok=ok, total=total)
-        elif skipped:
-            text = BATCH_SKIPPED_TEXT.format(
-                name=name, ok=ok, total=total, skipped=skipped
-            )
+        failed = len(results) - ok
+        if self._stop_requested and len(results) < total:
+            text = kit.FILES_SAVED.stopped(ok, total, failed)
         else:
-            text = BATCH_STATUS_TEXT.format(name=name, ok=ok, total=total)
+            text = kit.FILES_SAVED.finished(ok, total, failed)
+        notes = BATCH_SKIPPED_TEXT.format(skipped=skipped) if skipped else ""
         # Settings files this version could not read were kept (#144).
-        self._set_status(text + edit_io.batch_kept_part(results))
+        notes += edit_io.batch_kept_part(results)
+        self._set_status(kit.FILES_SAVED.add_notes(text, notes))
         self._batch_running = False
         self._stop_requested = False
         self._update_batch_controls()

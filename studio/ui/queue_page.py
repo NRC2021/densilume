@@ -761,12 +761,7 @@ class QueuePage(Gtk.Box):
         else:
             summary = FILES_SAVED.finished(ok, total, len(failures))
         # Settings files this version could not read were kept (#144).
-        kept = edit_io.batch_kept_part(results)
-        if kept and stopped:
-            # The stopped sentence already ends with a full stop.
-            summary += " " + kept.lstrip("; ") + "."
-        else:
-            summary += kept
+        summary = FILES_SAVED.add_notes(summary, edit_io.batch_kept_part(results))
         self._set_preset_summary(summary)
         kit.show_toast(self, summary)
         if failures:
