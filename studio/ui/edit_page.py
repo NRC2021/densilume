@@ -44,6 +44,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 from PIL import Image  # noqa: E402
+from gi.repository import Pango  # noqa: E402
 
 from .. import adjust, edit_io, presets  # noqa: E402
 from ..depth import narrow_to_8bit, usable_dpi  # noqa: E402
@@ -55,6 +56,7 @@ from .live_preview import LivePreviewController  # noqa: E402
 from .pipette_controller import PipetteController  # noqa: E402
 from .preview_canvas import PreviewCanvas, pil_to_texture  # noqa: E402
 from .recipe_toolbar import RecipeToolbar  # noqa: E402
+from .tools._common import ToolbarRow, settings_column  # noqa: E402
 
 # --- fixed UI strings (plan §3 — copy these into the manual verbatim) ---
 
@@ -355,7 +357,8 @@ class EditPage(Gtk.Box):
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         column.set_hexpand(True)
 
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        # Goes on to a second line when the window is narrow (#406).
+        toolbar = ToolbarRow()
         for icon, tooltip, handler in (
             ("zoom-fit-best-symbolic", ZOOM_FIT_TOOLTIP, self._on_zoom_fit),
             ("zoom-original-symbolic", ZOOM_100_TOOLTIP, self._on_zoom_100),
@@ -423,7 +426,7 @@ class EditPage(Gtk.Box):
         self._status_label.add_css_class("dim-label")
         column.append(self._status_label)
 
-        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        buttons = ToolbarRow()  # a second line when the column is narrow
 
         self._undo_button = Gtk.Button(icon_name="edit-undo-symbolic")
         self._undo_button.set_tooltip_text(UNDO_TOOLTIP)
@@ -456,7 +459,8 @@ class EditPage(Gtk.Box):
         buttons.append(self._stop_button)
 
         column.append(buttons)
-        return column
+        # At most 520 px wide; the picture gets the rest (issue #406).
+        return settings_column(column)
 
     # --- documents -------------------------------------------------------
 
@@ -591,6 +595,12 @@ class EditPage(Gtk.Box):
     def _add_file_row(self, name, key):
         row = Gtk.ListBoxRow()
         label = Gtk.Label(label=name, halign=Gtk.Align.START)
+        # A long name goes on to more lines, between words or letters,
+        # instead of widening the file column (issue #406). The row's
+        # tooltip still shows the whole path.
+        label.set_wrap(True)
+        label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        label.set_xalign(0.0)
         label.set_margin_top(4)
         label.set_margin_bottom(4)
         label.set_margin_start(6)

@@ -129,6 +129,18 @@ sidebar; Scan is selected. When the window is too short for a pane, the
 pane scrolls and its heading stays in place. The header-bar menu (top right) has
 **About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
 
+On a smaller screen, such as a 1366 × 768 laptop, the window and the
+Preview window open smaller, so they fit inside the screen. The window
+can be made as small as the pane you are looking at allows; a pane
+that isn't showing doesn't hold it open. Switching to a pane that needs
+more room makes the window grow to fit it. The Edit pane, with a
+picture open, and the Preview window fit the width of a 1366-pixel-wide
+screen too: when the window is too narrow for a row of buttons, the
+row goes on to a second line, and no button is hidden. A long file
+name in the Edit pane's file list goes on to more lines as well. The
+settings column beside the picture is never wider than 520 pixels; the
+picture gets the rest of the width.
+
 #### The loading screen
 
 While the app starts, a dark overlay covers the sidebar and the panes.

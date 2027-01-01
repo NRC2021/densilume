@@ -537,7 +537,12 @@ class PreviewWindowTests(_DisplayTestCase):
     def test_window_constructs_headless_with_the_spec_frame(self):
         from gi.repository import Gtk
 
-        window = self.make_window()
+        from studio.ui import screen_fit
+
+        # On a large screen (stubbed: the real one may be small) the
+        # window opens at its full size (issue #406).
+        with mock.patch.object(screen_fit, "screen_size", return_value=(2560, 1440)):
+            window = self.make_window()
         self.assertEqual(window.get_title(), "Preview — Densilume Studio")
         self.assertEqual(window.get_default_size(), (1280, 800))
 
