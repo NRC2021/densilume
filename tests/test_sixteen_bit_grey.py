@@ -35,6 +35,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.3, "white": 240}
@@ -242,11 +244,13 @@ class SixteenBitEditPaneTests(unittest.TestCase):
         ]
         for patch in self.patches:
             patch.start()
+            self.addCleanup(patch.stop)
+        # The pane's live render is still due when a test ends: let it
+        # land while render_proxy is stubbed, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.page = EditPage(presets_dir=self.tmp / "presets")
 
     def tearDown(self):
-        for patch in self.patches:
-            patch.stop()
         try:
             self.assertEqual(
                 self.source16.read_bytes(), self.before, "16-bit source was modified"

@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "ultramax-400",
+  "name": "UltraMax 400",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Densilume Studio",
+  "note": "inspired by stock characteristics — not manufacturer data",
+  "settings": {
+    "film": "color",
+    "base_rgb": [
+      234,
+      210,
+      180
+    ],
+    "contrast": 1.15,
+    "warmth": 0.35
+  }
+}

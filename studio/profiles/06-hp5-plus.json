@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "hp5-plus",
+  "name": "HP5 Plus",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Densilume Studio",
+  "note": "inspired by stock characteristics — not manufacturer data",
+  "settings": {
+    "film": "bw",
+    "base_rgb": [
+      224,
+      221,
+      216
+    ],
+    "contrast": 1.15,
+    "warmth": 0.1
+  }
+}

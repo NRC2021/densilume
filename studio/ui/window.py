@@ -23,6 +23,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 from . import kit
 from .a11y import set_accessible_label
 from .loading_overlay import LoadingOverlay
+from . import screen_fit
 from .scan_page import ScanPage, create_output_depth_probe, create_scanner_probe
 from .convert_page import ConvertPage
 from .export_page import ExportPage
@@ -33,6 +34,12 @@ from .compare_page import ComparePage
 from .edit_page import EditPage
 from .. import denoise, jobs, startup, update_check, venv_worker
 from ..settings import Settings
+
+
+#: The main window's opening size on a screen big enough for it. A
+#: smaller screen makes it smaller (issue #406, ``screen_fit``).
+DEFAULT_WIDTH = 1200
+DEFAULT_HEIGHT = 800
 
 
 # Page definitions: (id, title, icon_name). Icons are consistent
@@ -104,7 +111,7 @@ class StudioWindow(Adw.ApplicationWindow):
     def __init__(self, settings=None, **kwargs):
         super().__init__(**kwargs)
         self.set_title("Densilume Studio")
-        self.set_default_size(1200, 800)
+        self.set_default_size(*screen_fit.fit_to_screen(DEFAULT_WIDTH, DEFAULT_HEIGHT))
 
         # User settings (issue #3): load once, share with every page.
         self.settings = settings if settings is not None else Settings()
@@ -162,6 +169,11 @@ class StudioWindow(Adw.ApplicationWindow):
         self._stack = Gtk.Stack()
         self._stack.set_vexpand(True)
         self._stack.set_hexpand(True)
+        # Only the pane in view sets the window's minimum size (issue
+        # #406). GTK's homogeneous default made the stack as wide as the
+        # widest pane and as tall as the tallest, shown or not.
+        self._stack.set_hhomogeneous(False)
+        self._stack.set_vhomogeneous(False)
         self._stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
         body.append(self._stack)
 

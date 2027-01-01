@@ -77,6 +77,7 @@ from .. import acquire, adjust, depth, framedetect, jobs, layouts, metadata, pip
 from .. import filmprofiles, presets, recipe, recipe_edit
 from ..jobs import apply_exposure_adjustments, write_adjusted_outputs
 from ..ops import CANONICAL_ORDER, step_labels
+from ..ops import film_look as film_look_op
 from ..ops import levels as levels_op
 from ..ops import neutral as neutral_op
 from ..ops import sharpen as sharpen_op
@@ -103,9 +104,13 @@ from .preview_canvas import (
     pil_to_texture,
     px_to_mm_v2,
 )
+from .tools._common import ToolbarRow, settings_column, toolbar_group
 from .tools.neutral_tool import format_gains
+from . import screen_fit
 
-#: Window geometry and title (issue #55).
+#: Window geometry and title (issue #55). The window opens at
+#: WINDOW_WIDTH x WINDOW_HEIGHT on a screen big enough for it, and no
+#: bigger than a smaller screen (issue #406, ``screen_fit``).
 WINDOW_TITLE = "Preview — Densilume Studio"
 WINDOW_WIDTH = 1280
 WINDOW_HEIGHT = 800
@@ -419,12 +424,15 @@ def _strength_percent(strength):
     return str(percent)
 
 
-def _profile_name(profile_id):
-    """A film profile's display name; its id when the profile is unknown."""
+def _look_name(look):
+    """A ``film_look`` op's display name; its id when the profile is unknown."""
+    own = look.get(film_look_op.LOOK_PARAM)
+    if own is not None:
+        return own["name"]
     try:
-        return filmprofiles.get_profile(profile_id)["name"]
+        return filmprofiles.get_profile(look["profile"])["name"]
     except KeyError:
-        return str(profile_id)
+        return str(look["profile"])
 
 
 def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
@@ -444,7 +452,7 @@ def _loaded_look_to_keep(exposure, new_recipe, existing_recipe):
     if loaded not in existing_recipe.ops:
         return None
     shown = next((op for op in new_recipe.ops if op["op"] == "film_look"), None)
-    if shown is None or shown["profile"] != loaded["profile"]:
+    if shown is None or dict(shown, strength=None) != dict(loaded, strength=None):
         return None
     return dict(loaded)
 
@@ -830,10 +838,17 @@ class PreviewWindow(Adw.Window):
     ``studio.acquire`` and never touch the real V550.
     """
 
-    def __init__(self, settings=None, on_scan_completed=None, presets_dir=None, **kwargs):
+    def __init__(
+        self,
+        settings=None,
+        on_scan_completed=None,
+        presets_dir=None,
+        profiles_dir=None,
+        **kwargs,
+    ):
         super().__init__(**kwargs)
         self.set_title(WINDOW_TITLE)
-        self.set_default_size(WINDOW_WIDTH, WINDOW_HEIGHT)
+        self.set_default_size(*screen_fit.fit_to_screen(WINDOW_WIDTH, WINDOW_HEIGHT))
 
         self._settings = settings
         self._on_scan_completed = on_scan_completed
@@ -877,6 +892,7 @@ class PreviewWindow(Adw.Window):
         self._layout_notes_entry = None
 
         # Named setting presets (issue #75) — injectable for tests.
+        self._profiles_dir = profiles_dir
         self._presets_dir = (
             presets_dir if presets_dir is not None else presets.default_presets_dir()
         )
@@ -966,16 +982,22 @@ class PreviewWindow(Adw.Window):
         self._build_sidebar(main)
 
     def _build_toolbar(self, outer):
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        # A row of groups that goes on to a second line when the window
+        # is narrow (issue #406). Each group keeps its label with its
+        # controls while it fits on a line; on a narrower line it wraps
+        # too. Every control stays on the toolbar.
+        toolbar = ToolbarRow()
         toolbar.add_css_class("preview-toolbar")
         toolbar.set_margin_top(8)
         toolbar.set_margin_start(12)
         toolbar.set_margin_end(12)
         outer.append(toolbar)
 
+        group = ToolbarRow()
+        toolbar.append(group)
         tool_label = Gtk.Label(label="Tool:")
         tool_label.add_css_class("dim-label")
-        toolbar.append(tool_label)
+        group.append(tool_label)
 
         self._tool_buttons = {}
         for tool, label in (
@@ -994,12 +1016,13 @@ class PreviewWindow(Adw.Window):
             )
             set_accessible_label(button, f"{label} tool")
             button.connect("toggled", self._make_tool_handler(tool))
-            toolbar.append(button)
+            group.append(button)
             self._tool_buttons[tool] = button
         self._tool_buttons["draw"].set_active(True)
         self._tool_buttons["draw"].add_css_class("active-tool")
 
-        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        group = toolbar_group()
+        toolbar.append(group)
 
         self._zoom_out_button = Gtk.Button.new_from_icon_name(
             "zoom-out-symbolic"
@@ -1008,39 +1031,40 @@ class PreviewWindow(Adw.Window):
         self._zoom_out_button.set_tooltip_text("Zoom out")
         set_accessible_label(self._zoom_out_button, "Zoom out")
         self._zoom_out_button.connect("clicked", lambda b: self._canvas.zoom_out())
-        toolbar.append(self._zoom_out_button)
+        group.append(self._zoom_out_button)
 
         self._zoom_in_button = Gtk.Button.new_from_icon_name("zoom-in-symbolic")
         self._zoom_in_button.add_css_class("tool-button")
         self._zoom_in_button.set_tooltip_text("Zoom in")
         set_accessible_label(self._zoom_in_button, "Zoom in")
         self._zoom_in_button.connect("clicked", lambda b: self._canvas.zoom_in())
-        toolbar.append(self._zoom_in_button)
+        group.append(self._zoom_in_button)
 
         self._zoom_fit_button = Gtk.Button(label="Fit")
         self._zoom_fit_button.add_css_class("tool-button")
         self._zoom_fit_button.set_tooltip_text("Fit the whole preview in view")
         set_accessible_label(self._zoom_fit_button, "Fit preview in view")
         self._zoom_fit_button.connect("clicked", lambda b: self._canvas.zoom_fit())
-        toolbar.append(self._zoom_fit_button)
+        group.append(self._zoom_fit_button)
 
         self._zoom_100_button = Gtk.Button(label="100%")
         self._zoom_100_button.add_css_class("tool-button")
         self._zoom_100_button.set_tooltip_text("Show pixels at 1:1")
         set_accessible_label(self._zoom_100_button, "100% zoom")
         self._zoom_100_button.connect("clicked", lambda b: self._canvas.zoom_100())
-        toolbar.append(self._zoom_100_button)
+        group.append(self._zoom_100_button)
 
         # --- view: before / after / split (issue #73) ---------------------
-        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        group = toolbar_group()
+        toolbar.append(group)
 
         view_label = Gtk.Label(label=VIEW_LABEL)
         view_label.add_css_class("dim-label")
-        toolbar.append(view_label)
+        group.append(view_label)
 
         view_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         view_box.add_css_class("linked")
-        toolbar.append(view_box)
+        group.append(view_box)
         self._compare_buttons = {}
         first = None
         for mode, label, tooltip, accessible in (
@@ -1060,7 +1084,8 @@ class PreviewWindow(Adw.Window):
             self._compare_buttons[mode] = button
         self._compare_buttons["after"].set_active(True)
 
-        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        group = toolbar_group()
+        toolbar.append(group)
 
         self._detect_button = Gtk.Button(label="Detect Frames")
         self._detect_button.add_css_class("tool-button")
@@ -1070,7 +1095,7 @@ class PreviewWindow(Adw.Window):
         )
         set_accessible_label(self._detect_button, "Detect Frames")
         self._detect_button.connect("clicked", self._on_detect_frames)
-        toolbar.append(self._detect_button)
+        group.append(self._detect_button)
 
         self._sensitivity_button = Gtk.MenuButton()
         self._show_sensitivity(50)
@@ -1102,16 +1127,17 @@ class PreviewWindow(Adw.Window):
         popover_box.append(self._sensitivity_scale)
         popover.set_child(popover_box)
         self._sensitivity_button.set_popover(popover)
-        toolbar.append(self._sensitivity_button)
+        group.append(self._sensitivity_button)
 
         # --- saved frame layouts (issue #102) ---------------------------
         # Compact: the saved-layout dropdown plus Save…/Load/Rename…/
         # Delete. Layouts store the exposure-box GEOMETRY only.
-        toolbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        group = toolbar_group()
+        toolbar.append(group)
 
         layouts_label = Gtk.Label(label="Layouts:")
         layouts_label.add_css_class("dim-label")
-        toolbar.append(layouts_label)
+        group.append(layouts_label)
 
         self._layout_entries = []
         self._layout_dropdown = Gtk.DropDown()
@@ -1121,7 +1147,7 @@ class PreviewWindow(Adw.Window):
             "settings are not stored"
         )
         set_accessible_label(self._layout_dropdown, "Saved layouts")
-        toolbar.append(self._layout_dropdown)
+        group.append(self._layout_dropdown)
         self._refresh_layouts_dropdown()
 
         self._layout_save_button = Gtk.Button(label="Save…")
@@ -1131,7 +1157,7 @@ class PreviewWindow(Adw.Window):
         )
         set_accessible_label(self._layout_save_button, "Save… (layout)")
         self._layout_save_button.connect("clicked", self._on_layout_save_clicked)
-        toolbar.append(self._layout_save_button)
+        group.append(self._layout_save_button)
 
         self._layout_load_button = Gtk.Button(label="Load")
         self._layout_load_button.add_css_class("tool-button")
@@ -1141,7 +1167,7 @@ class PreviewWindow(Adw.Window):
         )
         set_accessible_label(self._layout_load_button, "Load layout")
         self._layout_load_button.connect("clicked", self._on_layout_load_clicked)
-        toolbar.append(self._layout_load_button)
+        group.append(self._layout_load_button)
 
         self._layout_rename_button = Gtk.Button(label="Rename…")
         self._layout_rename_button.add_css_class("tool-button")
@@ -1152,7 +1178,7 @@ class PreviewWindow(Adw.Window):
         self._layout_rename_button.connect(
             "clicked", self._on_layout_rename_clicked
         )
-        toolbar.append(self._layout_rename_button)
+        group.append(self._layout_rename_button)
 
         self._layout_delete_button = Gtk.Button(label="Delete")
         self._layout_delete_button.add_css_class("tool-button")
@@ -1164,7 +1190,7 @@ class PreviewWindow(Adw.Window):
         self._layout_delete_button.connect(
             "clicked", self._on_layout_delete_clicked
         )
-        toolbar.append(self._layout_delete_button)
+        group.append(self._layout_delete_button)
 
     def _build_sidebar(self, main):
         sidebar_scroll = Gtk.ScrolledWindow()
@@ -1175,7 +1201,8 @@ class PreviewWindow(Adw.Window):
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         sidebar.add_css_class("preview-sidebar")
         sidebar_scroll.set_child(sidebar)
-        main.append(sidebar_scroll)
+        # At most 520 px wide; the picture gets the rest (issue #406).
+        main.append(settings_column(sidebar_scroll))
 
         # --- exposure list ------------------------------------------------
         self._exposures_group = Adw.PreferencesGroup(
@@ -1284,7 +1311,9 @@ class PreviewWindow(Adw.Window):
         # New sharpening starts brightness-only, as in the Edit pane: a
         # scan applies its radius, threshold and mode too (issue #98,
         # River's option A, 2026-12-22).
-        self._adjust_panel = AdjustmentPanel(settings=self._settings)
+        self._adjust_panel = AdjustmentPanel(
+            settings=self._settings, profiles_dir=self._profiles_dir
+        )
         self._adjust_panel.connect("changed", self._on_adjustments_changed)
         # Show clipping (issue #77) is view-only: re-request the live
         # render so the overlay follows the current recipe and box.
@@ -2667,7 +2696,7 @@ class PreviewWindow(Adw.Window):
             if partial_look is not None:
                 parts.append(
                     LOADED_LOOK_FULL_PART.format(
-                        profile=_profile_name(partial_look["profile"]),
+                        profile=_look_name(partial_look),
                         percent=_strength_percent(partial_look["strength"]),
                     )
                 )

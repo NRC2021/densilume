@@ -37,6 +37,7 @@ from PIL import Image  # noqa: E402
 import studio.ops as ops  # noqa: E402
 from studio import adjust, edit_io, presets, recipe  # noqa: E402
 from studio.ops import _schema  # noqa: E402
+from tests import gui_harness  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -211,6 +212,11 @@ class _GtkCase(unittest.TestCase):
 
 
 class EditPaneDamagedSidecarTests(_GtkCase):
+    def setUp(self):
+        # The pane loads the file and counts its histogram on worker
+        # threads: let that land here, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
+
     def test_edit_pane_opens_the_file_with_defaults_and_the_note(self):
         """Issue #200: the Edit pane opens the file without an error."""
         from studio.ui.edit_page import EditPage

@@ -27,6 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 
@@ -126,16 +128,15 @@ class DensitometerViewTests(unittest.TestCase):
         notify = mock.patch("studio.ui.kit.show_toast")
         self.notify = notify.start()
         self.addCleanup(notify.stop)
-        self._pages = []
+        self.threads_before = gui_harness.running_threads()
         self.page = self._open(self.src)
         self._expand(self.page)
 
     def tearDown(self):
-        # Leave nothing scheduled: a late live render from one of these
-        # pages must not land in a later test's patched render_proxy.
-        for page in self._pages:
-            page._live.cancel()
-        self._pump(0.1)
+        # Leave nothing running: a late live render or edit from one of
+        # these pages must not land in a later test's patched
+        # render_proxy (#403).
+        gui_harness.finish_work(self, self.threads_before, debounce=True)
         for path, data in self.bytes_before.items():
             self.assertEqual(path.read_bytes(), data, f"{path.name} was modified")
 
@@ -151,7 +152,6 @@ class DensitometerViewTests(unittest.TestCase):
 
     def _open(self, path):
         page = self.EditPage(presets_dir=self.preset_dir)
-        self._pages.append(page)
         page.open_files([str(path)])
         context = self.GLib.MainContext.default()
         deadline = time.time() + 5.0

@@ -33,6 +33,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from studio import recipe as recipes  # noqa: E402
 from studio.raw_archive import (  # noqa: E402
     CHECKSUM_FAILED_NEXT_STEP,
@@ -102,6 +104,7 @@ class RawArchiveUiTests(_GuiMixin, unittest.TestCase):
         from studio.ui.edit_page import EditPage
 
         self.tmp = make_scratch_dir()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.scan = self.tmp / "scan.tiff"
         Image.new("RGB", (32, 24), (120, 90, 60)).save(self.scan, format="TIFF")
         self.recipe = recipes.exposure_to_recipe(
@@ -119,11 +122,13 @@ class RawArchiveUiTests(_GuiMixin, unittest.TestCase):
         ]
         for patch in self.patches:
             patch.start()
+            self.addCleanup(patch.stop)
+        # Opening the archive loads its scan on a worker thread: let that
+        # land here, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.page = EditPage(presets_dir=self.tmp / "presets")
 
     def tearDown(self):
-        for patch in self.patches:
-            patch.stop()
         self.assertEqual(
             snapshot_tree(self.archive),
             self.archive_bytes,
@@ -132,7 +137,6 @@ class RawArchiveUiTests(_GuiMixin, unittest.TestCase):
         self.assertEqual(
             self.scan.read_bytes(), self.scan_bytes, "the original scan was modified"
         )
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def _recipe(self, *ops):
         return recipes.Recipe(ops=list(ops))

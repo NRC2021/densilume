@@ -44,7 +44,7 @@ from ..ops import retouch  # noqa: E402
 from ..recipe import Recipe  # noqa: E402
 from . import kit  # noqa: E402
 from .a11y import set_accessible_label  # noqa: E402
-from .tools._common import claim_canvas, release_canvas  # noqa: E402
+from .tools._common import claim_canvas, release_canvas, toolbar_group  # noqa: E402
 
 # --- fixed UI strings (issue #96 — quote these into the manual verbatim) ---
 
@@ -135,8 +135,9 @@ class _RetouchBrush:
     # --- toolbar (issue #75's add_canvas_tool seam) -----------------------
 
     def _build_toolbar(self):
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        # One group on the canvas toolbar; on a narrow line it goes on to
+        # a second line itself (issue #406).
+        box = toolbar_group()
         box.append(Gtk.Label(label=GROUP_LABEL))
 
         toggles = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)

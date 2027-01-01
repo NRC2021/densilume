@@ -96,10 +96,6 @@ class ConvertPage(Gtk.Box):
 
     def __init__(self, settings=None, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
-        self.set_margin_top(24)
-        self.set_margin_bottom(24)
-        self.set_margin_start(24)
-        self.set_margin_end(24)
 
         self._settings = settings
         self._loading = False  # suppress save-on-restore
@@ -137,11 +133,14 @@ class ConvertPage(Gtk.Box):
         title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
         header.append(title)
-        self.append(header)
 
         # --- Errors (issue #255): top of the pane, under the header ---
         self._banner = kit.ErrorBanner(pane="Convert")
-        self.append(self._banner)
+        kit.add_pane_heading(self, header, self._banner)
+
+        # --- Everything below the heading scrolls (issue #407) ---
+        body = kit.create_pane_body()
+        self.append(body)
 
         # --- Input file ---
         input_frame = Adw.PreferencesGroup(
@@ -151,7 +150,7 @@ class ConvertPage(Gtk.Box):
                 "read, never modified."
             ),
         )
-        self.append(input_frame)
+        body.append(input_frame)
 
         self._input_row = kit.plain_row(
             title="No file selected",
@@ -197,7 +196,7 @@ class ConvertPage(Gtk.Box):
                 "output folder, side by side."
             ),
         )
-        self.append(adapter_frame)
+        body.append(adapter_frame)
         self._adapter_frame = adapter_frame
 
         # --- Frames (issue #5): multi-frame strip auto-detection ---
@@ -205,17 +204,17 @@ class ConvertPage(Gtk.Box):
             title="Frames",
             description="Split a strip scan into individual photos first.",
         )
-        self.append(self._frames_group)
+        body.append(self._frames_group)
 
         # --- Recovery options (issue #2) ---
         self._recovery_group, self._get_recovery_options = make_recovery_group()
-        self.append(self._recovery_group)
+        body.append(self._recovery_group)
 
         # --- Convert button ---
         button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         button_box.set_halign(Gtk.Align.CENTER)
         button_box.set_margin_top(8)
-        self.append(button_box)
+        body.append(button_box)
 
         self._convert_button = Gtk.Button(label="Convert")
         self._convert_button.add_css_class("suggested-action")
@@ -229,18 +228,18 @@ class ConvertPage(Gtk.Box):
 
         # --- Progress: one sentence, "N of M …" (issue #255) ---
         self._progress_label = kit.status_line()
-        self.append(self._progress_label)
+        body.append(self._progress_label)
 
         self._progress_bar = Gtk.ProgressBar()
         self._progress_bar.set_visible(False)
-        self.append(self._progress_bar)
+        body.append(self._progress_bar)
 
         # --- Results ---
         results_frame = Adw.PreferencesGroup(
             title="Results",
             description="How each adapter did on this scan.",
         )
-        self.append(results_frame)
+        body.append(results_frame)
         self._results_frame = results_frame
 
         # Friendly empty state (issue #56): shown until the first
