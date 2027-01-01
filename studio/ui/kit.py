@@ -23,9 +23,10 @@ because every pane uses these controls instead of its own copy:
   running finished first.`` (River, 2026-12-25).
 - **Status line** — :func:`status_line`: a pane's one-line status,
   plain text that wraps.
-- **Status light** — :class:`StatusLightRow`: a coloured light that is
-  never shown without its words; the words are also part of the
-  light's accessible name, so the state never depends on colour alone.
+- **Status light** — :class:`StatusLightRow` and :class:`StatusLight`
+  (issue #257, the status bar): a coloured light that is never shown
+  without its words; the words are also part of the light's accessible
+  name, so the state never depends on colour alone.
 - **Numeric readout** — :class:`NumericReadout`: a number with tabular
   figures and an accessible name that includes the value.
 - **File dialogs** — :func:`choose_files`: ``Gtk.FileDialog`` (GTK
@@ -35,7 +36,10 @@ because every pane uses these controls instead of its own copy:
   a scrolling pane body and a row of primary actions. The panes that are
   one long column scroll through :func:`create_pane_body`, under the
   heading :func:`add_pane_heading` keeps in place (#407). The rest is
-  adopted in the later layout work (#251).
+  adopted in the later layout work (#251). :func:`pane_scroller` is the
+  two-way scroller every pane sits in inside the main window (#257).
+- **Places** — :func:`place_name`: the name of the workspace or drawer a
+  widget is in ("Capture", "Jobs"), for "see …" texts (#257).
 
 **Toast hosts.** :func:`show_toast` gives the toast to the nearest
 widget, from the caller's widget up through its parents and then its
@@ -47,6 +51,11 @@ own (as tests do) has no host and its toasts are dropped;
 ``tests/gui_harness.collect_toasts`` gives such a pane a host that
 records them.
 
+**Out of view.** :func:`is_out_of_view` tells whether a widget is on a
+page nobody can see now: a page its ``Gtk.Stack`` does not show, or a
+widget an ancestor with a callable public ``is_child_shown(widget)``
+says it hides (the closed Jobs drawer, #257).
+
 **Threads.** Every function here touches widgets and must run on the
 GTK main thread. Work on a worker thread reports back through
 ``GLib.idle_add`` first.
@@ -56,14 +65,15 @@ as markup anywhere here: each control switches markup off explicitly
 instead of trusting a libadwaita default that has changed between
 versions.
 
-APIs are limited to GTK 4.10+ and libadwaita 1.5+, the oldest versions
-CI may run.
+The minimum platform is GTK 4.22 and libadwaita 1.9 (ADR-0012, Platform
+and drawing; Luz, 2027-01-01).
 
 Issue: https://github.com/NRC2021/densilume/issues/255
+Issue: https://github.com/NRC2021/densilume/issues/257
 
 Run the tests from the repo root:
 
-    GTK_A11Y=none python3 -m unittest tests.test_kit tests.test_feedback -v
+    GTK_A11Y=none python3 -m unittest tests.test_kit tests.test_feedback tests.test_shell_widgets -v
 """
 
 import gi
@@ -215,17 +225,46 @@ def list_names(names):
 
 
 def is_out_of_view(widget):
-    """True when ``widget`` is on a page its ``Gtk.Stack`` does not show.
+    """True when ``widget`` is on a page or in a part nobody can see now.
 
-    The stack is asked for its page, not GTK for what is drawn: while
-    one page slides out and another in, GTK counts both as visible.
+    That is a page its ``Gtk.Stack`` does not show, or a widget an
+    ancestor with a callable public ``is_child_shown(widget)`` says it
+    hides (the closed Jobs drawer, issue #257; it is asked about
+    ``widget`` itself). The stack is asked for
+    its page, not GTK for what is drawn: while one page slides out and
+    another in, GTK counts both as visible.
     """
+    original = widget
     parent = widget.get_parent()
     while parent is not None:
         if isinstance(parent, Gtk.Stack) and parent.get_visible_child() is not widget:
             return True
+        is_child_shown = getattr(parent, "is_child_shown", None)
+        if callable(is_child_shown) and not is_child_shown(original):
+            return True
         widget, parent = parent, parent.get_parent()
     return False
+
+
+def place_name(widget):
+    """The name of the workspace or drawer ``widget`` is in, or None.
+
+    Found like :func:`toast_host`: the nearest of ``widget``, its parents
+    and then its window's transient parents with a public string
+    ``place_name`` attribute (issue #257: "Capture", "Develop", "Jobs").
+    """
+    seen = {}
+    current = widget
+    while current is not None and id(current) not in seen:
+        seen[id(current)] = current
+        name = getattr(current, "place_name", None)
+        if isinstance(name, str) and name:
+            return name
+        parent = current.get_parent() if isinstance(current, Gtk.Widget) else None
+        if parent is None and isinstance(current, Gtk.Window):
+            parent = current.get_transient_for()
+        current = parent
+    return None
 
 
 class ErrorBanner(Adw.Bin):
@@ -509,6 +548,22 @@ _LIGHT_CLASSES = {
 LIGHT_ICON = "media-record-symbolic"
 
 
+def _paint_light(light, state):
+    """Colour ``light`` for ``state`` (one of the ``LIGHT_*`` constants)."""
+    if state not in _LIGHT_CLASSES:
+        raise ValueError(f"unknown status light state: {state!r}")
+    for css_class in _LIGHT_CLASSES.values():
+        light.remove_css_class(css_class)
+    light.add_css_class(_LIGHT_CLASSES[state])
+
+
+def _light_words(title):
+    title = str(title or "").strip()
+    if not title:
+        raise ValueError("a status light always has words beside it")
+    return title
+
+
 class StatusLightRow(Adw.ActionRow):
     """A row with a coloured status light and its words (issue #255).
 
@@ -531,14 +586,8 @@ class StatusLightRow(Adw.ActionRow):
 
     def set_status(self, state, title, subtitle=""):
         """Show ``state`` with ``title`` as its words (both required)."""
-        if state not in _LIGHT_CLASSES:
-            raise ValueError(f"unknown status light state: {state!r}")
-        title = str(title or "").strip()
-        if not title:
-            raise ValueError("a status light always has words beside it")
-        for css_class in _LIGHT_CLASSES.values():
-            self._light.remove_css_class(css_class)
-        self._light.add_css_class(_LIGHT_CLASSES[state])
+        title = _light_words(title)
+        _paint_light(self._light, state)
         self._state = state
         self.set_title(title)
         self.set_subtitle(str(subtitle or ""))
@@ -547,6 +596,56 @@ class StatusLightRow(Adw.ActionRow):
     def get_state(self):
         """The light's state: one of the ``LIGHT_*`` constants."""
         return self._state
+
+
+class StatusLight(Gtk.Box):
+    """A coloured status light and its words, in a plain box (issue #257).
+
+    The status bar's scanner light: :class:`StatusLightRow` without the
+    row. :meth:`set_status` sets the light and its words at once, so the
+    light is never shown without words; ``detail`` (a longer line) is
+    the tooltip. The light's accessible name is ``"<subject>: <words>"``
+    (River's #255 answer 4), so its state is in its name and never only
+    in its colour. The words are plain text and never widen the window:
+    they are cut with "…" when there is no room, and the tooltip has
+    them whole.
+    """
+
+    def __init__(self, subject, state=LIGHT_IDLE, words="…", detail=""):
+        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._subject = str(subject)
+        self._state = None
+        self._light = Gtk.Image.new_from_icon_name(LIGHT_ICON)
+        self._light.set_valign(Gtk.Align.CENTER)
+        self.append(self._light)
+        self._label = Gtk.Label()
+        self._label.set_use_markup(False)
+        self._label.set_xalign(0.0)
+        self._label.set_ellipsize(Pango.EllipsizeMode.END)
+        self.append(self._label)
+        self.set_status(state, words, detail)
+
+    def set_status(self, state, words, detail=""):
+        """Show ``state`` with ``words`` beside it; ``detail`` is the tooltip."""
+        words = _light_words(words)
+        _paint_light(self._light, state)
+        self._state = state
+        self._label.set_text(words)
+        detail = str(detail or "").strip()
+        self.set_tooltip_text(f"{words}\n{detail}" if detail else words)
+        set_accessible_label(self._light, f"{self._subject}: {words}")
+
+    def get_state(self):
+        """The light's state: one of the ``LIGHT_*`` constants."""
+        return self._state
+
+    def get_words(self):
+        """The words beside the light."""
+        return self._label.get_text()
+
+    def get_light(self):
+        """The light itself (named ``"<subject>: <words>"``)."""
+        return self._light
 
 
 # --- numeric readout --------------------------------------------------------
@@ -634,6 +733,27 @@ def create_pane_body():
     # The pane's own spacing already separates the body from the heading.
     body.get_body().set_margin_top(0)
     return body
+
+
+def pane_scroller(pane):
+    """``pane`` in a scroller that scrolls both ways (issue #257).
+
+    Every pane sits in one inside the main window. Once the window has
+    breakpoints (the narrow layout), GTK no longer takes the window's
+    smallest size from what is inside it, and whatever does not fit
+    would be cut off. In this scroller the pane is laid out whole, at
+    least at its own smallest size, and scrolls when the window is
+    smaller than that (Luz, 2027-01-01). A pane with a scrolling body of
+    its own (#407) still scrolls that body whenever the window is big
+    enough for its heading. A control that gets the keyboard focus is
+    scrolled into view.
+    """
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    scroller.set_hexpand(True)
+    scroller.set_vexpand(True)
+    scroller.set_child(pane)
+    return scroller
 
 
 def leave_wheel_to_pane(number_field):

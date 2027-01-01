@@ -40,6 +40,8 @@ Run its tests from the repo root:
 
 from collections import namedtuple
 
+from .registry import WORKSPACES
+
 #: The main window and the app (Ctrl+Q): one set of keys.
 MAIN_WINDOW = "main"
 #: The Preview window, until #261 brings the preview into Capture.
@@ -118,7 +120,7 @@ class Shortcut(_Shortcut):
 
 
 #: The workspaces, in switcher order: Ctrl+1 to Ctrl+4 (D10).
-WORKSPACE_TITLES = ("Capture", "Library", "Develop", "Export")
+WORKSPACE_TITLES = tuple(spec.title for spec in WORKSPACES)
 
 SHORTCUTS = (
     *(
