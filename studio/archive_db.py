@@ -31,9 +31,10 @@ Version 1, the index (ARCH-001):
   folder path, unique), ``created_at``.
 - ``frames``: one per image file. ``id``, ``roll_id``, ``path`` (absolute,
   unique), ``size`` and ``mtime_ns`` (as last seen), ``sha256`` (the
-  checksum recorded when the frame was first indexed), ``capture_time``,
-  ``device``, ``scan_settings`` (JSON), ``recipe_hash`` (of the sidecar
-  beside it, NULL when there is none or it cannot be read), ``added_at``.
+  checksum recorded when the frame was first indexed), ``capture_time``
+  (see "Capture time" below), ``device``, ``scan_settings`` (JSON),
+  ``recipe_hash`` (of the sidecar beside it, NULL when there is none or
+  it cannot be read), ``added_at``.
 
 Version 2, decisions and verification (ARCH-002):
 
@@ -83,6 +84,28 @@ large roll, others can read, rate, tag and verify. Checking a single frame
 writes only when its status changed; :meth:`ArchiveDB.verify_roll` writes
 the whole roll's results in one transaction.
 
+Capture time (#314)
+-------------------
+A frame's ``capture_time`` is when its scan happened, taken from the first
+of these that holds one: the scan time (``captured_at``) in the frame's
+metadata record (#116, ``<scan>.lumenosity.meta.json``, found as
+:func:`metadata.load_for` finds it); the file's EXIF DateTimeDigitized;
+its TIFF DateTime tag (306). scanimage writes neither tag, so for a real
+scan the record is the only source. Every time is stored in one form:
+ISO 8601 in UTC, whole seconds (``2026-12-01T09:30:00+00:00``), like every
+other time in the store. An EXIF time is read in the zone its EXIF 2.31
+offset tag gives (OffsetTimeDigitized, or OffsetTime for tag 306); one
+with no offset is read as UTC, as :func:`metadata.read_embedded` reads
+it. A frame with none of the three has no capture time (NULL).
+
+Each ingest refreshes it, as it does ``recipe_hash``: for a frame whose
+bytes are unchanged, a time one of the three gives replaces the recorded
+one. When none gives a time, the recorded time stays: the bytes are the
+same scan, and a time given to :meth:`ArchiveDB.record_capture` is kept.
+A frame whose bytes changed keeps its recorded time until
+:meth:`ArchiveDB.accept_current_checksum` and the next ingest. The record
+and the image are only read.
+
 Re-linking (#316)
 -----------------
 A roll IS its folder, so a renamed or moved folder ingests as a new roll.
@@ -107,21 +130,23 @@ original leave the index, and ``folded_rolls`` keeps all of it. Only the
 index changes; files are only read.
 
 Issues: https://github.com/NRC2021/densilume/issues/114,
+https://github.com/NRC2021/densilume/issues/314,
 https://github.com/NRC2021/densilume/issues/316 and
 https://github.com/NRC2021/densilume/issues/335
 
 Run its tests from the repo root:
 
-    python3 -m unittest tests.test_archive_db tests.test_archive_relink tests.test_archive_fold -v
+    python3 -m unittest tests.test_archive_db tests.test_archive_capture_time tests.test_archive_relink tests.test_archive_fold -v
 """
 
 import functools
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PIL import Image
@@ -142,6 +167,16 @@ LABELS = ("red", "yellow", "green", "blue", "purple")
 STATUSES = ("ok", "changed", "missing")
 
 _HASH_CHUNK = 1 << 20
+
+#: Where an image's capture time is read from (#314): the Exif directory's
+#: DateTimeDigitized and the main directory's DateTime, each with the EXIF
+#: 2.31 tag that gives its offset from UTC.
+_EXIF_IFD = 0x8769
+_TAG_DATETIME = 306
+_TAG_DATETIME_DIGITIZED = 0x9004
+_TAG_OFFSET_TIME = 0x9010  # OffsetTime: the zone of DateTime (306)
+_TAG_OFFSET_TIME_DIGITIZED = 0x9012
+_EXIF_OFFSET = re.compile(r"^([+-])(\d{2}):(\d{2})$")
 
 
 class ArchiveVersionError(ValueError):
@@ -373,17 +408,24 @@ def _unchanged(frame, stat):
 
 def _look_at(path, frame):
     """What an ingest needs from ``path`` on disk, read with no lock held:
-    ``{"stat", "sha", "details", "recipe_hash"}``, or None when the file
-    cannot be read. ``sha`` is None when ``frame`` (its record, or None)
-    shows the file unchanged; ``details`` is None unless there is no
-    record yet. The file is only read."""
+    ``{"stat", "sha", "details", "capture_time", "recipe_hash"}``, or None
+    when the file cannot be read. ``sha`` is None when ``frame`` (its
+    record, or None) shows the file unchanged; ``details`` is None unless
+    there is no record yet. ``capture_time`` is read every time (#314).
+    The file is only read."""
     try:
         stat = os.stat(path)
         sha = None if _unchanged(frame, stat) else file_sha256(path)
     except OSError:
         return None
     details = _image_details(path) if frame is None else None
-    return {"stat": stat, "sha": sha, "details": details, "recipe_hash": _recipe_hash(path)}
+    return {
+        "stat": stat,
+        "sha": sha,
+        "details": details,
+        "capture_time": _capture_time(path, details),
+        "recipe_hash": _recipe_hash(path),
+    }
 
 
 def _check_file(frame):
@@ -410,24 +452,123 @@ def _check_file(frame):
 def _image_details(path):
     """``(capture_time, device, scan_settings)`` from the image header.
 
-    Only what the file itself says: the TIFF/EXIF DateTime, Make and Model,
-    and the pixel size, mode and resolution. Anything absent is None, and
-    an unreadable image gives all None. A damaged resolution tag (0/0 or
-    1/0, issue #385) leaves out only the resolution. The file is only read.
+    Only what the file itself says: the capture time its EXIF holds
+    (:func:`_exif_capture_time`), Make and Model, and the pixel size, mode
+    and resolution. Anything absent is None, and an unreadable image gives
+    all None. A damaged resolution tag (0/0 or 1/0, issue #385) leaves out
+    only the resolution. The file is only read.
     """
     try:
         with Image.open(path) as image:
             exif = image.getexif()
+            when = _exif_capture_time(exif)
             settings = {"size": list(image.size), "mode": image.mode}
             dpi = usable_dpi(image.info.get("dpi"))
             if dpi:
                 settings["dpi"] = [round(v, 3) for v in dpi[:2]]
     except Exception:
         return None, None, None
-    when = exif.get(306)
-    when = str(when).strip() if when is not None else ""
     device = " ".join(str(exif.get(tag)).strip() for tag in (271, 272) if exif.get(tag))
-    return when or None, device or None, json.dumps(settings, sort_keys=True)
+    return when, device or None, json.dumps(settings, sort_keys=True)
+
+
+def _utc_text(moment):
+    """``moment`` (a datetime with a zone) as the store's one form for a
+    time: ISO 8601 in UTC, whole seconds. Raises ValueError or
+    OverflowError for a moment UTC cannot hold."""
+    return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def _exif_text(value):
+    """An EXIF ASCII value as text up to its first NUL, or None."""
+    if isinstance(value, bytes):
+        value = value.decode("ascii", "replace")
+    if not isinstance(value, str):
+        return None
+    return value.split("\x00", 1)[0].strip()
+
+
+def _exif_zone(offset):
+    """An EXIF 2.31 offset tag's value (``+01:00``) as a timezone; UTC when
+    there is none or it is not an offset."""
+    match = _EXIF_OFFSET.match(_exif_text(offset) or "")
+    if match is None:
+        return timezone.utc
+    sign, hours, minutes = match.group(1), int(match.group(2)), int(match.group(3))
+    if hours > 23 or minutes > 59:
+        return timezone.utc
+    delta = timedelta(hours=hours, minutes=minutes)
+    return timezone(-delta if sign == "-" else delta)
+
+
+def _exif_time(value, offset):
+    """An EXIF date and time (``2026:12:01 09:30:00``) in the zone of
+    ``offset`` (an EXIF 2.31 offset tag's value, or None: UTC), as the
+    store's one form. None when ``value`` is not a full date and time."""
+    from . import metadata
+
+    text = _exif_text(value)
+    if not text:
+        return None
+    try:
+        normal = metadata.parse_date(text)
+        if len(normal) != len("2026-12-01T09:30:00"):
+            return None  # a date with no time of day is not a capture time
+        moment = datetime.strptime(normal, "%Y-%m-%dT%H:%M:%S")
+        return _utc_text(moment.replace(tzinfo=_exif_zone(offset)))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _exif_capture_time(exif):
+    """The capture time an image's EXIF (a PIL ``Image.Exif``, read while
+    the image is open) holds, as the store's one form: DateTimeDigitized,
+    else the TIFF DateTime tag (306); None when neither holds a date and
+    time (#314). Never raises."""
+    try:
+        sub = exif.get_ifd(_EXIF_IFD)
+    except Exception:
+        sub = {}
+    try:
+        return _exif_time(
+            sub.get(_TAG_DATETIME_DIGITIZED), sub.get(_TAG_OFFSET_TIME_DIGITIZED)
+        ) or _exif_time(exif.get(_TAG_DATETIME), sub.get(_TAG_OFFSET_TIME))
+    except Exception:
+        return None
+
+
+def _record_capture_time(path):
+    """The scan time in ``path``'s metadata record (#116), as the store's
+    one form; None when there is no readable record or it holds no scan
+    time. The record is only read."""
+    from . import metadata
+
+    loaded = metadata.load_for(str(path))
+    captured_at = loaded["record"].captured_at if loaded["status"] == "loaded" else None
+    if not captured_at:
+        return None
+    try:
+        return _utc_text(datetime.fromisoformat(captured_at))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _capture_time(path, details=None):
+    """When the scan that made ``path`` happened (#314), as the store's one
+    form, or None: the scan time in its metadata record, else the time its
+    EXIF holds (:func:`_exif_capture_time`). ``details`` is
+    :func:`_image_details`'s result when it was already read, so the image
+    is not opened twice. Files are only read."""
+    when = _record_capture_time(path)
+    if when is not None:
+        return when
+    if details is not None:
+        return details[0]
+    try:
+        with Image.open(path) as image:
+            return _exif_capture_time(image.getexif())
+    except Exception:
+        return None
 
 
 def _recipe_hash(path):
@@ -675,7 +816,10 @@ class ArchiveDB:
     def record_capture(self, frame_id, capture_time=None, device=None, scan_settings=None):
         """Record capture details the file itself does not carry (for example
         from the scan that made it). Only the arguments given are written;
-        ``scan_settings`` is a dict, stored as JSON."""
+        ``scan_settings`` is a dict, stored as JSON. At the next ingest, a
+        capture time the frame's metadata record, EXIF DateTimeDigitized or
+        TIFF DateTime gives replaces ``capture_time`` (#314); when none
+        gives one, it stays."""
         _check_id("frame", frame_id)
         updates = {}
         for column, value in (("capture_time", capture_time), ("device", device)):
@@ -711,8 +855,10 @@ class ArchiveDB:
         bytes differ from the recorded checksum it is marked ``changed``
         and reported, never re-recorded. A file indexed before and now gone
         is marked ``missing``; its row stays. A frame's ``recipe_hash``
-        follows its sidecar, which may have been saved since. Files are
-        only read.
+        follows its sidecar, which may have been saved since, and its
+        ``capture_time`` follows its metadata record, EXIF DateTimeDigitized
+        and TIFF DateTime, in that order (#314; see the module's "Capture
+        time"). Files are only read.
 
         ``project`` (a name) puts a NEW roll in that project, creating it
         if needed; ``roll_name`` names a new roll (default: the folder's
@@ -804,6 +950,7 @@ class ArchiveDB:
         stat = look["stat"]
         if _unchanged(frame, stat):
             self._refresh_recipe_hash(conn, frame, look["recipe_hash"])
+            self._refresh_capture_time(conn, frame, look["capture_time"])
             report["unchanged"] += 1
             return
         sha = look["sha"]
@@ -814,14 +961,13 @@ class ArchiveDB:
                 report["unreadable"].append(path)
                 return
         if frame is None:
-            details = look["details"] or _image_details(path)
-            capture_time, device, settings = details
+            _, device, settings = look["details"] or _image_details(path)
             now = _now()
             conn.execute(
                 "INSERT INTO frames (roll_id, path, size, mtime_ns, sha256, capture_time, "
                 "device, scan_settings, recipe_hash, added_at, verified_at) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (roll_id, path, stat.st_size, stat.st_mtime_ns, sha, capture_time,
+                (roll_id, path, stat.st_size, stat.st_mtime_ns, sha, look["capture_time"],
                  device, settings, look["recipe_hash"], now, now),
             )
             report["added"].append(path)
@@ -834,6 +980,7 @@ class ArchiveDB:
                 (stat.st_size, stat.st_mtime_ns, _now(), frame["id"]),
             )
             self._refresh_recipe_hash(conn, frame, look["recipe_hash"])
+            self._refresh_capture_time(conn, frame, look["capture_time"])
             report["unchanged"] += 1
             return
         report["changed"].append(path)
@@ -849,6 +996,17 @@ class ArchiveDB:
         if current != frame["recipe_hash"]:
             conn.execute(
                 "UPDATE frames SET recipe_hash = ? WHERE id = ?", (current, frame["id"])
+            )
+
+    @staticmethod
+    def _refresh_capture_time(conn, frame, current):
+        """Follow the metadata record, EXIF and TIFF DateTime (#314): a time
+        one of them gives (``current``) replaces the recorded one. None
+        (none gives one) keeps the recorded time: the bytes are unchanged,
+        so it is the same scan."""
+        if current is not None and current != frame["capture_time"]:
+            conn.execute(
+                "UPDATE frames SET capture_time = ? WHERE id = ?", (current, frame["id"])
             )
 
     # re-linking a renamed or moved folder (#316)

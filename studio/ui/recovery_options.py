@@ -19,6 +19,7 @@ from ..adapters.recovery import (
     DEFAULT_MAX_RETRIES,
     DEFAULT_TIMEOUT_SECONDS,
 )
+from . import kit
 
 
 def make_recovery_group():
@@ -37,7 +38,7 @@ def make_recovery_group():
         title="Max retries",
         subtitle="Retries after a failed attempt (0 = try once)",
     )
-    retries = Gtk.SpinButton.new_with_range(0, 5, 1)
+    retries = kit.leave_wheel_to_pane(Gtk.SpinButton.new_with_range(0, 5, 1))
     retries.set_value(DEFAULT_MAX_RETRIES)
     retries.set_valign(Gtk.Align.CENTER)
     retries_row.add_suffix(retries)
@@ -47,7 +48,7 @@ def make_recovery_group():
         title="Retry backoff (seconds)",
         subtitle="Wait before the first retry; doubles each retry (max 30)",
     )
-    backoff = Gtk.SpinButton.new_with_range(0.0, 30.0, 0.5)
+    backoff = kit.leave_wheel_to_pane(Gtk.SpinButton.new_with_range(0.0, 30.0, 0.5))
     backoff.set_digits(1)
     backoff.set_value(DEFAULT_BACKOFF_SECONDS)
     backoff.set_valign(Gtk.Align.CENTER)
@@ -58,7 +59,7 @@ def make_recovery_group():
         title="Timeout per adapter (seconds)",
         subtitle="Tool runs longer than this are stopped and retried",
     )
-    timeout = Gtk.SpinButton.new_with_range(60, 3600, 30)
+    timeout = kit.leave_wheel_to_pane(Gtk.SpinButton.new_with_range(60, 3600, 30))
     timeout.set_value(DEFAULT_TIMEOUT_SECONDS)
     timeout.set_valign(Gtk.Align.CENTER)
     timeout_row.add_suffix(timeout)

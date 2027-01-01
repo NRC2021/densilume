@@ -25,6 +25,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 from studio.guide_steps import STEPS  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
@@ -86,6 +88,9 @@ class GuideTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Opening a file loads it on a worker thread: let that land here,
+        # never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.page = EditPage(settings=self.settings, presets_dir=self.preset_dir)
         self.guide = guide_module.attach_to_edit_page(self.page)
 

@@ -55,6 +55,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness  # noqa: E402
+
 import studio.adjust as adjust  # noqa: E402
 import studio.ops as ops  # noqa: E402
 from studio.ops import levels  # noqa: E402
@@ -657,6 +659,9 @@ class EditPageSingleBandTests(_DisplayTestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        # The real loads open_files starts, the histogram counts and the
+        # live render land here, never in a later test (#403).
+        gui_harness.finish_work_before_cleanup(self)
         self.page = EditPage(presets_dir=self.tmp / "presets")
 
     def load(self, path, single_band):

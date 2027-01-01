@@ -54,9 +54,14 @@ Retouch brush and the densitometer's Pick, issue #81) share
 :func:`claim_canvas` / :func:`release_canvas`, so only one of them is
 ever active.
 
+The toolbars of the Edit pane and the Preview window, and the canvas
+tool groups on them, are :class:`ToolbarRow` rows, which go on to a
+second line when there is no room (issue #406).
+
 Issue: https://github.com/NRC2021/densilume/issues/73
 Issue: https://github.com/NRC2021/densilume/issues/79
 Issue: https://github.com/NRC2021/densilume/issues/87
+Issue: https://github.com/NRC2021/densilume/issues/406
 """
 
 import gi
@@ -113,6 +118,73 @@ def release_canvas(canvas, owner):
 def canvas_owner(canvas):
     """The canvas tool that owns ``canvas``'s left button, or None."""
     return getattr(canvas, _OWNER_ATTR, None)
+
+
+#: Room between the controls of a :class:`ToolbarRow`, and between its lines.
+TOOLBAR_SPACING = 6
+
+
+class ToolbarRow(Adw.WrapBox):
+    """A row of controls that goes on to a second line when there is no room.
+
+    The toolbars of the Edit pane and the Preview window, and the tool
+    groups on them (the Edit pane's Retouch brush), are built from this
+    (issue #406), so each fits a 1366 px screen. It is a stock
+    ``Adw.WrapBox`` (libadwaita 1.7; ADR-0012's floor is 1.9). Its
+    controls stay its direct children, in the order they were added, as
+    in the ``Gtk.Box`` it replaces: none is hidden or dropped, and a
+    hidden one takes no room. It needs only the width of its widest
+    control. A row nested in another one stays on one line while it
+    fits, so a group's label stays with its buttons, and wraps itself
+    only on a line too narrow for it.
+
+    The accessible role stays the box's generic one, so a screen reader
+    meets the toolbar as before.
+    """
+
+    __gtype_name__ = "LumenosityToolbarRow"
+
+    def __init__(self, spacing=TOOLBAR_SPACING, **kwargs):
+        kwargs.setdefault("accessible_role", Gtk.AccessibleRole.GENERIC)
+        super().__init__(child_spacing=spacing, line_spacing=spacing, **kwargs)
+
+
+def toolbar_group():
+    """A :class:`ToolbarRow` for one group of a toolbar, opened by a separator.
+
+    The caller adds the group's label and controls, then puts the group
+    on its toolbar (issue #406).
+    """
+    group = ToolbarRow()
+    group.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+    return group
+
+
+#: The settings column beside the picture, in the Edit pane and in the
+#: Preview window, is at most this wide (issue #406), so each fits a
+#: 1366 px screen and the picture gets the rest of the width.
+SETTINGS_COLUMN_MAX_WIDTH = 520
+
+
+def settings_column(column):
+    """``column`` held to at most :data:`SETTINGS_COLUMN_MAX_WIDTH` wide.
+
+    Returns the ``Adw.Clamp`` to put beside the picture in place of
+    ``column``. The column is narrower when the window is, down to its
+    own minimum width; should its controls need more than the limit
+    (with a wider font, say), they get their minimum. Without the clamp
+    the column took any width the window had to spare (it expands,
+    because its rows do), and its wrapping text asked for its whole
+    length on one line (issue #406).
+    """
+    clamp = Adw.Clamp(
+        maximum_size=SETTINGS_COLUMN_MAX_WIDTH,
+        tightening_threshold=SETTINGS_COLUMN_MAX_WIDTH,
+        unit=Adw.LengthUnit.PX,
+        child=column,
+    )
+    clamp.set_hexpand(False)  # the picture takes the spare width
+    return clamp
 
 
 def _step_for(lo, hi):

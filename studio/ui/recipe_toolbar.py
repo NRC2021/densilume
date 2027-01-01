@@ -1,7 +1,8 @@
 """Copy, paste and presets toolbar for recipes (issue #75, PAR-05).
 
-One horizontal toolbar, shared by the Edit pane (:mod:`studio.ui.edit_page`)
-and the Preview window (issue #73's AdjustmentPanel neighbourhood):
+One toolbar row, shared by the Edit pane (:mod:`studio.ui.edit_page`)
+and the Preview window (issue #73's AdjustmentPanel neighbourhood). It
+goes on to a second line when there is no room (issue #406):
 
 - ``Copy Settings`` / ``Copy Selected Settings…`` / ``Paste Settings`` —
   the recipe clipboard (:data:`studio.recipe_edit.CLIPBOARD`, decision
@@ -40,6 +41,7 @@ from ..recipe_edit import (
 )  # noqa: E402
 
 from .a11y import set_accessible_label  # noqa: E402
+from .tools._common import ToolbarRow  # noqa: E402
 
 #: Toolbar button labels (plan §3, used verbatim).
 COPY_ALL_LABEL = "Copy Settings"
@@ -61,7 +63,7 @@ DELETE_LABEL = "Delete"
 EMPTY_PASTE_TEXT = "Nothing to paste — copy settings first"
 
 
-class RecipeToolbar(Gtk.Box):
+class RecipeToolbar(ToolbarRow):
     """Copy/paste/presets for ONE recipe, edited through callables.
 
     ``get_recipe()`` returns the recipe being edited and
@@ -79,7 +81,7 @@ class RecipeToolbar(Gtk.Box):
         presets_dir=None,
         **kwargs,
     ):
-        super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, **kwargs)
+        super().__init__(**kwargs)
         self._get_recipe = get_recipe
         self._set_recipe = set_recipe
         self._notify = notify if callable(notify) else (lambda message: None)

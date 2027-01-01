@@ -70,10 +70,6 @@ class CalibrationPage(Gtk.Box):
 
     def __init__(self, **kwargs):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=16, **kwargs)
-        self.set_margin_top(24)
-        self.set_margin_bottom(24)
-        self.set_margin_start(24)
-        self.set_margin_end(24)
 
         self._input_path = None
         self._preview_pixbuf = None
@@ -92,11 +88,14 @@ class CalibrationPage(Gtk.Box):
         title.add_css_class("page-title")
         title.set_halign(Gtk.Align.START)
         header.append(title)
-        self.append(header)
 
         # --- Errors (issue #255): top of the pane, under the header ---
         self._banner = kit.ErrorBanner(pane="Calibration")
-        self.append(self._banner)
+        kit.add_pane_heading(self, header, self._banner)
+
+        # --- Everything below the heading scrolls (issue #407) ---
+        body = kit.create_pane_body()
+        self.append(body)
 
         desc = Gtk.Label()
         desc.set_text(
@@ -106,14 +105,14 @@ class CalibrationPage(Gtk.Box):
         )
         desc.set_wrap(True)
         desc.add_css_class("dim-label")
-        self.append(desc)
+        body.append(desc)
 
         # --- Input ---
         input_frame = Adw.PreferencesGroup(
             title="Scan File",
             description="A TIFF scan that shows a strip of unexposed film base.",
         )
-        self.append(input_frame)
+        body.append(input_frame)
 
         self._input_row = kit.plain_row(
             title="No file selected",
@@ -128,7 +127,7 @@ class CalibrationPage(Gtk.Box):
             title="Preview",
             description="A reduced view to find the unexposed film base.",
         )
-        self.append(preview_frame)
+        body.append(preview_frame)
 
         self._preview = Gtk.Picture()
         self._preview.set_size_request(400, 300)
@@ -145,28 +144,36 @@ class CalibrationPage(Gtk.Box):
             title="Film Base Region",
             description="Select the rectangular area of unexposed film base",
         )
-        self.append(region_frame)
+        body.append(region_frame)
 
         # X coordinate
-        self._x_spin = Gtk.SpinButton.new_with_range(0, 10000, 1)
+        self._x_spin = kit.leave_wheel_to_pane(
+            Gtk.SpinButton.new_with_range(0, 10000, 1)
+        )
         self._x_spin.set_value(0)
         x_row = _spin_row("X position", self._x_spin)
         region_frame.add(x_row)
 
         # Y coordinate
-        self._y_spin = Gtk.SpinButton.new_with_range(0, 10000, 1)
+        self._y_spin = kit.leave_wheel_to_pane(
+            Gtk.SpinButton.new_with_range(0, 10000, 1)
+        )
         self._y_spin.set_value(0)
         y_row = _spin_row("Y position", self._y_spin)
         region_frame.add(y_row)
 
         # Width
-        self._w_spin = Gtk.SpinButton.new_with_range(1, 10000, 1)
+        self._w_spin = kit.leave_wheel_to_pane(
+            Gtk.SpinButton.new_with_range(1, 10000, 1)
+        )
         self._w_spin.set_value(100)
         w_row = _spin_row("Width", self._w_spin)
         region_frame.add(w_row)
 
         # Height
-        self._h_spin = Gtk.SpinButton.new_with_range(1, 10000, 1)
+        self._h_spin = kit.leave_wheel_to_pane(
+            Gtk.SpinButton.new_with_range(1, 10000, 1)
+        )
         self._h_spin.set_value(50)
         h_row = _spin_row("Height", self._h_spin)
         region_frame.add(h_row)
@@ -175,7 +182,7 @@ class CalibrationPage(Gtk.Box):
         button_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         button_box.set_halign(Gtk.Align.CENTER)
         button_box.set_margin_top(8)
-        self.append(button_box)
+        body.append(button_box)
 
         self._measure_button = Gtk.Button(label="Measure Dmin")
         self._measure_button.add_css_class("suggested-action")
@@ -190,7 +197,7 @@ class CalibrationPage(Gtk.Box):
             title="Measured Dmin",
             description="Linear film base density of the selected region.",
         )
-        self.append(results_frame)
+        body.append(results_frame)
         self._results_frame = results_frame
 
         self._result_row = kit.plain_row(
@@ -205,7 +212,7 @@ class CalibrationPage(Gtk.Box):
             title="Save as Preset",
             description="A negadoctor XMP preset for the darktable adapter.",
         )
-        self.append(save_frame)
+        body.append(save_frame)
 
         self._save_button = Gtk.Button(label="Save darktable XMP preset")
         self._save_button.set_valign(Gtk.Align.CENTER)
@@ -219,7 +226,7 @@ class CalibrationPage(Gtk.Box):
         self._preset_label = Gtk.Label(label="")
         self._preset_label.add_css_class("dim-label")
         self._preset_label.set_wrap(True)
-        self.append(self._preset_label)
+        body.append(self._preset_label)
 
     def set_input_path(self, path):
         """Set the input file and generate a preview."""
