@@ -36,6 +36,10 @@ because every pane uses these controls instead of its own copy:
   one long column scroll through :func:`create_pane_body`, under the
   heading :func:`add_pane_heading` keeps in place (#407). The rest is
   adopted in the later layout work (#251).
+- **Mouse wheel** — :func:`leave_wheel_to_pane` and
+  :func:`leave_wheel_to_column`: the wheel over a slider or number field
+  in a scrolling pane or settings column scrolls it and changes no value
+  (#407, #426).
 
 **Toast hosts.** :func:`show_toast` gives the toast to the nearest
 widget, from the caller's widget up through its parents and then its
@@ -60,6 +64,7 @@ APIs are limited to GTK 4.10+ and libadwaita 1.5+, the oldest versions
 CI may run.
 
 Issue: https://github.com/NRC2021/densilume/issues/255
+Issue: https://github.com/NRC2021/densilume/issues/426
 
 Run the tests from the repo root:
 
@@ -636,19 +641,43 @@ def create_pane_body():
     return body
 
 
-def leave_wheel_to_pane(number_field):
-    """Let the mouse wheel over ``number_field`` scroll the pane.
+def leave_wheel_to_pane(control):
+    """Let the mouse wheel over ``control`` scroll the pane.
 
-    A ``Gtk.SpinButton`` takes the wheel even without the keyboard focus,
-    so scrolling past one would change its number unnoticed. Typing, the
-    arrow keys and the - and + buttons work as before. Returns the field.
+    ``control`` is a number field (``Gtk.SpinButton``) or a slider
+    (``Gtk.Scale``). Both take the wheel even without the keyboard focus,
+    so scrolling past one would change its value unnoticed. Typing,
+    dragging, the arrow keys and the - and + buttons work as before; only
+    the wheel is taken away. Returns ``control``.
     """
-    controllers = number_field.observe_controllers()
+    controllers = control.observe_controllers()
     for index in range(controllers.get_n_items()):
         controller = controllers.get_item(index)
         if isinstance(controller, Gtk.EventControllerScroll):
             controller.set_propagation_phase(Gtk.PropagationPhase.NONE)
-    return number_field
+    return control
+
+
+def leave_wheel_to_column(column):
+    """Let the mouse wheel over ``column`` scroll it, never change a value.
+
+    Applies :func:`leave_wheel_to_pane` to every slider and number field
+    inside ``column`` (a settings column's ``Gtk.ScrolledWindow``): the
+    hidden ones too, and the field inside an ``Adw.SpinRow``. Call it once
+    the column holds its controls, so a tool added to it later is covered
+    without code of its own (#426). The column's own scroll bars keep the
+    wheel. Returns ``column``.
+    """
+    pending = [column]
+    while pending:
+        widget = pending.pop()
+        if isinstance(widget, (Gtk.Scale, Gtk.SpinButton)):
+            leave_wheel_to_pane(widget)
+        child = widget.get_first_child()
+        while child is not None:
+            pending.append(child)
+            child = child.get_next_sibling()
+    return column
 
 
 class ActionBar(Gtk.Box):
