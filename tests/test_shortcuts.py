@@ -420,6 +420,23 @@ class ShortcutGuiWiringTests(unittest.TestCase):
         self.assertEqual(window.visible_workspace(), "develop")
         self.assertEqual(self.reachable_panes(window), ["edit"])
 
+    def test_only_develop_s_edit_view_names_ctrl_o(self):
+        """No tooltip promises Ctrl+O for anything but Develop's Edit view (#257, River R5).
+
+        Ctrl+O used to choose Convert's input; now it opens files in
+        Develop › Edit, so a tooltip elsewhere naming it would send a
+        person to the wrong chooser.
+        """
+        window = self.make_window()
+        edit = self.page(window, "edit")
+        elsewhere = [
+            f"{type(widget).__name__} {widget.get_tooltip_text()!r}"
+            for widget in harness.walk(window)
+            if "Ctrl+O" in (widget.get_tooltip_text() or "")
+            and not (widget is edit or widget.is_ancestor(edit))
+        ]
+        self.assertEqual(elsewhere, [], "a tooltip outside Develop › Edit names Ctrl+O")
+
     def test_scan_action_respects_the_readiness_gate(self):
         """Ctrl+S — starts a scan only while the Start Scan button is enabled."""
         window = self.make_window()

@@ -403,13 +403,16 @@ class SettingsGuiWiringTests(unittest.TestCase):
 
         Issue #255: the chooser is a ``Gtk.FileDialog``, answered here by
         a stand-in (``tests/file_dialog_support.py``) with a remote URI.
+        Issue #257: it is opened from the input row (``choose_input``), not
+        Ctrl+O, which now opens files in Develop's Edit view instead.
         """
         from studio.ui.convert_page import ConvertPage
 
         window = self.make_window()
         convert = self.page(window, ConvertPage)
         with file_dialog_support.fake_file_dialogs() as dialogs:
-            window.activate_action("win.open-file", None)  # Ctrl+O
+            convert.choose_input()  # the input row's chooser
+        self.assertEqual(dialogs.last.title, "Choose a scan TIFF")
         dialogs.last.choose("sftp://example.invalid/roll.tiff")
 
         self.assertIsNone(convert._input_path)

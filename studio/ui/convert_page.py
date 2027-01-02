@@ -161,7 +161,7 @@ class ConvertPage(Gtk.Box):
             subtitle="Click to choose a TIFF scan, or scan one in Capture first",
         )
         self._input_row.set_activatable(True)
-        self._input_row.set_tooltip_text("Choose the input TIFF scan (Ctrl+O)")
+        self._input_row.set_tooltip_text("Choose the input TIFF scan")
         self._input_row.connect("activated", lambda _row: self.choose_input())
         input_frame.add(self._input_row)
 
@@ -377,7 +377,11 @@ class ConvertPage(Gtk.Box):
         self._progress_bar.set_visible(False)
 
     def choose_input(self):
-        """Ask for the input scan: the input row and Ctrl+O (issue #255)."""
+        """Ask for the input scan: the input row's chooser (issue #255).
+
+        Ctrl+O is not this chooser any more: since #257 it opens files in
+        Develop's Edit view (``EditPage.choose_files``).
+        """
         folder = (
             self._settings.get("last_input_dir") if self._settings is not None else None
         )

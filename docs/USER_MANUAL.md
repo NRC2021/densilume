@@ -67,7 +67,9 @@ backticks appear exactly as shown.
    Convert automatically — the "Input Scan" row shows the file, in the
    **Develop** workspace's `Convert` view. (Library double-clicks land
    here too; a file opened with the file manager's "Open With" opens in
-   Develop's `Edit` view and is Convert's input as well.)
+   Develop's `Edit` view and is Convert's input as well.) To convert a
+   different TIFF, click that row (tooltip `Choose the input TIFF scan`);
+   `Ctrl+O` opens files in Develop's `Edit` view, not here.
 6. **Choose adapters.** Under "Converter Adapters", check the
    converters to run — available ones are pre-checked, unavailable ones
    greyed out with `(unavailable)`. Leave "Recovery" at its defaults.
