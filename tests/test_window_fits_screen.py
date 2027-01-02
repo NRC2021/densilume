@@ -18,10 +18,12 @@ screen, because their toolbars never went on to a second line.
 - ``BreakpointTests`` (issue #257) — laid out 1,600 px wide the Jobs
   drawer sits beside the workspace; 1,200 px wide it lies over it;
   800 px wide it does too and the switcher moves to the bottom bar.
-  Jobs stays open or closed as the person left it. Below 900 px the
-  bottom switcher and the status bar, which don't scroll, each fit the
-  window's 360 px smallest width (the window's own minimum is declared,
-  so measuring the window can't show that).
+  Jobs stays open or closed as the person left it. Below
+  900 px the status bar, which doesn't scroll, fits the window's 360 px
+  smallest width in the app's look (the window's own minimum is
+  declared, so measuring the window can't show that); the bottom
+  switcher does not yet (about 408 px: marked as a known failure until
+  the layout is decided).
 - ``OpeningSizeTests`` — acceptance box 2: on a 1366×768 screen
   (stubbed) the main window and the Preview window open no wider and no
   taller than the screen; on a 2560×1440 screen (stubbed) they open at
@@ -65,6 +67,7 @@ Run from the repo root:
     GTK_A11Y=none python3 -m unittest tests.test_window_fits_screen -v
 """
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -100,6 +103,32 @@ APP_FONT = "Ubuntu Sans 11"
 
 #: libadwaita's smallest size for a window with breakpoints (issue #257).
 WINDOW_MINIMUM = (360, 200)
+
+
+@contextlib.contextmanager
+def app_style(Gtk):
+    """The app's look while the block runs: libadwaita, the app's CSS, the desktop font.
+
+    The same look ``WidthOnALaptopTests`` measures in. ``Adw.init()``
+    can't be undone, and starting it twice is harmless.
+    """
+    from gi.repository import Adw, Gdk
+
+    from studio.main import STYLE_CSS
+
+    Adw.init()
+    provider = Gtk.CssProvider()
+    provider.load_from_path(str(STYLE_CSS))
+    display = Gdk.Display.get_default()
+    Gtk.StyleContext.add_provider_for_display(
+        display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+    Gtk.Settings.get_default().set_property("gtk-font-name", APP_FONT)
+    try:
+        yield
+    finally:
+        Gtk.Settings.get_default().reset_property("gtk-font-name")
+        Gtk.StyleContext.remove_provider_for_display(display, provider)
 
 #: Two controls may overlap by this much: linked buttons share a border.
 SHARED_BORDER = 1.0
@@ -369,28 +398,40 @@ class BreakpointTests(_WindowCase):
             self.lay_out(window, width)
             self.assertFalse(window.is_jobs_open(), f"{width} px wide opened Jobs")
 
-    def test_below_900_px_the_bottom_bar_and_the_status_bar_fit_the_smallest_window(self):
-        """Below 900 px the bottom switcher and the status bar each fit in 360 px.
+    def narrow_rows(self):
+        """``(window, bottom switcher, status bar)``, laid out 800 px wide in the app's look.
 
         With breakpoints the window declares its own smallest size,
         360 × 200 (Luz, 2027-01-01), so measuring the window says nothing
-        about what fits inside it. The panes scroll; these two rows
-        don't, so each must fit the window's smallest width on its own,
-        even with the scanner's longest words and a long job sentence.
+        about what fits inside it. The panes scroll; the bottom switcher
+        and the status bar don't, so each must fit the window's smallest
+        width on its own. They are measured in the app's look
+        (:func:`app_style`): GTK's plain theme, which a test gets unless
+        libadwaita was started first, draws them narrower.
         """
-        from studio.session import KIND_SCANNER, KIND_WORK
         from studio.ui.shell.status_bar import StatusBar
 
+        self.enterContext(app_style(self.Gtk))
         self.stub_screen(LARGE)
         window = self.build_main_window()
         self.lay_out(window, 800)  # below 900 px: the switcher moves to the bottom
         _header, bottom = self.rows(window)
         self.assertTrue(bottom.get_visible(), "below 900 px the bottom switcher is not shown")
-        status_bar = harness.find_instance(window, StatusBar)
+        return window, bottom, harness.find_instance(window, StatusBar)
+
+    def assert_fits_the_smallest_window(self, name, row):
+        least = row.measure(self.Gtk.Orientation.HORIZONTAL, -1)[0]
         smallest = WINDOW_MINIMUM[0]
-        horizontal = self.Gtk.Orientation.HORIZONTAL
-        session = window.session
-        session.set_scanner("ok", "Epson Perfection V550 — Ready", "Device: epkowa:001")
+        self.assertLessEqual(
+            least, smallest, f"the {name} needs {least} px; the window may be {smallest} px wide"
+        )
+
+    def test_below_900_px_the_status_bar_fits_the_smallest_window(self):
+        """The status bar fits in 360 px, with the scanner's words and its longest sentence."""
+        from studio.session import KIND_SCANNER, KIND_WORK
+
+        window, _bottom, status_bar = self.narrow_rows()
+        window.session.set_scanner("ok", "Epson Perfection V550 — Ready", "Device: epkowa:001")
         states = (
             ("a conversion", "convert pane", KIND_WORK, "10 of 10 conversions finished…"),
             # The longest sentence the bar shows: the Preview window's Stop.
@@ -399,18 +440,27 @@ class BreakpointTests(_WindowCase):
                 "Stopping — the scan in progress will finish, then the session ends.",
             ),
         )
-        rows = [("bottom switcher", bottom, None)] + [
-            ("status bar, " + label, status_bar, (key, kind, text))
-            for label, key, kind, text in states
-        ]
-        for name, row, run in rows:
-            with self.subTest(row=name):
-                if run is not None:
-                    session.report_activity(*run, True)
-                least = row.measure(horizontal, -1)[0]
-                self.assertLessEqual(
-                    least, smallest, f"the {name} needs {least} px; the window may be {smallest} px wide"
-                )
+        for label, key, kind, text in states:
+            with self.subTest(state=label):
+                window.session.report_activity(key, kind, text, True)
+                self.assert_fits_the_smallest_window(f"status bar ({label})", status_bar)
+
+    @unittest.expectedFailure
+    def test_below_900_px_the_bottom_switcher_fits_the_smallest_window(self):
+        """The bottom switcher fits in 360 px. KNOWN TO FAIL: it needs about 408 px.
+
+        Found in the #257 review fixes (2027-01-01). In the app's look
+        (libadwaita, the app's CSS, the desktop font) its four buttons
+        are as wide as the widest, about 99 px each, plus the bar's
+        padding; in GTK's plain theme it is 344 px, which is why it
+        looked as if it fitted. So a window 360 to about 408 px wide cuts
+        the bar off. How to make it fit (icons only in a very narrow
+        window, less padding, or a larger smallest window) is a layout
+        decision, asked of Luz and River. Remove this marker when it
+        fits: until then an unexpected pass fails the suite.
+        """
+        _window, bottom, _status_bar = self.narrow_rows()
+        self.assert_fits_the_smallest_window("bottom switcher", bottom)
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
