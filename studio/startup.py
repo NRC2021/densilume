@@ -134,7 +134,7 @@ def describe_scanner_result(result: ScannerCheckResult) -> str:
     if state == SCANNER_READY:
         return f"Scanner ready: {result.ready_scanner.model}"
     if state == SCANNER_NOT_READY:
-        return "Scanner found but not ready — see the Scan pane"
+        return "Scanner found but not ready — see Capture"
     return "No scanner detected"
 
 

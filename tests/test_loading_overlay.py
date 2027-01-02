@@ -11,12 +11,14 @@ Covers the issue's acceptance criteria: the window opens with the
 overlay up while the checks are still blocked; no probe runs on the UI
 thread; each check adds a "started" line and then its result line; the
 overlay closes after the last check and not before; failed and hung
-checks still close it; panes and shortcuts are blocked only while it is
-up; the Scan pane's status row and Refresh, which keeps the scanner to
+checks still close it; panes and their shortcuts are blocked only while
+it is up, and it never covers the header, the switcher or the status
+bar, whose navigation stays live (issue #257, River R6); the Scan pane's status row and Refresh, which keeps the scanner to
 itself; the restored 48/64-bit depth; the converter rows and one probe
 per converter; and the ``Gtk.Spinner`` fallback.
 
 Issue: https://github.com/NRC2021/densilume/issues/176
+Issue: https://github.com/NRC2021/densilume/issues/257
 
 Run from the repo root:
 
@@ -38,6 +40,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
+
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
 READY_SCANNER = SimpleNamespace(
@@ -47,6 +52,13 @@ UNKNOWN_SCANNER = SimpleNamespace(
     device_name="epkowa:interpreter:001:041", model="Epson V550 unknown model"
 )
 ALL_DEPTHS = ("8", "16-gray", "48-rgb", "64-rgba")
+#: Window actions that reach into a pane: they wait while the app starts.
+PANE_ACTIONS = ("open-file", "scan", "preview", "export", "undo", "redo", "cancel")
+#: Navigation stays live while the app starts (issue #257, River R6).
+NAVIGATION_ACTIONS = (
+    "workspace-1", "workspace-2", "workspace-3", "workspace-4", "jobs", "help", "close",
+)
+WORKSPACE_TITLES = ("Capture", "Library", "Develop", "Export")
 NOISE_AVAILABLE = {"available": True, "engine": "cv2-nlmeans", "reason": None}
 CONVERTERS = {
     "negpy": True,
@@ -214,7 +226,7 @@ class LoadingOverlayWindowTests(unittest.TestCase):
 
         overlay = window.get_loading_overlay()
         self.assertTrue(window.is_starting_up())
-        self.assertIs(overlay.get_parent(), window._content_overlay)
+        self.assertIsInstance(overlay.get_parent(), self.Gtk.Overlay)
         self.assertIn("loading-scrim", overlay.get_css_classes())
         self.assertEqual(overlay.get_heading(), "Starting Lumenosity…")
 
@@ -302,9 +314,11 @@ class LoadingOverlayWindowTests(unittest.TestCase):
         self.assertEqual(scan._status_row.get_title(), "Scanner check failed")
         self.assertFalse(scan._scan_button.get_sensitive())
         # The rest of the app is usable.
-        self.assertTrue(window._body.get_sensitive())
-        window.activate_action("win.page-3", None)
-        self.assertEqual(window._stack.get_visible_child_name(), "convert")
+        from studio.ui.convert_page import ConvertPage
+
+        convert = window_support.show_home(window, ConvertPage)
+        self.assertEqual(window.visible_workspace(), "develop")
+        self.assertTrue(harness.is_usable(convert))
 
     def test_a_hung_check_times_out_and_the_overlay_closes(self):
         import studio.startup as startup_module
@@ -324,31 +338,68 @@ class LoadingOverlayWindowTests(unittest.TestCase):
     # -- nothing underneath works while the overlay is up ------------------
 
     def test_panes_and_shortcuts_are_blocked_only_while_loading(self):
+        """The pane actions wait; navigation stays live (issue #257, River R6)."""
+        from studio.ui.scan_page import ScanPage
+
         window = self.make_window()
         overlay = window.get_loading_overlay()
-        self.assertFalse(window._body.get_sensitive())
+        scan = harness.find_instance(window, ScanPage)
+        self.assertFalse(scan.is_sensitive())
         self.assertTrue(overlay.get_can_target())
         self.assertTrue(overlay.get_hexpand() and overlay.get_vexpand())
-        for name in ("open-file", "scan", "preview", "export", "page-3", "undo", "cancel"):
+        for name in PANE_ACTIONS:
             self.assertFalse(window.lookup_action(name).get_enabled(), name)
+        for name in NAVIGATION_ACTIONS:
+            self.assertTrue(window.lookup_action(name).get_enabled(), name)
 
-        window.activate_action("win.page-3", None)
-        self.assertEqual(window._stack.get_visible_child_name(), "scan")
+        # Navigation works while starting: Ctrl+3 shows Develop, Ctrl+J Jobs.
+        window.activate_action("win.workspace-3", None)
+        self.assertEqual(window.visible_workspace(), "develop")
+        window.activate_action("win.jobs", None)
+        self.assertTrue(window.is_jobs_open())
+        window.activate_action("win.jobs", None)
+        self.assertFalse(window.is_jobs_open())
+        window.activate_action("win.workspace-1", None)
+        self.assertEqual(window.visible_workspace(), "capture")
 
         self.release_all()
         self.assertTrue(wait_until(lambda: not window.is_starting_up()))
-        self.assertTrue(window._body.get_sensitive())
-        for name in ("open-file", "scan", "preview", "export", "page-3", "undo", "cancel"):
+        self.assertTrue(scan.is_sensitive())
+        for name in PANE_ACTIONS + NAVIGATION_ACTIONS:
             self.assertTrue(window.lookup_action(name).get_enabled(), name)
-        window.activate_action("win.page-3", None)
-        self.assertEqual(window._stack.get_visible_child_name(), "convert")
+        window.activate_action("win.workspace-3", None)
+        self.assertEqual(window.visible_workspace(), "develop")
+
+    def test_overlay_never_covers_header_or_status_bar(self):
+        """The header, the switcher, Jobs, Menu and the status bar stay out from under it."""
+        from studio.ui.shell.status_bar import StatusBar
+
+        window = self.make_window()
+        host = window.get_loading_overlay().get_parent()
+        covered = host.get_child()
+        outside = [
+            *(harness.find(window, "toggle-button", title) for title in WORKSPACE_TITLES),
+            harness.find(window, "toggle-button", "Jobs"),
+            harness.find(window, "button", "Menu"),
+            harness.find_instance(window, StatusBar),
+        ]
+        for widget in outside:
+            with self.subTest(widget=harness.accessible_name(widget) or type(widget).__name__):
+                self.assertFalse(widget.is_ancestor(host), "it is under the loading overlay")
+                self.assertTrue(harness.is_usable(widget), "it is not usable while starting")
+        for cls in window_support.home_classes()[:-1]:  # every pane; not the Preview window
+            with self.subTest(pane=cls.__name__):
+                page = harness.find_instance(window, cls)
+                self.assertTrue(page.is_ancestor(covered), "the pane is not under the overlay")
+        self.release_all()
+        self.assertTrue(wait_until(lambda: not window.is_starting_up()))
 
     def test_the_overlay_blocks_pointer_clicks_on_the_panes(self):
         """A pick in the middle of the window lands on the overlay, not a pane."""
         window = self.make_window()
         window.present()
-        self.assertTrue(wait_until(lambda: window._content_overlay.get_width() > 0))
-        content = window._content_overlay
+        content = window.get_loading_overlay().get_parent()
+        self.assertTrue(wait_until(lambda: content.get_width() > 0))
         picked = content.pick(content.get_width() / 2, content.get_height() / 2, 0)
         overlay = window.get_loading_overlay()
         self.assertIsNotNone(picked)

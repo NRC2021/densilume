@@ -11,6 +11,7 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from .ui.shell import shortcuts
 from .ui.window import StudioWindow
 from .version import VERSION
 
@@ -99,7 +100,11 @@ class StudioApp(Adw.Application):
         quit_action = Gio.SimpleAction.new("quit", None)
         quit_action.connect("activate", self._on_quit)
         self.add_action(quit_action)
-        self.set_accels_for_action("app.quit", ["<primary>q", "<primary>w"])
+        # The app's keys come from the one shortcut table (issue #257):
+        # Ctrl+Q quits; Ctrl+W is the window's own close (``win.close``).
+        for action_name, accels in shortcuts.accels_for_actions().items():
+            if action_name.startswith("app."):
+                self.set_accels_for_action(action_name, accels)
 
     def _on_about(self, action, param):
         """Show the about dialog."""

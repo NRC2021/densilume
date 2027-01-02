@@ -60,6 +60,10 @@ RETRY_NEXT_STEP = "Try again; if it keeps failing, restart Lumenosity."
 #: The actions whose errors the banner keeps apart.
 CONVERT_ACTION = "convert"
 FRAMES_ACTION = "frames"
+#: The pane's run on the main window's status bar (#257): a Convert run
+#: or a frame batch (cutting out frames, then converting them); the two
+#: never run at once.
+RUN_ACTIVITY = "convert pane"
 
 
 def _failed_problem(names, things):
@@ -154,10 +158,10 @@ class ConvertPage(Gtk.Box):
 
         self._input_row = kit.plain_row(
             title="No file selected",
-            subtitle="Click to choose a TIFF scan, or scan from the Scan pane first",
+            subtitle="Click to choose a TIFF scan, or scan one in Capture first",
         )
         self._input_row.set_activatable(True)
-        self._input_row.set_tooltip_text("Choose the input TIFF scan (Ctrl+O)")
+        self._input_row.set_tooltip_text("Choose the input TIFF scan")
         self._input_row.connect("activated", lambda _row: self.choose_input())
         input_frame.add(self._input_row)
 
@@ -179,11 +183,11 @@ class ConvertPage(Gtk.Box):
         self._input_clear.connect("clicked", self._on_clear_input)
         self._input_row.add_suffix(self._input_clear)
 
-        # "Open in Edit" (issue #75): moves the input file to the Edit
-        # pane. "Open With" keeps routing to Convert (decision E7).
-        self._input_edit = Gtk.Button(label="Open in Edit")
+        # "Open in Develop" (issue #75; named for its new home in #257,
+        # River R1): moves the input file to Develop's Edit view.
+        self._input_edit = Gtk.Button(label=kit.OPEN_IN_DEVELOP_LABEL)
         self._input_edit.set_valign(Gtk.Align.CENTER)
-        self._input_edit.set_tooltip_text("Edit this scan in the Edit pane")
+        self._input_edit.set_tooltip_text("Open this scan in Develop to edit it")
         self._input_edit.set_sensitive(False)
         self._input_edit.connect("clicked", self._on_open_in_edit_input)
         self._input_row.add_suffix(self._input_edit)
@@ -373,7 +377,11 @@ class ConvertPage(Gtk.Box):
         self._progress_bar.set_visible(False)
 
     def choose_input(self):
-        """Ask for the input scan: the input row and Ctrl+O (issue #255)."""
+        """Ask for the input scan: the input row's chooser (issue #255).
+
+        Ctrl+O is not this chooser any more: since #257 it opens files in
+        Develop's Edit view (``EditPage.choose_files``).
+        """
         folder = (
             self._settings.get("last_input_dir") if self._settings is not None else None
         )
@@ -402,7 +410,7 @@ class ConvertPage(Gtk.Box):
         self._input_path = None
         self._input_row.set_title("No file selected")
         self._input_row.set_subtitle(
-            "Click to choose a TIFF scan, or scan from the Scan pane first"
+            "Click to choose a TIFF scan, or scan one in Capture first"
         )
         self._input_edit.set_sensitive(False)
         self._recipe_row.set_subtitle("None saved — defaults")
@@ -637,7 +645,7 @@ class ConvertPage(Gtk.Box):
         not_extracted = []  # names of the frames that were not cut out
         for position, entry in enumerate(checked, start=1):
             number = entry["number"]
-            self._progress_label.set_text(
+            self._show_progress(
                 FRAMES_EXTRACTED.running(
                     len(extracted), total_frames, len(not_extracted)
                 )
@@ -687,7 +695,7 @@ class ConvertPage(Gtk.Box):
         if not items:
             # Every extraction failed; restore the pane honestly.
             self._converting = False
-            self._progress_label.set_text(
+            self._show_progress(
                 FRAMES_EXTRACTED.finished(0, total_frames, len(not_extracted))
             )
             self._banner.show(
@@ -729,7 +737,7 @@ class ConvertPage(Gtk.Box):
 
         index = batch["next_index"]
         _position, frame_path, name, out_parent = batch["items"][index]
-        self._progress_label.set_text(
+        self._show_progress(
             CONVERSIONS_FINISHED.running(*_frame_counts(batch))
         )
         adapter = self._adapters[name]
@@ -808,7 +816,7 @@ class ConvertPage(Gtk.Box):
             summary = CONVERSIONS_FINISHED.stopped(*counts)
         else:
             summary = CONVERSIONS_FINISHED.finished(*counts)
-        self._progress_label.set_text(summary)
+        self._show_progress(summary)
         kit.show_toast(self, summary)
         problems = []
         if batch["not_extracted"]:
@@ -825,6 +833,18 @@ class ConvertPage(Gtk.Box):
         self._progress_bar.set_visible(False)
         self._update_convert_state()
 
+    def _show_progress(self, text):
+        """Show the run's sentence here and on the status bar (issue #257).
+
+        While a run goes on the status bar's jobs line shows the same
+        sentence; once the run has ended (``_converting`` is False) it
+        leaves the status bar.
+        """
+        self._progress_label.set_text(text)
+        kit.report_activity(
+            self, RUN_ACTIVITY, kit.ACTIVITY_WORK, text, self._converting
+        )
+
     def _make_output_folder(self, folder, not_started, action):
         """Create a run's output folder on the GTK thread (issue #211).
 
@@ -838,7 +858,7 @@ class ConvertPage(Gtk.Box):
             os.makedirs(folder, exist_ok=True)
         except OSError as e:
             reason = e.strerror or str(e)
-            self._progress_label.set_text("")
+            self._show_progress("")
             self._banner.show(
                 f"{not_started} — can't create {folder}: {reason}",
                 FOLDER_FAILED_NEXT_STEP,
@@ -904,7 +924,7 @@ class ConvertPage(Gtk.Box):
             # Nothing may leave the pane greyed out (issue #211).
             self._convert_batch = None
             self._converting = False
-            self._progress_label.set_text("")
+            self._show_progress("")
             self._banner.show(
                 f"Conversion not started — {e}", RETRY_NEXT_STEP, action=CONVERT_ACTION
             )
@@ -930,7 +950,7 @@ class ConvertPage(Gtk.Box):
         index = batch["next_index"]
         name = batch["names"][index]
         passed, failed = self._convert_counts()
-        self._progress_label.set_text(
+        self._show_progress(
             CONVERTERS_FINISHED.running(passed, batch["total"], len(failed))
         )
         adapter = self._adapters[name]
@@ -1009,7 +1029,7 @@ class ConvertPage(Gtk.Box):
             summary = CONVERTERS_FINISHED.stopped(*counts)
         else:
             summary = CONVERTERS_FINISHED.finished(*counts)
-        self._progress_label.set_text(summary)
+        self._show_progress(summary)
         kit.show_toast(self, summary)
         if failed:
             self._banner.show(
@@ -1057,17 +1077,17 @@ class ConvertPage(Gtk.Box):
         status_icon = Gtk.Image.new_from_icon_name(icon)
         row.add_prefix(status_icon)
         if status == "pass":
-            # "Edit" (issue #75): TIFF outputs of a passing run can go
-            # straight to the Edit pane.
+            # "Open in Develop" (issue #75; #257, River R1): TIFF outputs
+            # of a passing run can go straight to Develop's Edit view.
             tiff_outputs = [
                 output
                 for output in info.get("outputs", [])
                 if Path(str(output)).suffix.lower() in (".tif", ".tiff")
             ]
             if tiff_outputs:
-                edit_button = Gtk.Button(label="Edit")
+                edit_button = Gtk.Button(label=kit.OPEN_IN_DEVELOP_LABEL)
                 edit_button.set_valign(Gtk.Align.CENTER)
-                edit_button.set_tooltip_text("Edit these outputs in the Edit pane")
+                edit_button.set_tooltip_text("Open these outputs in Develop to edit them")
                 edit_button.connect("clicked", self._on_edit_outputs, tiff_outputs)
                 row.add_suffix(edit_button)
         self._results_frame.add(row)

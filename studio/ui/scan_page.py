@@ -85,9 +85,14 @@ DEPTH_FAILED_NEXT_STEP = (
     "Output Bit Depth and scan again."
 )
 
-#: The actions whose errors the banner keeps apart.
+#: The actions whose errors the banner keeps apart; also the keys of
+#: their runs on the main window's status bar (#257).
 SCAN_ACTION = "scan"
 PREVIEW_ACTION = "preview"
+#: What the page (and the status bar's jobs line) says while a scan runs.
+SCANNING_TEXT = "Scanning…"
+#: What the page (and the status bar's jobs line) says while a preview runs.
+PREVIEW_SCANNING_TEXT = "Scanning a preview of the whole platen…"
 
 
 def create_scanner_probe():
@@ -350,6 +355,15 @@ class ScanPage(Gtk.Box):
 
     # --- scanner detection ------------------------------------------------
 
+    def _show_scanner_status(self, state, words, detail=""):
+        """Show the scanner's light here and on the main window's status bar.
+
+        The status bar uses this page's own words, with the detail in its
+        tooltip (issue #257, River R8).
+        """
+        self._status_row.set_status(state, words, detail)
+        kit.report_scanner(self, state, words, detail)
+
     def apply_scanner_result(self, result):
         """Show a scanner probe's result (``startup.ScannerCheckResult``).
 
@@ -362,7 +376,7 @@ class ScanPage(Gtk.Box):
         self._scanner_ready = state == startup.SCANNER_READY
 
         if state == startup.SCANNER_READY:
-            self._status_row.set_status(
+            self._show_scanner_status(
                 kit.LIGHT_OK,
                 "Epson Perfection V550 — Ready",
                 f"Device: {result.ready_scanner.device_name}",
@@ -371,7 +385,7 @@ class ScanPage(Gtk.Box):
             self._preview_button.set_sensitive(not self.is_busy())
             self._status_label.set_text("")
         elif state == startup.SCANNER_NOT_READY:
-            self._status_row.set_status(
+            self._show_scanner_status(
                 kit.LIGHT_WARNING,
                 "Scanner detected but not ready",
                 "Power-cycle the scanner and wait for a solid green light, "
@@ -380,7 +394,7 @@ class ScanPage(Gtk.Box):
             self._scan_button.set_sensitive(False)
             self._preview_button.set_sensitive(False)
         else:
-            self._status_row.set_status(
+            self._show_scanner_status(
                 kit.LIGHT_ERROR,
                 "No scanner detected",
                 "Connect the V550, power it on, and click Refresh.",
@@ -391,7 +405,7 @@ class ScanPage(Gtk.Box):
     def apply_scanner_check_failure(self, message):
         """Show that the scanner probe raised or timed out. UI thread only."""
         self._scanner_ready = False
-        self._status_row.set_status(
+        self._show_scanner_status(
             kit.LIGHT_ERROR,
             "Scanner check failed",
             f"{message}. Click Refresh to try again.",
@@ -429,7 +443,7 @@ class ScanPage(Gtk.Box):
         self._refresh_button.set_sensitive(False)
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
-        self._status_row.set_status(kit.LIGHT_IDLE, "Checking…")
+        self._show_scanner_status(kit.LIGHT_IDLE, "Checking…")
         probe = create_scanner_probe()
 
         def run_probe():
@@ -606,6 +620,22 @@ class ScanPage(Gtk.Box):
 
     # --- single scan (Start Scan) -----------------------------------------
 
+    def can_scan(self):
+        """True while ``Start Scan`` is enabled: the readiness gate Ctrl+S keeps (issue #257)."""
+        return self._scan_button.get_sensitive()
+
+    def start_scan(self):
+        """Start a scan exactly as ``Start Scan`` does (Ctrl+S; issue #257)."""
+        self._on_scan(None)
+
+    def can_preview(self):
+        """True while ``Preview`` is enabled: the readiness gate Ctrl+P keeps (issue #257)."""
+        return self._preview_button.get_sensitive()
+
+    def start_preview(self):
+        """Preview exactly as ``Preview`` does (Ctrl+P; issue #257)."""
+        self._on_preview(None)
+
     def _on_scan(self, button):
         """Start the 8-bit scan (plus optional depth conversion)."""
         if self.is_busy():
@@ -644,8 +674,11 @@ class ScanPage(Gtk.Box):
         self._banner.clear(SCAN_ACTION)  # a new try: its last error is over
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
-        self._status_label.set_text("Scanning…")
+        self._status_label.set_text(SCANNING_TEXT)
         self._start_progress()
+        kit.report_activity(
+            self, SCAN_ACTION, kit.ACTIVITY_SCANNER, SCANNING_TEXT, True
+        )
         kit.show_toast(self, "Scan started — follow the progress below")
 
         # Parse settings
@@ -743,12 +776,17 @@ class ScanPage(Gtk.Box):
             return self._settings.reserve_batch_index(batch)
         return reserve_batch_index(self._batch_counters, batch)
 
-    def _scan_complete(self, result):
-        """Handle a successful scan (depth "8" — today's behavior)."""
+    def _scan_finished(self):
+        """Leave the busy scan state; re-enable the scan controls."""
         self._scan_running = False
         self._stop_progress()
         self._scan_button.set_sensitive(self._scanner_ready)
         self._preview_button.set_sensitive(self._scanner_ready)
+        kit.report_activity(self, SCAN_ACTION, kit.ACTIVITY_SCANNER, "", False)
+
+    def _scan_complete(self, result):
+        """Handle a successful scan (depth "8" — today's behavior)."""
+        self._scan_finished()
         size_mb = result.get("file_size", 0) / (1024 * 1024)
         self._status_label.set_text(
             f"Scan complete: {result['output_path']} "
@@ -775,10 +813,7 @@ class ScanPage(Gtk.Box):
         """
         chosen = conversion.get("output_path")
         capture_path = result.get("output_path")
-        self._scan_running = False
-        self._stop_progress()
-        self._scan_button.set_sensitive(self._scanner_ready)
-        self._preview_button.set_sensitive(self._scanner_ready)
+        self._scan_finished()
         size_mb = result.get("file_size", 0) / (1024 * 1024)
 
         if conversion.get("success"):
@@ -808,10 +843,7 @@ class ScanPage(Gtk.Box):
 
     def _scan_error(self, error_msg):
         """Handle a scan failure: a banner with the next step (issue #255)."""
-        self._scan_running = False
-        self._stop_progress()
-        self._scan_button.set_sensitive(self._scanner_ready)
-        self._preview_button.set_sensitive(self._scanner_ready)
+        self._scan_finished()
         self._status_label.set_text("")
         self._banner.show(
             f"Scan failed: {error_msg}", SCAN_FAILED_NEXT_STEP, action=SCAN_ACTION
@@ -903,8 +935,11 @@ class ScanPage(Gtk.Box):
         window.clear_preview_error()
         self._scan_button.set_sensitive(False)
         self._preview_button.set_sensitive(False)
-        self._status_label.set_text("Scanning a preview of the whole platen…")
+        self._status_label.set_text(PREVIEW_SCANNING_TEXT)
         self._start_progress()
+        kit.report_activity(
+            self, PREVIEW_ACTION, kit.ACTIVITY_SCANNER, PREVIEW_SCANNING_TEXT, True
+        )
         kit.show_toast(self, "Preview scan started")
 
         def do_preview():
@@ -931,6 +966,7 @@ class ScanPage(Gtk.Box):
         self._preview_running = False
         self._stop_progress()
         self._restore_scan_buttons()
+        kit.report_activity(self, PREVIEW_ACTION, kit.ACTIVITY_SCANNER, "", False)
 
     def _preview_failed(self, message):
         """Honest failure: the page recovers, nothing is inferred.
@@ -961,17 +997,16 @@ class ScanPage(Gtk.Box):
         window.show_preview(result)
 
     def _route_outputs(self, paths):
-        """One output -> on_scan_complete, several -> handle_opened_files."""
+        """Hand finished scans to the window (issue #257, River R3).
+
+        One scan becomes Convert's input; several wait in Jobs, and the
+        window stays on Capture (``route_scan_outputs``).
+        """
         if not paths:
             return
         root = self.get_ancestor(Gtk.Window)
-        if root is None:
-            return
-        if len(paths) == 1:
-            if hasattr(root, "on_scan_complete"):
-                root.on_scan_complete(paths[0])
-        elif hasattr(root, "handle_opened_files"):
-            root.handle_opened_files(list(paths))
+        if root is not None and hasattr(root, "route_scan_outputs"):
+            root.route_scan_outputs(list(paths))
 
     # --- progress ----------------------------------------------------------
 

@@ -42,6 +42,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -597,8 +598,9 @@ class StartScanTests(_GtkCase):
             harness.click(button)
 
     def test_start_scan_is_unreachable_on_another_pane(self):
-        self.window.activate_action("win.page-3", None)  # the Convert pane
-        harness.wait_idle()
+        from studio.ui.convert_page import ConvertPage
+
+        window_support.show_home(self.window, ConvertPage)
         with self.assertRaises(LookupError):
             harness.find(self.window, "button", "Start Scan")
         self.assertIsNotNone(harness.find(self.window, "button", "Start Scan", reachable=False))

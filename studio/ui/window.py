@@ -1,10 +1,40 @@
-"""Main window for Lumenosity.
+"""Main window for Lumenosity: four workspaces, a Jobs drawer and a status bar (issue #257).
 
-GTK4/libadwaita shell with sidebar navigation and a Gtk.Stack for
-content pages. Scan, Convert, and Export pages are functional;
-Compare is wired to accept results; other pages are placeholders.
+ADR-0012 D1 puts today's eight panes into four workspaces and a Jobs
+drawer. From top to bottom the window holds:
+
+- the header: the workspace switcher (``Capture``, ``Library``,
+  ``Develop``, ``Export``; ``studio.ui.shell.switcher``), then the
+  ``Jobs`` button and the ``Menu`` button;
+- the workspaces, in a non-homogeneous ``Gtk.Stack`` (#406), with the
+  Jobs drawer (today's Queue pane) at the end. Each is built by its
+  class in ``studio.ui.shell.registry.WORKSPACES`` (``build(ctx)``,
+  with a ``ShellContext``); in #257 all four are ``LegacyWorkspace``
+  entries hosting today's panes unchanged (D2);
+- the switcher again, as a bottom bar, only below 900 px;
+- the status bar: the scanner's light and the running jobs.
+
+The loading overlay (#176) covers the workspaces and the drawer only, so
+the header, the switcher and the status bar stay usable while the app
+starts, and so does navigation (River R6).
+
+Two breakpoints (``Adw.Breakpoint``; Luz, 2027-01-01): below 1,500 px the drawer
+lies over the workspace; below 900 px it does too and the switcher moves
+to the bottom bar. With breakpoints the window's smallest size is
+360 x 200, so no pane sets it: each sits in its own two-way scroller.
+
+The panes reach the window only through its duck-typed routes
+(``on_scan_complete``, ``add_scan_job``, ``on_convert_complete``,
+``on_compare_selection_changed``, ``handle_opened_files``,
+``open_in_edit``), and the routes only write the session
+(``studio.session``). Keys come from one table
+(``studio.ui.shell.shortcuts``). The shared pane actions (Ctrl+O,
+Ctrl+S, Ctrl+P, Ctrl+E, Ctrl+Z, Ctrl+Shift+Z) go to the workspace that
+claimed them with ``ctx.route_action``; the startup checks' answers go
+to ``session.capabilities`` and to each workspace's ``apply_startup``.
 """
 
+import functools
 import inspect
 import traceback
 from pathlib import Path
@@ -14,21 +44,23 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, GObject, Gtk
 
 from . import kit
 from .a11y import set_accessible_label
 from .loading_overlay import LoadingOverlay
 from . import screen_fit
-from .scan_page import ScanPage, create_output_depth_probe, create_scanner_probe
+from .scan_page import create_output_depth_probe, create_scanner_probe
 from .convert_page import ConvertPage
 from .export_page import ExportPage
-from .calibration_page import CalibrationPage
-from .library_page import LibraryPage
 from .queue_page import QueuePage
-from .compare_page import ComparePage
-from .edit_page import EditPage
+from .shell import registry, shortcuts, shortcuts_dialog
+from .shell.jobs_drawer import BESIDE_FROM_WIDTH, JobsDrawer
+from .shell.status_bar import StatusBar
+from .shell.switcher import WorkspaceSwitcher
+from .shell.workspace import ON_SCREEN_ACTIONS, ROUTED_ACTIONS, LegacyWorkspace, ShellContext
 from .. import denoise, jobs, startup, venv_worker
+from ..session import AppSession
 from ..settings import Settings
 
 
@@ -37,65 +69,29 @@ from ..settings import Settings
 DEFAULT_WIDTH = 1200
 DEFAULT_HEIGHT = 800
 
+#: Below this width the workspace switcher moves from the header to a
+#: bar along the bottom (ADR-0012, Layout options).
+BOTTOM_SWITCHER_BELOW = 900
 
-# Page definitions: (id, title, icon_name). Icons are consistent
-# ``*-symbolic`` names from the Adwaita icon theme (issue #56).
-PAGES = [
-    ("scan", "Scan", "scanner-symbolic"),
-    ("library", "Library", "folder-pictures-symbolic"),
-    ("convert", "Convert", "preferences-color-symbolic"),
-    ("compare", "Compare", "zoom-fit-best-symbolic"),
-    ("export", "Export", "document-save-symbolic"),
-    ("queue", "Queue", "view-list-symbolic"),
-    ("calibration", "Calibration", "color-select-symbolic"),
-    ("edit", "Edit", "document-edit-symbolic"),
-]
+#: The ``Jobs`` button: its name, icon and tooltip (label map, New labels).
+JOBS_BUTTON_NAME = registry.JOBS_TITLE
+JOBS_BUTTON_ICON = "view-list-symbolic"
+JOBS_BUTTON_TOOLTIP = "Show or hide Jobs (Ctrl+J)"
+#: The ``Menu`` button: its name and tooltip (label map, New labels).
+MENU_BUTTON_NAME = "Menu"
+MENU_BUTTON_TOOLTIP = "Main menu"
 
+#: The toast when several finished scans wait in Jobs (River R3).
+SCANS_TO_JOBS_TOAST = "Added {count} scans to Jobs"
 
-# Keyboard shortcuts (issue #8). SHORTCUT_ACCELS maps each window
-# action to its key binding and is consumed by
-# StudioWindow._install_accels; SHORTCUT_HELP_TEXT is shown verbatim
-# by the F1 dialog. Every key appears at most once, so the shortcuts
-# cannot conflict.
-SHORTCUT_ACCELS = {
-    "win.open-file": ["<primary>o"],
-    "win.scan": ["<primary>s"],
-    "win.preview": ["<primary>p"],
-    "win.export": ["<primary>e"],
-    **{
-        f"win.page-{position}": [f"<primary>{position}"]
-        for position in range(1, len(PAGES) + 1)
-    },
-    "win.cancel": ["Escape"],
-    "win.help": ["F1"],
-    "win.undo": ["<primary>z"],
-    "win.redo": ["<primary><shift>z"],
-}
-
-SHORTCUT_HELP_HEADING = "Keyboard Shortcuts"
-SHORTCUT_HELP_TEXT = (
-    "Ctrl+O — Open a scan file in the Convert pane\n"
-    "Ctrl+S — Start a scan\n"
-    "Ctrl+P — Preview the scan\n"
-    "Ctrl+E — Export the archive\n"
-    "Ctrl+1 — Switch to the Scan pane\n"
-    "Ctrl+2 — Switch to the Library pane\n"
-    "Ctrl+3 — Switch to the Convert pane\n"
-    "Ctrl+4 — Switch to the Compare pane\n"
-    "Ctrl+5 — Switch to the Export pane\n"
-    "Ctrl+6 — Switch to the Queue pane\n"
-    "Ctrl+7 — Switch to the Calibration pane\n"
-    "Ctrl+8 — Switch to the Edit pane\n"
-    "Ctrl+Z — Undo the last settings change in the Edit pane\n"
-    "Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane\n"
-    "Escape — Cancel the running conversion or queue (stops before the "
-    "next conversion; the one already running finishes)\n"
-    "F1 — Show this shortcut list"
-)
+#: The actions that reach into a pane. They wait while the app starts;
+#: the navigation actions (Ctrl+1 to Ctrl+4, Ctrl+J, help and close)
+#: stay live (River R6, 2026-12-30).
+PANE_ACTIONS = ("open-file", "scan", "preview", "export", "undo", "redo", "cancel")
 
 
 class StudioWindow(Adw.ApplicationWindow):
-    """Main application window with sidebar navigation and content stack."""
+    """The main window: workspaces, the Jobs drawer and the status bar."""
 
     def __init__(self, settings=None, **kwargs):
         super().__init__(**kwargs)
@@ -105,22 +101,37 @@ class StudioWindow(Adw.ApplicationWindow):
         # User settings (issue #3): load once, share with every page.
         self.settings = settings if settings is not None else Settings()
 
+        #: Today's panes by id, for the window's routes and the Jobs
+        #: drawer's Queue (the ``LegacyWorkspace`` entries' panes).
         self._pages = {}
-        self._last_scan_path = None
-        self._last_convert_results = None
-        #: The file the last conversion read: Export's original (#206).
-        self._last_convert_input = None
-        #: One shared queue of scan jobs (issue #103): the Preview
-        #: window's "Add to Scan Jobs" lands here and the Queue pane
-        #: runs it through ``studio.jobs.run_jobs``.
-        self.scan_jobs = jobs.JobQueue()
+        #: The workspaces by id (``registry.WORKSPACES`` instances), in
+        #: switcher order, and the widget each one built.
+        self._workspaces = {}
+        self._workspace_widgets = {}
+        self._shown_workspace = None
+        #: The shared actions the workspaces claimed:
+        #: ``{action: {workspace id: handler}}`` (``ctx.route_action``).
+        self._action_claims = {}
+        #: What the panes share (issue #257): the last original, the
+        #: conversion's input and results, the chosen positive and the
+        #: one shared queue of scan jobs (issue #103: the Preview
+        #: window's "Add to Scan Jobs" lands there and the Jobs drawer
+        #: runs it through ``studio.jobs.run_jobs``). The routes below
+        #: only write it; its listeners feed the panes.
+        self.session = AppSession(scan_jobs=jobs.JobQueue())
         self._is_destroyed = False
         self.connect("destroy", self._on_destroy)
         self._build_ui()
+        self._listen_to_session()
         self._start_startup_checks()
 
+    @property
+    def scan_jobs(self):
+        """The shared queue of scan jobs (``session.scan_jobs``, issue #103)."""
+        return self.session.scan_jobs
+
     def _build_ui(self):
-        """Construct the window layout."""
+        """Construct the window layout (see the module doc)."""
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 
         # A ToastOverlay hosts the layout so the window can raise
@@ -130,47 +141,210 @@ class StudioWindow(Adw.ApplicationWindow):
         self._toast_overlay.set_child(root)
         self.set_content(self._toast_overlay)
 
-        header = self._build_header()
-        root.append(header)
+        self._switcher = WorkspaceSwitcher(
+            [
+                (cls.id, cls.title, cls.icon_name, self._workspace_key(position))
+                for position, cls in enumerate(registry.WORKSPACES, start=1)
+            ],
+            on_selected=self.show_workspace,
+        )
+        root.append(self._build_header())
 
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        body.set_vexpand(True)
-        self._body = body
+        # The drawer and the status bar come first: every workspace gets
+        # them in its ``ShellContext``.
+        self._jobs_drawer = JobsDrawer()
+        self._status_bar = StatusBar()
+        self._status_bar.follow(self.session)
 
-        # The loading overlay (issue #176) is stacked over the sidebar
-        # and panes while the startup checks run. The header bar stays
-        # outside it, so the window can always be closed.
+        # Only the workspace in view sets the window's size (issue
+        # #406): GTK's homogeneous default would size the stack for the
+        # largest workspace, shown or not.
+        self._workspace_stack = Gtk.Stack()
+        self._workspace_stack.set_hhomogeneous(False)
+        self._workspace_stack.set_vhomogeneous(False)
+        self._workspace_stack.set_hexpand(True)
+        self._workspace_stack.set_vexpand(True)
+        self._workspace_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        for workspace_class in registry.WORKSPACES:
+            self._add_workspace(workspace_class())
+
+        # The Jobs drawer's pane is today's Queue pane; it is in no
+        # workspace, so the window builds it, after the workspaces' panes.
+        self._build_jobs_pane()
+        self._jobs_drawer.set_content(self._workspace_stack)
+        self._jobs_drawer.set_pane(self._pages[registry.JOBS_PANE])
+        self._jobs_drawer.get_split_view().bind_property(
+            "show-sidebar",
+            self._jobs_button,
+            "active",
+            GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE,
+        )
+
+        # The loading overlay (issue #176) is stacked over the
+        # workspaces and the drawer while the startup checks run. The
+        # header, the bottom switcher and the status bar stay outside
+        # it, so the window can always be closed and navigated.
         self._content_overlay = Gtk.Overlay()
-        self._content_overlay.set_child(body)
+        self._content_overlay.set_child(self._jobs_drawer)
         self._content_overlay.set_vexpand(True)
         root.append(self._content_overlay)
 
-        sidebar = self._build_sidebar()
-        body.append(sidebar)
+        self._switcher.bottom.set_visible(False)
+        root.append(self._switcher.bottom)
 
-        self._stack = Gtk.Stack()
-        self._stack.set_vexpand(True)
-        self._stack.set_hexpand(True)
-        # Only the pane in view sets the window's minimum size (issue
-        # #406). GTK's homogeneous default made the stack as wide as the
-        # widest pane and as tall as the tallest, shown or not.
-        self._stack.set_hhomogeneous(False)
-        self._stack.set_vhomogeneous(False)
-        self._stack.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
-        body.append(self._stack)
+        root.append(self._status_bar)
 
-        for page_id, title, icon in PAGES:
-            page = self._build_page(page_id, title)
-            self._stack.add_named(page, page_id)
+        self._add_breakpoints()
 
-        self._list_box.connect("row-selected", self._on_nav_selected)
-
-        # Keyboard shortcuts (issue #8). Actions are window-scoped and
-        # work with or without an attached application; the key
+        # Keyboard shortcuts (issue #8, #257). Actions are window-scoped
+        # and work with or without an attached application; the key
         # accelerators are attached separately, guarded on application
         # presence (tests build the window without one).
         self._install_shortcut_actions()
         self._install_accels()
+
+        # Plain launch lands on Capture, on its Scan view (D-boot).
+        self.show_workspace(registry.START_WORKSPACE)
+
+    @staticmethod
+    def _workspace_key(position):
+        """``Ctrl+1``: how the table writes the key of workspace ``position``."""
+        action = f"win.workspace-{position}"
+        for shortcut in shortcuts.BOUND:
+            if shortcut.action == action:
+                return shortcut.label
+        raise KeyError(action)
+
+    def _add_workspace(self, workspace):
+        """Build ``workspace`` with its own ``ShellContext`` and put its widget in the stack."""
+        widget = workspace.build(self._shell_context(workspace.id))
+        self._workspaces[workspace.id] = workspace
+        self._workspace_widgets[workspace.id] = widget
+        if isinstance(workspace, LegacyWorkspace):
+            # The window's routes still reach today's panes by id.
+            self._pages.update(workspace.panes)
+        self._workspace_stack.add_titled(widget, workspace.id, workspace.title)
+
+    def _shell_context(self, workspace_id):
+        """The ``ShellContext`` of the workspace ``workspace_id`` (the plan's Joins §1).
+
+        Its calls look the window's methods up when they run, exactly as
+        the window's own handlers did before a workspace made them.
+        """
+        return ShellContext(
+            settings=self.settings,
+            session=self.session,
+            status=self._status_bar,
+            jobs=self._jobs_drawer,
+            show_toast=lambda message: self.show_toast(message),
+            show_workspace=lambda workspace_id: self.show_workspace(workspace_id),
+            reveal=lambda widget: self.reveal(widget),
+            route_action=functools.partial(self._claim_action, workspace_id),
+        )
+
+    def _claim_action(self, workspace_id, name, handler):
+        """``ctx.route_action``: the workspace ``workspace_id`` answers the action ``name``.
+
+        ``ValueError`` for an action no workspace may claim, and for a
+        second owner of an action that switches workspaces first (only
+        undo and redo, which go to the workspace on screen, may have
+        several).
+        """
+        if name not in ROUTED_ACTIONS:
+            raise ValueError(
+                f"{name!r} is not a shared action (claimable: {', '.join(ROUTED_ACTIONS)})"
+            )
+        if not callable(handler):
+            raise ValueError(f"the handler for {name!r} is not callable")
+        claims = self._action_claims.setdefault(name, {})
+        others = [owner for owner in claims if owner != workspace_id]
+        if others and name not in ON_SCREEN_ACTIONS:
+            raise ValueError(f"{name!r} is already claimed by {others[0]!r}")
+        claims[workspace_id] = handler
+
+    def _add_breakpoints(self):
+        """The drawer lies over the workspace below 1,500 px; the switcher moves below 900 px."""
+        split = self._jobs_drawer.get_split_view()
+        over = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse(f"max-width: {BESIDE_FROM_WIDTH - 1}px")
+        )
+        over.add_setter(split, "collapsed", True)
+        self.add_breakpoint(over)
+        # Added last, so it wins where both match.
+        narrow = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse(f"max-width: {BOTTOM_SWITCHER_BELOW - 1}px")
+        )
+        narrow.add_setter(split, "collapsed", True)
+        narrow.add_setter(self._switcher.header, "visible", False)
+        narrow.add_setter(self._switcher.bottom, "visible", True)
+        self.add_breakpoint(narrow)
+
+    # --- Workspaces and the Jobs drawer (issue #257) ---
+
+    def show_workspace(self, workspace_id):
+        """Show the workspace ``workspace_id`` (``KeyError`` when there is none).
+
+        A Jobs drawer lying over the workspace (a window under 1,500 px)
+        closes, so the workspace asked for is in view; beside it, the
+        drawer stays open.
+        """
+        workspace = self._workspaces[workspace_id]
+        widget = self._workspace_widgets[workspace_id]
+        if workspace is not self._shown_workspace:
+            if self._shown_workspace is not None:
+                self._shown_workspace.hidden()
+            self._workspace_stack.set_visible_child(widget)
+            self._shown_workspace = workspace
+            workspace.shown()
+        self._switcher.set_active(workspace_id)
+        if self.is_jobs_open() and not self._jobs_drawer.is_beside():
+            self.close_jobs()
+        return widget
+
+    def visible_workspace(self):
+        """The id of the workspace in view."""
+        return self._shown_workspace.id
+
+    def get_workspace(self, workspace_id):
+        """The widget of the workspace ``workspace_id`` (``KeyError`` when there is none)."""
+        return self._workspace_widgets[workspace_id]
+
+    def open_jobs(self):
+        """Open the Jobs drawer."""
+        self._jobs_drawer.open()
+
+    def close_jobs(self):
+        """Close the Jobs drawer."""
+        self._jobs_drawer.close()
+
+    def toggle_jobs(self):
+        """Open the Jobs drawer when closed, close it when open (Ctrl+J)."""
+        self._jobs_drawer.toggle()
+
+    def is_jobs_open(self):
+        """True while the Jobs drawer is open."""
+        return self._jobs_drawer.is_open()
+
+    def reveal(self, widget):
+        """Show whatever holds ``widget``: its workspace and view, or the Jobs drawer.
+
+        Returns True when ``widget`` is in the window's workspaces or
+        drawer, False otherwise.
+        """
+        for workspace_id, holder in self._workspace_widgets.items():
+            if widget is holder or widget.is_ancestor(holder):
+                self.show_workspace(workspace_id)
+                # A workspace with views (a ``LegacyWorkspace``) shows
+                # the one that holds the widget.
+                view_of = getattr(holder, "view_of", None)
+                view_id = view_of(widget) if callable(view_of) else None
+                if view_id is not None:
+                    holder.show_view(view_id)
+                return True
+        if widget.is_ancestor(self._jobs_drawer):
+            self.open_jobs()
+            return True
+        return False
 
     # --- Startup checks and the loading overlay (issue #176) ---
 
@@ -181,12 +355,13 @@ class StudioWindow(Adw.ApplicationWindow):
         own worker thread (``studio.startup.StartupChecks``), so
         the main loop stays free and the desktop never sees a hung
         window. Until every check has reported, the overlay darkens the
-        panes, the panes are insensitive and the shortcut actions are
-        disabled.
+        workspaces and the Jobs drawer, they are insensitive and the
+        pane actions are disabled. The header, the switcher, the status
+        bar and the navigation actions stay live (River R6).
         """
         self._loading_overlay = LoadingOverlay(startup.OVERLAY_HEADING)
         self._content_overlay.add_overlay(self._loading_overlay)
-        self._body.set_sensitive(False)
+        self._jobs_drawer.set_sensitive(False)
         self._set_shortcut_actions_enabled(False)
 
         self._startup_checks = startup.StartupChecks(
@@ -267,34 +442,31 @@ class StudioWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _apply_startup_result(self, event):
-        """Hand one check's final result to the panes that need it."""
-        finished = event.kind == startup.EVENT_FINISHED
-        if event.check_id == startup.CHECK_SCANNER:
-            if finished:
-                self._pages["scan"].apply_scanner_result(event.result)
-            else:
-                self._pages["scan"].apply_scanner_check_failure(event.text)
-        elif event.check_id == startup.CHECK_CONVERTERS:
-            # A failed check leaves no answer: every converter shows
-            # as unavailable rather than guessing.
-            availability = event.result if finished else {}
-            self._pages["convert"].apply_adapter_availability(availability)
-            self._pages["queue"].apply_adapter_availability(availability)
-        elif event.check_id == startup.CHECK_OUTPUT_DEPTHS:
-            if finished:
-                self._pages["scan"].apply_output_depths(event.result)
-        elif event.check_id == startup.CHECK_LOCAL_CONTRAST:
-            # The Edit pane's panel was built before the answer was in.
-            # The Preview window opens later and reads it for itself. A
-            # failed check counts as no OpenCV: never promise CLAHE on it.
-            self._pages["edit"].apply_local_contrast_check(
-                finished and bool(event.result)
+        """Store one check's final answer and hand it to whoever needs it.
+
+        The answer (the ``startup.StartupEvent``) goes to
+        ``session.capabilities`` under its check id, then to every
+        workspace's ``apply_startup``: a ``LegacyWorkspace`` forwards it
+        to its panes (the Scan pane's answer also sets
+        ``session.scanner``, in the Scan pane's words). The Jobs
+        drawer's Queue is in no workspace, so the converters' answer
+        reaches it from here. A failed check leaves no answer: every
+        converter shows as unavailable rather than guessing.
+        """
+        self.session.set_capability(event.check_id, event)
+        capabilities = self.session.capabilities
+        for workspace in self._workspaces.values():
+            workspace.apply_startup(capabilities)
+        if event.check_id == startup.CHECK_CONVERTERS:
+            finished = event.kind == startup.EVENT_FINISHED
+            self._pages[registry.JOBS_PANE].apply_adapter_availability(
+                event.result if finished else {}
             )
 
     def _finish_startup(self):
         """Remove the overlay and give the panes and shortcuts back."""
         self._content_overlay.remove_overlay(self._loading_overlay)
-        self._body.set_sensitive(True)
+        self._jobs_drawer.set_sensitive(True)
         self._set_shortcut_actions_enabled(True)
 
     def is_starting_up(self):
@@ -306,8 +478,12 @@ class StudioWindow(Adw.ApplicationWindow):
         return self._loading_overlay
 
     def _set_shortcut_actions_enabled(self, enabled):
-        """Enable or disable every window-scoped shortcut action."""
-        for name in self.list_actions():
+        """Enable or disable the pane actions (:data:`PANE_ACTIONS`).
+
+        Navigation (Ctrl+1 to Ctrl+4, Ctrl+J, help and close) is never
+        disabled: it works while the app starts (River R6).
+        """
+        for name in PANE_ACTIONS:
             action = self.lookup_action(name)
             if isinstance(action, Gio.SimpleAction):
                 action.set_enabled(enabled)
@@ -317,12 +493,14 @@ class StudioWindow(Adw.ApplicationWindow):
         self._is_destroyed = True
 
     def _build_header(self) -> Adw.HeaderBar:
-        """Build the header bar with menu."""
+        """The header: the switcher, then the ``Jobs`` and ``Menu`` buttons."""
         header = Adw.HeaderBar()
+        header.set_title_widget(self._switcher.header)
 
         menu_button = Gtk.MenuButton()
         menu_button.set_icon_name("open-menu-symbolic")
-        menu_button.set_tooltip_text("Main menu")
+        menu_button.set_tooltip_text(MENU_BUTTON_TOOLTIP)
+        set_accessible_label(menu_button, MENU_BUTTON_NAME)
 
         menu_model = Gio.Menu()
         section = Gio.Menu()
@@ -335,118 +513,33 @@ class StudioWindow(Adw.ApplicationWindow):
         menu_button.set_menu_model(menu_model)
         header.pack_end(menu_button)
 
+        # The drawer's open state and this button are bound together
+        # (``_build_ui``), so Ctrl+J, the drawer's close button and this
+        # button always agree.
+        self._jobs_button = Gtk.ToggleButton()
+        self._jobs_button.set_child(
+            Adw.ButtonContent(icon_name=JOBS_BUTTON_ICON, label=JOBS_BUTTON_NAME)
+        )
+        self._jobs_button.set_tooltip_text(JOBS_BUTTON_TOOLTIP)
+        set_accessible_label(self._jobs_button, JOBS_BUTTON_NAME)
+        header.pack_end(self._jobs_button)
+
         return header
 
-    def _build_sidebar(self) -> Gtk.ListBox:
-        """Build the navigation sidebar."""
-        self._list_box = Gtk.ListBox()
-        self._list_box.set_size_request(200, -1)
-        self._list_box.add_css_class("navigation-sidebar")
-        self._list_box.set_vexpand(True)
-
-        self._nav_rows = {}
-        for position, (page_id, title, icon) in enumerate(PAGES, start=1):
-            row = self._build_nav_row(title, icon, position)
-            self._list_box.append(row)
-            self._nav_rows[page_id] = row
-
-        self._list_box.select_row(self._nav_rows["scan"])
-
-        return self._list_box
-
-    def _build_nav_row(self, title: str, icon_name: str, position: int) -> Gtk.ListBoxRow:
-        """Build a single navigation row for the sidebar."""
-        row = Gtk.ListBoxRow()
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        box.set_margin_top(8)
-        box.set_margin_bottom(8)
-        box.set_margin_start(12)
-        box.set_margin_end(12)
-
-        icon = Gtk.Image.new_from_icon_name(icon_name)
-        icon.set_pixel_size(20)
-        box.append(icon)
-
-        label = Gtk.Label(label=title, halign=Gtk.Align.START, hexpand=True)
-        box.append(label)
-
-        row.set_child(box)
-
-        row.set_tooltip_text(f"Switch to {title} (Ctrl+{position})")
-        # The name begins with the words the row shows (issue #384).
-        set_accessible_label(row, f"{title} pane")
-        return row
-
-    def _build_page(self, page_id: str, title: str) -> Gtk.Widget:
-        """Build a content page — real pages for functional panes, placeholders for the rest."""
-        settings = self.settings
-        if page_id == "scan":
-            page = ScanPage(settings=settings)
-        elif page_id == "convert":
-            page = ConvertPage(settings=settings)
-        elif page_id == "export":
-            page = ExportPage(settings=settings)
-        elif page_id == "calibration":
-            page = CalibrationPage()
-        elif page_id == "library":
-            page = LibraryPage(settings=settings)
-        elif page_id == "queue":
-            # The Queue pane runs the shared scan-job queue (issue
-            # #103); its job-manager seam takes the queue as
-            # ``job_queue`` (QueuePage's contract). A pane built before
-            # that seam still builds, without the parameter.
-            if "job_queue" in inspect.signature(QueuePage.__init__).parameters:
-                page = QueuePage(settings=settings, job_queue=self.scan_jobs)
-            else:
-                page = QueuePage(settings=settings)
-        elif page_id == "compare":
-            page = ComparePage()
-        elif page_id == "edit":
-            page = EditPage(settings=settings)
+    def _build_jobs_pane(self) -> Gtk.Widget:
+        """Build today's Queue pane, the Jobs drawer's, and keep it in ``_pages``."""
+        # The Jobs drawer's pane runs the shared scan-job queue (issue
+        # #103); its job-manager seam takes the queue as ``job_queue``
+        # (QueuePage's contract). A pane built before that seam still
+        # builds, without the parameter.
+        if "job_queue" in inspect.signature(QueuePage.__init__).parameters:
+            page = QueuePage(settings=self.settings, job_queue=self.scan_jobs)
         else:
-            page = self._build_placeholder_page(title, page_id)
-
-        self._pages[page_id] = page
+            page = QueuePage(settings=self.settings)
+        self._pages[registry.JOBS_PANE] = page
         return page
 
-    def _build_placeholder_page(self, title: str, page_id: str) -> Gtk.Box:
-        """Build a placeholder for pages not yet implemented."""
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        page.set_margin_top(24)
-        page.set_margin_bottom(24)
-        page.set_margin_start(24)
-        page.set_margin_end(24)
-        page.set_valign(Gtk.Align.CENTER)
-        page.set_halign(Gtk.Align.CENTER)
-
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        header.set_halign(Gtk.Align.CENTER)
-        icon = Gtk.Image.new_from_icon_name("emblem-ok-symbolic")
-        icon.add_css_class("page-title-icon")
-        icon.set_pixel_size(24)
-        header.append(icon)
-        title_label = Gtk.Label(label=title)
-        title_label.add_css_class("page-title")
-        header.append(title_label)
-        page.append(header)
-
-        note = Gtk.Label()
-        note.set_text("This section is on its way — nothing to see here yet.")
-        note.add_css_class("dim-label")
-        page.append(note)
-
-        return page
-
-    def _on_nav_selected(self, list_box, row):
-        """Handle sidebar navigation selection."""
-        if row is None:
-            return
-        for page_id, nav_row in self._nav_rows.items():
-            if nav_row is row:
-                self._stack.set_visible_child_name(page_id)
-                break
-
-    # --- Keyboard shortcuts (issue #8) ---
+    # --- Keyboard shortcuts (issue #8, #257) ---
 
     def _install_shortcut_actions(self):
         """Register the window-scoped actions behind the shortcuts.
@@ -456,84 +549,71 @@ class StudioWindow(Adw.ApplicationWindow):
         need one (see _install_accels).
         """
         handlers = [
-            ("open-file", self._on_action_open_file),
-            ("scan", self._on_action_scan),
-            ("preview", self._on_action_preview),
-            ("export", self._on_action_export),
+            *(
+                (f"workspace-{position}", self._on_action_workspace)
+                for position in range(1, len(registry.WORKSPACES) + 1)
+            ),
+            ("jobs", self._on_action_jobs),
+            ("open-file", self._on_routed_action),
+            ("scan", self._on_routed_action),
+            ("preview", self._on_routed_action),
+            ("export", self._on_routed_action),
             ("cancel", self._on_action_cancel),
             ("help", self._on_action_help),
-            ("undo", self._on_action_undo),
-            ("redo", self._on_action_redo),
+            ("undo", self._on_routed_action),
+            ("redo", self._on_routed_action),
+            ("close", self._on_action_close),
         ]
-        handlers.extend(
-            (f"page-{position}", self._on_action_page)
-            for position in range(1, len(PAGES) + 1)
-        )
         for name, handler in handlers:
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", handler)
             self.add_action(action)
 
     def _install_accels(self):
-        """Attach the key accelerators for the shortcut actions.
+        """Attach the key accelerators for the window's actions.
 
         Accelerators need the attached Gtk.Application (tests build
         the window without one and activate actions directly). The
-        binding table is SHORTCUT_ACCELS.
+        keys come from the one shortcut table
+        (``studio.ui.shell.shortcuts``); the app binds its own
+        ``app.`` keys.
         """
         app = self.get_application()
         if app is None:
             return
-        for action_name, accels in SHORTCUT_ACCELS.items():
-            app.set_accels_for_action(action_name, accels)
+        for action_name, accels in shortcuts.accels_for_actions().items():
+            if action_name.startswith("win."):
+                app.set_accels_for_action(action_name, accels)
 
-    def _on_action_open_file(self, action, param):
-        """Ctrl+O — open a file into the Convert pane."""
-        self._list_box.select_row(self._nav_rows["convert"])
-        self._pages["convert"].choose_input()
-
-    def _on_action_scan(self, action, param):
-        """Ctrl+S — start a scan, only when the scanner is ready.
-
-        The scan button's sensitivity is the existing readiness gate;
-        it is never bypassed. A blocked attempt is not silent (issue
-        #56): a toast explains why nothing happened.
-        """
-        self._list_box.select_row(self._nav_rows["scan"])
-        scan_page = self._pages["scan"]
-        if scan_page._scan_button.get_sensitive():
-            scan_page._on_scan(None)
-        else:
-            self.show_toast("The scanner isn't ready yet — check the Scan pane")
-
-    def _on_action_preview(self, action, param):
-        """Ctrl+P — preview the scan, only when the preview is ready.
-
-        The preview button's sensitivity is the readiness gate; it is
-        never bypassed (same gating pattern as Ctrl+S).
-        """
-        self._list_box.select_row(self._nav_rows["scan"])
-        scan_page = self._pages["scan"]
-        if scan_page._preview_button.get_sensitive():
-            scan_page._on_preview(None)
-        else:
-            self.show_toast("Preview needs a ready scanner — check the Scan pane")
-
-    def _on_action_export(self, action, param):
-        """Ctrl+E — export, only when the export button is ready."""
-        self._list_box.select_row(self._nav_rows["export"])
-        export_page = self._pages["export"]
-        if export_page._export_button.get_sensitive():
-            export_page._on_export(None)
-        else:
-            self.show_toast("Nothing to export yet — convert a scan first")
-
-    def _on_action_page(self, action, param):
-        """Ctrl+1..Ctrl+7 — select the numbered sidebar pane."""
+    def _on_action_workspace(self, action, param):
+        """Ctrl+1 to Ctrl+4 — show the numbered workspace."""
         position = int(action.get_name().rsplit("-", 1)[1])
-        if 1 <= position <= len(PAGES):
-            page_id = PAGES[position - 1][0]
-            self._list_box.select_row(self._nav_rows[page_id])
+        self.show_workspace(registry.WORKSPACES[position - 1].id)
+
+    def _on_action_jobs(self, action, param):
+        """Ctrl+J — show or hide the Jobs drawer, from every workspace."""
+        self.toggle_jobs()
+
+    def _on_routed_action(self, action, param):
+        """A shared action: Ctrl+O, Ctrl+S, Ctrl+P, Ctrl+E, Ctrl+Z or Ctrl+Shift+Z.
+
+        It goes to the workspace that claimed it (``ctx.route_action``;
+        the plan's Joins §2). Undo and redo go to the workspace on
+        screen, and do nothing when it hasn't claimed them. The others
+        switch to their owner first, then run its handler: in #257,
+        Develop opens files in its Edit view, Capture scans and
+        previews, and Export exports, each behind its pane's readiness
+        gate (``workspace.LegacyWorkspace``).
+        """
+        claims = self._action_claims.get(action.get_name(), {})
+        if action.get_name() in ON_SCREEN_ACTIONS:
+            handler = claims.get(self.visible_workspace())
+            if handler is not None:
+                handler()
+            return
+        for workspace_id, handler in claims.items():
+            self.show_workspace(workspace_id)
+            handler()
 
     def _on_action_cancel(self, action, param):
         """Escape — ask the running conversion/queue to stop.
@@ -554,27 +634,54 @@ class StudioWindow(Adw.ApplicationWindow):
             self.show_toast("Stopping after the current conversion…")
 
     def _on_action_help(self, action, param):
-        """F1 — show the keyboard shortcut list (an ``Adw.AlertDialog``)."""
-        kit.show_message(self, SHORTCUT_HELP_HEADING, SHORTCUT_HELP_TEXT)
+        """F1 or Ctrl+? — the shortcuts dialog, built from the one table."""
+        shortcuts_dialog.present(self)
 
-    def _on_action_undo(self, action, param):
-        """Ctrl+Z — undo the last settings change, Edit pane only."""
-        if self._stack.get_visible_child_name() == "edit":
-            self._pages["edit"].undo()
-
-    def _on_action_redo(self, action, param):
-        """Ctrl+Shift+Z — redo the settings change, Edit pane only."""
-        if self._stack.get_visible_child_name() == "edit":
-            self._pages["edit"].redo()
+    def _on_action_close(self, action, param):
+        """Ctrl+W — close the window (with one window, the app then ends, as before)."""
+        self.close()
 
     # --- Cross-page communication ---
+    #
+    # The panes call these routes through ``get_ancestor(Gtk.Window)``
+    # (duck-typed, so their names never change). Each only writes the
+    # session; the listeners in ``_listen_to_session`` feed the panes,
+    # exactly as the routes used to (issue #257).
+
+    def _listen_to_session(self):
+        """Feed the panes from the session, as the routes did before #257."""
+        self.session.listen("original", self._feed_convert_input)
+        self.session.listen("convert_results", self._feed_compare)
+        self.session.listen("selected_positive", self._feed_export)
+
+    def _feed_convert_input(self, path):
+        """A new original (a scan, or a file opened) is Convert's input."""
+        convert_page = self._pages.get("convert")
+        if path and isinstance(convert_page, ConvertPage):
+            convert_page.set_input_path(path)
+
+    def _feed_compare(self, results):
+        """A conversion's results go to Compare."""
+        compare_page = self._pages.get("compare")
+        if compare_page and hasattr(compare_page, "set_results"):
+            # Register the selection callback BEFORE set_results, so the
+            # output Compare auto-selects reaches Export too (#206).
+            compare_page.selection_callback = self.on_compare_selection_changed
+            compare_page.set_results(results)
+
+    def _feed_export(self, selected_path):
+        """The chosen positive goes to Export, with the file it came from."""
+        export_page = self._pages.get("export")
+        if isinstance(export_page, ExportPage):
+            export_page.set_export_data(
+                original_path=self.session.convert_input,
+                selected_output=selected_path,
+                adapter_results=self.session.convert_results,
+            )
 
     def on_scan_complete(self, scan_path):
-        """Called by ScanPage — feeds the Convert page and remembers the path."""
-        self._last_scan_path = scan_path
-        convert_page = self._pages.get("convert")
-        if convert_page and isinstance(convert_page, ConvertPage):
-            convert_page.set_input_path(scan_path)
+        """Called by ScanPage — remembers the path; Convert gets it as input."""
+        self.session.set("original", scan_path)
 
     def add_scan_job(self, job):
         """Queue one scan job from the Preview window (issue #103).
@@ -585,7 +692,7 @@ class StudioWindow(Adw.ApplicationWindow):
         confirmation is a toast on the main overlay, like every other
         cross-pane notice (issue #56).
         """
-        self.scan_jobs.add(job)
+        self.session.scan_jobs.add(job)
         self.show_toast(f'Added "{job.name}" to Scan Jobs')
 
     def on_convert_complete(self, results, input_path=None):
@@ -596,85 +703,92 @@ class StudioWindow(Adw.ApplicationWindow):
         file scanned or opened, which may be a different frame
         (issue #206).
         """
-        self._last_convert_results = results
-        self._last_convert_input = input_path
-        compare_page = self._pages.get("compare")
-        if compare_page and hasattr(compare_page, "set_results"):
-            # Register the selection callback BEFORE set_results, so the
-            # output Compare auto-selects reaches Export too (#206).
-            compare_page.selection_callback = self.on_compare_selection_changed
-            compare_page.set_results(results)
+        # The input first: Compare's auto-selection reads it for Export.
+        self.session.set("convert_input", input_path)
+        self.session.set("convert_results", results)
 
     def on_compare_selection_changed(self, selected_path):
         """Called by ComparePage when the user picks an output — feeds Export."""
-        export_page = self._pages.get("export")
-        if export_page and isinstance(export_page, ExportPage):
-            export_page.set_export_data(
-                original_path=self._last_convert_input,
-                selected_output=selected_path,
-                adapter_results=self._last_convert_results,
-            )
+        self.session.set("selected_positive", selected_path)
+
+    def _tiffs_only(self, paths):
+        """The TIFFs among ``paths``; the rest are skipped with a toast (issue #14).
+
+        The toasts' words are quoted in the manual: keep them word for
+        word.
+        """
+        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
+        skipped = len(paths) - len(tiffs)
+        if skipped:
+            if skipped > 1:
+                title = (
+                    f"{skipped} files skipped — "
+                    "only .tif/.tiff scans can be opened"
+                )
+            else:
+                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
+            self.show_toast(title)
+        return tiffs
+
+    def _add_to_jobs(self, paths):
+        """Add ``paths`` to Jobs › Convert (today's Queue pane)."""
+        queue_page = self._pages[registry.JOBS_PANE]
+        for path in paths:
+            queue_page._add_to_queue(path)
 
     def handle_opened_files(self, paths):
         """Route files opened via the file manager ("Open With").
 
-        TIFF files only. A single TIFF feeds the Convert page (same path
-        as a completed scan, so Export has the original); several TIFFs
-        feed the Queue page. Files that are not TIFFs are skipped with
-        a toast explaining why (issue #14). Returns the number of files
-        routed.
+        TIFF files only (issue #14). One TIFF opens in Develop's Edit
+        view and is also the original: Convert's input, which Export
+        archives beside the positive (River R4). Several TIFFs go to Jobs
+        › Convert, and the Jobs drawer opens to show them. Files that
+        are not TIFFs are skipped with a toast explaining why. Returns
+        the number of files routed.
         """
-        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
-        skipped = len(paths) - len(tiffs)
-        if skipped:
-            if skipped > 1:
-                title = (
-                    f"{skipped} files skipped — "
-                    "only .tif/.tiff scans can be opened"
-                )
-            else:
-                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
-            self.show_toast(title)
-
-        if not tiffs:
-            return 0
-
+        tiffs = self._tiffs_only(paths)
         if len(tiffs) == 1:
-            path = tiffs[0]
-            self._last_scan_path = path
-            self._pages["convert"].set_input_path(path)
-            self._list_box.select_row(self._nav_rows["convert"])
-        else:
-            for path in tiffs:
-                self._pages["queue"]._add_to_queue(path)
-            self._list_box.select_row(self._nav_rows["queue"])
+            self.session.set("original", tiffs[0])
+            self._open_in_edit_view(tiffs)
+        elif tiffs:
+            self._add_to_jobs(tiffs)
+            self.open_jobs()
         return len(tiffs)
 
-    def open_in_edit(self, paths) -> int:
-        """Send TIFFs to the Edit pane and show it (issue #75).
+    def route_scan_outputs(self, paths):
+        """Where finished scans go (issue #257, River R3).
+
+        One scan is Convert's input, exactly as before
+        (``on_scan_complete``). Several (a multi-exposure scan) wait in
+        Jobs › Convert, with a toast: the window stays on Capture and the
+        Jobs drawer stays closed. Returns the number of scans routed.
+        """
+        paths = [path for path in paths if path]
+        if len(paths) == 1:
+            self.on_scan_complete(paths[0])
+        elif paths:
+            self._add_to_jobs(paths)
+            self.show_toast(SCANS_TO_JOBS_TOAST.format(count=len(paths)))
+        return len(paths)
+
+    def open_in_develop(self, paths) -> int:
+        """Send TIFFs to Develop's Edit view and show it (issue #75, #257).
 
         Non-TIFFs are skipped with the same toasts
-        ``handle_opened_files`` uses (which keeps its own "Open With"
-        routing untouched — decision E7). Returns the number routed.
+        ``handle_opened_files`` uses. Returns the number routed.
         """
-        tiffs = [p for p in paths if Path(p).suffix.lower() in (".tif", ".tiff")]
-        skipped = len(paths) - len(tiffs)
-        if skipped:
-            if skipped > 1:
-                title = (
-                    f"{skipped} files skipped — "
-                    "only .tif/.tiff scans can be opened"
-                )
-            else:
-                title = "Not a TIFF scan — only .tif/.tiff files can be opened"
-            self.show_toast(title)
-
-        if not tiffs:
-            return 0
-
-        self._pages["edit"].open_files(tiffs)
-        self._list_box.select_row(self._nav_rows["edit"])
+        tiffs = self._tiffs_only(paths)
+        if tiffs:
+            self._open_in_edit_view(tiffs)
         return len(tiffs)
+
+    #: The panes' older name for :meth:`open_in_develop`, kept until they
+    #: stop calling it (#264 Library and Compare, #266 Convert).
+    open_in_edit = open_in_develop
+
+    def _open_in_edit_view(self, tiffs):
+        self._pages["edit"].open_files(tiffs)
+        self.reveal(self._pages["edit"])
 
     def show_toast(self, message):
         """Raise a brief, non-intrusive notification over the content.
@@ -685,3 +799,20 @@ class StudioWindow(Adw.ApplicationWindow):
         and errors (#219).
         """
         self._toast_overlay.add_toast(kit.make_toast(message))
+
+    def report_scanner(self, state, words, detail=""):
+        """Store the scanner's light in the session; the status bar shows it.
+
+        The window is the host of ``kit.report_scanner``: the Scan page
+        reports each check's answer here (issue #257, River R8).
+        """
+        self.session.set_scanner(state, words, detail)
+
+    def report_activity(self, key, kind, text, running):
+        """Store a long run's start, progress or end in the session.
+
+        The window is the host of ``kit.report_activity``: each pane's
+        run reports the sentence it already shows, and the status bar
+        shows the newest run (issue #257).
+        """
+        self.session.report_activity(key, kind, text, running)

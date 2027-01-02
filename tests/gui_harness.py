@@ -183,6 +183,20 @@ def _value_controls():
     return (gtk.DropDown, gtk.Range, gtk.SpinButton, gtk.Editable, gtk.Switch)
 
 
+def is_control(widget):
+    """True when ``widget`` is a control a person can use (issue #257).
+
+    A control is a widget that shows words of its own (a button, toggle
+    or link button, check box, menu button, split button, expander,
+    ``Adw`` preferences row or list-box row) or a value (a slider,
+    number field, dropdown, switch or entry). A ``Gtk.Label`` is text,
+    not a control. The pieces GTK builds inside one control (a number
+    field's - and + buttons) are widgets of these types too; the control
+    census (``tests/reachability/census.py``) leaves them out.
+    """
+    return isinstance(widget, _text_controls() + _value_controls())
+
+
 def _first_shown_label(widget):
     """The text of the first shown label inside ``widget``, or None.
 

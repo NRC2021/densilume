@@ -51,6 +51,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
 
@@ -242,10 +243,10 @@ class _ConvertRunTestCase(unittest.TestCase):
         return scan
 
     def convert_page(self, window, scan):
-        # Show the Convert pane (Ctrl+3): its banner is seen only there.
-        window.activate_action("win.page-3", None)
-        harness.wait_idle()
-        convert = window._pages["convert"]
+        # Show the Convert pane: its banner is seen only there.
+        from studio.ui.convert_page import ConvertPage
+
+        convert = window_support.show_home(window, ConvertPage)
         convert.set_input_path(str(scan))
         self.assertEqual(convert._get_selected_adapters(), list(NAMES))
         self.assertTrue(convert._convert_button.get_sensitive())

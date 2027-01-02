@@ -10,7 +10,7 @@ appear on the desktop), so it patches ``Gtk.FileDialog`` with
     with file_dialog_support.fake_file_dialogs() as dialogs:
         window.activate_action("win.open-file", None)
     dialog = dialogs.last
-    self.assertEqual(dialog.title, "Choose a scan TIFF")
+    self.assertEqual(dialog.title, "Open Files…")
     dialog.choose(path)      # or dialog.cancel()
 
 Not a test module itself; test files import it as

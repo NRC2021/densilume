@@ -95,6 +95,7 @@ from .adjust_panel import AdjustmentPanel
 from .live_preview import LivePreviewController
 from .pipette_controller import STALE_TEXT, PipetteController
 from .recipe_toolbar import RecipeToolbar
+from .shell import shortcuts
 from .preview_canvas import (
     MM_PER_INCH,
     PREVIEW_DIR,
@@ -212,7 +213,9 @@ SETTINGS_FAILED_NEXT_STEP = (
     "save the settings again."
 )
 
-#: The actions whose errors the banner keeps apart.
+#: The actions whose errors the banner keeps apart. ``TEST_SCAN_ACTION``
+#: and ``SESSION_ACTION`` are also the keys of those runs on the main
+#: window's status bar (#257).
 PREVIEW_ACTION = "preview"
 TEST_SCAN_ACTION = "test scan"
 SESSION_ACTION = "scan session"
@@ -920,6 +923,18 @@ class PreviewWindow(Adw.Window):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._on_key_pressed)
         self.add_controller(keys)
+
+        # Ctrl+W closes (hides) this window: it has no ``win.`` actions,
+        # so it binds the key itself until #261 brings the preview into
+        # Capture (Luz, 2027-01-01; ``shortcuts.PREVIEW_CLOSE_KEY``).
+        close_keys = Gtk.ShortcutController()
+        close_keys.add_shortcut(
+            Gtk.Shortcut.new(
+                Gtk.ShortcutTrigger.parse_string(shortcuts.PREVIEW_CLOSE_KEY),
+                Gtk.NamedAction.new("window.close"),
+            )
+        )
+        self.add_controller(close_keys)
 
         # Closing hides, never destroys: the window is created once by
         # the Scan page and reused (exposures survive).
@@ -2936,9 +2951,13 @@ class PreviewWindow(Adw.Window):
             self._test_running = True
             self._banner.clear(TEST_SCAN_ACTION)  # a new try
             self._set_session_ui(True)
-            self.set_status(
+            scanning = (
                 f"Test-scanning Exposure "
                 f"{self._canvas.get_selected_index() + 1}…"
+            )
+            self.set_status(scanning)
+            kit.report_activity(
+                self, TEST_SCAN_ACTION, kit.ACTIVITY_SCANNER, scanning, True
             )
             kit.show_toast(self, "Test scan started")
             threading.Thread(
@@ -2988,6 +3007,7 @@ class PreviewWindow(Adw.Window):
     def _test_scan_done(self, result_path, steps, brightness, contrast):
         self._test_running = False
         self._set_session_ui(False)
+        kit.report_activity(self, TEST_SCAN_ACTION, kit.ACTIVITY_SCANNER, "", False)
         adjustments = ", ".join(steps) if steps else "none"
         self.set_status(f"Test scan ready: {result_path}")
         kit.show_toast(self, "Test scan ready")
@@ -3035,6 +3055,7 @@ class PreviewWindow(Adw.Window):
     def _test_scan_failed(self, message):
         self._test_running = False
         self._set_session_ui(False)
+        kit.report_activity(self, TEST_SCAN_ACTION, kit.ACTIVITY_SCANNER, "", False)
         self.set_status("")
         self._banner.show(
             f"Test scan failed: {message}",
@@ -3138,16 +3159,17 @@ class PreviewWindow(Adw.Window):
         self._start_progress()
         split = bool(self._split_check.get_active())
         if split:
-            kit.show_toast(self, 
+            started = (
                 f"Scanning once — splitting into {len(selected)} files"
                 + (" and archiving" if post is not None else "")
             )
         elif post is None:
-            kit.show_toast(self, f"Scanning {len(selected)} exposures — one file each")
+            started = f"Scanning {len(selected)} exposures — one file each"
         else:
-            kit.show_toast(self, 
-                f"Scanning and archiving {len(selected)} exposures"
-            )
+            started = f"Scanning and archiving {len(selected)} exposures"
+        kit.show_toast(self, started)
+        # The status bar's jobs line says the same while it runs (#257).
+        kit.report_activity(self, SESSION_ACTION, kit.ACTIVITY_SCANNER, started, True)
 
         threading.Thread(
             target=(
@@ -3727,6 +3749,7 @@ class PreviewWindow(Adw.Window):
         self._session_running = False
         self._stop_progress()
         self._set_session_ui(False)
+        kit.report_activity(self, SESSION_ACTION, kit.ACTIVITY_SCANNER, "", False)
 
         for exposure, capture in info.get("captures") or ():
             exposure["capture_path"] = capture  # for Save Settings (issue #74)
@@ -3846,9 +3869,13 @@ class PreviewWindow(Adw.Window):
         """
         self._stop_requested = True
         if self._session_running:
-            self.set_status(
+            stopping = (
                 "Stopping — the scan in progress will finish, then the "
                 "session ends."
+            )
+            self.set_status(stopping)
+            kit.report_activity(
+                self, SESSION_ACTION, kit.ACTIVITY_SCANNER, stopping, True
             )
             kit.show_toast(self, "Stopping after the current scan…")
 

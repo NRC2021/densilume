@@ -43,11 +43,15 @@ backticks appear exactly as shown.
 
 1. **Launch the app.** Run `python3 -m studio` from the repository
    root, or the launcher `~/.local/bin/lumenosity` created
-   by `./install.sh`. The window "Lumenosity" opens with
-   eight panes in the sidebar: **Scan**, **Library**, **Convert**,
-   **Compare**, **Export**, **Queue**, **Calibration**, **Edit**.
-2. **Verify the scanner is ready.** On the Scan pane, "Scanner Status"
-   should read `Epson Perfection V550 — Ready`. If not, click
+   by `./install.sh`. The window "Lumenosity" opens on the
+   **Capture** workspace. The buttons along the top switch between the
+   four workspaces: **Capture** (the Scan and Calibration panes),
+   **Library** (the Library and Compare panes), **Develop** (the Edit and
+   Convert panes) and **Export**. The `Jobs` button opens the Queue pane
+   in a drawer at the right edge.
+2. **Verify the scanner is ready.** On Capture's `Scan` view, "Scanner
+   Status" (and the light in the status bar) should read `Epson
+   Perfection V550 — Ready`. If not, click
    `Refresh` (see Troubleshooting if it does not recover).
 3. **Set resolution and source.** Under "Scan Settings", pick a
    `Resolution` (400 dpi to start) and a `Source`: `Flatbed` for
@@ -59,9 +63,13 @@ backticks appear exactly as shown.
    the TIFF goes (the last folder is remembered), then `Start Scan`;
    the status ends at `Scan complete: <path> (<size> MiB in
    <seconds>s)`.
-5. **The Convert pane has your scan.** A finished scan is handed to
-   Convert automatically — the "Input Scan" row shows the file.
-   (Library double-clicks and file-manager "Open With" land here too.)
+5. **Develop's Convert view has your scan.** A finished scan is handed to
+   Convert automatically — the "Input Scan" row shows the file, in the
+   **Develop** workspace's `Convert` view. (Library double-clicks land
+   here too; a file opened with the file manager's "Open With" opens in
+   Develop's `Edit` view and is Convert's input as well.) To convert a
+   different TIFF, click that row (tooltip `Choose the input TIFF scan`);
+   `Ctrl+O` opens files in Develop's `Edit` view, not here.
 6. **Choose adapters.** Under "Converter Adapters", check the
    converters to run — available ones are pre-checked, unavailable ones
    greyed out with `(unavailable)`. Leave "Recovery" at its defaults.
@@ -140,18 +148,75 @@ to install nothing).
 
 ### First run
 
-The window opens (about 1200 × 800) with the eight panes in the
-sidebar; Scan is selected. When the window is too short for a pane, the
-pane scrolls and its heading stays in place. The header-bar menu (top right) has
-**About** and **Quit** (`Ctrl+Q`/`Ctrl+W` also quit).
+The window opens (about 1200 × 800) on the **Capture** workspace, on
+its Scan pane. It has three parts:
+
+- **Along the top**, four workspace buttons: `Capture`, `Library`,
+  `Develop` and `Export` (`Ctrl+1` to `Ctrl+4`; each button's tooltip
+  names its key, such as `Switch to Capture (Ctrl+1)`). At the right
+  end are the `Jobs` button (tooltip `Show or hide Jobs (Ctrl+J)`) and
+  the `Menu` button (tooltip `Main menu`), which has **About** and
+  **Quit**.
+- **In the middle**, the workspace. Each one holds the panes of the
+  earlier window unchanged, as views, with a small switch over them:
+  Capture has `Scan` and `Calibration`, Library has `Browse` (the
+  Library pane) and `Compare`, and Develop has `Edit` and `Convert`.
+  Export holds the Export pane. A workspace keeps the view you picked
+  last while the app runs.
+- **Along the bottom**, the status bar: the scanner's light, and the
+  job that is running, or `No jobs running` when none is (more below).
+
+The `Jobs` button, or `Ctrl+J`, opens the Jobs drawer at the right edge.
+It holds the Queue pane with its three modes, under the title `Jobs`,
+and closes with the same button, `Ctrl+J` or its own close button
+(`Close Jobs`). It opens from every workspace. When the window is at
+least 1,500 pixels wide the drawer sits beside the workspace; when it
+is narrower, the drawer lies over the workspace, and clicking a
+workspace button closes it, even the button of the workspace already on
+screen. Below 900 pixels wide, the workspace buttons move to a bar along
+the bottom of the window.
+
+`Ctrl+Q` quits. `Ctrl+W` closes the window; as it is the app's only
+window, that ends the app too. In the Preview window, `Ctrl+W` closes
+the Preview window and keeps its exposures. `Ctrl+O` shows Develop's
+Edit view and opens its `Open Files…` chooser (it used to open the
+Convert pane's). `F1` or `Ctrl+?` opens the shortcuts dialog inside the
+window; it lists every key once, under `Workspaces`, `Scanning and
+files`, `Editing`, `Window` and `Preview window`. (With a libadwaita
+older than 1.8 the same list shows as a plain message headed `Keyboard
+Shortcuts`.) `Ctrl+5` to `Ctrl+8` do nothing any more.
+
+The status bar's light says what the Scan pane's `Scanner Status` row
+says, in the same words: `Checking…` while the scanner is being looked
+for (at start and after `Refresh`), `Epson Perfection V550 — Ready`,
+`Scanner detected but not ready`, `No scanner detected` or `Scanner
+check failed`. Point at it to see the row's second line, such as the
+device name or what to do next. The light's colour is never the only
+sign: its words are always beside it. While a scan uses the scanner
+(`Start Scan`, `Preview`, the Preview window's `Test Scan`, `Scan
+Selected Exposures…` and `Scan & Archive`, or `Run Scan Jobs`) the
+light says `Scanning…`.
+
+Beside the light, the status bar shows the newest job that is running,
+in the words its pane shows, such as `2 of 5 converters finished` or
+`1 of 4 files saved` (each with "…" while it runs), or `Exporting…`.
+The jobs it shows are Convert's `Convert` and `Convert Selected Frames`,
+the Jobs drawer's `Run Queue`, `Apply Preset` and `Run Scan Jobs`, the
+scans above, Edit's `Apply Preset to All Files…` and `Export Archive`.
+For `Convert Selected Frames` it shows the conversions, such as `1 of 4
+conversions finished`; the frames are cut out of the scan first, in one
+quick step the status bar does not show. When the job ends, its pane
+shows the summary (such as `Done — 5 of 5 converters finished`) and the
+status bar goes back to `No jobs running`.
+
+When the window is smaller than a pane, the pane scrolls both ways and
+its heading stays in place.
 
 On a smaller screen, such as a 1366 × 768 laptop, the window and the
 Preview window open smaller, so they fit inside the screen. The window
-can be made as small as the pane you are looking at allows; a pane
-that isn't showing doesn't hold it open. Switching to a pane that needs
-more room makes the window grow to fit it. The Edit pane, with a
-picture open, and the Preview window fit the width of a 1366-pixel-wide
-screen too: when the window is too narrow for a row of buttons, the
+can be made much smaller than any pane; the pane then scrolls. The
+Edit pane, with a picture open, and the Preview window fit the width of
+a 1366-pixel-wide screen without scrolling: when the window is too narrow for a row of buttons, the
 row goes on to a second line, and no button is hidden. A long file
 name in the Edit pane's file list goes on to more lines as well. The
 settings column beside the picture is never wider than 520 pixels; the
@@ -159,7 +224,8 @@ picture gets the rest of the width.
 
 #### The loading screen
 
-While the app starts, a dark overlay covers the sidebar and the panes.
+While the app starts, a dark overlay covers the workspace and the
+Jobs drawer.
 In front of it, a card shows a spinner, the heading `Starting
 Lumenosity…` and a list of what the app is checking. The five
 checks run at the same time, and each adds a line when it starts and
@@ -167,7 +233,7 @@ another when it finishes:
 
 | Check | While it runs | When it finishes |
 |---|---|---|
-| The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see the Scan pane` or `No scanner detected` |
+| The scanner | `Looking for the scanner…` | `Scanner ready: <model>`, `Scanner found but not ready — see Capture` or `No scanner detected` |
 | The converters | `Checking the converters…` | `Converters: <n> of <total> available` |
 | 48/64-bit output | `Checking 48/64-bit output support…` | `48/64-bit output: available` or `48/64-bit output: not available` |
 | Noise reduction | `Checking noise reduction…` | `Noise reduction: edge-preserving (filmscan venv)` or `Noise reduction: median-filter fallback — <reason>` |
@@ -177,9 +243,12 @@ A check that goes wrong adds a warning line instead, such as
 `Scanner check failed: no answer after 45 s`, and the app carries on
 without that answer. The overlay disappears once all five checks have
 finished, usually within a few seconds; the slowest case is about 30
-seconds, when the scanner does not answer. Until then the panes and
-the keyboard shortcuts do not respond. The header bar stays usable, so
-you can still close the window.
+seconds, when the scanner does not answer. Until then the panes, and
+the shortcuts that act on them (`Ctrl+O`, `Ctrl+S`, `Ctrl+P`, `Ctrl+E`,
+`Ctrl+Z`, `Ctrl+Shift+Z` and `Escape`), do not respond. The header, the
+status bar and the navigation keys stay usable: you can switch
+workspaces (`Ctrl+1` to `Ctrl+4`), open or close Jobs (`Ctrl+J`), show
+the shortcut list and close the window.
 
 The checks no longer hold up the window, so the desktop no longer
 reports the app as "not responding" while it starts.
@@ -205,15 +274,15 @@ demand with `Save Settings to Capture`); see
 ### Opening scans from the file manager ("Open With")
 
 Right-click a scan and choose **Open With → Lumenosity**:
-a single TIFF (`.tif`/`.tiff`) opens on the Convert pane as
-the input — and as the "original" Export will archive alongside the
+a single TIFF (`.tif`/`.tiff`) opens in the Edit pane (the
+**Develop** workspace's `Edit` view), and it is also the Convert pane's
+input — and the "original" Export will archive alongside the
 positive; multiple TIFFs load onto the Queue pane for batch
-processing; files that are not TIFFs are skipped with a toast
-explaining why (`Not a TIFF scan — only .tif/.tiff files can be
-opened`, or `N files skipped — only .tif/.tiff scans can be opened`
-for several). This routing is unchanged by the Edit pane: to edit the
-file instead, click `Open in Edit` on the Convert pane's input row
-(see [Editing existing files (the Edit pane)](#editing-existing-files-the-edit-pane)).
+processing, and the Jobs drawer opens to show them; files that are not
+TIFFs are skipped with a toast explaining why (`Not a TIFF scan — only
+.tif/.tiff files can be opened`, or `N files skipped — only .tif/.tiff
+scans can be opened` for several). See
+[Editing existing files (the Edit pane)](#editing-existing-files-the-edit-pane).
 
 ### How the app reports progress, problems and questions
 
@@ -236,13 +305,15 @@ Every pane tells you things the same way:
   several things went wrong, the newest is shown, and closing it brings
   back the one before. A very long reason is shortened on screen: rest
   the pointer on the banner to read all of it. If it happens in a pane
-  you are not looking at, a notification names the problem and the
-  pane: `{problem} — see the {pane} pane`. The preview window has the
+  you are not looking at, a notification names the problem and where
+  to look: `{problem} — see {place}`, where the place is the pane's
+  workspace or the Jobs drawer, such as "Export failed: disk full —
+  see Export" or "darktable failed — see Develop". The preview window has the
   same banner at its top. Smaller notes, such as a click outside the
   picture or a live preview that could not be drawn, stay in the
   status line.
 - **Before something that cannot be undone** — deleting a saved layout
-  in the preview window, and `Clear Queue` on the Queue pane — the app
+  in the preview window, and `Clear Queue` in the Jobs drawer — the app
   asks first. `Cancel` is the default answer and changes nothing.
 - **File choosers** are the desktop's own file dialog. Closing it
   without choosing changes nothing; in the rare case the dialog itself
@@ -420,7 +491,7 @@ With a batch name, scans are numbered inside the batch folder instead
 
 Inside Lumenosity, too, only one scan runs at a time. While another
 scan is running, `Start Scan` and `Preview` (and Ctrl+S / Ctrl+P)
-start nothing. While the Queue pane's `Scan Jobs` is scanning, the
+start nothing. While the Jobs drawer's `Scan Jobs` is scanning, the
 status reads `The scanner is busy with another scan`; while the
 preview window is scanning, it reads `The preview window is scanning —
 stop it first.` Click again once that scan has finished.
@@ -1542,7 +1613,7 @@ file (the status narrates `Scanning exposure 2 of 4…`); one
 exposure's failure never aborts the rest. With nothing ticked it
 explains `No exposures selected — tick at least one exposure (or draw
 boxes by hand) before scanning.` Only one scan uses the scanner at a
-time: while the Queue pane's `Scan Jobs` is scanning, `Test Scan`
+time: while the Jobs drawer's `Scan Jobs` is scanning, `Test Scan`
 starts nothing and the status reads `The scanner is busy with another
 scan`, and `Scan Selected Exposures…` and `Scan & Archive` (with
 `Scan once, split into exposures` on or off) scan nothing and report
@@ -1639,7 +1710,7 @@ label is `Add to Scan Jobs`; the button is enabled only while at
 least one exposure is ticked. Queuing takes a SNAPSHOT: the boxes
 and settings are copied into the job, so later edits here never
 change what was queued. The confirmation is the toast `Added
-"{name}" to Scan Jobs`, and the jobs run later in the Queue pane's
+"{name}" to Scan Jobs`, and the jobs run later in the Jobs drawer's
 `Scan Jobs` mode (see [Queued scan jobs (the job
 manager)](#queued-scan-jobs-the-job-manager)). Nothing is scanned at
 queue time, and the original scans are never modified.
@@ -1672,9 +1743,12 @@ settings used per exposure, `multi-pass exposures were
 brightness-shifted, auto-aligned and merged in software (pass files
 kept)` when multi-pass ran, and `noise reduction: averaged 4 passes`
 when multi-sampling ran). Results route by count: **one** result
-is handed to the Convert pane exactly like a completed `Start Scan`;
-**several** results load onto the Queue pane for batch processing —
-the right home for a batch of exposures.
+is handed to Develop's Convert view exactly like a completed `Start Scan`;
+**several** results load onto the Queue pane (the Jobs drawer) for
+batch processing — the right home for a batch of exposures. The main
+window stays on **Capture** and the Jobs drawer stays closed; a toast
+says `Added {count} scans to Jobs` with the number filled in (for
+example, `Added 3 scans to Jobs`).
 
 **Stop is honest.** `Stop` (or `Escape`) ends the session after the
 exposure in progress, all its passes included when it is multi-pass or
@@ -1875,13 +1949,13 @@ The same honesty as everywhere else in the app:
 
 ### Finding scans with the Library pane
 
-The Library pane browses a folder of scans: click the "Scan Directory"
+The Library pane, Library's `Browse` view, browses a folder of scans: click the "Scan Directory"
 row to choose one (default `~/Pictures`; your choice is remembered),
 or `Refresh` to rescan it. If the chosen folder is gone or cannot be
 read, a banner says so with `Choose another folder below, or connect
 the drive it is on and click Refresh.` Every image file (`.tiff`, `.tif`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`) appears as a thumbnail card with its name and
-size. Double-click a file to send it to the Convert pane — exactly as
+size. Double-click a file to send it to Develop's Convert view — exactly as
 if you had just scanned it, so Export will treat it as the original.
 The status line then reads `Selected: <path> — ` and what is saved
 beside the file: `saved settings: <steps>`, `no saved settings`,
@@ -2020,6 +2094,9 @@ fast with an actionable suggestion instead.
 ### Batch conversion with the Queue pane
 
 *Screenshot: Queue pane with files listed — TODO (to be captured on a desktop session)*
+
+The Queue pane is in the Jobs drawer: click `Jobs` in the header, or
+press `Ctrl+J`, from any workspace.
 
 Click `Add Files…` to select multiple scans (`.tif`, `.tiff`, `.ppm`,
 `.jpg`, `.jpeg`, `.png`), check the adapters (NegPy and darktable are
@@ -2186,7 +2263,7 @@ cannot be created, read or written (its drive was unplugged, or the
 folder or its parent is read-only) counts each of its exposures as
 failed without scanning them, and the run carries on with the next
 job. When another scan already owns the scanner (including a `Start
-Scan` or `Preview` from the Scan pane, or a `Test Scan`, `Scan
+Scan` or `Preview` from Capture, or a `Test Scan`, `Scan
 Selected Exposures…` or `Scan & Archive` from the preview window),
 nothing is scanned and the summary says `The scanner is busy with
 another scan` — one scanner, one session at a time.
@@ -2226,7 +2303,7 @@ export: <file> (<adapter>)`.
 
 *Screenshot: Edit pane — TODO (to be captured on a desktop session)*
 
-The **Edit** pane (the eighth sidebar pane, `Ctrl+8`) edits TIFFs you
+The **Edit** pane (the **Develop** workspace's `Edit` view, `Ctrl+3`) edits TIFFs you
 already have — converted outputs, older scans, anything — with **no
 scanner attached**. Its one rule: the original file is never changed.
 Saving always writes a new file beside it. With no file open the pane
@@ -2240,14 +2317,17 @@ Four routes lead in:
 - `Open Files…` at the top of the file list, or under the message while
   no file is open (TIFFs, and raw archives —
   see [Raw archive mode](#raw-archive-mode));
-- **Library**: select a file and click `Open in Edit`;
-- **Convert**: `Open in Edit` on the input row, or `Edit` on a result
+- **Library**: select a file and click `Open in Develop`;
+- **Convert**: `Open in Develop` on the input row, or on a result
   row to edit that run's TIFF outputs;
-- **Compare**: select an output and click `Edit Selected Output`.
+- **Compare**: select an output and click `Open in Develop`.
 
-"Open With" from the file manager still opens one TIFF in Convert —
-that routing is unchanged — and `Open in Edit` there moves it to
-Edit. A file that cannot be opened at all raises a banner at the top
+(Before the four workspaces these buttons read "Open in Edit", "Edit"
+and "Edit Selected Output".) Each one shows Develop's `Edit` view with
+the file open.
+
+"Open With" from the file manager opens one TIFF here too (and makes
+it the Convert pane's input). A file that cannot be opened at all raises a banner at the top
 of the pane, `Could not open {file}: {message}`, followed by `Check
 that the file is a readable TIFF scan, then open it again.` Opening it
 again reads it afresh, also when it is already in the file list. When
@@ -2356,17 +2436,16 @@ the archived render.
 ### Undo and redo
 
 `Ctrl+Z` undoes the last settings change in the Edit pane and
-`Ctrl+Shift+Z` redoes it. The two toolbar buttons do the same and
+`Ctrl+Shift+Z` redoes it, while Develop shows its Edit view. The two toolbar buttons do the same and
 carry the tooltips `Undo (Ctrl+Z)` / `Redo (Ctrl+Shift+Z)`. Each open
 file has its own history of the last 100 settings states, and an undo
 restores a state exactly — the preview re-renders from it. Opening a
 file, switching files and `Save Edited Copy` are not settings changes:
 they never add an undo step, and saving an unchanged file keeps every
-setting exactly as it was opened. The three
-keys this pane adds to the `F1` shortcut list are
-`Ctrl+8 — Switch to the Edit pane`,
-`Ctrl+Z — Undo the last settings change in the Edit pane` and
-`Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane`.
+setting exactly as it was opened. In the `F1` shortcut list, under
+`Editing`, `Ctrl+Z` reads `Undo the last settings change in Develop`
+and `Ctrl+Shift+Z` reads `Redo the settings change you undid in
+Develop`.
 
 ### Descreening a printed original
 
@@ -3021,7 +3100,7 @@ using a measured Dmin was dramatically more neutral than the built-in
 preset. You need a scan containing **unexposed film base** — the
 leader or the gap between frames.
 
-1. Open the Calibration pane and click the "Scan File" row
+1. Open Capture, pick its `Calibration` view and click the "Scan File" row
    (`No file selected`) to choose the scan TIFF.
 2. A reduced preview appears, and the region spinners are ranged to
    the actual image dimensions.
@@ -3047,9 +3126,9 @@ leader or the gap between frames.
    (`The preset template is missing: <path>`) each raise a banner with
    the next step too.
 
-**Using the preset:** the saved-preset label ends with `The Convert
-pane still converts with darktable's standard colour preset, not this
-one.` The Convert pane runs adapters with default options; the
+**Using the preset:** the saved-preset label ends with `Develop ›
+Convert still converts with darktable's standard colour preset, not
+this one.` The Convert pane runs adapters with default options; the
 darktable adapter accepts a custom XMP only through its `xmp_path`
 option, when driving adapters from code or scripts.
 
@@ -3122,13 +3201,13 @@ original scan, and a destination. The original is the file the
 Convert pane converted, and Export gets it together with the result
 Compare selects first, so a destination is usually all that is
 missing. If the row reads `Original scan unknown`, the positive
-arrived without the file it came from: convert its scan again in the
-Convert pane, and the row changes to `Ready to export`.
+arrived without the file it came from: convert its scan again in
+Develop › Convert, and the row changes to `Ready to export`.
 
 If the last conversion produced no output — every converter failed —
 Compare shows `The conversion produced no output files to compare.`
-and Export shows `No positive selected` (`Select an output in the
-Compare pane first`), even if an earlier conversion had a positive:
+and Export shows `No positive selected` (`Select an output in
+Library › Compare first`), even if an earlier conversion had a positive:
 Export never archives a positive from a conversion other than the
 last one. With `Raw archive` on, Export archives the scan that last
 conversion read. Fix the converter (see its message in the Convert

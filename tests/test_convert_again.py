@@ -305,9 +305,9 @@ class ConvertPageTwiceTests(_StubMinilabFixture, unittest.TestCase):
         run2_file = str(self.converted / "minilab-2" / "minilab.tif")
         # Compare got run 2's output and auto-selected it.
         self.assertEqual(self.compare.get_selected_output(), run2_file)
-        # The latest result row offers Edit for the new TIFF.
+        # The latest result row offers Open in Develop for the new TIFF.
         row = self.convert._result_rows[-1]
-        self.assertIsNotNone(_find_button(row, "Edit"))
+        self.assertIsNotNone(_find_button(row, "Open in Develop"))
 
 
 class QueuePageTwiceTests(_StubMinilabFixture, unittest.TestCase):

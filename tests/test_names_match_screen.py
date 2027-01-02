@@ -43,198 +43,41 @@ GUI tests (skipped without a display). No window is ever presented.
 Adapter discovery, the startup probes and frame detection are stubbed,
 ``subprocess`` is blocked and ``HOME`` and the XDG folders point at a
 scratch folder, so no scanner, installed converter or real settings
-file is touched.
+file is touched. The window set-up and the parts built on first use are
+shared with other window tests in ``tests/window_support.py`` (#257).
 
 Issue: https://github.com/NRC2021/densilume/issues/384
+Issue: https://github.com/NRC2021/densilume/issues/257
 
 Run from the repo root:
 
     GTK_A11Y=none python3 -m unittest tests.test_names_match_screen -v
 """
 
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest import mock
-
-from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
-_SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
+GTK_AVAILABLE = window_support.GTK_AVAILABLE
 
-#: The converters every window in these tests "finds".
-_ADAPTER_NAMES = ("negpy", "darktable", "negative_vibes", "minilab", "filmscankit")
-
-
-def _gtk_available() -> bool:
-    try:
-        import gi
-
-        gi.require_version("Gtk", "4.0")
-        gi.require_version("Adw", "1")
-        return True
-    except Exception:
-        return False
-
-
-GTK_AVAILABLE = _gtk_available()
-
-
-def _fake_adapters():
-    return [
-        SimpleNamespace(name=name, description=f"stub {name}", is_available=lambda: True)
-        for name in _ADAPTER_NAMES
-    ]
-
-
-def _no_subprocess(*_args, **_kwargs):
-    raise OSError("tests/test_names_match_screen.py: subprocess is blocked")
-
-
-class _WindowCase(unittest.TestCase):
-    """Builds the real main window: stubbed probes, scratch HOME and settings."""
-
-    @classmethod
-    def setUpClass(cls):
-        from gi.repository import Gtk
-
-        if not Gtk.init_check():
-            raise unittest.SkipTest("no display available for GUI tests")
-        try:
-            Gtk.Window()  # canary: some setups pass init_check but fail here
-        except RuntimeError as exc:
-            raise unittest.SkipTest(f"display unusable: {exc}")
-        cls.Gtk = Gtk
-
-    def setUp(self):
-        self.tmp = Path(
-            tempfile.mkdtemp(prefix="pn-names-match-screen-", dir=_SCRATCH_BASE)
-        ).resolve()
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        home = self.tmp / "home"
-        home.mkdir()
-
-        import studio.ui.convert_page as convert_module
-        import studio.ui.preview_window as preview_module
-        import studio.ui.queue_page as queue_module
-
-        for patcher in (
-            mock.patch.dict(
-                os.environ,
-                {
-                    "HOME": str(home),
-                    "XDG_CONFIG_HOME": str(home / ".config"),
-                    "XDG_CACHE_HOME": str(home / ".cache"),
-                    "XDG_DATA_HOME": str(home / ".local" / "share"),
-                },
-            ),
-            mock.patch.object(subprocess, "Popen", _no_subprocess),
-            mock.patch.object(convert_module, "get_all_adapters", _fake_adapters),
-            mock.patch.object(queue_module, "get_all_adapters", _fake_adapters),
-            mock.patch.object(preview_module, "get_all_adapters", _fake_adapters),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-        from studio.settings import Settings
-        from studio.ui.window import StudioWindow
-        from tests.startup_support import stub_startup_probes, wait_for_startup
-
-        self.Settings = Settings
-        stub_startup_probes(self)
-        self.window = StudioWindow(settings=Settings(path=self.tmp / "settings.json"))
-        self.addCleanup(self.window.destroy)
-        self.assertTrue(wait_for_startup(self.window), "startup never finished")
+#: The window set-up moved to tests/window_support.py (issue #257).
+_WindowCase = window_support.WindowCase
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class NamesMatchScreenTests(_WindowCase):
     """Acceptance box 1: on every pane and in the Preview window."""
 
-    def write_tiff(self, name):
-        path = self.tmp / name
-        Image.new("RGB", (96, 64), (150, 110, 80)).save(path, dpi=(300, 300))
-        return path
-
-    def showing(self, root, role, text):
-        """The one reachable control with ``role`` that shows ``text``.
-
-        Found by its words, not its name, so building the windows never
-        depends on the names this test checks.
-        """
-        matches = [
-            widget
-            for widget in harness.find_all(root, role, reachable=True)
-            if harness.shown_text(widget) == text
-        ]
-        self.assertEqual(len(matches), 1, f"{len(matches)} {role} showing {text!r}")
-        return matches[0]
-
-    def show_pane(self, page_class):
-        from studio.ui.window import PAGES
-
-        page = harness.find_instance(self.window, page_class)
-        ids = [page_id for page_id, _title, _icon in PAGES]
-        for position, page_id in enumerate(ids, start=1):
-            self.window.activate_action(f"win.page-{position}", None)
-            harness.wait_idle()
-            if harness.is_reachable(page):
-                return page
-        self.fail(f"no page action shows {page_class.__name__}")
-
     def build_on_first_use(self):
         """Open the widgets that only exist once a person has used them."""
-        from studio.ui.convert_page import ConvertPage
-        import studio.ui.convert_page as convert_module
-
-        # Edit pane: the Guide and the Densitometer are built when the
-        # first file opens.
-        self.assertEqual(self.window.open_in_edit([str(self.write_tiff("edit.tif"))]), 1)
-        self.assertTrue(
-            harness.wait_until(
-                lambda: any(
-                    harness.shown_text(widget) == "Guide"
-                    for widget in harness.find_all(self.window, "toggle-button")
-                ),
-                timeout=20,
-            ),
-            "the Edit pane never built its Guide",
-        )
-        harness.wait_idle()
-
-        # Convert pane: the detected-frame rows and Convert Selected
-        # Frames appear after detection (stubbed: two frames).
-        convert = self.show_pane(ConvertPage)
-        self.window.on_scan_complete(str(self.write_tiff("strip.tif")))
-        frames = {
-            "frames": [
-                {"x0": 0, "y0": 0, "x1": 40, "y1": 64},
-                {"x0": 48, "y0": 0, "x1": 96, "y1": 64},
-            ],
-            "axis": "horizontal",
-        }
-        with mock.patch.object(convert_module, "detect_frames", lambda *_a, **_k: frames):
-            harness.click(self.showing(convert, "list-item", "Detect frames"))
-        harness.wait_idle()
-
-        # Preview window: an exposure row appears once a box exists.
-        from studio.ui.preview_window import PreviewWindow
-
-        preview = PreviewWindow(settings=self.Settings(path=self.tmp / "preview.json"))
-        self.addCleanup(preview.destroy)
-        harness.click(self.showing(preview, "button", "+ Add Exposure"))
-        harness.wait_idle()
-        return preview
+        return window_support.build_on_first_use(self, self.window, self.tmp)
 
     def where(self, widget):
         """The pane or window ``widget`` belongs to, for the failure list."""
@@ -304,7 +147,7 @@ class NamesMatchScreenTests(_WindowCase):
 
         preview = PreviewWindow(settings=self.Settings(path=self.tmp / "preview.json"))
         self.addCleanup(preview.destroy)
-        button = self.showing(preview, "button", "Sensitivity: 50")
+        button = window_support.showing(preview, "button", "Sensitivity: 50")
         self.assertTrue(
             harness.accessible_name(button).startswith("Sensitivity: 50"),
             harness.accessible_name(button),

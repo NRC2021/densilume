@@ -21,6 +21,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import kit
+
 
 # Thumbnails must fit inside this box; aspect ratio is preserved.
 THUMB_MAX_WIDTH = 300
@@ -31,7 +33,7 @@ THUMB_MAX_HEIGHT = 400
 # stylesheet).
 
 EMPTY_DESCRIPTION = (
-    "Run a conversion in the Convert pane, and the outputs "
+    "Run a conversion in Develop › Convert, and the outputs "
     "will appear here for comparison."
 )
 
@@ -135,11 +137,11 @@ class ComparePage(Gtk.Box):
         title.set_hexpand(True)
         header.append(title)
 
-        # "Edit Selected Output" (issue #75): sensitive only while an
-        # output is selected for export.
-        self._edit_output_button = Gtk.Button(label="Edit Selected Output")
+        # "Open in Develop" (issue #75; named for its new home in #257,
+        # River R1): sensitive only while an output is selected for export.
+        self._edit_output_button = Gtk.Button(label=kit.OPEN_IN_DEVELOP_LABEL)
         self._edit_output_button.set_tooltip_text(
-            "Edit the selected output in the Edit pane"
+            "Open the selected output in Develop to edit it"
         )
         self._edit_output_button.set_sensitive(False)
         self._edit_output_button.connect("clicked", self._on_edit_selected_output)

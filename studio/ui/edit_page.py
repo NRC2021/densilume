@@ -1,6 +1,7 @@
 """The Edit pane: edit existing TIFFs without a scanner (issue #75, PAR-05).
 
-The eighth page (Ctrl+8, window wiring is issue #75 block B6). It opens
+Develop's Edit view in the main window (Ctrl+3; issue #257, it was the
+eighth page, Ctrl+8, until then). It opens
 files from Library, Convert, Compare and its own ``Open Files…`` button,
 shows a live preview on a pan/zoom canvas and saves **new** files:
 
@@ -115,6 +116,8 @@ OPEN_SEVERAL_FAILED_NEXT_STEP = (
 #: list but whose picture did not load has one of its own (_load_action).
 OPEN_ACTION = "open"
 SAVE_ACTION = "save"
+#: ``Apply Preset to All Files…`` on the main window's status bar (#257).
+BATCH_ACTIVITY = "edit preset"
 
 
 def _load_action(path):
@@ -130,7 +133,7 @@ FULL_RES_RENDERING_TEXT = "Rendering at full resolution…"
 FULL_RES_SHOWN_TEXT = "Full resolution"
 FULL_RES_FAILED_TEXT = "Full-resolution view failed: {message}"
 NO_PRESETS_TEXT = "No presets saved yet"
-NO_FILE_TEXT = "No file is open in the Edit pane"
+NO_FILE_TEXT = "No file is open in Develop"
 BATCH_DIALOG_HEADING = "Apply Preset to All Files…"
 APPLY_LABEL = "Apply"
 
@@ -569,6 +572,10 @@ class EditPage(Gtk.Box):
         except (OSError, ValueError) as exc:
             self._open_failed(item.name, exc)
             return None
+
+    def choose_files(self):
+        """Ask for files to open, as ``Open Files…`` does (Ctrl+O; issue #257)."""
+        self._on_open_files_clicked(None)
 
     def _on_open_files_clicked(self, _button):
         """``Open Files…`` — one ``TIFF scans`` filter plus one filter per
@@ -1365,14 +1372,14 @@ class EditPage(Gtk.Box):
         self._stop_requested = False
         self._batch_running = True
         self._update_batch_controls()
-        self._set_status(kit.FILES_SAVED.running(0, total))
+        self._show_batch_progress(kit.FILES_SAVED.running(0, total))
         landed = {"ok": 0, "failed": 0}
 
         def progress(_index, _total, result):
             # The shared sentence with the running counts (issue #401).
             landed["ok" if result.get("ok") else "failed"] += 1
             GLib.idle_add(
-                self._set_status,
+                self._show_batch_progress,
                 kit.FILES_SAVED.running(landed["ok"], total, landed["failed"]),
             )
 
@@ -1405,6 +1412,7 @@ class EditPage(Gtk.Box):
         notes += edit_io.batch_kept_part(results)
         self._set_status(kit.FILES_SAVED.add_notes(text, notes))
         self._batch_running = False
+        kit.report_activity(self, BATCH_ACTIVITY, kit.ACTIVITY_WORK, "", False)
         self._stop_requested = False
         self._update_batch_controls()
         # The pane follows the sidecars (one undoable step per document).
@@ -1424,6 +1432,19 @@ class EditPage(Gtk.Box):
 
     def _on_stop_clicked(self, _button):
         self._stop_requested = True
+
+    def _show_batch_progress(self, text):
+        """Show the batch's sentence here and on the status bar (issue #257).
+
+        While the batch runs the status bar's jobs line shows the same
+        sentence; a count that lands after the batch ended changes only
+        this pane's line.
+        """
+        self._set_status(text)
+        kit.report_activity(
+            self, BATCH_ACTIVITY, kit.ACTIVITY_WORK, text, self._batch_running
+        )
+        return False
 
     def _update_batch_controls(self):
         self._stop_button.set_visible(self._batch_running)

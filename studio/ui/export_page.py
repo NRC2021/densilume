@@ -46,6 +46,11 @@ PROFILE_ROW_TOOLTIP = (
 #: is the plain-language reason from ``studio.icc`` (issue #284).
 PROFILE_SKIPPED_TEXT = "{label} was not embedded. {reason}"
 EXPORT_COMPLETE_TOAST = "Export complete"
+#: The status line while an export runs; the status bar's jobs line says
+#: the same (#257).
+EXPORTING_TEXT = "Exporting…"
+#: ``Export Archive`` on the main window's status bar (#257).
+EXPORT_ACTIVITY = "export"
 EXPORT_COMPLETE_NO_PROFILE_TOAST = "Export complete — no ICC profile embedded"
 #: The error banner's next step when an export fails (issue #255).
 EXPORT_FAILED_NEXT_STEP = (
@@ -106,8 +111,8 @@ class ExportPage(Gtk.Box):
         self._summary_row = kit.plain_row(
             title="Nothing to export yet",
             subtitle=(
-                "Convert a scan, then pick a positive in the Compare "
-                "pane — it shows up here."
+                "Convert a scan, then pick a positive in Library › "
+                "Compare — it shows up here."
             ),
         )
         self._summary_row.set_activatable(False)
@@ -290,12 +295,12 @@ class ExportPage(Gtk.Box):
             self._summary_row.set_title("Original scan unknown")
             self._summary_row.set_subtitle(
                 f"Selected: {Path(selected_output).name} — convert its "
-                "scan again in the Convert pane to export it"
+                "scan again in Develop › Convert to export it"
             )
         else:
             self._summary_row.set_title("No positive selected")
             self._summary_row.set_subtitle(
-                "Select an output in the Compare pane first"
+                "Select an output in Library › Compare first"
             )
         self._update_export_state()
 
@@ -397,6 +402,14 @@ class ExportPage(Gtk.Box):
             has_data = self._selected_output is not None and self._original_path is not None
         self._export_button.set_sensitive(has_output and has_data and not self._exporting)
 
+    def can_export(self):
+        """True while ``Export Archive`` is enabled: the gate Ctrl+E keeps (issue #257)."""
+        return self._export_button.get_sensitive()
+
+    def start_export(self):
+        """Export exactly as ``Export Archive`` does (Ctrl+E; issue #257)."""
+        self._on_export(None)
+
     def _on_export(self, button):
         """Run the export."""
         if self._exporting:
@@ -411,7 +424,10 @@ class ExportPage(Gtk.Box):
         self._exporting = True
         self._banner.clear()  # a new try: the last error no longer applies
         self._export_button.set_sensitive(False)
-        self._status_label.set_text("Exporting…")
+        self._status_label.set_text(EXPORTING_TEXT)
+        kit.report_activity(
+            self, EXPORT_ACTIVITY, kit.ACTIVITY_WORK, EXPORTING_TEXT, True
+        )
         self._progress_bar.set_visible(True)
         self._progress_bar.pulse()
 
@@ -522,6 +538,7 @@ class ExportPage(Gtk.Box):
         ``_adjusted`` or deep file is not the file shown (issue #195).
         """
         self._exporting = False
+        kit.report_activity(self, EXPORT_ACTIVITY, kit.ACTIVITY_WORK, "", False)
         self._progress_bar.set_visible(False)
         self._export_button.set_sensitive(True)
 

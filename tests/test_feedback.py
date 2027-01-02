@@ -69,6 +69,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from tests import file_dialog_support  # noqa: E402
 from tests import gui_harness as harness  # noqa: E402
+from tests import window_support  # noqa: E402
 
 STUDIO = REPO_ROOT / "studio"
 _SCRATCH_BASE = "/tmp/opencode" if os.path.isdir("/tmp/opencode") else None
@@ -93,12 +94,6 @@ HEALTHY_SCANNER = SimpleNamespace(
     device_name="epkowa:interpreter:001:041", model="Epson Perfection V550 Photo"
 )
 LEVELS = {"op": "levels", "v": 1, "black": 10, "mid": 1.0, "white": 240}
-#: The pane positions of ``window.PAGES`` (Ctrl+1 … Ctrl+8).
-PAGE_NUMBERS = {
-    "scan": 1, "library": 2, "convert": 3, "compare": 4,
-    "export": 5, "queue": 6, "calibration": 7, "edit": 8,
-}
-
 _HOME = None
 _ENV_PATCH = None
 
@@ -404,9 +399,7 @@ class _WindowTestCase(unittest.TestCase):
             "export": ExportPage, "queue": QueuePage, "calibration": CalibrationPage,
             "edit": EditPage,
         }
-        window.activate_action(f"win.page-{PAGE_NUMBERS[page_id]}", None)
-        harness.wait_idle()
-        page = harness.find_instance(window, classes[page_id])
+        page = window_support.show_home(window, classes[page_id])
         self.assertTrue(harness.is_reachable(page))
         return page
 
@@ -968,7 +961,7 @@ class ErrorsAreNotLostTests(_WindowTestCase):
         self.choose_in_dialog(
             harness.find(export, "list-item", "Choose destination…"), self.tmp / "archives"
         )
-        text = "Export failed: No space left on device — see the Export pane"
+        text = "Export failed: No space left on device — see Export"
         with mock.patch("studio.export.export_scan", side_effect=slow_failure):
             harness.click(harness.find_labelled(export, "button", "Export Archive"))
             self.assertTrue(harness.wait_until(started.is_set))
@@ -1142,8 +1135,11 @@ class StatusLightAndMarkupTests(_WindowTestCase):
     def test_a_name_with_markup_characters_shows_exactly_in_a_toast(self):
         window = self.make_window()
         scan = self.original(f"{TRICKY}.tif")
+        from studio.ui.convert_page import ConvertPage
+
+        convert = window_support.show_home(window, ConvertPage)
         with file_dialog_support.fake_file_dialogs() as dialogs:
-            window.activate_action("win.open-file", None)  # Ctrl+O
+            convert.choose_input()  # the input row's chooser
         dialogs.last.choose(scan)
         harness.wait_idle()
         message = f"Opened {scan.name}"

@@ -221,7 +221,7 @@ class ScannerResultTests(unittest.TestCase):
         self.assertEqual(not_ready.get_state(), startup.SCANNER_NOT_READY)
         self.assertEqual(
             startup.describe_scanner_result(not_ready),
-            "Scanner found but not ready — see the Scan pane",
+            "Scanner found but not ready — see Capture",
         )
 
         none = startup.create_scanner_check_result([])

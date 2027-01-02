@@ -127,6 +127,7 @@ The new structure (D1):
 | Save as Preset group heading | `Film base` panel | Heading removed; the `Save darktable XMP preset` button below it moves into the Film base panel, label unchanged. |
 | X position, Y position, Width, Height spins | Film base panel / `Edit box…` | Exact box geometry; keyboard arrows move the box and Shift+arrows resize it. |
 | Save darktable XMP preset | `Film base` panel | Unchanged label; uses the box measurement (also per-roll base lock from #89). |
+| Generate custom negadoctor preset row (the row that holds `Save darktable XMP preset`) | `Film base` panel | Unchanged label. Missing from this map until #257 (Luz, 2027-01-01). |
 | New: Edit box… | `Film base` panel | Exact numeric entry; keyboard arrows/Shift+arrows move and resize. |
 
 ### 5. Library pane (today) → Library › Browse
@@ -252,30 +253,43 @@ Two rules from D11 cover what this list can't name:
 
 ### Changed labels
 
+How the S5 test (`tests/test_reachability.py`, #257) reads this table: it takes only the
+labels in backticks. A control passes under its old label or its new one, because some
+renames land in a later issue than the one that moves the control (Luz, 2027-01-01). A
+`Removed` row retires a control only when it names the issue that removes it.
+
 | Old label | New label | Where |
 |---|---|---|
-| Scan (pane heading) | Capture | Workspace switcher and header; Ctrl+1 |
-| Edit (pane heading) | Develop | Workspace switcher and header; Ctrl+3 |
-| Queue (pane heading) | Jobs | Header button and drawer; Ctrl+J |
-| Open in Edit | Open in Develop | Library, Compare, Convert panel |
-| Edit Selected Output | Open in Develop | Library › Compare |
-| Edit (output-row button in Convert) | Open in Develop | Develop › Convert panel |
-| Measure Dmin | Film base | Canvas tool name; readout keeps `Measured Dmin` and adds Mean RGB and pixel count |
-| Save as Preset (Calibration group heading) | — (heading removed; the `Save darktable XMP preset` button below it keeps its label) | Calibration moves into the Film base panel |
-| Scanner found but not ready — see the Scan pane | Scanner found but not ready — see Capture | Scanner status message |
-| The preview window is scanning — stop it first. | Capture is scanning — stop it first. | Capture stop/refusal message |
-| Add ticked exposures from the Preview window to queue them here. | Add ticked exposures from Capture to queue them here. | Jobs › Scan Jobs empty state |
-| Settings loaded from {name} — not applied in this window: {tools} | Settings loaded from {name} — not applied in Capture: {tools} | Capture status message (was the Preview window) |
-| Preview — Densilume Studio | Removed | The Preview window's title; the window is removed (D-boot) |
-| Save Settings to Capture | Save Settings to Scan File | Capture › Exposure Settings. River's choice, 2026-12-21: "Capture" now names only the workspace |
-| Load Settings from Capture… | Load Settings from Scan File… | Capture › Exposure Settings. Same choice |
-| Save Edited Copy | Save Picture | Develop › action bar. River's choice, 2026-12-27, from Luz's review of #413: saving now replaces the picture's one finished file (D-later), so "copy" is no longer true |
-| Ctrl+8 — Switch to the Edit pane | Removed (Ctrl+3 switches to Develop) | Shortcut help text (D10) |
-| Ctrl+8 | Removed (Ctrl+1–4 select the workspaces) | Shortcut key (D10) |
-| Ctrl+Z — Undo the last settings change in the Edit pane | Ctrl+Z — Undo the last settings change in Capture and Develop | Shortcut help text (D10, amended 2026-12-27: undo works in Capture too, #409) |
-| Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane | Ctrl+Shift+Z — Redo the settings change you undid in Capture and Develop | Shortcut help text (D10, amended 2026-12-27) |
-| Ctrl+W | Kept key, new meaning: closes the window instead of quitting | Shortcut key (D10) |
-| F1 | Kept: shows the shortcuts dialog; Ctrl+? is added | Shortcut key (D10) |
+| `Scan` (pane heading) | `Capture` | Workspace switcher and header; Ctrl+1 |
+| `Edit` (pane heading) | `Develop` | Workspace switcher and header; Ctrl+3 |
+| `Queue` (pane heading) | `Jobs` | Header button and drawer; Ctrl+J |
+| `Scan pane` (sidebar row) | Removed (#257) | The sidebar; the `Capture` switcher button replaces it |
+| `Library pane` (sidebar row) | Removed (#257) | The sidebar; the `Library` switcher button replaces it |
+| `Convert pane` (sidebar row) | Removed (#257) | The sidebar; Develop's `Convert` view replaces it |
+| `Compare pane` (sidebar row) | Removed (#257) | The sidebar; Library's `Compare` view replaces it |
+| `Export pane` (sidebar row) | Removed (#257) | The sidebar; the `Export` switcher button replaces it |
+| `Queue pane` (sidebar row) | Removed (#257) | The sidebar; the `Jobs` button replaces it |
+| `Calibration pane` (sidebar row) | Removed (#257) | The sidebar; Capture's `Calibration` view replaces it |
+| `Edit pane` (sidebar row) | Removed (#257) | The sidebar; Develop's `Edit` view replaces it |
+| `Open in Edit` | `Open in Develop` | Library, Compare, Convert panel |
+| `Edit Selected Output` | `Open in Develop` | Library › Compare |
+| `Edit` (output-row button in Convert) | `Open in Develop` | Develop › Convert panel |
+| `Measure Dmin` | `Film base` | Canvas tool name; readout keeps `Measured Dmin` and adds Mean RGB and pixel count |
+| `Save as Preset` (Calibration group heading) | Removed (#263): the heading goes, and the button below it keeps its label | Calibration moves into the Film base panel |
+| `Scanner found but not ready — see the Scan pane` | `Scanner found but not ready — see Capture` | Scanner status message |
+| `The preview window is scanning — stop it first.` | `Capture is scanning — stop it first.` | Capture stop/refusal message |
+| `Add ticked exposures from the Preview window to queue them here.` | `Add ticked exposures from Capture to queue them here.` | Jobs › Scan Jobs empty state |
+| `Settings loaded from {name} — not applied in this window: {tools}` | `Settings loaded from {name} — not applied in Capture: {tools}` | Capture status message (was the Preview window) |
+| `Preview — Densilume Studio` (now `Preview — Lumenosity`) | Removed (#261) | The Preview window's title; the window is removed (D-boot) |
+| `Save Settings to Capture` | `Save Settings to Scan File` | Capture › Exposure Settings. River's choice, 2026-12-21: "Capture" now names only the workspace |
+| `Load Settings from Capture…` | `Load Settings from Scan File…` | Capture › Exposure Settings. Same choice |
+| `Save Edited Copy` | `Save Picture` | Develop › action bar. River's choice, 2026-12-27, from Luz's review of #413: saving now replaces the picture's one finished file (D-later), so "copy" is no longer true |
+| `Ctrl+8 — Switch to the Edit pane` | Removed (#257); Ctrl+3 switches to Develop | Shortcut help text (D10) |
+| `Ctrl+8` | Removed (#257); Ctrl+1–4 select the workspaces | Shortcut key (D10) |
+| `Ctrl+Z — Undo the last settings change in the Edit pane` | `Ctrl+Z — Undo the last settings change in Capture and Develop` | Shortcut help text (D10, amended 2026-12-27: undo works in Capture too, #409). Until #409, #257 writes "in Develop" (Luz, 2027-01-01) |
+| `Ctrl+Shift+Z — Redo the settings change you undid in the Edit pane` | `Ctrl+Shift+Z — Redo the settings change you undid in Capture and Develop` | Shortcut help text (D10, amended 2026-12-27). Until #409, "in Develop" |
+| `Ctrl+W` | Kept key, new meaning: closes the window instead of quitting | Shortcut key (D10) |
+| `F1` | Kept: shows the shortcuts dialog; Ctrl+? is added | Shortcut key (D10) |
 
 ### New labels
 
@@ -287,6 +301,7 @@ Two rules from D11 cover what this list can't name:
 | Export | Workspace switcher |
 | Jobs | Header button and drawer |
 | Menu | Header button that opens the main menu (Preferences, About, Quit) |
+| Browse | Library workspace view that holds the Library pane (River R2, 2026-12-30; #257) |
 | No jobs running | Status bar, middle, while no job runs |
 | Preferences | Main menu and the Preferences page title |
 | Appearance | Preferences page |
