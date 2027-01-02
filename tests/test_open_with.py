@@ -14,7 +14,8 @@ StudioWindow:
 - several TIFFs after startup -> Run Queue is enabled (issue #213)
 - finished scans (issue #257, River R3): one is Convert's input; several
   wait in Jobs with a toast, and the window stays on Capture with the
-  drawer closed; the Scan page hands its scans to the window
+  drawer closed; the Scan page hands its scans to the window, and builds
+  its Preview window with the hook that does so (Preview window stubbed)
 
 Display-gated like tests/test_settings.py: skips politely with no
 display; adapter discovery is stubbed so no real converter tool runs;
@@ -258,6 +259,61 @@ class OpenWithToastTests(unittest.TestCase):
         with mock.patch.object(window, "route_scan_outputs") as route:
             scan._route_outputs(tiffs)  # the Preview window's on_scan_completed
         route.assert_called_once_with(tiffs)
+
+    def test_the_preview_window_s_finished_scans_reach_the_window(self):
+        """The Scan page builds its Preview window with the hook that routes its scans.
+
+        The Preview window (stubbed: it never opens or scans) is built
+        the way ``Preview`` builds it; the callback it is given for a
+        finished session is then called with two scans, as the real
+        window does when its session ends. They must wait in Jobs with
+        the toast, Capture staying on screen (River R3). Dropping or
+        renaming the ``on_scan_completed`` hook-up fails this test.
+        """
+        import inspect
+
+        import studio.ui.scan_page as scan_module
+        from studio.ui.preview_window import PreviewWindow
+        from studio.ui.scan_page import ScanPage
+
+        self.assertIn(
+            "on_scan_completed", inspect.signature(PreviewWindow.__init__).parameters
+        )
+        built = []
+
+        class StubPreviewWindow:
+            """Records how it is built; busy, so Preview stops before scanning."""
+
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+                built.append(self)
+
+            def set_busy_provider(self, provider):
+                pass
+
+            def set_transient_for(self, parent):
+                pass
+
+            def set_scan_config(self, config):
+                pass
+
+            def is_busy(self):
+                return True
+
+        window = self.make_window()
+        scan = harness.find_instance(window, ScanPage)
+        with mock.patch.object(scan_module, "PreviewWindow", StubPreviewWindow):
+            scan.start_preview()
+        self.assertEqual(len(built), 1, "Preview did not build its window")
+        finished = built[0].kwargs.get("on_scan_completed")
+        self.assertTrue(callable(finished), "the Preview window gets no on_scan_completed hook")
+
+        tiffs = [str(self.tmp / "one.tiff"), str(self.tmp / "two.tiff")]
+        finished(tiffs)  # the real window's end of a multi-exposure session
+        self.assertEqual(self.queued_names(window), ["one.tiff", "two.tiff"])
+        self.assertEqual(self.toast_titles(), ["Added 2 scans to Jobs"])
+        self.assertEqual(window.visible_workspace(), "capture")
+        self.assertFalse(window.is_jobs_open())
 
     def test_open_with_after_startup_enables_run_queue(self):
         """Issue #213: TIFFs opened once the app is up can be run at once.

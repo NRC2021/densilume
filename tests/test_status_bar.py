@@ -16,9 +16,12 @@ window writes the session, and the bar follows the session.
 - ``RunningJobsTests``: each long run shows the sentence it already
   shows in its pane while it runs, then leaves the bar: a Convert run
   ("N of 5 converters finished…"), Start Scan (``Scanning…`` on the
-  light), cutting out frames and converting them, Edit's ``Apply Preset
-  to All Files…``, ``Export Archive``, Run Queue and Run Scan Jobs (Luz,
-  2027-01-01, change 4).
+  light), converting selected frames, Edit's ``Apply Preset to All
+  Files…``, ``Export Archive``, Run Queue and Run Scan Jobs (Luz,
+  2027-01-01, change 4). Cutting the frames out first is reported to
+  the session too, but it runs in one loop on the GTK thread, so the
+  bar is never drawn with its sentence: the test checks the report, not
+  the screen.
 
 Probes, converters, scans, exports and scan jobs are stubbed; no
 scanner, converter tool or real settings file is touched, and no window
@@ -271,6 +274,16 @@ class RunningJobsTests(_StatusBarCase):
         self.assertEqual(self.light_name(), f"Scanner: {READY_WORDS}")
 
     def test_cutting_out_frames_and_converting_them_show_their_sentences(self):
+        """Cutting out frames reports its sentence; the conversions show theirs.
+
+        ``self.sentences`` records what reaches the session, the bar's
+        source. The conversions run on worker threads, so the bar shows
+        their "N of 10 conversions finished…" line. Cutting the frames
+        out runs in one loop on the GTK thread before them: its "0 of 2
+        frames extracted…" is reported (checked here) but the main loop
+        never runs until the loop ends, so the bar is never drawn with
+        it. This test does not claim a person sees that line.
+        """
         import studio.ui.convert_page as convert_module
         from studio.ui.convert_page import ConvertPage
 

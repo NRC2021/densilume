@@ -18,7 +18,10 @@ screen, because their toolbars never went on to a second line.
 - ``BreakpointTests`` (issue #257) — laid out 1,600 px wide the Jobs
   drawer sits beside the workspace; 1,200 px wide it lies over it;
   800 px wide it does too and the switcher moves to the bottom bar.
-  Jobs stays open or closed as the person left it.
+  Jobs stays open or closed as the person left it. Below 900 px the
+  bottom switcher and the status bar, which don't scroll, each fit the
+  window's 360 px smallest width (the window's own minimum is declared,
+  so measuring the window can't show that).
 - ``OpeningSizeTests`` — acceptance box 2: on a 1366×768 screen
   (stubbed) the main window and the Preview window open no wider and no
   taller than the screen; on a 2560×1440 screen (stubbed) they open at
@@ -286,6 +289,8 @@ class HiddenPaneTests(_WindowCase):
         for cls in window_support.home_classes()[:-1]:  # every pane; not the Preview window
             with self.subTest(pane=cls.__name__):
                 page = self.show_pane(window, cls)
+                # The window's own declared minimum: no pane raises it. What
+                # must fit inside it is checked by BreakpointTests.
                 self.assertEqual(self.minimum(window), WINDOW_MINIMUM)
                 scroller = harness.owner(page, self.Gtk.ScrolledWindow)
                 self.assertEqual(
@@ -363,6 +368,49 @@ class BreakpointTests(_WindowCase):
         for width in (1200, 1600):
             self.lay_out(window, width)
             self.assertFalse(window.is_jobs_open(), f"{width} px wide opened Jobs")
+
+    def test_below_900_px_the_bottom_bar_and_the_status_bar_fit_the_smallest_window(self):
+        """Below 900 px the bottom switcher and the status bar each fit in 360 px.
+
+        With breakpoints the window declares its own smallest size,
+        360 × 200 (Luz, 2027-01-01), so measuring the window says nothing
+        about what fits inside it. The panes scroll; these two rows
+        don't, so each must fit the window's smallest width on its own,
+        even with the scanner's longest words and a long job sentence.
+        """
+        from studio.session import KIND_SCANNER, KIND_WORK
+        from studio.ui.shell.status_bar import StatusBar
+
+        self.stub_screen(LARGE)
+        window = self.build_main_window()
+        self.lay_out(window, 800)  # below 900 px: the switcher moves to the bottom
+        _header, bottom = self.rows(window)
+        self.assertTrue(bottom.get_visible(), "below 900 px the bottom switcher is not shown")
+        status_bar = harness.find_instance(window, StatusBar)
+        smallest = WINDOW_MINIMUM[0]
+        horizontal = self.Gtk.Orientation.HORIZONTAL
+        session = window.session
+        session.set_scanner("ok", "Epson Perfection V550 — Ready", "Device: epkowa:001")
+        states = (
+            ("a conversion", "convert pane", KIND_WORK, "10 of 10 conversions finished…"),
+            # The longest sentence the bar shows: the Preview window's Stop.
+            (
+                "the Preview window stopping", "scan session", KIND_SCANNER,
+                "Stopping — the scan in progress will finish, then the session ends.",
+            ),
+        )
+        rows = [("bottom switcher", bottom, None)] + [
+            ("status bar, " + label, status_bar, (key, kind, text))
+            for label, key, kind, text in states
+        ]
+        for name, row, run in rows:
+            with self.subTest(row=name):
+                if run is not None:
+                    session.report_activity(*run, True)
+                least = row.measure(horizontal, -1)[0]
+                self.assertLessEqual(
+                    least, smallest, f"the {name} needs {least} px; the window may be {smallest} px wide"
+                )
 
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")

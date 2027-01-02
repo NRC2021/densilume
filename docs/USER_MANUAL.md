@@ -197,15 +197,16 @@ Selected Exposures…` and `Scan & Archive`, or `Run Scan Jobs`) the
 light says `Scanning…`.
 
 Beside the light, the status bar shows the newest job that is running,
-in the words its pane shows, such as `2 of 5 converters finished`,
-`0 of 2 frames extracted` or `1 of 4 files saved` (each with "…" while
-it runs), or `Exporting…`. The
-jobs it shows are Convert's `Convert` and `Convert Selected Frames`
-(with cutting out the frames), the Jobs drawer's `Run Queue`, `Apply
-Preset` and `Run Scan Jobs`, the scans above, Edit's `Apply Preset to
-All Files…` and `Export Archive`. When the job ends, its pane shows the
-summary (such as `Done — 5 of 5 converters finished`) and the status
-bar goes back to `No jobs running`.
+in the words its pane shows, such as `2 of 5 converters finished` or
+`1 of 4 files saved` (each with "…" while it runs), or `Exporting…`.
+The jobs it shows are Convert's `Convert` and `Convert Selected Frames`,
+the Jobs drawer's `Run Queue`, `Apply Preset` and `Run Scan Jobs`, the
+scans above, Edit's `Apply Preset to All Files…` and `Export Archive`.
+For `Convert Selected Frames` it shows the conversions, such as `1 of 4
+conversions finished`; the frames are cut out of the scan first, in one
+quick step the status bar does not show. When the job ends, its pane
+shows the summary (such as `Done — 5 of 5 converters finished`) and the
+status bar goes back to `No jobs running`.
 
 When the window is smaller than a pane, the pane scrolls both ways and
 its heading stays in place.
