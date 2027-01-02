@@ -1305,9 +1305,9 @@ unaffected.
 - `Saved profiles` (`Your own negative conversions and film looks, as
   files you can share`), in Expert mode — use, save and share your own
   film profiles. See [Saved profiles](#saved-profiles).
-- `Film profile` — one of eight looks (`None`, Portra 400, Portra
+- `Film profile` — one of nine looks (`None`, Portra 400, Portra
   800, Ektar 100, Gold 200, UltraMax 400, HP5 Plus, Tri-X 400, Delta
-  400), followed by the looks you saved or imported yourself. The honest limit is the row's subtitle: `Inspired by stock
+  400, Kodachrome), followed by the looks you saved or imported yourself. The honest limit is the row's subtitle: `Inspired by stock
   characteristics — not manufacturer data` — creative looks named
   after stocks, not measured manufacturer curves. For a look of your own
   it is `A photographer's own look — not manufacturer data`. In Expert mode,
@@ -1321,6 +1321,23 @@ unaffected.
   The Preview window applies a look at full strength only, so it does
   not offer `Profile strength`, and a partial-strength look pasted
   there is shown at full strength.
+
+  Kodachrome is a starting point for scans of Kodachrome slides. It
+  takes out the blue cast they usually scan with and brings greys back
+  to neutral; it adds no contrast, saturation or warmth of its own. The
+  brightest areas can turn slightly cream. Above a light grey of about
+  230 (of 255), the scan's blue is already at its maximum, so too little
+  of it is left to balance: snow, white shirts and slide frames show it,
+  and pure white comes out as 255/255/228. Its
+  values were set by hand, not measured from real slides, and the cast
+  differs from scanner to scanner. Its profile file says so in its note:
+  "inspired by stock characteristics — not manufacturer data. A
+  calibration target is the measured route." A measured correction
+  needs a calibration target made for Kodachrome (an IT8 target);
+  building a profile from one is not in Lumenosity yet. On a slide film
+  without that cast, or on a converted negative, it turns the picture
+  warm: lower `Profile strength` or choose `None`. Lumenosity never
+  applies it on its own.
 - `Colour balance` — three cards, `Colour balance — Shadows (dark
   areas)`, `Colour balance — Midtones (middle tones)` and `Colour
   balance — Highlights (bright areas)`, each with three sliders from
@@ -2617,7 +2634,7 @@ store.
 
 A film profile is a file that holds one of two things: a **negative
 conversion** with its curves, for one film on one scanner, or a **film
-look**. The eight looks that come with Lumenosity are such files too. The
+look**. The nine looks that come with Lumenosity are such files too. The
 `Saved profiles` row sits right above `Film profile` in the Adjustments
 panel, in the `Edit` pane and in the Preview window. It shows in Expert
 mode only, because a profile can set curves and a look, which Beginner
@@ -2652,7 +2669,7 @@ which version it is and where its values come from.
   one gets a number behind its name. A profile you already have is not
   added again: the row says `You already have "{name}"`. A file that is not a sound profile
   is refused and the row says why.
-- `Export Profile…` writes any profile, also one of the eight looks, to a
+- `Export Profile…` writes any profile, also one of the nine looks, to a
   file you choose. To make a look of your own by the numbers, export
   one, change its `contrast`, `warmth` or `base_rgb` in a text editor,
   and import it again.

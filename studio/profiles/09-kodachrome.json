@@ -1,0 +1,19 @@
+{
+  "schema": "densilume.profile/1",
+  "id": "kodachrome",
+  "name": "Kodachrome",
+  "kind": "look",
+  "version": 1,
+  "contributor": "Lumenosity",
+  "note": "inspired by stock characteristics — not manufacturer data. A calibration target is the measured route.",
+  "settings": {
+    "film": "color",
+    "base_rgb": [
+      196,
+      206,
+      230
+    ],
+    "contrast": 1.0,
+    "warmth": 0.0
+  }
+}
