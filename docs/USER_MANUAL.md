@@ -171,9 +171,10 @@ It holds the Queue pane with its three modes, under the title `Jobs`,
 and closes with the same button, `Ctrl+J` or its own close button
 (`Close Jobs`). It opens from every workspace. When the window is at
 least 1,500 pixels wide the drawer sits beside the workspace; when it
-is narrower, the drawer lies over the workspace, and picking another
-workspace closes it. Below 900 pixels wide, the workspace buttons move
-to a bar along the bottom of the window.
+is narrower, the drawer lies over the workspace, and clicking a
+workspace button closes it, even the button of the workspace already on
+screen. Below 900 pixels wide, the workspace buttons move to a bar along
+the bottom of the window.
 
 `Ctrl+Q` quits. `Ctrl+W` closes the window; as it is the app's only
 window, that ends the app too. In the Preview window, `Ctrl+W` closes

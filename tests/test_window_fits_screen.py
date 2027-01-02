@@ -18,7 +18,8 @@ screen, because their toolbars never went on to a second line.
 - ``BreakpointTests`` (issue #257) — laid out 1,600 px wide the Jobs
   drawer sits beside the workspace; 1,200 px wide it lies over it;
   800 px wide it does too and the switcher moves to the bottom bar.
-  Jobs stays open or closed as the person left it. Below
+  Jobs stays open or closed as the person left it. A click on the
+  button of the workspace on screen closes Jobs lying over it. Below
   900 px the status bar, which doesn't scroll, fits the window's 360 px
   smallest width in the app's look (the window's own minimum is
   declared, so measuring the window can't show that); the bottom
@@ -397,6 +398,39 @@ class BreakpointTests(_WindowCase):
         for width in (1200, 1600):
             self.lay_out(window, width)
             self.assertFalse(window.is_jobs_open(), f"{width} px wide opened Jobs")
+
+    def test_a_click_on_the_workspace_on_screen_closes_jobs_lying_over_it(self):
+        """Below 1,500 px, the button of the workspace on screen also closes Jobs.
+
+        Picking another workspace closes a Jobs drawer that lies over the
+        workspace. A click on the button of the workspace already on
+        screen did nothing (grouped toggle buttons emit no "toggled"
+        then); now it closes the drawer too, in the header and in the
+        bottom bar. Beside the workspace, Jobs stays open.
+        """
+        self.stub_screen(LARGE)
+        window = self.build_main_window()
+        header, bottom = self.rows(window)
+        cases = (
+            (1200, header, False),  # over the workspace; the header's button
+            (800, bottom, False),  # over the workspace; the bottom bar's button
+            (1600, header, True),  # beside the workspace: Jobs stays open
+        )
+        for width, row, stays_open in cases:
+            with self.subTest(width=width):
+                self.lay_out(window, width)
+                window.open_jobs()
+                # Found and clicked without the reachability check: in a
+                # window never presented, a breakpoint change leaves its
+                # content unreachable (no frame clock; see lay_out).
+                button = harness.find(row, "toggle-button", "Capture", reachable=None)
+                self.assertTrue(button.get_active(), "Capture is not the workspace on screen")
+                button.emit("clicked")
+                harness.wait_idle()
+                self.assertEqual(window.visible_workspace(), "capture")
+                self.assertTrue(button.get_active(), "the button of the workspace on screen went off")
+                self.assertIs(window.is_jobs_open(), stays_open)
+        window.close_jobs()
 
     def narrow_rows(self):
         """``(window, bottom switcher, status bar)``, laid out 800 px wide in the app's look.

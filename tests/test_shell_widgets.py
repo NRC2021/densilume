@@ -132,6 +132,23 @@ class WorkspaceSwitcherTests(_GuiCase):
         self.assertEqual(picked, ["develop"])
         self.assertTrue(harness.find(switcher.bottom, "toggle-button", "Export").get_active())
 
+    def test_a_click_on_the_active_button_reports_it_picked_again(self):
+        """Grouped toggle buttons emit no "toggled" for the active one, so its click is caught."""
+        switcher, picked = self.make()
+        for row in (switcher.header, switcher.bottom):
+            with self.subTest(row=row.get_css_classes()[-1]):
+                del picked[:]
+                capture = harness.find(row, "toggle-button", "Capture")
+                harness.click(capture)
+                self.assertEqual(picked, ["capture"])
+                self.assertTrue(capture.get_active(), "the active button went off")
+                self.assertEqual(switcher.get_active(), "capture")
+        # A click on another button is reported once, as before.
+        del picked[:]
+        harness.click(harness.find(switcher.header, "toggle-button", "Library"))
+        self.assertEqual(picked, ["library"])
+        self.assertTrue(harness.find(switcher.bottom, "toggle-button", "Library").get_active())
+
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class JobsDrawerTests(_GuiCase):

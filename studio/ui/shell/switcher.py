@@ -18,6 +18,12 @@ screen reader and the GUI tests find "Capture") and has the tooltip
 own buttons rather than ``Adw.ViewSwitcher`` (Luz, L1-A, 2027-01-01):
 their names are recorded, and one model gives every presentation.
 
+A click on the button of the workspace already active counts as picking
+it again. Grouped toggle buttons emit no "toggled" for it, so each
+button reports that click itself (:class:`_WorkspaceButton`); the window
+then closes a Jobs drawer that lies over the workspace, as picking
+another workspace does.
+
 Issue: https://github.com/NRC2021/densilume/issues/257
 """
 
@@ -34,12 +40,32 @@ from ..a11y import set_accessible_label  # noqa: E402
 TOOLTIP = "Switch to {title} ({key})"
 
 
+class _WorkspaceButton(Gtk.ToggleButton):
+    """A workspace button that also reports a click while it is the active one.
+
+    In a group, GTK ignores a click on the active toggle button: it stays
+    on and emits no "toggled". ``on_clicked_again()`` runs for exactly
+    that click.
+    """
+
+    def __init__(self, on_clicked_again):
+        super().__init__()
+        self._on_clicked_again = on_clicked_again
+
+    def do_clicked(self):
+        was_active = self.get_active()
+        Gtk.ToggleButton.do_clicked(self)
+        if was_active and self.get_active():
+            self._on_clicked_again()
+
+
 class WorkspaceSwitcher:
     """The workspace buttons, in a header row and a bottom bar.
 
     ``workspaces`` is a sequence of ``(id, title, icon_name, key)`` in
     switcher order. ``on_selected(id)`` runs when a person picks a
-    workspace (not when :meth:`set_active` is called).
+    workspace, the active one included (not when :meth:`set_active` is
+    called).
     """
 
     def __init__(self, workspaces, on_selected=None):
@@ -63,7 +89,9 @@ class WorkspaceSwitcher:
         row.buttons = {}
         first = None
         for workspace_id, title, icon_name, key in workspaces:
-            button = Gtk.ToggleButton()
+            button = _WorkspaceButton(
+                lambda workspace_id=workspace_id: self._on_picked_again(workspace_id)
+            )
             button.set_child(Adw.ButtonContent(icon_name=icon_name, label=title))
             button.set_tooltip_text(TOOLTIP.format(title=title, key=key))
             set_accessible_label(button, title)
@@ -81,6 +109,11 @@ class WorkspaceSwitcher:
             return
         self.set_active(workspace_id)
         if self._on_selected is not None:
+            self._on_selected(workspace_id)
+
+    def _on_picked_again(self, workspace_id):
+        """A person clicked the button of the workspace already active."""
+        if not self._syncing and self._on_selected is not None:
             self._on_selected(workspace_id)
 
     def set_active(self, workspace_id):
