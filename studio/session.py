@@ -18,8 +18,12 @@ read it from here instead of from the window.
   issue #103), set once when the session is made;
 - ``scanner``: a :class:`ScannerState` (a status light's state, the
   words beside it and a detail line), shown by the status bar;
-- ``capabilities``: the startup answers (converters, 48/64-bit output,
-  noise reduction, local contrast), a dict keyed by check;
+- ``capabilities``: the startup checks' answers, a dict keyed by check
+  id (``startup.CHECK_*``: the scanner, converters, 48/64-bit output,
+  noise reduction, local contrast). The window stores each check's final
+  ``startup.StartupEvent`` there as it answers ("finished" with its
+  result, or "failed" with its reason), and hands the dict to every
+  workspace's ``apply_startup``;
 - ``activities``: the long runs going on now, oldest first, as a tuple
   of :class:`Activity`; the status bar shows the newest;
 - ``selection``: the frames selected to go on to the next workspace

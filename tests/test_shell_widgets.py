@@ -263,21 +263,37 @@ class StatusBarTests(_GuiCase):
 
 @unittest.skipUnless(GTK_AVAILABLE, "PyGObject/GTK4 unavailable")
 class LegacyWorkspaceTests(_GuiCase):
-    def make(self):
-        from studio.ui.shell.registry import WorkspaceSpec
-        from studio.ui.shell.workspace import LegacyWorkspace
+    def build(self, workspace_class, panes):
+        """The widget ``workspace_class`` builds around ``panes``, in a window.
 
-        spec = WorkspaceSpec(
-            "capture", "Capture", "scanner-symbolic", "Capture",
-            (("scan", "Scan"), ("calibration", "Calibration")),
+        The workspace is built through its ``build(ctx)`` seam, with
+        stand-in panes instead of today's and a context that only
+        records the actions it claims.
+        """
+        from studio.ui.shell.workspace import ShellContext
+
+        class Hosted(workspace_class):
+            def build_panes(self, ctx):
+                return panes
+
+        ctx = ShellContext(
+            settings=None, session=None, status=None, jobs=None,
+            show_toast=lambda message: None, show_workspace=lambda workspace_id: None,
+            reveal=lambda widget: True, route_action=lambda name, handler: None,
         )
+        widget = Hosted().build(ctx)
+        self.in_window(widget)
+        return widget
+
+    def make(self):
+        from studio.ui.shell.registry import LegacyCapture
+
         panes = {"scan": self.Gtk.Box(), "calibration": self.Gtk.Box()}
         controls = {}
         for view_id, pane in panes.items():
             controls[view_id] = self.Gtk.Button(label=f"{view_id} control")
             pane.append(controls[view_id])
-        workspace = LegacyWorkspace(spec, panes)
-        self.in_window(workspace)
+        workspace = self.build(LegacyCapture, panes)
         return workspace, panes, controls
 
     def test_two_views_show_exactly_one_and_switch_with_named_buttons(self):
@@ -312,15 +328,10 @@ class LegacyWorkspaceTests(_GuiCase):
             )
 
     def test_one_view_has_no_view_buttons(self):
-        from studio.ui.shell.registry import WorkspaceSpec
-        from studio.ui.shell.workspace import LegacyWorkspace
+        from studio.ui.shell.registry import LegacyExport
 
         pane = self.Gtk.Box()
-        workspace = LegacyWorkspace(
-            WorkspaceSpec("export", "Export", "document-save-symbolic", "Export", (("export", "Export"),)),
-            {"export": pane},
-        )
-        self.in_window(workspace)
+        workspace = self.build(LegacyExport, {"export": pane})
         self.assertEqual(harness.find_all(workspace, "toggle-button"), [])
         self.assertTrue(harness.is_reachable(pane))
 

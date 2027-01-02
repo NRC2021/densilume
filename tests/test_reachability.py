@@ -263,8 +263,8 @@ class LegacyControlsReachableTests(unittest.TestCase):
         self.assertEqual(problems, [], "legacy controls lost:\n" + "\n".join(problems))
 
     def test_every_legacy_home_is_where_the_homes_table_says(self):
+        from studio.ui.shell import registry
         from studio.ui.shell.jobs_drawer import JobsDrawer
-        from studio.ui.shell.workspace import Workspace
 
         baseline_homes = {entry["home"] for entry in census.load_baseline()["controls"]}
         self.assertEqual(baseline_homes - set(homes.HOMES), set(), "a legacy home has no row")
@@ -274,13 +274,17 @@ class LegacyControlsReachableTests(unittest.TestCase):
             home = homes.HOMES[cls.__name__]
             with self.subTest(pane=cls.__name__):
                 pane = harness.find_instance(window, cls)
-                workspace = harness.owner(pane, Workspace)
+                holders = [
+                    workspace_class.id
+                    for workspace_class in registry.WORKSPACES
+                    if pane.is_ancestor(window.get_workspace(workspace_class.id))
+                ]
                 if home.kind == "workspace":
-                    self.assertEqual(workspace.id, home.workspace)
-                    self.assertEqual(workspace.view_of(pane), home.view)
+                    self.assertEqual(holders, [home.workspace])
+                    self.assertEqual(window.get_workspace(home.workspace).view_of(pane), home.view)
                 else:
                     self.assertEqual(home.kind, "jobs")
-                    self.assertIsNone(workspace)
+                    self.assertEqual(holders, [])
                     self.assertIsNotNone(harness.owner(pane, JobsDrawer))
                 homes.show(window, cls.__name__)
                 harness.wait_idle()

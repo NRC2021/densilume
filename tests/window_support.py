@@ -183,13 +183,16 @@ def show_home(window, pane_class):
     one pane is in view. Raises ``AssertionError`` when the pane is not
     shown afterwards.
     """
-    from studio.ui.shell.workspace import Workspace
+    from studio.ui.shell import registry
 
     harness.wait_idle()
     page = harness.find_instance(window, pane_class)
     if not window.reveal(page):
         raise AssertionError(f"the window has no home for {pane_class.__name__}")
-    if harness.owner(page, Workspace) is not None:
+    if any(
+        page.is_ancestor(window.get_workspace(workspace_class.id))
+        for workspace_class in registry.WORKSPACES
+    ):
         window.close_jobs()
     harness.wait_idle()
     if not harness.is_reachable(page):

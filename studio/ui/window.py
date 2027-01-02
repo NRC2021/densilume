@@ -6,9 +6,11 @@ drawer. From top to bottom the window holds:
 - the header: the workspace switcher (``Capture``, ``Library``,
   ``Develop``, ``Export``; ``studio.ui.shell.switcher``), then the
   ``Jobs`` button and the ``Menu`` button;
-- the workspaces, in a non-homogeneous ``Gtk.Stack`` (#406), each a
-  ``LegacyWorkspace`` hosting today's panes unchanged (D2), with the
-  Jobs drawer (today's Queue pane) at the end;
+- the workspaces, in a non-homogeneous ``Gtk.Stack`` (#406), with the
+  Jobs drawer (today's Queue pane) at the end. Each is built by its
+  class in ``studio.ui.shell.registry.WORKSPACES`` (``build(ctx)``,
+  with a ``ShellContext``); in #257 all four are ``LegacyWorkspace``
+  entries hosting today's panes unchanged (D2);
 - the switcher again, as a bottom bar, only below 900 px;
 - the status bar: the scanner's light and the running jobs.
 
@@ -26,9 +28,13 @@ The panes reach the window only through its duck-typed routes
 ``on_compare_selection_changed``, ``handle_opened_files``,
 ``open_in_edit``), and the routes only write the session
 (``studio.session``). Keys come from one table
-(``studio.ui.shell.shortcuts``).
+(``studio.ui.shell.shortcuts``). The shared pane actions (Ctrl+O,
+Ctrl+S, Ctrl+P, Ctrl+E, Ctrl+Z, Ctrl+Shift+Z) go to the workspace that
+claimed them with ``ctx.route_action``; the startup checks' answers go
+to ``session.capabilities`` and to each workspace's ``apply_startup``.
 """
 
+import functools
 import inspect
 import traceback
 from pathlib import Path
@@ -44,19 +50,15 @@ from . import kit
 from .a11y import set_accessible_label
 from .loading_overlay import LoadingOverlay
 from . import screen_fit
-from .scan_page import ScanPage, create_output_depth_probe, create_scanner_probe
+from .scan_page import create_output_depth_probe, create_scanner_probe
 from .convert_page import ConvertPage
 from .export_page import ExportPage
-from .calibration_page import CalibrationPage
-from .library_page import LibraryPage
 from .queue_page import QueuePage
-from .compare_page import ComparePage
-from .edit_page import EditPage
 from .shell import registry, shortcuts, shortcuts_dialog
 from .shell.jobs_drawer import BESIDE_FROM_WIDTH, JobsDrawer
 from .shell.status_bar import StatusBar
 from .shell.switcher import WorkspaceSwitcher
-from .shell.workspace import LegacyWorkspace
+from .shell.workspace import ON_SCREEN_ACTIONS, ROUTED_ACTIONS, LegacyWorkspace, ShellContext
 from .. import denoise, jobs, startup, venv_worker
 from ..session import AppSession
 from ..settings import Settings
@@ -99,9 +101,17 @@ class StudioWindow(Adw.ApplicationWindow):
         # User settings (issue #3): load once, share with every page.
         self.settings = settings if settings is not None else Settings()
 
+        #: Today's panes by id, for the window's routes and the Jobs
+        #: drawer's Queue (the ``LegacyWorkspace`` entries' panes).
         self._pages = {}
+        #: The workspaces by id (``registry.WORKSPACES`` instances), in
+        #: switcher order, and the widget each one built.
         self._workspaces = {}
+        self._workspace_widgets = {}
         self._shown_workspace = None
+        #: The shared actions the workspaces claimed:
+        #: ``{action: {workspace id: handler}}`` (``ctx.route_action``).
+        self._action_claims = {}
         #: What the panes share (issue #257): the last original, the
         #: conversion's input and results, the chosen positive and the
         #: one shared queue of scan jobs (issue #103: the Preview
@@ -131,20 +141,20 @@ class StudioWindow(Adw.ApplicationWindow):
         self._toast_overlay.set_child(root)
         self.set_content(self._toast_overlay)
 
-        # Today's panes, built as before; ``_pages`` keeps them by id.
-        for spec in registry.WORKSPACES:
-            for pane_id, _title in spec.views:
-                self._build_page(pane_id)
-        self._build_page(registry.JOBS_PANE)
-
         self._switcher = WorkspaceSwitcher(
             [
-                (spec.id, spec.title, spec.icon_name, self._workspace_key(position))
-                for position, spec in enumerate(registry.WORKSPACES, start=1)
+                (cls.id, cls.title, cls.icon_name, self._workspace_key(position))
+                for position, cls in enumerate(registry.WORKSPACES, start=1)
             ],
             on_selected=self.show_workspace,
         )
         root.append(self._build_header())
+
+        # The drawer and the status bar come first: every workspace gets
+        # them in its ``ShellContext``.
+        self._jobs_drawer = JobsDrawer()
+        self._status_bar = StatusBar()
+        self._status_bar.follow(self.session)
 
         # Only the workspace in view sets the window's size (issue
         # #406): GTK's homogeneous default would size the stack for the
@@ -155,13 +165,12 @@ class StudioWindow(Adw.ApplicationWindow):
         self._workspace_stack.set_hexpand(True)
         self._workspace_stack.set_vexpand(True)
         self._workspace_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        for spec in registry.WORKSPACES:
-            panes = {pane_id: self._pages[pane_id] for pane_id, _title in spec.views}
-            workspace = LegacyWorkspace(spec, panes)
-            self._workspaces[spec.id] = workspace
-            self._workspace_stack.add_titled(workspace, spec.id, spec.title)
+        for workspace_class in registry.WORKSPACES:
+            self._add_workspace(workspace_class())
 
-        self._jobs_drawer = JobsDrawer()
+        # The Jobs drawer's pane is today's Queue pane; it is in no
+        # workspace, so the window builds it, after the workspaces' panes.
+        self._build_jobs_pane()
         self._jobs_drawer.set_content(self._workspace_stack)
         self._jobs_drawer.set_pane(self._pages[registry.JOBS_PANE])
         self._jobs_drawer.get_split_view().bind_property(
@@ -183,8 +192,6 @@ class StudioWindow(Adw.ApplicationWindow):
         self._switcher.bottom.set_visible(False)
         root.append(self._switcher.bottom)
 
-        self._status_bar = StatusBar()
-        self._status_bar.follow(self.session)
         root.append(self._status_bar)
 
         self._add_breakpoints()
@@ -207,6 +214,53 @@ class StudioWindow(Adw.ApplicationWindow):
             if shortcut.action == action:
                 return shortcut.label
         raise KeyError(action)
+
+    def _add_workspace(self, workspace):
+        """Build ``workspace`` with its own ``ShellContext`` and put its widget in the stack."""
+        widget = workspace.build(self._shell_context(workspace.id))
+        self._workspaces[workspace.id] = workspace
+        self._workspace_widgets[workspace.id] = widget
+        if isinstance(workspace, LegacyWorkspace):
+            # The window's routes still reach today's panes by id.
+            self._pages.update(workspace.panes)
+        self._workspace_stack.add_titled(widget, workspace.id, workspace.title)
+
+    def _shell_context(self, workspace_id):
+        """The ``ShellContext`` of the workspace ``workspace_id`` (the plan's Joins §1).
+
+        Its calls look the window's methods up when they run, exactly as
+        the window's own handlers did before a workspace made them.
+        """
+        return ShellContext(
+            settings=self.settings,
+            session=self.session,
+            status=self._status_bar,
+            jobs=self._jobs_drawer,
+            show_toast=lambda message: self.show_toast(message),
+            show_workspace=lambda workspace_id: self.show_workspace(workspace_id),
+            reveal=lambda widget: self.reveal(widget),
+            route_action=functools.partial(self._claim_action, workspace_id),
+        )
+
+    def _claim_action(self, workspace_id, name, handler):
+        """``ctx.route_action``: the workspace ``workspace_id`` answers the action ``name``.
+
+        ``ValueError`` for an action no workspace may claim, and for a
+        second owner of an action that switches workspaces first (only
+        undo and redo, which go to the workspace on screen, may have
+        several).
+        """
+        if name not in ROUTED_ACTIONS:
+            raise ValueError(
+                f"{name!r} is not a shared action (claimable: {', '.join(ROUTED_ACTIONS)})"
+            )
+        if not callable(handler):
+            raise ValueError(f"the handler for {name!r} is not callable")
+        claims = self._action_claims.setdefault(name, {})
+        others = [owner for owner in claims if owner != workspace_id]
+        if others and name not in ON_SCREEN_ACTIONS:
+            raise ValueError(f"{name!r} is already claimed by {others[0]!r}")
+        claims[workspace_id] = handler
 
     def _add_breakpoints(self):
         """The drawer lies over the workspace below 1,500 px; the switcher moves below 900 px."""
@@ -235,24 +289,25 @@ class StudioWindow(Adw.ApplicationWindow):
         drawer stays open.
         """
         workspace = self._workspaces[workspace_id]
+        widget = self._workspace_widgets[workspace_id]
         if workspace is not self._shown_workspace:
             if self._shown_workspace is not None:
                 self._shown_workspace.hidden()
-            self._workspace_stack.set_visible_child(workspace)
+            self._workspace_stack.set_visible_child(widget)
             self._shown_workspace = workspace
             workspace.shown()
         self._switcher.set_active(workspace_id)
         if self.is_jobs_open() and not self._jobs_drawer.is_beside():
             self.close_jobs()
-        return workspace
+        return widget
 
     def visible_workspace(self):
         """The id of the workspace in view."""
         return self._shown_workspace.id
 
     def get_workspace(self, workspace_id):
-        """The workspace widget ``workspace_id`` (``KeyError`` when there is none)."""
-        return self._workspaces[workspace_id]
+        """The widget of the workspace ``workspace_id`` (``KeyError`` when there is none)."""
+        return self._workspace_widgets[workspace_id]
 
     def open_jobs(self):
         """Open the Jobs drawer."""
@@ -276,12 +331,15 @@ class StudioWindow(Adw.ApplicationWindow):
         Returns True when ``widget`` is in the window's workspaces or
         drawer, False otherwise.
         """
-        for workspace_id, workspace in self._workspaces.items():
-            if widget is workspace or widget.is_ancestor(workspace):
+        for workspace_id, holder in self._workspace_widgets.items():
+            if widget is holder or widget.is_ancestor(holder):
                 self.show_workspace(workspace_id)
-                view_id = workspace.view_of(widget)
+                # A workspace with views (a ``LegacyWorkspace``) shows
+                # the one that holds the widget.
+                view_of = getattr(holder, "view_of", None)
+                view_id = view_of(widget) if callable(view_of) else None
                 if view_id is not None:
-                    workspace.show_view(view_id)
+                    holder.show_view(view_id)
                 return True
         if widget.is_ancestor(self._jobs_drawer):
             self.open_jobs()
@@ -384,28 +442,25 @@ class StudioWindow(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     def _apply_startup_result(self, event):
-        """Hand one check's final result to the panes that need it."""
-        finished = event.kind == startup.EVENT_FINISHED
-        if event.check_id == startup.CHECK_SCANNER:
-            if finished:
-                self._pages["scan"].apply_scanner_result(event.result)
-            else:
-                self._pages["scan"].apply_scanner_check_failure(event.text)
-        elif event.check_id == startup.CHECK_CONVERTERS:
-            # A failed check leaves no answer: every converter shows
-            # as unavailable rather than guessing.
-            availability = event.result if finished else {}
-            self._pages["convert"].apply_adapter_availability(availability)
-            self._pages["queue"].apply_adapter_availability(availability)
-        elif event.check_id == startup.CHECK_OUTPUT_DEPTHS:
-            if finished:
-                self._pages["scan"].apply_output_depths(event.result)
-        elif event.check_id == startup.CHECK_LOCAL_CONTRAST:
-            # The Edit pane's panel was built before the answer was in.
-            # The Preview window opens later and reads it for itself. A
-            # failed check counts as no OpenCV: never promise CLAHE on it.
-            self._pages["edit"].apply_local_contrast_check(
-                finished and bool(event.result)
+        """Store one check's final answer and hand it to whoever needs it.
+
+        The answer (the ``startup.StartupEvent``) goes to
+        ``session.capabilities`` under its check id, then to every
+        workspace's ``apply_startup``: a ``LegacyWorkspace`` forwards it
+        to its panes (the Scan pane's answer also sets
+        ``session.scanner``, in the Scan pane's words). The Jobs
+        drawer's Queue is in no workspace, so the converters' answer
+        reaches it from here. A failed check leaves no answer: every
+        converter shows as unavailable rather than guessing.
+        """
+        self.session.set_capability(event.check_id, event)
+        capabilities = self.session.capabilities
+        for workspace in self._workspaces.values():
+            workspace.apply_startup(capabilities)
+        if event.check_id == startup.CHECK_CONVERTERS:
+            finished = event.kind == startup.EVENT_FINISHED
+            self._pages[registry.JOBS_PANE].apply_adapter_availability(
+                event.result if finished else {}
             )
 
     def _finish_startup(self):
@@ -471,36 +526,17 @@ class StudioWindow(Adw.ApplicationWindow):
 
         return header
 
-    def _build_page(self, page_id: str) -> Gtk.Widget:
-        """Build today's pane ``page_id``, unchanged, and keep it in ``_pages``."""
-        settings = self.settings
-        if page_id == "scan":
-            page = ScanPage(settings=settings)
-        elif page_id == "convert":
-            page = ConvertPage(settings=settings)
-        elif page_id == "export":
-            page = ExportPage(settings=settings)
-        elif page_id == "calibration":
-            page = CalibrationPage()
-        elif page_id == "library":
-            page = LibraryPage(settings=settings)
-        elif page_id == "queue":
-            # The Jobs drawer's pane runs the shared scan-job queue
-            # (issue #103); its job-manager seam takes the queue as
-            # ``job_queue`` (QueuePage's contract). A pane built before
-            # that seam still builds, without the parameter.
-            if "job_queue" in inspect.signature(QueuePage.__init__).parameters:
-                page = QueuePage(settings=settings, job_queue=self.scan_jobs)
-            else:
-                page = QueuePage(settings=settings)
-        elif page_id == "compare":
-            page = ComparePage()
-        elif page_id == "edit":
-            page = EditPage(settings=settings)
+    def _build_jobs_pane(self) -> Gtk.Widget:
+        """Build today's Queue pane, the Jobs drawer's, and keep it in ``_pages``."""
+        # The Jobs drawer's pane runs the shared scan-job queue (issue
+        # #103); its job-manager seam takes the queue as ``job_queue``
+        # (QueuePage's contract). A pane built before that seam still
+        # builds, without the parameter.
+        if "job_queue" in inspect.signature(QueuePage.__init__).parameters:
+            page = QueuePage(settings=self.settings, job_queue=self.scan_jobs)
         else:
-            raise ValueError(f"no pane {page_id!r}")
-
-        self._pages[page_id] = page
+            page = QueuePage(settings=self.settings)
+        self._pages[registry.JOBS_PANE] = page
         return page
 
     # --- Keyboard shortcuts (issue #8, #257) ---
@@ -518,14 +554,14 @@ class StudioWindow(Adw.ApplicationWindow):
                 for position in range(1, len(registry.WORKSPACES) + 1)
             ),
             ("jobs", self._on_action_jobs),
-            ("open-file", self._on_action_open_file),
-            ("scan", self._on_action_scan),
-            ("preview", self._on_action_preview),
-            ("export", self._on_action_export),
+            ("open-file", self._on_routed_action),
+            ("scan", self._on_routed_action),
+            ("preview", self._on_routed_action),
+            ("export", self._on_routed_action),
             ("cancel", self._on_action_cancel),
             ("help", self._on_action_help),
-            ("undo", self._on_action_undo),
-            ("redo", self._on_action_redo),
+            ("undo", self._on_routed_action),
+            ("redo", self._on_routed_action),
             ("close", self._on_action_close),
         ]
         for name, handler in handlers:
@@ -558,46 +594,26 @@ class StudioWindow(Adw.ApplicationWindow):
         """Ctrl+J — show or hide the Jobs drawer, from every workspace."""
         self.toggle_jobs()
 
-    def _on_action_open_file(self, action, param):
-        """Ctrl+O — Develop's Edit view, and its ``Open Files…`` (River R5)."""
-        self.reveal(self._pages["edit"])
-        self._pages["edit"].choose_files()
+    def _on_routed_action(self, action, param):
+        """A shared action: Ctrl+O, Ctrl+S, Ctrl+P, Ctrl+E, Ctrl+Z or Ctrl+Shift+Z.
 
-    def _on_action_scan(self, action, param):
-        """Ctrl+S — start a scan, only when the scanner is ready.
-
-        The scan button's sensitivity is the existing readiness gate;
-        it is never bypassed. A blocked attempt is not silent (issue
-        #56): a toast explains why nothing happened.
+        It goes to the workspace that claimed it (``ctx.route_action``;
+        the plan's Joins §2). Undo and redo go to the workspace on
+        screen, and do nothing when it hasn't claimed them. The others
+        switch to their owner first, then run its handler: in #257,
+        Develop opens files in its Edit view, Capture scans and
+        previews, and Export exports, each behind its pane's readiness
+        gate (``workspace.LegacyWorkspace``).
         """
-        scan_page = self._pages["scan"]
-        self.reveal(scan_page)
-        if scan_page.can_scan():
-            scan_page.start_scan()
-        else:
-            self.show_toast("The scanner isn't ready yet — check Capture")
-
-    def _on_action_preview(self, action, param):
-        """Ctrl+P — preview the scan, only when the preview is ready.
-
-        The preview button's sensitivity is the readiness gate; it is
-        never bypassed (same gating pattern as Ctrl+S).
-        """
-        scan_page = self._pages["scan"]
-        self.reveal(scan_page)
-        if scan_page.can_preview():
-            scan_page.start_preview()
-        else:
-            self.show_toast("Preview needs a ready scanner — check Capture")
-
-    def _on_action_export(self, action, param):
-        """Ctrl+E — export, only when the export button is ready."""
-        export_page = self._pages["export"]
-        self.reveal(export_page)
-        if export_page.can_export():
-            export_page.start_export()
-        else:
-            self.show_toast("Nothing to export yet — convert a scan first")
+        claims = self._action_claims.get(action.get_name(), {})
+        if action.get_name() in ON_SCREEN_ACTIONS:
+            handler = claims.get(self.visible_workspace())
+            if handler is not None:
+                handler()
+            return
+        for workspace_id, handler in claims.items():
+            self.show_workspace(workspace_id)
+            handler()
 
     def _on_action_cancel(self, action, param):
         """Escape — ask the running conversion/queue to stop.
@@ -620,21 +636,6 @@ class StudioWindow(Adw.ApplicationWindow):
     def _on_action_help(self, action, param):
         """F1 or Ctrl+? — the shortcuts dialog, built from the one table."""
         shortcuts_dialog.present(self)
-
-    def _is_edit_in_view(self):
-        """True while Develop is shown on its Edit view (undo and redo work there)."""
-        develop = self._workspaces["develop"]
-        return self._shown_workspace is develop and develop.visible_view() == "edit"
-
-    def _on_action_undo(self, action, param):
-        """Ctrl+Z — undo the last settings change, in Develop's Edit view only."""
-        if self._is_edit_in_view():
-            self._pages["edit"].undo()
-
-    def _on_action_redo(self, action, param):
-        """Ctrl+Shift+Z — redo the settings change, in Develop's Edit view only."""
-        if self._is_edit_in_view():
-            self._pages["edit"].redo()
 
     def _on_action_close(self, action, param):
         """Ctrl+W — close the window (with one window, the app then ends, as before)."""
